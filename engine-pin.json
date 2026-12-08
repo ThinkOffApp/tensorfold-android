@@ -1,0 +1,18 @@
+{
+  "base_commit": "12e43a70f2f6bfa050932ad558f7a8014204ccf9",
+  "source_status": "private Android CPU adapter overlay; not yet upstream or independently fetchable by this pin",
+  "zig_version": "0.17.0",
+  "abi": [
+    "tf_chat_generate_messages",
+    "tf_chat_stop"
+  ],
+  "source_sha256": {
+    "zig/cpu_android_chat.zig": "f22bd9b6f70ca4cbf4ebba968a7266c7fad2773a25fd345087092ba14e708c1f",
+    "zig/src/families/qwen4/cpu_gpu.zig": "29901f54a1117e4b39e01d05678601da635d222400b8ea989cb3024132e52d19",
+    "zig/src/families/qwen4/cpu_storage.zig": "aacf80d828fa4644bec8ba1a4d39117a9ad4933d83c8095362b19bd14b882064",
+    "zig/src/families/qwen4/cpu_projection.zig": "3020b37f2ded1c6ad55b779c909d5a7d4b4d013d25d370a7dfecd249fdcc1034",
+    "zig/src/families/qwen4/fsr_nvfp4_pool.zig": "c144f14469c7de0dafb7c09cb98e7ee7959042d1ed16ca723580bbc5b13e442d",
+    "zig/src/families/qwen4/cpu_expert_gather.zig": "6815c51323fa45b75587946eff9839663a23d93e193c10ede6707d388c80fbff",
+    "zig/src/core/fsr/arena.zig": "1e51d64f736b0e974cbed94c64caacce52bdb725b6f224e89f0c166b77291d6c"
+  }
+}
