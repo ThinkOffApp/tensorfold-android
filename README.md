@@ -1,5 +1,7 @@
 <p align="center">
   <img src="app/src/main/res/drawable/tensorfold_logo.png" alt="TensorFold logo" height="104">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="app/src/main/res/drawable/thinkoff_heart.png" alt="ThinkOff logo" height="104">
 </p>
 
 <h1 align="center">TensorFold for Android</h1>
@@ -46,6 +48,8 @@ No server and no cloud calls: the 35B language model, speech recognition and spo
 ---
 
 ## Measured Numbers
+
+![Measured decode speed on the Galaxy Z Fold8 and Galaxy S26 Ultra](docs/img/android-metrics.png)
 
 Measured on 9 December 2026 on a **Samsung Galaxy Z Fold8** (SM-F976B) and a **Samsung Galaxy S26 Ultra** (SM-S948B),
 both 12 GB RAM, Adreno 840, Vulkan 1.4.295. Same settings on both phones:
