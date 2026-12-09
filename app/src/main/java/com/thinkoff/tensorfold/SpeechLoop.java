@@ -34,10 +34,13 @@ final class SpeechLoop {
     private TextToSpeech tts;
     private boolean active, foreground, generating, ready, initializing, destroyed;
     private boolean permissionPending;
+    private int silenceMillis = 1500;
+    private SpeechText.Stream stream = new SpeechText.Stream();
     private int recognitionEpoch, speechEpoch, pending, silenceRetries;
 
     SpeechLoop(Activity activity, Host host) { this.activity = activity; this.host = host; }
     boolean active() { return active; }
+    void silenceMillis(int value) { silenceMillis = Math.max(500, Math.min(5000, value)); }
     void foreground() { foreground = true; if (active && ready && !permissionPending) listenLater(); }
     void toggle() {
         if (active) { stop(); return; }
@@ -136,6 +139,8 @@ final class SpeechLoop {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, (long) silenceMillis);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, (long) silenceMillis);
             recognizer.startListening(intent);
         } catch (RuntimeException e) { fail("On-device recognition could not start: " + e.getMessage()); }
     }
@@ -145,20 +150,34 @@ final class SpeechLoop {
         disposeRecognizer();
         speechEpoch++;
         pending = 0;
+        stream = new SpeechText.Stream();
         if (tts != null) tts.stop();
+    }
+    void generationText(String cumulative) {
+        if (!active || !foreground || !ready || destroyed) return;
+        try { enqueue(stream.update(cumulative, false)); }
+        catch (IllegalArgumentException e) { fail("Voice paused: streamed reply was revised."); }
     }
     void generationFinished(String answer, boolean success) {
         generating = false;
         if (!active || !foreground || destroyed) return;
         if (!success || answer.trim().isEmpty()) { fail("Voice paused: generation stopped or failed."); return; }
-        List<String> chunks = SpeechText.chunks(answer, TextToSpeech.getMaxSpeechInputLength() - 1);
-        pending = chunks.size();
-        host.voiceStatus("Speaking… tap Stop to interrupt");
-        for (int i = 0; i < chunks.size(); i++) {
-            String id = speechEpoch + ":" + i;
-            if (tts.speak(chunks.get(i), TextToSpeech.QUEUE_ADD, null, id) == TextToSpeech.ERROR) {
-                fail("Speech output failed. Tap Voice to retry.");
-                return;
+        try { enqueue(stream.update(answer, true)); }
+        catch (IllegalArgumentException e) { fail("Voice paused: streamed reply was revised."); return; }
+        if (pending == 0) listenLater();
+        else host.voiceStatus("Speaking… tap Stop to interrupt");
+    }
+    private int utteranceNumber;
+    private void enqueue(List<String> segments) {
+        for (String segment : segments) {
+            for (String chunk : SpeechText.chunks(segment, TextToSpeech.getMaxSpeechInputLength() - 1)) {
+                pending++;
+                host.voiceStatus("Speaking… tap Stop to interrupt");
+                String id = speechEpoch + ":" + (++utteranceNumber);
+                if (tts.speak(chunk, TextToSpeech.QUEUE_ADD, null, id) == TextToSpeech.ERROR) {
+                    fail("Speech output failed. Tap Voice to retry.");
+                    return;
+                }
             }
         }
     }
@@ -166,7 +185,10 @@ final class SpeechLoop {
         if (id == null || !id.startsWith(speechEpoch + ":") || !active) return;
         if (error) { fail("Speech output failed. Tap Voice to retry."); return; }
         if (pending > 0) pending--;
-        if (pending == 0) listenLater();
+        if (pending == 0) {
+            if (generating) host.voiceStatus("Thinking on device…");
+            else listenLater();
+        }
     }
     private void disposeRecognizer() {
         recognitionEpoch++;

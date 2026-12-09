@@ -27,6 +27,20 @@ public final class SpeechTextTest {
         boolean rejected = false;
         try { SpeechText.chunks("test", 1); } catch (IllegalArgumentException e) { rejected = true; }
         check(rejected);
-        System.out.println("SpeechText: 8 cases passed (including Unicode and long TTS input)");
+        SpeechText.Stream stream = new SpeechText.Stream();
+        check(stream.update("One two three four five six", false).isEmpty());
+        check(stream.update("One two three four five six seven", false).equals(List.of("One two three four five six")));
+        check(stream.update("One two three four five six seven.", false).equals(List.of("seven.")));
+        check(stream.update("One two three four five six seven.", true).isEmpty());
+        stream = new SpeechText.Stream();
+        check(stream.update("Hello, next", false).equals(List.of("Hello,")));
+        check(stream.update("Hello, next words", true).equals(List.of("next words")));
+        stream = new SpeechText.Stream();
+        check(stream.update("first incomplete", false).isEmpty());
+        check(stream.update("first incomplete", true).equals(List.of("first incomplete")));
+        rejected = false;
+        try { stream.update("revised", true); } catch (IllegalArgumentException e) { rejected = true; }
+        check(rejected);
+        System.out.println("SpeechText: 17 checks passed (stream boundaries, no repeat, final flush, revision, Unicode, long TTS input)");
     }
 }
