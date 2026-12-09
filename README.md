@@ -185,5 +185,6 @@ Not covered by that licence:
 
 ### Contributions
 
-Outside contributions can only be merged from people who have signed a contributor agreement. That agreement is not set
-up yet, so pull requests cannot be merged for now. Bug reports and suggestions as issues are welcome.
+Pull requests, bug reports and suggestions are welcome. Contributions to this repository are accepted under the
+repository's licence, AGPL-3.0-only. Changes to the engine itself belong in the
+[engine repository](https://github.com/ThinkOffApp/TensorFold/tree/android-vulkan).
