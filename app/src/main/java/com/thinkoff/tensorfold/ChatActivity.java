@@ -1,29 +1,1151 @@
 package com.thinkoff.tensorfold;
-import android.app.Activity;import android.os.Bundle;import android.view.View;import android.widget.*;import java.util.concurrent.*;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Debug;
+import android.os.Handler;
+import android.os.Looper;
+import android.system.Os;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 public final class ChatActivity extends Activity {
- private SpeechLoop voice; private Button voiceButton; private boolean stoppedByUser;
- private LinearLayout messages; private EditText input; private TextView status; private Button send,stop; private ScrollView scroll; private final ExecutorService worker=Executors.newSingleThreadExecutor(); private volatile boolean busy=false; private int epoch=0; private org.json.JSONArray history=new org.json.JSONArray();
- @Override public void onCreate(Bundle b){super.onCreate(b);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff08080c);root.setPadding(20,36,20,20);setContentView(root);TextView title=new TextView(this);title.setText("TensorFold · on device");title.setTextSize(22);title.setTextColor(0xfff4f1ff);root.addView(title);Button clear=new Button(this);clear.setText("New chat");root.addView(clear);scroll=new ScrollView(this);messages=new LinearLayout(this);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout brand=new LinearLayout(this);brand.setGravity(android.view.Gravity.CENTER_VERTICAL);ImageView logo=new ImageView(this);logo.setImageResource(com.thinkoff.tensorfold.R.drawable.tensorfold_logo);brand.addView(logo,new LinearLayout.LayoutParams(36,36));TextView badge=new TextView(this);badge.setText("  Powered by TensorFold, Android edition");badge.setTextColor(0xffb5a8d6);badge.setTextSize(12);brand.addView(badge);root.addView(brand);status=new TextView(this);status.setTextColor(0xffb5a8d6);status.setPadding(8,12,8,12);root.addView(status);input=new EditText(this);input.setHint("Message");input.setTextColor(0xfff4f1ff);input.setHintTextColor(0xff8e85a8);input.setBackground(panel(0xff191521));input.setMinLines(2);root.addView(input);LinearLayout row=new LinearLayout(this);send=new Button(this);send.setText("Send");send.setTextColor(0xffffffff);send.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff713baf));stop=new Button(this);stop.setText("Stop");stop.setEnabled(false);row.addView(send,new LinearLayout.LayoutParams(0,-2,1));row.addView(stop,new LinearLayout.LayoutParams(0,-2,1));root.addView(row);status.setText(EngineBridge.ready()?"Ready to load local model":"Native engine bridge not packaged yet");send.setEnabled(EngineBridge.ready());voiceButton=new Button(this);voiceButton.setText("Voice on");row.addView(voiceButton,new LinearLayout.LayoutParams(0,-2,1));voice=new SpeechLoop(this,new SpeechLoop.Host(){public void transcript(String text){input.setText(text);submit();}public void voiceStatus(String text){status.setText(text);}public void voiceActive(boolean active){if(active)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);voiceButton.setText(active?"Voice off":"Voice on");stop.setEnabled(busy||active);}});voice.silenceMillis(getPreferences(0).getInt("voice_silence_ms",1500));Button settings=new Button(this);settings.setText("Voice / system settings");root.addView(settings);settings.setOnClickListener(v->showVoiceSettings());voiceButton.setEnabled(EngineBridge.ready());voiceButton.setOnClickListener(v->{boolean wasActive=voice.active();voice.toggle();if(wasActive)status.setText("Voice paused");});send.setOnClickListener(v->submit());stop.setOnClickListener(v->{stoppedByUser=true;voice.stop();EngineBridge.stop();});clear.setOnClickListener(v->{if(busy)return;voice.stop();epoch++;history=new org.json.JSONArray();messages.removeAllViews();EngineBridge.reset();});}
- private android.graphics.drawable.GradientDrawable panel(int color){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(18);d.setStroke(1,0xff33263f);return d;}
- private TextView bubble(String text){TextView v=new TextView(this);v.setText(text);v.setTextSize(17);v.setTextColor(0xfff4f1ff);v.setBackground(panel(text.startsWith("You:")?0xff241a35:0xff14121c));v.setPadding(12,12,12,18);v.setTextIsSelectable(true);messages.addView(v);return v;}
- private void submit(){String prompt=input.getText().toString().trim();if(busy||prompt.isEmpty())return; java.io.File model=new java.io.File(getExternalFilesDir(null),"model"); if(!new java.io.File(model,"config.json").isFile()||!new java.io.File(model,"tokenizer.json").isFile()){voice.stop();status.setText("Copy the model and tokenizer to "+model.getAbsolutePath());return;}input.setText("");bubble("You: "+prompt);try{if(history.length()==0){String system=getPreferences(0).getString("system_text","Keep replies to one or two short sentences.").trim();if(!system.isEmpty())history.put(new org.json.JSONObject().put("role","system").put("content",system));}history.put(new org.json.JSONObject().put("role","user").put("content",prompt));}catch(org.json.JSONException e){status.setText("Message could not be encoded");return;} final String formatted=history.toString(); final StringBuilder answer=new StringBuilder(); final int[] count={0}; final long[] first={0}; final boolean[] success={false};TextView reply=bubble("TensorFold: ");busy=true;stoppedByUser=false;voice.generationStarted();voiceButton.setEnabled(false);send.setEnabled(false);stop.setEnabled(true);int turn=epoch;status.setText("Thinking on device…");long start=System.nanoTime();worker.execute(()->{try{EngineBridge.generate(getExternalFilesDir(null).getAbsolutePath()+"/model",formatted,delta->runOnUiThread(()->{if(epoch==turn){if(first[0]==0)first[0]=System.nanoTime();count[0]++;String text=new String(delta,java.nio.charset.StandardCharsets.UTF_8); answer.setLength(0);answer.append(text);reply.setText("TensorFold: "+text);voice.generationText(text);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}}));runOnUiThread(()->{success[0]=true;double secs=first[0]==0?0:(System.nanoTime()-first[0])/1e9;status.setText(String.format("%d tokens · %.2f tok/s decode · current PSS %d MB",count[0],secs>0?Math.max(0,count[0]-1)/secs:0,android.os.Debug.getPss()/1024));});}catch(Throwable e){runOnUiThread(()->status.setText("Engine error: "+e.getMessage()));}finally{runOnUiThread(()->{if(success[0]){try{history.put(new org.json.JSONObject().put("role","assistant").put("content",answer.toString()));}catch(org.json.JSONException e){history=new org.json.JSONArray();status.setText("Reply could not be saved");}}else history=new org.json.JSONArray();busy=false;send.setEnabled(EngineBridge.ready());voiceButton.setEnabled(EngineBridge.ready());stop.setEnabled(voice.active());voice.generationFinished(answer.toString(),success[0]&&!stoppedByUser);});}});}
- private void showVoiceSettings(){
-  if(busy){Toast.makeText(this,"Wait for generation to finish before changing settings",Toast.LENGTH_SHORT).show();return;}
-  voice.stop();
-  LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);fields.setPadding(24,16,24,16);
-  TextView info=new TextView(this);info.setText("Shared system instruction (saving starts a new chat)");fields.addView(info);
-  EditText system=new EditText(this);system.setMinLines(2);system.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});system.setText(getPreferences(0).getString("system_text","Keep replies to one or two short sentences."));fields.addView(system);
-  TextView label=new TextView(this);label.setText("Silence before sending, seconds (0.5–5.0; speech service may override)");fields.addView(label);
-  EditText silence=new EditText(this);silence.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);silence.setText(String.valueOf(getPreferences(0).getInt("voice_silence_ms",1500)/1000.0));fields.addView(silence);
-  android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Voice / system settings").setView(fields).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
-  dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-   double seconds;try{seconds=Double.parseDouble(silence.getText().toString().replace(',','.'));}catch(NumberFormatException e){silence.setError("Enter 0.5 to 5.0 seconds");return;}
-   if(!Double.isFinite(seconds)||seconds<0.5||seconds>5){silence.setError("Enter 0.5 to 5.0 seconds");return;}
-   int ms=(int)Math.round(seconds*1000);getPreferences(0).edit().putString("system_text",system.getText().toString()).putInt("voice_silence_ms",ms).apply();voice.silenceMillis(ms);epoch++;history=new org.json.JSONArray();messages.removeAllViews();EngineBridge.reset();status.setText("Settings saved · new chat · Voice off");dialog.dismiss();
-  }));dialog.show();
- }
- @Override public void onResume(){super.onResume();if(voice!=null)voice.foreground();}
- @Override public void onPause(){if(voice!=null)voice.background();super.onPause();}
- @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==SpeechLoop.MICROPHONE_REQUEST)voice.permissionResult(results.length>0&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED);}
- @Override public void onDestroy(){voice.destroy();EngineBridge.stop();worker.shutdown();super.onDestroy();}
+
+    // LocalFrontier / TensorFold dark theme (matching iPhone TFTheme)
+    private static final int BG = 0xFF08080C;
+    private static final int SURFACE = 0xFF15151E;
+    private static final int SURFACE_RAISED = 0xFF1E1E2B;
+    private static final int BORDER = 0x17FFFFFF;
+    private static final int BORDER_STRONG = 0x29FFFFFF;
+    private static final int MAGENTA = 0xFFFF00FF;
+    private static final int HOTPINK = 0xFFFF69B4;
+    private static final int LAVENDER = 0xFFE6B8FF;
+    private static final int DEEP_MAGENTA = 0xFFC71585;
+    private static final int PURPLE = 0xFF7C28B9;
+    private static final int TEXT_SOFT = 0xFFD2D0DC;
+    private static final int TEXT_MUTED = 0xFF9894A8;
+    private static final int TEXT_DIM = 0xFF656178;
+    private static final int DOT_READY = 0xFF4CD985;
+    private static final int DOT_ERROR = 0xFFFF5252;
+
+    private static final String MODEL_DISPLAY = "Qwen4-35B-A3B";
+    private static final String DEFAULT_SYSTEM = "Keep replies to one or two short sentences.";
+    private static final String CANVAS_SYSTEM =
+            "Reply with one self-contained HTML page inside a single ```html code block using plain HTML5 canvas and vanilla JavaScript, with no external libraries or network calls.";
+
+    private static final String[] STARTER_PROMPTS = {
+            "Explain why the sky is blue in 3 simple sentences.",
+            "Write a clean Python function to check palindromes.",
+            "Plan a 2-day weekend itinerary in Helsinki."
+    };
+
+    private static final Pattern HTML_FENCE =
+            Pattern.compile("```(?:html|htm)?\\s*(.*?)```", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+
+    private SpeechLoop voice;
+    private boolean stoppedByUser;
+    private boolean canvasMode = false;
+    private boolean modelLoadedOnce = false;
+    private String lastCanvasHtml = null;
+
+    private LinearLayout splitRow;
+    private LinearLayout chatPane;
+    private View splitDivider;
+    private LinearLayout canvasPane;
+    private WebView canvasWebView;
+    private TextView canvasEmptyHint;
+
+    private ScrollView scroll;
+    private LinearLayout messages;
+    private LinearLayout welcomeContainer;
+    private LinearLayout errorCardContainer;
+
+    private View statusDot;
+    private TextView statusText;
+    private ProgressBar statusSpinner;
+
+    private LinearLayout composerBox;
+    private EditText input;
+    private TextView newChatBtn;
+    private TextView canvasToggleBtn;
+    private TextView settingsBtn;
+    private TextView voiceBtn;
+    private TextView actionBtn;
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean busy = false;
+    private int epoch = 0;
+    private long genStartNano = 0;
+    private long firstTokenNano = 0;
+    private JSONArray history = new JSONArray();
+
+    private final Runnable elapsedTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!busy || firstTokenNano != 0) return;
+            double secs = (System.nanoTime() - genStartNano) / 1e9;
+            String label = modelLoadedOnce
+                    ? String.format("Thinking on device… %.1fs", secs)
+                    : String.format("Loading model & prefill… %.1fs", secs);
+            statusText.setText(label);
+            uiHandler.postDelayed(this, 300);
+        }
+    };
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private Drawable rounded(int fill, int radiusDp, int strokeColor, int strokePx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(radiusDp));
+        if (strokePx > 0) d.setStroke(strokePx, strokeColor);
+        return d;
+    }
+
+    private Drawable userGradient(int radiusDp) {
+        GradientDrawable d = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{DEEP_MAGENTA, PURPLE});
+        d.setCornerRadius(dp(radiusDp));
+        d.setStroke(1, 0x24FFFFFF);
+        return d;
+    }
+
+    private Drawable circle(int fill, int strokeColor, int strokePx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(fill);
+        if (strokePx > 0) d.setStroke(strokePx, strokeColor);
+        return d;
+    }
+
+    private Drawable circleGradient() {
+        GradientDrawable d = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{DEEP_MAGENTA, PURPLE});
+        d.setShape(GradientDrawable.OVAL);
+        return d;
+    }
+
+    @Override
+    public void onCreate(Bundle b) {
+        super.onCreate(b);
+
+        Window w = getWindow();
+        w.setStatusBarColor(BG);
+        w.setNavigationBarColor(BG);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets sys = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars()
+                                | android.view.WindowInsets.Type.ime()
+                                | android.view.WindowInsets.Type.displayCutout());
+                v.setPadding(sys.left, sys.top, sys.right, sys.bottom);
+            } else {
+                v.setPadding(
+                        insets.getSystemWindowInsetLeft(),
+                        insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(),
+                        insets.getSystemWindowInsetBottom());
+            }
+            return insets;
+        });
+        setContentView(root);
+
+        // 1. Top Navigation Bar
+        root.addView(buildTopBar(), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        View topHairline = new View(this);
+        topHairline.setBackgroundColor(BORDER);
+        root.addView(topHairline, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 1));
+
+        // 2. Main Body: Horizontal split (vertical divider) — Chat on left, Live Canvas on right
+        splitRow = new LinearLayout(this);
+        splitRow.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(splitRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Left pane: Chat (Scroll + Telemetry + Composer)
+        chatPane = new LinearLayout(this);
+        chatPane.setOrientation(LinearLayout.VERTICAL);
+        splitRow.addView(chatPane, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+
+        LinearLayout scrollContent = new LinearLayout(this);
+        scrollContent.setOrientation(LinearLayout.VERTICAL);
+        scrollContent.setPadding(dp(14), dp(14), dp(14), dp(12));
+        scroll.addView(scrollContent, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+        welcomeContainer = new LinearLayout(this);
+        welcomeContainer.setOrientation(LinearLayout.VERTICAL);
+        welcomeContainer.setGravity(Gravity.CENTER_HORIZONTAL);
+        scrollContent.addView(welcomeContainer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        messages = new LinearLayout(this);
+        messages.setOrientation(LinearLayout.VERTICAL);
+        scrollContent.addView(messages, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        chatPane.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Telemetry bar
+        chatPane.addView(buildTelemetryBar(), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Composer bar
+        chatPane.addView(buildComposerBar(), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Vertical divider + Right pane: Live Canvas WebView (hidden until Canvas toggled ON)
+        splitDivider = new View(this);
+        splitDivider.setBackgroundColor(BORDER_STRONG);
+        splitDivider.setVisibility(View.GONE);
+        splitRow.addView(splitDivider, new LinearLayout.LayoutParams(
+                dp(1), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        canvasPane = buildCanvasPane();
+        canvasPane.setVisibility(View.GONE);
+        splitRow.addView(canvasPane, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+
+        // Setup voice loop
+        voice = new SpeechLoop(this, new SpeechLoop.Host() {
+            public void transcript(String text) {
+                input.setText(text);
+                submit();
+            }
+
+            public void voiceStatus(String text) {
+                setStatus(text, DOT_READY, false);
+            }
+
+            public void voiceActive(boolean active) {
+                if (active) {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+                updateVoiceButton(active);
+                updateActionButton();
+            }
+        });
+        voice.silenceMillis(getPreferences(0).getInt("voice_silence_ms", 1500));
+
+        buildWelcomeView();
+        refreshModelCheck();
+        updateActionButton();
+        updateNewChatButton();
+        updateVoiceButton(false);
+    }
+
+    private View buildTopBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(0xEB08080C);
+        bar.setPadding(dp(12), dp(12), dp(12), dp(10));
+
+        // Left: New chat pill
+        newChatBtn = new TextView(this);
+        newChatBtn.setText("+ New");
+        newChatBtn.setTextSize(13);
+        newChatBtn.setTypeface(null, Typeface.BOLD);
+        newChatBtn.setTextColor(LAVENDER);
+        newChatBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        newChatBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
+        newChatBtn.setOnClickListener(v -> clearChat());
+        bar.addView(newChatBtn);
+
+        // Center: Model title + Powered by TensorFold · Android + heart
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        centerLp.setMargins(dp(8), 0, dp(8), 0);
+
+        TextView title = new TextView(this);
+        title.setText(MODEL_DISPLAY);
+        title.setTextSize(15);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(Color.WHITE);
+        title.setSingleLine(true);
+        titleCol.addView(title);
+
+        LinearLayout subRow = new LinearLayout(this);
+        subRow.setOrientation(LinearLayout.HORIZONTAL);
+        subRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView smallLogo = new ImageView(this);
+        smallLogo.setImageResource(R.drawable.tensorfold_logo);
+        subRow.addView(smallLogo, new LinearLayout.LayoutParams(dp(13), dp(13)));
+
+        TextView sub = new TextView(this);
+        sub.setText(" Powered by TensorFold · Android ");
+        sub.setTextSize(10.5f);
+        sub.setTextColor(TEXT_MUTED);
+        sub.setSingleLine(true);
+        subRow.addView(sub);
+
+        ImageView heart = new ImageView(this);
+        heart.setImageResource(R.drawable.thinkoff_heart);
+        subRow.addView(heart, new LinearLayout.LayoutParams(dp(11), dp(11)));
+
+        titleCol.addView(subRow);
+        bar.addView(titleCol, centerLp);
+
+        // Right: Canvas split toggle + Settings
+        canvasToggleBtn = new TextView(this);
+        canvasToggleBtn.setText("Canvas");
+        canvasToggleBtn.setTextSize(12);
+        canvasToggleBtn.setTypeface(null, Typeface.BOLD);
+        canvasToggleBtn.setTextColor(TEXT_MUTED);
+        canvasToggleBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        canvasToggleBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
+        canvasToggleBtn.setOnClickListener(v -> toggleCanvasMode());
+        LinearLayout.LayoutParams canvasLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        canvasLp.setMarginEnd(dp(6));
+        bar.addView(canvasToggleBtn, canvasLp);
+
+        settingsBtn = new TextView(this);
+        settingsBtn.setText("···");
+        settingsBtn.setTextSize(15);
+        settingsBtn.setTypeface(null, Typeface.BOLD);
+        settingsBtn.setTextColor(LAVENDER);
+        settingsBtn.setGravity(Gravity.CENTER);
+        settingsBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
+        settingsBtn.setOnClickListener(v -> showVoiceSettings());
+        bar.addView(settingsBtn, new LinearLayout.LayoutParams(dp(34), dp(30)));
+
+        return bar;
+    }
+
+    private View buildTelemetryBar() {
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+
+        View hairline = new View(this);
+        hairline.setBackgroundColor(BORDER);
+        wrapper.addView(hairline, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 1));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundColor(0xD115151E);
+        row.setPadding(dp(12), dp(6), dp(12), dp(6));
+
+        statusDot = new View(this);
+        statusDot.setBackground(circle(DOT_READY, 0, 0));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(7), dp(7));
+        dotLp.setMarginEnd(dp(8));
+        row.addView(statusDot, dotLp);
+
+        statusSpinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        statusSpinner.setIndeterminateTintList(ColorStateList.valueOf(HOTPINK));
+        statusSpinner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams spinLp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        spinLp.setMarginEnd(dp(7));
+        row.addView(statusSpinner, spinLp);
+
+        statusText = new TextView(this);
+        statusText.setTextSize(11);
+        statusText.setTypeface(Typeface.MONOSPACE);
+        statusText.setTextColor(TEXT_MUTED);
+        statusText.setMaxLines(2);
+        row.addView(statusText, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        wrapper.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return wrapper;
+    }
+
+    private View buildComposerBar() {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(0xF208080C);
+        outer.setPadding(dp(12), dp(8), dp(12), dp(10));
+
+        composerBox = new LinearLayout(this);
+        composerBox.setOrientation(LinearLayout.HORIZONTAL);
+        composerBox.setGravity(Gravity.BOTTOM);
+        composerBox.setBackground(rounded(SURFACE, 22, BORDER, 1));
+        composerBox.setPadding(dp(14), dp(4), dp(6), dp(4));
+
+        input = new EditText(this);
+        input.setHint("Message " + MODEL_DISPLAY + "...");
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(TEXT_DIM);
+        input.setTextSize(15.5f);
+        input.setBackground(null);
+        input.setMinLines(1);
+        input.setMaxLines(5);
+        input.setPadding(0, dp(8), dp(6), dp(8));
+        input.setOnFocusChangeListener((v, hasFocus) -> composerBox.setBackground(
+                rounded(SURFACE, 22, hasFocus ? 0x8CFF69B4 : BORDER, 1)));
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(Editable s) { updateActionButton(); }
+        });
+        composerBox.addView(input, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        voiceBtn = new TextView(this);
+        voiceBtn.setText("Mic");
+        voiceBtn.setTextSize(11.5f);
+        voiceBtn.setTypeface(null, Typeface.BOLD);
+        voiceBtn.setGravity(Gravity.CENTER);
+        voiceBtn.setOnClickListener(v -> {
+            if (!EngineBridge.ready()) return;
+            boolean wasActive = voice.active();
+            voice.toggle();
+            if (wasActive) setStatus("Voice paused", DOT_READY, false);
+        });
+        LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        micLp.setMargins(dp(2), dp(3), dp(6), dp(3));
+        composerBox.addView(voiceBtn, micLp);
+
+        actionBtn = new TextView(this);
+        actionBtn.setTextSize(16);
+        actionBtn.setTypeface(null, Typeface.BOLD);
+        actionBtn.setGravity(Gravity.CENTER);
+        actionBtn.setOnClickListener(v -> {
+            if (busy) {
+                stoppedByUser = true;
+                voice.stop();
+                EngineBridge.stop();
+                setStatus("Stopping generation…", HOTPINK, true);
+            } else {
+                submit();
+            }
+        });
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        actLp.setMargins(0, dp(3), 0, dp(3));
+        composerBox.addView(actionBtn, actLp);
+
+        outer.addView(composerBox, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return outer;
+    }
+
+    private LinearLayout buildCanvasPane() {
+        LinearLayout pane = new LinearLayout(this);
+        pane.setOrientation(LinearLayout.VERTICAL);
+        pane.setBackgroundColor(0xFF07060D);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(SURFACE);
+        header.setPadding(dp(12), dp(8), dp(10), dp(8));
+
+        TextView label = new TextView(this);
+        label.setText("Live Canvas");
+        label.setTextSize(13);
+        label.setTypeface(null, Typeface.BOLD);
+        label.setTextColor(LAVENDER);
+        header.addView(label, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView reload = new TextView(this);
+        reload.setText("Reload");
+        reload.setTextSize(11.5f);
+        reload.setTextColor(TEXT_SOFT);
+        reload.setPadding(dp(8), dp(4), dp(8), dp(4));
+        reload.setBackground(rounded(SURFACE_RAISED, 10, BORDER, 1));
+        reload.setOnClickListener(v -> {
+            if (lastCanvasHtml != null) loadCanvasHtml(lastCanvasHtml);
+        });
+        header.addView(reload);
+
+        pane.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout frame = new FrameLayout(this);
+        pane.addView(frame, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        canvasWebView = new WebView(this);
+        canvasWebView.setBackgroundColor(0xFF07060D);
+        WebSettings ws = canvasWebView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setDomStorageEnabled(false);
+        frame.addView(canvasWebView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        canvasEmptyHint = new TextView(this);
+        canvasEmptyHint.setText("Live HTML / Canvas Preview\n\nAsk TensorFold to build an interactive animation or page — it will render here automatically.");
+        canvasEmptyHint.setTextColor(TEXT_MUTED);
+        canvasEmptyHint.setTextSize(13.5f);
+        canvasEmptyHint.setGravity(Gravity.CENTER);
+        canvasEmptyHint.setPadding(dp(24), dp(24), dp(24), dp(24));
+        frame.addView(canvasEmptyHint, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        return pane;
+    }
+
+    private void buildWelcomeView() {
+        welcomeContainer.removeAllViews();
+
+        // Logo badge
+        FrameLayout logoBadge = new FrameLayout(this);
+        logoBadge.setBackground(circle(SURFACE, 0x59FF69B4, dp(1)));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.tensorfold_logo);
+        FrameLayout.LayoutParams logoLp = new FrameLayout.LayoutParams(dp(44), dp(44));
+        logoLp.gravity = Gravity.CENTER;
+        logoBadge.addView(logo, logoLp);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(66), dp(66));
+        badgeLp.topMargin = dp(18);
+        badgeLp.bottomMargin = dp(12);
+        welcomeContainer.addView(logoBadge, badgeLp);
+
+        // Model Title
+        TextView modelTitle = new TextView(this);
+        modelTitle.setText(MODEL_DISPLAY);
+        modelTitle.setTextSize(22);
+        modelTitle.setTypeface(null, Typeface.BOLD);
+        modelTitle.setTextColor(Color.WHITE);
+        welcomeContainer.addView(modelTitle);
+
+        // Powered by TensorFold pill
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(rounded(SURFACE_RAISED, 18, 0x52FF69B4, 1));
+        pill.setPadding(dp(12), dp(5), dp(12), dp(5));
+
+        ImageView pillLogo = new ImageView(this);
+        pillLogo.setImageResource(R.drawable.tensorfold_logo);
+        pill.addView(pillLogo, new LinearLayout.LayoutParams(dp(14), dp(14)));
+
+        TextView pillText = new TextView(this);
+        pillText.setText("  Powered by TensorFold, Android edition  ");
+        pillText.setTextSize(12);
+        pillText.setTypeface(null, Typeface.BOLD);
+        pillText.setTextColor(LAVENDER);
+        pill.addView(pillText);
+
+        ImageView pillHeart = new ImageView(this);
+        pillHeart.setImageResource(R.drawable.thinkoff_heart);
+        pill.addView(pillHeart, new LinearLayout.LayoutParams(dp(12), dp(12)));
+
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pillLp.topMargin = dp(8);
+        welcomeContainer.addView(pill, pillLp);
+
+        // Subtitle
+        TextView spec = new TextView(this);
+        spec.setText("35B MoE · NVFP4 · On-device Vulkan");
+        spec.setTextSize(12);
+        spec.setTextColor(TEXT_MUTED);
+        LinearLayout.LayoutParams specLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        specLp.topMargin = dp(6);
+        specLp.bottomMargin = dp(16);
+        welcomeContainer.addView(spec, specLp);
+
+        // Error card container (shown when model is missing / unreadable)
+        errorCardContainer = new LinearLayout(this);
+        errorCardContainer.setOrientation(LinearLayout.VERTICAL);
+        welcomeContainer.addView(errorCardContainer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Starter prompt cards
+        LinearLayout starters = new LinearLayout(this);
+        starters.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams startersLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        startersLp.topMargin = dp(4);
+        welcomeContainer.addView(starters, startersLp);
+
+        for (String prompt : STARTER_PROMPTS) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(rounded(SURFACE, 14, BORDER, 1));
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+            TextView t = new TextView(this);
+            t.setText(prompt);
+            t.setTextSize(14);
+            t.setTextColor(TEXT_SOFT);
+            card.addView(t, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView arrow = new TextView(this);
+            arrow.setText("↗");
+            arrow.setTextSize(14);
+            arrow.setTypeface(null, Typeface.BOLD);
+            arrow.setTextColor(HOTPINK);
+            arrow.setPadding(dp(10), 0, 0, 0);
+            card.addView(arrow);
+
+            card.setOnClickListener(v -> {
+                if (busy) return;
+                input.setText(prompt);
+                submit();
+            });
+
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            cardLp.bottomMargin = dp(8);
+            starters.addView(card, cardLp);
+        }
+    }
+
+    private String checkModelFiles() {
+        if (!EngineBridge.ready()) {
+            return "Native Vulkan engine library is not packaged in this build.";
+        }
+        File modelDir = new File(getExternalFilesDir(null), "model");
+        if (!modelDir.exists()) {
+            return "Model folder not found.\nCopy Qwen4-35B-A3B-NVFP4 files to:\n" + modelDir.getAbsolutePath();
+        }
+        if (!modelDir.canRead() || !modelDir.canExecute()) {
+            return "Model folder exists but cannot be read by the app (check folder permissions):\n" + modelDir.getAbsolutePath();
+        }
+        File cfg = new File(modelDir, "config.json");
+        File tok = new File(modelDir, "tokenizer.json");
+        if (!cfg.isFile() || !tok.isFile()) {
+            return "Model files incomplete (missing config.json or tokenizer.json) in:\n" + modelDir.getAbsolutePath();
+        }
+        return null;
+    }
+
+    private boolean refreshModelCheck() {
+        String err = checkModelFiles();
+        errorCardContainer.removeAllViews();
+        if (err != null) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            card.setBackground(rounded(SURFACE, 16, 0x59FF5252, dp(1)));
+            card.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+            TextView title = new TextView(this);
+            title.setText("Model Not Ready");
+            title.setTextSize(14);
+            title.setTypeface(null, Typeface.BOLD);
+            title.setTextColor(DOT_ERROR);
+            card.addView(title);
+
+            TextView msg = new TextView(this);
+            msg.setText(err);
+            msg.setTextSize(12.5f);
+            msg.setTextColor(TEXT_SOFT);
+            msg.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            msgLp.topMargin = dp(6);
+            msgLp.bottomMargin = dp(10);
+            card.addView(msg, msgLp);
+
+            TextView retry = new TextView(this);
+            retry.setText("Retry Check");
+            retry.setTextSize(13);
+            retry.setTypeface(null, Typeface.BOLD);
+            retry.setTextColor(Color.WHITE);
+            retry.setBackground(userGradient(18));
+            retry.setPadding(dp(20), dp(8), dp(20), dp(8));
+            retry.setOnClickListener(v -> refreshModelCheck());
+            card.addView(retry);
+
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            cardLp.bottomMargin = dp(12);
+            errorCardContainer.addView(card, cardLp);
+
+            setStatus("Model folder unavailable — see card above", DOT_ERROR, false);
+            return false;
+        }
+        setStatus("Ready · Vulkan on-device", DOT_READY, false);
+        return true;
+    }
+
+    private void setStatus(String text, int dotColor, boolean spinning) {
+        statusText.setText(text);
+        statusDot.setBackground(circle(dotColor, 0, 0));
+        statusSpinner.setVisibility(spinning ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateActionButton() {
+        if (busy) {
+            actionBtn.setText("■");
+            actionBtn.setTextColor(Color.WHITE);
+            actionBtn.setBackground(circle(DEEP_MAGENTA, 0x55FF00FF, 1));
+            actionBtn.setEnabled(true);
+            return;
+        }
+        boolean hasText = input != null && !input.getText().toString().trim().isEmpty();
+        boolean canSend = EngineBridge.ready() && hasText;
+        actionBtn.setText("↑");
+        actionBtn.setTextColor(canSend ? Color.WHITE : TEXT_DIM);
+        actionBtn.setBackground(canSend ? circleGradient() : circle(SURFACE_RAISED, BORDER, 1));
+        actionBtn.setEnabled(canSend);
+    }
+
+    private void updateVoiceButton(boolean active) {
+        if (active) {
+            voiceBtn.setText("On");
+            voiceBtn.setTextColor(Color.WHITE);
+            voiceBtn.setBackground(circle(HOTPINK, 0x88FFFFFF, 1));
+        } else {
+            voiceBtn.setText("Mic");
+            voiceBtn.setTextColor(EngineBridge.ready() && !busy ? LAVENDER : TEXT_DIM);
+            voiceBtn.setBackground(circle(SURFACE_RAISED, BORDER, 1));
+        }
+        voiceBtn.setEnabled(EngineBridge.ready() && !busy);
+    }
+
+    private void updateNewChatButton() {
+        boolean enabled = !busy && messages.getChildCount() > 0;
+        newChatBtn.setEnabled(enabled);
+        newChatBtn.setAlpha(enabled ? 1f : 0.45f);
+    }
+
+    private void toggleCanvasMode() {
+        if (busy) {
+            Toast.makeText(this, "Wait for generation to finish first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        canvasMode = !canvasMode;
+        if (canvasMode) {
+            canvasToggleBtn.setText("Canvas ✓");
+            canvasToggleBtn.setTextColor(Color.WHITE);
+            canvasToggleBtn.setBackground(userGradient(14));
+            splitDivider.setVisibility(View.VISIBLE);
+            canvasPane.setVisibility(View.VISIBLE);
+            try {
+                Os.setenv("TF_VK_CHAT_MAX_TOKENS", "1024", true);
+            } catch (Exception ignored) {}
+            setStatus("Canvas split mode on (chat left, page right)", HOTPINK, false);
+        } else {
+            canvasToggleBtn.setText("Canvas");
+            canvasToggleBtn.setTextColor(TEXT_MUTED);
+            canvasToggleBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
+            splitDivider.setVisibility(View.GONE);
+            canvasPane.setVisibility(View.GONE);
+            try {
+                Os.unsetenv("TF_VK_CHAT_MAX_TOKENS");
+            } catch (Exception ignored) {}
+            setStatus("Ready · Vulkan on-device", DOT_READY, false);
+        }
+    }
+
+    private void addUserBubble(String text) {
+        welcomeContainer.setVisibility(View.GONE);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END);
+
+        TextView v = new TextView(this);
+        v.setText(text);
+        v.setTextSize(15.5f);
+        v.setTextColor(Color.WHITE);
+        v.setBackground(userGradient(18));
+        v.setPadding(dp(14), dp(10), dp(14), dp(10));
+        v.setTextIsSelectable(true);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(44);
+        row.addView(v, lp);
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = dp(10);
+        messages.addView(row, rowLp);
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private static final class AssistantBubble {
+        final TextView body;
+        final ProgressBar spinner;
+
+        AssistantBubble(TextView body, ProgressBar spinner) {
+            this.body = body;
+            this.spinner = spinner;
+        }
+    }
+
+    private AssistantBubble addAssistantBubble() {
+        welcomeContainer.setVisibility(View.GONE);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.START);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(SURFACE, 18, BORDER, 1));
+        card.setPadding(dp(14), dp(11), dp(14), dp(12));
+
+        // Header: logo + model name + spinning indicator
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.tensorfold_logo);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(15), dp(15));
+        logoLp.setMarginEnd(dp(6));
+        header.addView(logo, logoLp);
+
+        TextView name = new TextView(this);
+        name.setText(MODEL_DISPLAY);
+        name.setTextSize(11.5f);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setTextColor(0xE6E6B8FF);
+        header.addView(name);
+
+        ProgressBar spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(HOTPINK));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        spLp.setMarginStart(dp(8));
+        header.addView(spinner, spLp);
+
+        card.addView(header);
+
+        // Body
+        TextView body = new TextView(this);
+        body.setText(modelLoadedOnce ? "Thinking…" : "Loading model & thinking…");
+        body.setTextSize(15.5f);
+        body.setLineSpacing(dp(3), 1.0f);
+        body.setTextColor(TEXT_MUTED);
+        body.setTypeface(null, Typeface.ITALIC);
+        body.setTextIsSelectable(true);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bodyLp.topMargin = dp(6);
+        card.addView(body, bodyLp);
+
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cardLp.rightMargin = dp(24);
+        row.addView(card, cardLp);
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = dp(12);
+        messages.addView(row, rowLp);
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+
+        return new AssistantBubble(body, spinner);
+    }
+
+    private void loadCanvasHtml(String html) {
+        lastCanvasHtml = html;
+        canvasEmptyHint.setVisibility(View.GONE);
+        canvasWebView.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null);
+    }
+
+    private String extractHtml(String text) {
+        if (text == null) return null;
+        Matcher m = HTML_FENCE.matcher(text);
+        if (m.find()) {
+            String block = m.group(1).trim();
+            if (block.contains("<") && block.contains(">")) return block;
+        }
+        String lower = text.toLowerCase();
+        int idx = lower.indexOf("<!doctype html");
+        if (idx < 0) idx = lower.indexOf("<html");
+        if (idx >= 0) {
+            int end = lower.lastIndexOf("</html>");
+            return end > idx ? text.substring(idx, end + 7) : text.substring(idx);
+        }
+        return null;
+    }
+
+    private void clearChat() {
+        if (busy) return;
+        voice.stop();
+        epoch++;
+        history = new JSONArray();
+        messages.removeAllViews();
+        welcomeContainer.setVisibility(View.VISIBLE);
+        EngineBridge.reset();
+        refreshModelCheck();
+        updateNewChatButton();
+    }
+
+    private void submit() {
+        String prompt = input.getText().toString().trim();
+        if (busy || prompt.isEmpty()) return;
+
+        if (!refreshModelCheck()) {
+            voice.stop();
+            welcomeContainer.setVisibility(View.VISIBLE);
+            scroll.post(() -> scroll.fullScroll(View.FOCUS_UP));
+            return;
+        }
+
+        input.setText("");
+        addUserBubble(prompt);
+
+        try {
+            if (history.length() == 0) {
+                String system = canvasMode
+                        ? CANVAS_SYSTEM
+                        : getPreferences(0).getString("system_text", DEFAULT_SYSTEM).trim();
+                if (!system.isEmpty()) {
+                    history.put(new JSONObject().put("role", "system").put("content", system));
+                }
+            }
+            history.put(new JSONObject().put("role", "user").put("content", prompt));
+        } catch (JSONException e) {
+            setStatus("Message could not be encoded", DOT_ERROR, false);
+            return;
+        }
+
+        final String formatted = history.toString();
+        final StringBuilder answer = new StringBuilder();
+        final int[] count = {0};
+        final boolean[] success = {false};
+        final AssistantBubble reply = addAssistantBubble();
+
+        busy = true;
+        stoppedByUser = false;
+        genStartNano = System.nanoTime();
+        firstTokenNano = 0;
+
+        voice.generationStarted();
+        updateActionButton();
+        updateVoiceButton(false);
+        updateNewChatButton();
+
+        final int turn = epoch;
+        setStatus(modelLoadedOnce ? "Thinking on device…" : "Loading model & prefill…", MAGENTA, true);
+        uiHandler.removeCallbacks(elapsedTicker);
+        uiHandler.postDelayed(elapsedTicker, 300);
+
+        final String modelPath = getExternalFilesDir(null).getAbsolutePath() + "/model";
+
+        worker.execute(() -> {
+            try {
+                EngineBridge.generate(modelPath, formatted, delta -> runOnUiThread(() -> {
+                    if (epoch != turn) return;
+                    if (firstTokenNano == 0) {
+                        firstTokenNano = System.nanoTime();
+                        modelLoadedOnce = true;
+                        uiHandler.removeCallbacks(elapsedTicker);
+                        reply.body.setTextColor(TEXT_SOFT);
+                        reply.body.setTypeface(null, Typeface.NORMAL);
+                    }
+                    count[0]++;
+                    String text = new String(delta, StandardCharsets.UTF_8);
+                    answer.setLength(0);
+                    answer.append(text);
+                    reply.body.setText(text);
+                    voice.generationText(text);
+
+                    double secs = (System.nanoTime() - firstTokenNano) / 1e9;
+                    double tps = secs > 0.05 ? Math.max(0, count[0] - 1) / secs : 0;
+                    setStatus(String.format("Generating · %d tok · %.1f tok/s", count[0], tps), MAGENTA, true);
+                    scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                }));
+
+                runOnUiThread(() -> {
+                    success[0] = true;
+                    double secs = firstTokenNano == 0 ? 0 : (System.nanoTime() - firstTokenNano) / 1e9;
+                    double tps = secs > 0 ? Math.max(0, count[0] - 1) / secs : 0;
+                    setStatus(String.format("%d tokens · %.2f tok/s decode · PSS %d MB",
+                            count[0], tps, Debug.getPss() / 1024), DOT_READY, false);
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> {
+                    reply.body.setTextColor(DOT_ERROR);
+                    reply.body.setTypeface(null, Typeface.NORMAL);
+                    reply.body.setText("Engine error: " + e.getMessage());
+                    setStatus("Engine error: " + e.getMessage(), DOT_ERROR, false);
+                });
+            } finally {
+                runOnUiThread(() -> {
+                    uiHandler.removeCallbacks(elapsedTicker);
+                    reply.spinner.setVisibility(View.GONE);
+
+                    if (success[0]) {
+                        String fullReply = answer.toString();
+                        try {
+                            history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
+                        } catch (JSONException e) {
+                            history = new JSONArray();
+                            setStatus("Reply could not be saved", DOT_ERROR, false);
+                        }
+                        if (canvasMode) {
+                            String html = extractHtml(fullReply);
+                            if (html != null) {
+                                loadCanvasHtml(html);
+                            }
+                        }
+                    } else {
+                        history = new JSONArray();
+                    }
+
+                    busy = false;
+                    updateActionButton();
+                    updateVoiceButton(voice.active());
+                    updateNewChatButton();
+                    voice.generationFinished(answer.toString(), success[0] && !stoppedByUser);
+                });
+            }
+        });
+    }
+
+    private void showVoiceSettings() {
+        if (busy) {
+            Toast.makeText(this, "Wait for generation to finish before changing settings", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        voice.stop();
+
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(20), dp(14), dp(20), dp(10));
+
+        TextView info = new TextView(this);
+        info.setText("System instruction (saving starts a new chat)");
+        info.setTextColor(TEXT_SOFT);
+        info.setTextSize(13);
+        fields.addView(info);
+
+        EditText system = new EditText(this);
+        system.setMinLines(2);
+        system.setTextColor(Color.WHITE);
+        system.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
+        system.setText(getPreferences(0).getString("system_text", DEFAULT_SYSTEM));
+        fields.addView(system);
+
+        TextView label = new TextView(this);
+        label.setText("Voice silence before sending, seconds (0.5–5.0)");
+        label.setTextColor(TEXT_SOFT);
+        label.setTextSize(13);
+        label.setPadding(0, dp(12), 0, 0);
+        fields.addView(label);
+
+        EditText silence = new EditText(this);
+        silence.setTextColor(Color.WHITE);
+        silence.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        silence.setText(String.valueOf(getPreferences(0).getInt("voice_silence_ms", 1500) / 1000.0));
+        fields.addView(silence);
+
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Voice & System Settings")
+                .setView(fields)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", null)
+                .create();
+
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            double seconds;
+            try {
+                seconds = Double.parseDouble(silence.getText().toString().replace(',', '.'));
+            } catch (NumberFormatException e) {
+                silence.setError("Enter 0.5 to 5.0 seconds");
+                return;
+            }
+            if (!Double.isFinite(seconds) || seconds < 0.5 || seconds > 5) {
+                silence.setError("Enter 0.5 to 5.0 seconds");
+                return;
+            }
+            int ms = (int) Math.round(seconds * 1000);
+            getPreferences(0).edit()
+                    .putString("system_text", system.getText().toString())
+                    .putInt("voice_silence_ms", ms)
+                    .apply();
+            voice.silenceMillis(ms);
+            clearChat();
+            setStatus("Settings saved · new chat", DOT_READY, false);
+            dialog.dismiss();
+        }));
+        dialog.show();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (voice != null) voice.foreground();
+        if (!busy && messages.getChildCount() == 0) refreshModelCheck();
+    }
+
+    @Override
+    public void onPause() {
+        if (voice != null) voice.background();
+        super.onPause();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == SpeechLoop.MICROPHONE_REQUEST) {
+            voice.permissionResult(results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        uiHandler.removeCallbacks(elapsedTicker);
+        voice.destroy();
+        EngineBridge.stop();
+        worker.shutdown();
+        super.onDestroy();
+    }
 }
