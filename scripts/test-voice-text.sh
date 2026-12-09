@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+voice_test_dir=$(mktemp -d)
+trap 'rm -rf "$voice_test_dir"' EXIT HUP INT TERM
+"${JAVA_HOME:+$JAVA_HOME/bin/}javac" -d "$voice_test_dir" \
+  app/src/main/java/com/thinkoff/tensorfold/SpeechText.java tests/SpeechTextTest.java
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.SpeechTextTest
