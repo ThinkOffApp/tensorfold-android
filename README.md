@@ -29,6 +29,19 @@
 > has been tried yet. The app runs the model on the phone's GPU through Vulkan (no CPU path). The numbers below
 > use the engine's speed settings (4-bit dense weights and two tokens per pass); see [Measured Numbers](#measured-numbers).
 
+## Demo Video
+
+A Galaxy S26 Ultra, recorded on 9 Dec 2026: a short spoken chat, then in Canvas mode the model writes a small HTML page
+(touch to spray glowing particles) and the app runs it beside the chat. It has sound (1 min 59 s).
+
+<p align="center">
+  <img src="docs/img/demo-still.jpg" alt="The app on a Galaxy S26 Ultra: Qwen4-35B-A3B wrote a particle animation page, shown live on the right next to its code; 669 tokens at 7.26 tok/s decode in the status line" width="300">
+</p>
+
+- [The video as a file](docs/video/demo.mp4) (4 MB)
+
+---
+
 ## How It Works
 
 No server and no cloud calls: the 35B language model, speech recognition and spoken replies all run on the phone.
