@@ -1,37 +1,140 @@
-# TensorFold Android app (private staging)
+<p align="center">
+  <img src="app/src/main/res/drawable/tensorfold_logo.png" alt="TensorFold logo" height="104">
+</p>
 
-Android chat UI and JNI bridge over the TensorFold C ABI. Engine implementation and model weights are external. No Qualcomm SDK content is included.
+<h1 align="center">TensorFold for Android</h1>
 
-## Build
+<p align="center">
+  <strong>Offline voice and text chat for Android running Qwen4-35B-A3B (NVFP4) completely on device</strong>
+</p>
 
-Use JDK 17+, Android SDK 36, NDK 27.2 and Zig 0.17.0. Set `ANDROID_HOME`, `ANDROID_NDK_HOME`, `ZIG`, and `TENSORFOLD_ENGINE_DIR`, then run:
+<p align="center">
+  <a href="#measured-numbers">Measured Numbers</a> ·
+  <a href="#build-from-source">Build from Source</a> ·
+  <a href="#getting-the-model-onto-the-phone">Model</a> ·
+  <a href="#licences">Licences</a>
+</p>
+
+<p align="center">
+  <strong>Two licences:</strong> the app in this repository (UI, voice, build scripts) is <a href="LICENSE">AGPL-3.0</a>.<br>
+  The <a href="ENGINE_LINK">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository. <a href="#licences">Details</a>
+</p>
+
+---
+
+> [!NOTE]
+> **Preview release.** Measured on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra** only; no other phone
+> has been tried yet. The app runs the model on the phone's GPU through Vulkan, with a CPU fallback. The numbers below
+> use the engine's speed settings (4-bit dense weights and two tokens per pass); see [Measured Numbers](#measured-numbers).
+
+<!-- DRAFT: ENGINE_LINK is the public engine branch, set when it exists. -->
+
+## How It Works
+
+No server and no cloud calls: the 35B language model, speech recognition and spoken replies all run on the phone.
+
+- **Flash-streamed 35B engine:** the model is about 47 GB, far more than the phone's memory. The always-loaded weights
+  stay in memory; of the mixture-of-experts layers only the experts the model picks for each token are read from the
+  phone's storage, with a bounded cache of recently used experts. The engine runs on the GPU through Vulkan compute
+  shaders and falls back to the CPU when Vulkan is not available.
+- **Two tokens per pass:** a small draft head (made from the model by a script, see below) guesses the next token, and
+  one GPU pass checks both. When the guess is right, that pass gives two tokens.
+- **On-device voice (`SpeechLoop`, `SpeechText`):** Android's own on-device speech recogniser and text-to-speech, with
+  no network fallback. Listening is off while the model writes and speaks, so it does not hear its own reply.
+- **Chat UI (`ChatActivity`):** streaming text, Stop, New chat, conversation settings.
+
+---
+
+## Measured Numbers
+
+<!-- DRAFT: tables come from the measurements as posted by the person who ran them, unchanged. Each table states:
+     phone, date, engine commit, cache size, dense weights 4-bit or 8-bit, draft head on or off, start temperature,
+     power saving setting, one run per prompt from a cool start. Plus the 4-bit against 8-bit agreement figure. -->
+
+---
+
+## Repository Structure
+
+| Path | Role |
+| --- | --- |
+| `app/src/main/java/com/thinkoff/tensorfold/ChatActivity.java` | Chat screen, streaming text, Stop, New chat, settings |
+| `app/src/main/java/com/thinkoff/tensorfold/EngineBridge.java` | Java side of the engine bridge |
+| `app/src/main/java/com/thinkoff/tensorfold/SpeechLoop.java`, `SpeechText.java` | Hands-free voice: on-device recognition, speech output in chunks as tokens arrive |
+| `app/src/main/cpp/chat_jni.c` | JNI bridge to the engine's C interface: Vulkan first, CPU fallback |
+| `scripts/build-native.sh` | Builds the engine libraries from a pinned engine checkout and the JNI library |
+| `scripts/test-voice-text.sh`, `tests/` | Host-side test of the speech text splitting |
+| `engine-pin.json` | Exact engine repository, branch and commit this app is built against |
+
+---
+
+## Build from Source
+
+### Prerequisites
+
+JDK 17 or newer, Android SDK 36, NDK 27.2, Zig 0.17.0, and an engine checkout at the commit in `engine-pin.json`.
+
+<!-- DRAFT: exact steps follow the public engine branch once its build is verified. -->
 
 ```sh
+export ANDROID_HOME=...          # Android SDK
+export ANDROID_NDK_HOME=...      # NDK 27.2
+export ZIG=...                   # Zig 0.17.0
+export TENSORFOLD_ENGINE_DIR=... # engine checkout at the pinned commit
 sh scripts/build-native.sh
 ./gradlew assembleDebug
 ```
 
-The engine base and local adapter hashes are recorded in `engine-pin.json`. The adapter is still a private overlay: the base commit alone does **not** contain the Android C ABI. Supply the reviewed overlay checkout until the engine port is upstream. Generated libraries and local SDK paths are ignored by Git.
-
-## Current scope and validation
-
-Qwen4 chat with the packaged native engine; Java UI, streaming text, stop and new-chat controls. The bridge currently starts a generation through `tf_chat_generate_messages`; it does not yet expose the persistent load/reset/config contract of the iPhone app.
-
-## Voice preview
-
-Tap **Voice on** and grant microphone access to start a foreground hands-free conversation: listen, generate the answer, speak it, then listen again. **Voice off**, **Stop**, **New chat**, or leaving the app pauses the loop. Listening is disabled during generation and speech output to avoid feeding the app its own reply. Three consecutive silence/no-match errors pause listening; tap Voice to retry.
-
-Voice requires Android 12+ with an available **on-device** recognition service and an installed offline TTS voice matching the device language. It does not fall back to network recognition or a network-required TTS voice. The OS may need its language assets installed separately; unavailable services/languages leave text chat usable. Speech output starts at a clause boundary or after six complete words, then continues in chunks as tokens arrive. The microphone stays closed until generation and all queued speech finish. **Voice / system settings** saves a shared system instruction and an end-of-turn silence request (default 1.5 seconds, range 0.5–5); the Android recognizer may override the silence hint. Saving settings starts a new chat. No background microphone, wake word, or spoken interruption is implemented.
-
-Build and host checks:
+Host checks (no phone needed):
 
 ```sh
 ./gradlew assembleDebug lintDebug
 sh scripts/test-voice-text.sh
 ```
 
-These are build/static/text checks, not a phone speech test. Before release, the device owner must check microphone denial/grant, offline recognition, TTS availability, Stop during speech, app background/resume, and several alternating spoken turns. No phone installation is implied by these checks.
+---
 
-Fold8 diagnostic CPU measurements ranged roughly 0.7–1.1 tokens/s under different cache and context conditions. These are engineering measurements, not a release benchmark. A 48-step serial/four-worker read comparison matched all BF16 logits exactly but showed no speed gain under that run’s memory pressure; the complete Android self-reference suite is still pending. Matching Apple token outputs is not an Android acceptance requirement; repeatability uses the Android engine's own fixed model and settings.
+## Getting the Model onto the Phone
 
-Measurements and model setup belong in the recipes repository once approved; this app will pin that recipe rather than duplicate its settings. No public Android recipe or release is approved yet. No weights, signing keys, device identifiers or signing configuration belong here.
+There is no in-app download yet. The app reads the model from its own files folder on the phone:
+`Android/data/com.thinkoff.tensorfold/files/model/` (about 47 GB free space needed).
+
+1. Download the model from [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) on a computer.
+2. Make the draft head file with the engine's script (see the engine's README).
+3. Copy the model folder to the phone over USB, for example with `adb push`.
+
+<!-- DRAFT: exact commands and the draft head file name, checked against the engine branch. -->
+
+---
+
+## Licences
+
+Two different licences apply to what ends up on the phone. GitHub's sidebar only shows the one for this repository.
+
+| Part | Licence | Where it lives |
+| --- | --- | --- |
+| **The app** (UI, voice, build scripts) | **AGPL-3.0-only** | This repository, [`LICENSE`](LICENSE) |
+| **The TensorFold engine** (runs the model) | **Apache License 2.0** | [ThinkOffApp/TensorFold](ENGINE_LINK), a fork of [ashhart/TensorFold](https://github.com/ashhart/TensorFold) |
+| **The model** (`Qwen4-35B-A3B-NVFP4`) | Apache License 2.0, by its authors | [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4), downloaded separately, never stored here |
+| **Names and logos** | Not licensed | See below |
+
+The app code in this repository (everything under `app/`, `scripts/` and `tests/`, and the build files) is licensed
+under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). See `LICENSE`.
+
+Copyright (C) 2026 ThinkOff.
+
+Not covered by that licence:
+
+- **The TensorFold engine.** The app loads the engine as libraries built from the pinned engine commit (not stored in
+  this repository). The engine is licensed under the Apache License 2.0 by its authors, the TensorFold contributors. We
+  do not relicense it.
+- **The models.** Each model has its own licence.
+- **Names and logos.** The TensorFold name and logo belong to the TensorFold project. The image file is in the
+  repository so that the app builds. A redistributed or modified version must use its own name and artwork.
+
+### Contributions
+
+<!-- DRAFT: the iPhone repo's reason (App Store distribution needs the rights to all code) applies only if
+     the Android app is meant for Google Play. Same text, or open to pull requests? -->
+
+Outside contributions can only be merged from people who have signed a contributor agreement. That agreement is not set
+up yet, so pull requests cannot be merged for now. Bug reports and suggestions as issues are welcome.
