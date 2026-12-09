@@ -47,9 +47,35 @@ No server and no cloud calls: the 35B language model, speech recognition and spo
 
 ## Measured Numbers
 
-<!-- DRAFT: tables come from the measurements as posted by the person who ran them, unchanged. Each table states:
-     phone, date, engine commit, cache size, dense weights 4-bit or 8-bit, draft head on or off, start temperature,
-     power saving setting, one run per prompt from a cool start. Plus the 4-bit against 8-bit agreement figure. -->
+Measured on 9 December 2026 on a **Samsung Galaxy Z Fold8** (SM-F976B) and a **Samsung Galaxy S26 Ultra** (SM-S948B),
+both 12 GB RAM, Adreno 840, Vulkan 1.4.295. Same settings on both phones:
+
+- Engine commit `0bc0d73d6`, model `Qwen4-35B-A3B-NVFP4`
+- Expert cache 4608 MB
+- Dense weights 4-bit (group 64), lm_head 4-bit, draft head on (two tokens per pass)
+- Power Saving off, screen awake
+- A fresh process per prompt (cold cache), phone cooled to 33.3 to 35.0 °C (SKIN sensor, thermal status 0) before each run
+
+| Prompt | Tokens out | Draft accepted | Cache hits | Fold8 decode | S26 Ultra decode | Fold8 SKIN start → end (status) | S26 Ultra SKIN start → end (status) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| Story (lighthouse) | 135 | 46/89 | 91.3% | **10.89 tok/s** | **8.99 tok/s** | 33.6 → 37.4 °C (0) | 33.9 → 35.6 °C (0) |
+| Short fact (Finland) | 9 | 4/5 | 78.3% | **11.24 tok/s** | **9.51 tok/s** | 35.0 → 37.9 °C (0) | 33.7 → 36.4 °C (0) |
+| Finnish (sauna) | 219 | 64/155 | 92.8% | **7.56 tok/s** | **9.20 tok/s** | 35.0 → 38.6 °C (1) | 33.5 → 36.7 °C (0) |
+| List (Norway, 10 items) | 256 | 109/146 | 89.7% | **8.23 tok/s** | **10.74 tok/s** | 34.2 → 41.7 °C (2) | 33.5 → 37.7 °C (0) |
+| Arithmetic (train) | 44 | 20/24 | 84.2% | **11.54 tok/s** | **10.17 tok/s** | 34.1 → 35.7 °C (0) | 33.3 → 35.8 °C (0) |
+| Code (palindrome) | 256 | 119/135 | 84.7% | **10.45 tok/s** | **8.80 tok/s** | 33.8 → 40.5 °C (1) | 33.7 → 37.3 °C (0) |
+
+Start-up (model load) took 7.2 to 12.4 s on the Fold8 and 5.7 to 6.0 s on the S26 Ultra.
+
+**Quality of the 4-bit weights.** 192 teacher-forced tokens on the phone's GPU, compared with an 8-bit CPU reference:
+
+| Dense weights | Same top token as the reference |
+| --- | ---: |
+| 8-bit (`TF_VK_Q4=0`) | 188/192 (97.9%) |
+| 4-bit body, 8-bit lm_head (`TF_VK_Q4_LM=0`) | 167/192 (87.0%) |
+| 4-bit body and lm_head (default, used in the table) | 165/192 (85.9%) |
+
+The 4-bit weights are a speed setting: answers can differ from the 8-bit path. Set `TF_VK_Q4=0` for 8-bit.
 
 ---
 
