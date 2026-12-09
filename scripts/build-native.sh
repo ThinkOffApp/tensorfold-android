@@ -1,28 +1,27 @@
 #!/bin/sh
+# Builds the app's native libraries into app/src/main/jniLibs/arm64-v8a:
+#   libtensorfold_vulkan.so  the TensorFold engine (Vulkan), built by the engine's own vulkan_m1/build_android_lib.sh
+#   libtensorfold_chat.so    the JNI bridge (app/src/main/cpp/chat_jni.c), linked against it
+# TENSORFOLD_ENGINE_DIR is a checkout of the engine at the commit in engine-pin.json.
 set -eu
-: "${TENSORFOLD_ENGINE_DIR:?Set the pinned engine checkout/overlay directory}"
-: "${ANDROID_NDK_HOME:?Set Android NDK directory}"
-: "${ZIG:?Set Zig 0.17.0 executable}"
+: "${TENSORFOLD_ENGINE_DIR:?Set TENSORFOLD_ENGINE_DIR to a TensorFold checkout at the commit in engine-pin.json}"
+: "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to the Android NDK directory (27.2 is the tested one)}"
+: "${ZIG:?Set ZIG to a Zig 0.17.0 executable}"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-OUT="$ROOT/.native"
-mkdir -p "$OUT" "$ROOT/app/src/main/jniLibs/arm64-v8a"
+VK_OUT_DIR=${VK_OUT_DIR:-$ROOT/.native}
+export VK_OUT_DIR
 HOST=${NDK_HOST_TAG:-darwin-x86_64}
 TOOL="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST"
-SYS="$TOOL/sysroot"
-LIB="$SYS/usr/lib/aarch64-linux-android/28"
-cat > "$OUT/libc.txt" <<EOF
-include_dir=$SYS/usr/include
-sys_include_dir=$SYS/usr/include/aarch64-linux-android
-crt_dir=$LIB
-msvc_lib_dir=
-kernel32_lib_dir=
-gcc_dir=
-darwin_sdk_dir=
-cc_dir=$LIB
-EOF
-cd "$TENSORFOLD_ENGINE_DIR"
-"$TOOL/bin/aarch64-linux-android28-clang" -O3 -fPIC -c android-vulkan-bridge.c -o "$OUT/vulkan-bridge.o"
-"$ZIG" build-lib -dynamic --name tensorfold_engine -O ReleaseFast -lc "$OUT/vulkan-bridge.o" -lvulkan -lm -target aarch64-linux-android --libc "$OUT/libc.txt" -L "$LIB" -femit-bin="$OUT/libtensorfold_engine.so" --dep core --dep hybrid_graph --dep hybrid_ngram --dep sys --dep tokenizer --dep template -Mroot=zig/cpu_android_chat.zig --dep bf16_round --dep sys --dep profile --dep save_guard --dep checkpoint_config -Mcore=zig/src/core/root.zig --dep checkpoint_eos -Mtokenizer=zig/src/core/tokenizer/tokenizer.zig -Mcheckpoint_eos=zig/src/core/tokenizer/eos.zig --dep sys -Mtemplate=zig/src/core/template/template.zig -Mbf16_round=zig/src/core/bf16_round.zig -Msys=zig/src/platform/sys.zig -Mprofile=zig/src/core/profile.zig -Msave_guard=zig/src/core/save_guard.zig -Mcheckpoint_config=zig/src/core/checkpoint_config.zig -Mhybrid_graph=zig/src/families/flashnext/forward_graph.zig -Mhybrid_ngram=zig/src/families/flashnext/ngram_geometry.zig
+JNI="$ROOT/app/src/main/jniLibs/arm64-v8a"
+mkdir -p "$VK_OUT_DIR" "$JNI"
 
-"$TOOL/bin/aarch64-linux-android28-clang" -O2 -fPIC -shared "$ROOT/app/src/main/cpp/chat_jni.c" -L "$OUT" -ltensorfold_engine -Wl,-soname,libtensorfold_chat.so -o "$OUT/libtensorfold_chat.so"
-cp "$OUT/libtensorfold_engine.so" "$OUT/libtensorfold_chat.so" "$ROOT/app/src/main/jniLibs/arm64-v8a/"
+sh "$TENSORFOLD_ENGINE_DIR/vulkan_m1/build_android_lib.sh"
+
+"$TOOL/bin/aarch64-linux-android28-clang" -O2 -fPIC -shared "$ROOT/app/src/main/cpp/chat_jni.c" \
+  -L "$VK_OUT_DIR" -ltensorfold_vulkan -Wl,-soname,libtensorfold_chat.so -o "$VK_OUT_DIR/libtensorfold_chat.so"
+
+# Debug info would carry the build machine's paths; the app ships stripped libraries.
+"$TOOL/bin/llvm-strip" --strip-debug -o "$JNI/libtensorfold_vulkan.so" "$VK_OUT_DIR/libtensorfold_vulkan.so"
+"$TOOL/bin/llvm-strip" --strip-debug -o "$JNI/libtensorfold_chat.so" "$VK_OUT_DIR/libtensorfold_chat.so"
+rm -f "$JNI/libtensorfold_engine.so"
+echo "native libraries in $JNI"
