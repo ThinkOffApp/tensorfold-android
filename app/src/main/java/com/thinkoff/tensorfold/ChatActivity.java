@@ -109,6 +109,7 @@ public final class ChatActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private volatile boolean busy = false;
+    private boolean scrollPending = false;
     private int epoch = 0;
     private long genStartNano = 0;
     private long firstTokenNano = 0;
@@ -814,7 +815,27 @@ public final class ChatActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rowLp.bottomMargin = dp(10);
         messages.addView(row, rowLp);
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        scrollToBottom(true);
+    }
+
+    private boolean isNearBottom() {
+        View child = scroll.getChildAt(0);
+        if (child == null) return true;
+        int remaining = child.getBottom() - (scroll.getScrollY() + scroll.getHeight());
+        return remaining <= dp(72);
+    }
+
+    private void scrollToBottom(boolean force) {
+        if (!force && !isNearBottom()) return;
+        if (scrollPending) return;
+        scrollPending = true;
+        scroll.post(() -> {
+            scrollPending = false;
+            View child = scroll.getChildAt(0);
+            if (child == null) return;
+            int target = Math.max(0, child.getBottom() - scroll.getHeight());
+            scroll.scrollTo(0, target);
+        });
     }
 
     private static final class AssistantBubble {
@@ -887,7 +908,7 @@ public final class ChatActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rowLp.bottomMargin = dp(12);
         messages.addView(row, rowLp);
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        scrollToBottom(true);
 
         return new AssistantBubble(body, spinner);
     }
@@ -1000,7 +1021,7 @@ public final class ChatActivity extends Activity {
                     double secs = (System.nanoTime() - firstTokenNano) / 1e9;
                     double tps = secs > 0.05 ? Math.max(0, count[0] - 1) / secs : 0;
                     setStatus(String.format("Generating · %d tok · %.1f tok/s", count[0], tps), MAGENTA, true);
-                    scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                    scrollToBottom(false);
                 }));
 
                 runOnUiThread(() -> {
