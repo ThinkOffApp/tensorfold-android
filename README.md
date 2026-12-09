@@ -101,6 +101,14 @@ There is no in-app download yet. The app reads the model from its own files fold
 1. Download the model from [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) on a computer.
 2. Make the draft head file with the engine's script (see the engine's README).
 3. Copy the model folder to the phone over USB, for example with `adb push`.
+4. Let the app read the folder. A folder pushed with `adb` belongs to the shell user and the app cannot open it
+   until it is made readable:
+
+   ```sh
+   adb shell chmod -R o+rX /sdcard/Android/data/com.thinkoff.tensorfold/files/model
+   ```
+
+   Run this again after every copy or model update. Without it the app reports that the model folder cannot be read.
 
 <!-- DRAFT: exact commands and the draft head file name, checked against the engine branch. -->
 
