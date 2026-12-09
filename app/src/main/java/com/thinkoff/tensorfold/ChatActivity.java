@@ -526,6 +526,8 @@ public final class ChatActivity extends Activity {
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
         ws.setDomStorageEnabled(false);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
         frame.addView(canvasWebView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -916,7 +918,17 @@ public final class ChatActivity extends Activity {
     private void loadCanvasHtml(String html) {
         lastCanvasHtml = html;
         canvasEmptyHint.setVisibility(View.GONE);
-        canvasWebView.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null);
+        String fitHead = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<style>html,body{margin:0;padding:0;max-width:100vw;max-height:100vh;overflow:hidden;}"
+                + "canvas{max-width:100vw!important;max-height:100vh!important;width:auto!important;height:auto!important;object-fit:contain!important;}</style>";
+        String wrapped;
+        int headIdx = html.toLowerCase().indexOf("<head>");
+        if (headIdx >= 0) {
+            wrapped = html.substring(0, headIdx + 6) + fitHead + html.substring(headIdx + 6);
+        } else {
+            wrapped = fitHead + html;
+        }
+        canvasWebView.loadDataWithBaseURL("about:blank", wrapped, "text/html", "utf-8", null);
     }
 
     private String extractHtml(String text) {
