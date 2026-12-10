@@ -3,6 +3,8 @@ plugins {
 }
 
 android {
+    // The NPU (Hexagon) loads its kernel library from the extracted native library folder.
+    packaging { jniLibs { useLegacyPackaging = true } }
     namespace 'com.thinkoff.tensorfold'
     compileSdk 36
 
