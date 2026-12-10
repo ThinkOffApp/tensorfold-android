@@ -181,10 +181,13 @@ public final class ChatActivity extends Activity {
         return d;
     }
 
-    static final String NPU_PREF = "npu_prefill";
-
-    /** Engine switches read from the environment: fast mode (2-bit experts) and NPU prefill (Hexagon HMX). */
-    private void applyEngineEnv(boolean fastMode, boolean npu) {
+    /**
+     * Engine switches read from the environment. Exact mode: 4-bit experts on the GPU, bit-identical output.
+     * Fast mode: 2-bit experts, and the prompt is read in chunks of 128 tokens with the dense layers on the
+     * Snapdragon NPU (Hexagon HMX); without that NPU the engine reads the prompt on the GPU.
+     */
+    private void applyEngineEnv(boolean fastMode) {
+        boolean npu = fastMode;
         try {
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
             Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
@@ -203,8 +206,7 @@ public final class ChatActivity extends Activity {
         w.setStatusBarColor(BG);
         w.setNavigationBarColor(BG);
 
-        applyEngineEnv(getPreferences(0).getBoolean("fast_mode_q2", false),
-                getPreferences(0).getBoolean(NPU_PREF, false));
+        applyEngineEnv(getPreferences(0).getBoolean("fast_mode_q2", false));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1373,20 +1375,12 @@ public final class ChatActivity extends Activity {
         fields.addView(silence);
 
         android.widget.CheckBox fastBox = new android.widget.CheckBox(this);
-        fastBox.setText("Fast Mode (2-bit experts — faster, less exact)");
+        fastBox.setText("Fast Mode (2-bit experts, and the prompt read on the NPU on Snapdragon phones: faster, less exact)");
         fastBox.setTextColor(LAVENDER);
         fastBox.setTextSize(13.5f);
         fastBox.setChecked(getPreferences(0).getBoolean("fast_mode_q2", false));
         fastBox.setPadding(0, dp(14), 0, dp(4));
         fields.addView(fastBox);
-
-        android.widget.CheckBox npuBox = new android.widget.CheckBox(this);
-        npuBox.setText("NPU prefill (beta: reads long prompts about 1.8x faster on Snapdragon phones; tiny rounding differences; falls back to the GPU elsewhere)");
-        npuBox.setTextColor(LAVENDER);
-        npuBox.setTextSize(13.5f);
-        npuBox.setChecked(getPreferences(0).getBoolean(NPU_PREF, false));
-        npuBox.setPadding(0, dp(8), 0, dp(4));
-        fields.addView(npuBox);
 
         android.widget.CheckBox toolsBox = new android.widget.CheckBox(this);
         toolsBox.setText("Tools: timer, alarm, calendar, messages, notes (you confirm each in its own app; adds about 140 tokens to the first prompt of a chat)");
@@ -1421,13 +1415,12 @@ public final class ChatActivity extends Activity {
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
                     .putBoolean("fast_mode_q2", fastMode)
-                    .putBoolean(NPU_PREF, npuBox.isChecked())
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
-            applyEngineEnv(fastMode, npuBox.isChecked());
+            applyEngineEnv(fastMode);
             voice.silenceMillis(ms);
             clearChat();
-            setStatus(fastMode ? "Settings saved · Fast Mode (2-bit experts)" : "Settings saved · new chat", DOT_READY, false);
+            setStatus(fastMode ? "Settings saved · Fast Mode" : "Settings saved · Exact Mode", DOT_READY, false);
             dialog.dismiss();
         }));
         dialog.show();

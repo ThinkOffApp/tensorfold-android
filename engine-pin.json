@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/ThinkOffApp/TensorFold",
-  "branch": "android-vulkan",
-  "commit": "d7e9f05617daf7d76cc3c9d5b448cff6ab78cfa1",
+  "branch": "npu-hmx-prefill",
+  "commit": "4ca6ca6b00063dc7db9d4e2145ba4693b6783d71",
   "zig_version": "0.17.0",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_android_lib.sh)",
@@ -10,5 +10,6 @@
     "tf_vk_chat_stop",
     "tf_chat_generate_messages",
     "tf_chat_stop"
-  ]
+  ],
+  "npu_library": "libhmx_prefill_skel.so (vulkan_m1/hmx/build_skel.sh, Hexagon SDK 6.7, v81)"
 }
