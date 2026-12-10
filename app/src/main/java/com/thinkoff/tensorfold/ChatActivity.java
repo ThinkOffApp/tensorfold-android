@@ -1049,6 +1049,54 @@ public final class ChatActivity extends Activity {
         });
     }
 
+    /** Reply text with code blocks coloured by syntax, `inline code` and **bold**; see RichText. */
+    private CharSequence styled(String text) {
+        RichText r = RichText.parse(text);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(r.text);
+        int flags = android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
+        for (RichText.Run run : r.runs) {
+            if (run.end <= run.start) continue;
+            switch (run.kind) {
+                case CODE_BLOCK:
+                    sb.setSpan(new android.text.style.TypefaceSpan("monospace"), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.RelativeSizeSpan(0.86f), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.BackgroundColorSpan(0xFF0C0C13), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(0xFFD6DEEB), run.start, run.end, flags);
+                    break;
+                case CODE_INLINE:
+                    sb.setSpan(new android.text.style.TypefaceSpan("monospace"), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.BackgroundColorSpan(0x26FFFFFF), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFB3E6), run.start, run.end, flags);
+                    break;
+                case BOLD:
+                    sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFFFFF), run.start, run.end, flags);
+                    break;
+                case LABEL:
+                    sb.setSpan(new android.text.style.TypefaceSpan("monospace"), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.RelativeSizeSpan(0.72f), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(TEXT_MUTED), run.start, run.end, flags);
+                    break;
+                case COMMENT:
+                    sb.setSpan(new android.text.style.StyleSpan(Typeface.ITALIC), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(0xFF6E7699), run.start, run.end, flags);
+                    break;
+                default:
+                    int color;
+                    switch (run.kind) {
+                        case KEYWORD: color = 0xFFC792EA; break;
+                        case STRING: color = 0xFFC3E88D; break;
+                        case NUMBER: color = 0xFFF78C6C; break;
+                        case TAG: color = 0xFFF07178; break;
+                        case ATTRIBUTE: color = 0xFFFFCB6B; break;
+                        default: color = 0xFF82AAFF; break;   // FUNCTION
+                    }
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(color), run.start, run.end, flags);
+            }
+        }
+        return sb;
+    }
+
     private static final class AssistantBubble {
         final TextView body;
         final ProgressBar spinner;
@@ -1247,7 +1295,7 @@ public final class ChatActivity extends Activity {
                     answer.setLength(0);
                     answer.append(text);
                     String shown = tools ? AgentTools.visible(text) : text;
-                    reply.body.setText(shown.isEmpty() && tools ? "…" : shown);
+                    reply.body.setText(shown.isEmpty() && tools ? "…" : styled(shown));
                     voice.generationText(shown);
 
                     double secs = (System.nanoTime() - firstTokenNano) / 1e9;
@@ -1296,7 +1344,7 @@ public final class ChatActivity extends Activity {
                                     followUp |= r.answer;
                                 }
                                 followUp &= depth < 2;
-                                reply.body.setText(lines.toString());
+                                reply.body.setText(styled(lines.toString()));
                                 spoken = said.toString();
                             } else {
                                 history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
@@ -1304,7 +1352,7 @@ public final class ChatActivity extends Activity {
                                 if (parsed != null && depth < 2 && AgentTools.claimsAction(parsed.text)) {
                                     // Said it did something, ran nothing: ask once more, out of the user's sight.
                                     history.put(new JSONObject().put("role", "user").put("content", AgentTools.NUDGE));
-                                    reply.body.setText(parsed.text + "\n⚠️ Not done yet: no tool ran. Asking the model to make the call…");
+                                    reply.body.setText(styled(parsed.text + "\n⚠️ Not done yet: no tool ran. Asking the model to make the call…"));
                                     followUp = true;
                                 }
                             }

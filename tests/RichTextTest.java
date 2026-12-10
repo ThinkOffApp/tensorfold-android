@@ -1,0 +1,38 @@
+package com.thinkoff.tensorfold;
+
+public final class RichTextTest {
+    private static void check(boolean value, String what) {
+        if (!value) throw new AssertionError(what);
+    }
+    private static boolean has(RichText r, RichText.Kind k, String piece) {
+        for (RichText.Run run : r.runs) if (run.kind == k && r.text.substring(run.start, run.end).equals(piece)) return true;
+        return false;
+    }
+    public static void main(String[] args) {
+        RichText a = RichText.parse("Here is **bold** and `x`.\n```js\nconst n = 42; // hi\nfoo(\"s\");\n```\nDone.");
+        check(a.text.equals("Here is bold and x.\njs\nconst n = 42; // hi\nfoo(\"s\");\nDone."), a.text);
+        check(has(a, RichText.Kind.BOLD, "bold"), "bold");
+        check(has(a, RichText.Kind.CODE_INLINE, "x"), "inline");
+        check(has(a, RichText.Kind.LABEL, "js"), "label");
+        check(has(a, RichText.Kind.KEYWORD, "const"), "keyword");
+        check(has(a, RichText.Kind.NUMBER, "42"), "number");
+        check(has(a, RichText.Kind.COMMENT, "// hi"), "comment");
+        check(has(a, RichText.Kind.FUNCTION, "foo"), "function");
+        check(has(a, RichText.Kind.STRING, "\"s\""), "string");
+
+        RichText h = RichText.parse("```html\n<canvas id=\"c\"></canvas>\n<script>\nlet x = 1;\n</script>\n```");
+        check(has(h, RichText.Kind.TAG, "<canvas"), "tag");
+        check(has(h, RichText.Kind.ATTRIBUTE, "id"), "attr");
+        check(has(h, RichText.Kind.STRING, "\"c\""), "attr value");
+        check(has(h, RichText.Kind.KEYWORD, "let"), "script keyword");
+
+        RichText s = RichText.parse("Start\n```html\n<div>");        // still streaming, no closing fence
+        check(s.text.equals("Start\nhtml\n<div>"), s.text);
+        check(has(s, RichText.Kind.TAG, "<div"), "streaming tag");
+        check(RichText.parse("a ``` b").text.equals("a "), "open fence line hidden");
+        check(RichText.parse("2 * 3 ** 4").text.equals("2 * 3 ** 4"), "lone stars kept");
+        check(RichText.parse("").text.isEmpty(), "empty");
+        for (RichText.Run r : a.runs) check(r.start >= 0 && r.end <= a.text.length() && r.start <= r.end, "range " + r);
+        System.out.println("RichTextTest ok");
+    }
+}
