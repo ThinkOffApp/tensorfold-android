@@ -1169,11 +1169,15 @@ public final class ChatActivity extends Activity {
         input.setText("");
         addUserBubble(prompt);
 
+        final boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
         try {
             if (history.length() == 0) {
                 String system = canvasMode
                         ? CANVAS_SYSTEM
                         : getPreferences(0).getString("system_text", defaultSystemInstruction()).trim();
+                if (tools) {
+                    system = (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date());
+                }
                 if (!system.isEmpty()) {
                     history.put(new JSONObject().put("role", "system").put("content", system));
                 }
@@ -1183,12 +1187,18 @@ public final class ChatActivity extends Activity {
             setStatus("Message could not be encoded", DOT_ERROR, false);
             return;
         }
+        generate(addAssistantBubble(), 0, tools);
+    }
 
+    /**
+     * One model turn on the history. With tools on, a reply that calls a tool runs it, and a lookup (the notes)
+     * starts one more turn so the model can answer from the result; at most two such turns follow a question.
+     */
+    private void generate(final AssistantBubble reply, final int depth, final boolean tools) {
         final String formatted = history.toString();
         final StringBuilder answer = new StringBuilder();
         final int[] count = {0};
         final boolean[] success = {false};
-        final AssistantBubble reply = addAssistantBubble();
 
         busy = true;
         stoppedByUser = false;
@@ -1222,8 +1232,9 @@ public final class ChatActivity extends Activity {
                     String text = new String(delta, StandardCharsets.UTF_8);
                     answer.setLength(0);
                     answer.append(text);
-                    reply.body.setText(text);
-                    voice.generationText(text);
+                    String shown = tools ? AgentTools.visible(text) : text;
+                    reply.body.setText(shown.isEmpty() && tools ? "…" : shown);
+                    voice.generationText(shown);
 
                     double secs = (System.nanoTime() - firstTokenNano) / 1e9;
                     double tps = secs > 0.05 ? Math.max(0, count[0] - 1) / secs : 0;
@@ -1250,12 +1261,36 @@ public final class ChatActivity extends Activity {
                     uiHandler.removeCallbacks(elapsedTicker);
                     reply.spinner.setVisibility(View.GONE);
 
+                    String spoken = answer.toString();
+                    boolean followUp = false;
                     if (success[0]) {
                         String fullReply = answer.toString();
+                        AgentTools.Parsed parsed = tools && !stoppedByUser ? AgentTools.parse(fullReply) : null;
                         try {
-                            history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
+                            if (parsed != null && !parsed.calls.isEmpty()) {
+                                JSONArray calls = new JSONArray();
+                                for (AgentTools.Call c : parsed.calls) calls.put(c.toJson());
+                                history.put(new JSONObject().put("role", "assistant")
+                                        .put("content", parsed.text).put("tool_calls", calls));
+                                StringBuilder lines = new StringBuilder(parsed.text);
+                                StringBuilder said = new StringBuilder(parsed.text);
+                                for (AgentTools.Call c : parsed.calls) {
+                                    AgentTools.Result r = AgentTools.run(this, c);
+                                    history.put(new JSONObject().put("role", "tool").put("content", r.forModel));
+                                    lines.append(lines.length() > 0 ? "\n" : "").append(r.shown);
+                                    if (!r.answer) said.append(said.length() > 0 ? ". " : "").append(r.shown.replaceFirst("^\\S+\\s", ""));
+                                    followUp |= r.answer;
+                                }
+                                followUp &= depth < 2;
+                                reply.body.setText(lines.toString());
+                                spoken = said.toString();
+                            } else {
+                                history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
+                                if (tools) spoken = parsed == null ? AgentTools.visible(fullReply) : parsed.text;
+                            }
                         } catch (JSONException e) {
                             history = new JSONArray();
+                            followUp = false;
                             setStatus("Reply could not be saved", DOT_ERROR, false);
                         }
                         if (canvasMode) {
@@ -1269,10 +1304,14 @@ public final class ChatActivity extends Activity {
                     }
 
                     busy = false;
+                    if (followUp && epoch == turn) {
+                        generate(addAssistantBubble(), depth + 1, true);
+                        return;
+                    }
                     updateActionButton();
                     updateVoiceButton(voice.active());
                     updateNewChatButton();
-                    voice.generationFinished(answer.toString(), success[0] && !stoppedByUser);
+                    voice.generationFinished(spoken, success[0] && !stoppedByUser);
                 });
             }
         });
@@ -1323,6 +1362,14 @@ public final class ChatActivity extends Activity {
         fastBox.setPadding(0, dp(14), 0, dp(4));
         fields.addView(fastBox);
 
+        android.widget.CheckBox toolsBox = new android.widget.CheckBox(this);
+        toolsBox.setText("Tools: timer, alarm, calendar, messages, notes (you confirm each in its own app; adds about 140 tokens to the first prompt of a chat)");
+        toolsBox.setTextColor(LAVENDER);
+        toolsBox.setTextSize(13.5f);
+        toolsBox.setChecked(getPreferences(0).getBoolean(AgentTools.PREF, true));
+        toolsBox.setPadding(0, dp(8), 0, dp(4));
+        fields.addView(toolsBox);
+
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Settings")
                 .setView(fields)
@@ -1348,6 +1395,7 @@ public final class ChatActivity extends Activity {
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
                     .putBoolean("fast_mode_q2", fastMode)
+                    .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
             try {
                 Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
