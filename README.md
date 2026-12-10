@@ -81,11 +81,13 @@ mode's short prompts ran on the charger, and its long prompt on battery.
 | List (Norway, 10 items) | 7.77 tok/s | **10.54 tok/s** | 9.17 tok/s | **7.83 tok/s** |
 | Arithmetic (train) | 8.84 tok/s | **10.37 tok/s** | 12.42 tok/s | **10.55 tok/s** |
 | Code (palindrome) | 9.60 tok/s | **7.75 tok/s** | 10.17 tok/s | **8.85 tok/s** |
-| Long prompt (551 tokens in) | 8.87 tok/s (mean) | 5.32 tok/s (mean) | **14.00 tok/s** | 9.11 tok/s (32 tokens) |
+| Long prompt (551 tokens in) | 8.87 tok/s (mean) | 5.32 tok/s (mean) | **19.01 tok/s** | 4.68 tok/s (32 tokens) |
 
 The short prompts are under 64 tokens, so Fast mode reads them on the GPU; the NPU only takes the long prompt. On
 short prompts Fast mode writes at about the same speed as Exact mode (one run per prompt, and runs vary: an earlier
-Fast List run wrote 12.06 tok/s); its gain is reading long prompts, 14.00 against 8.87 tok/s. On the
+Fast List run wrote 12.06 tok/s); its gain is reading long prompts, 19.01 against 8.87 tok/s (2.1x). A second Fast
+long-prompt run read at 18.88 tok/s. Long-prompt reading was measured on the charger; on 18% battery and unplugged
+it read at 14.00 tok/s. On the
 Fold8 the NPU path matched the GPU on 64 of 64 teacher-forced tokens (KL 0.0022). The Galaxy S26 Ultra has not been
 measured on this build yet.
 
