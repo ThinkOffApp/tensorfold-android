@@ -82,7 +82,7 @@ evening on the release engine.
 | Long prompt (551 tokens in) | Reading the prompt | Writing |
 | --- | ---: | ---: |
 | Fold8 | 18.06, **17.25 tok/s** | 9.14 tok/s (the first run stopped with an error after reading; not repeated) |
-| S26 Ultra, 5 runs | 16.00 to **17.62 tok/s**, mean 16.5 | 8.12 to **10.91 tok/s**, mean 9.1 |
+| S26 Ultra, 6 runs | 16.00 to **17.62 tok/s**, mean 16.5 | 8.12 to **11.08 tok/s**, mean 9.4 |
 | S26 Ultra, best run of the evening | **19.64 tok/s** | 10.36 tok/s (same engine, expert cache set to 3072 MB) |
 
 Prompts of 64 tokens or more are read on the NPU. The app sends its tool instructions (about 146 tokens) with every
