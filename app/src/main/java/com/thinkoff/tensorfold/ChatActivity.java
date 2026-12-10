@@ -1061,7 +1061,7 @@ public final class ChatActivity extends Activity {
                     sb.setSpan(new android.text.style.TypefaceSpan("monospace"), run.start, run.end, flags);
                     sb.setSpan(new android.text.style.RelativeSizeSpan(0.86f), run.start, run.end, flags);
                     sb.setSpan(new android.text.style.BackgroundColorSpan(0xFF0C0C13), run.start, run.end, flags);
-                    sb.setSpan(new android.text.style.ForegroundColorSpan(0xFFD6DEEB), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(0xFFECECEC), run.start, run.end, flags);
                     break;
                 case CODE_INLINE:
                     sb.setSpan(new android.text.style.TypefaceSpan("monospace"), run.start, run.end, flags);
@@ -1079,17 +1079,17 @@ public final class ChatActivity extends Activity {
                     break;
                 case COMMENT:
                     sb.setSpan(new android.text.style.StyleSpan(Typeface.ITALIC), run.start, run.end, flags);
-                    sb.setSpan(new android.text.style.ForegroundColorSpan(0xFF6E7699), run.start, run.end, flags);
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(0xFF8C8C8C), run.start, run.end, flags);
                     break;
                 default:
                     int color;
                     switch (run.kind) {
-                        case KEYWORD: color = 0xFFC792EA; break;
-                        case STRING: color = 0xFFC3E88D; break;
-                        case NUMBER: color = 0xFFF78C6C; break;
-                        case TAG: color = 0xFFF07178; break;
-                        case ATTRIBUTE: color = 0xFFFFCB6B; break;
-                        default: color = 0xFF82AAFF; break;   // FUNCTION
+                        case KEYWORD: color = 0xFFE040FB; break;
+                        case STRING: color = 0xFFB2FF59; break;
+                        case NUMBER: color = 0xFFFF9800; break;
+                        case TAG: color = 0xFFFF4F9A; break;
+                        case ATTRIBUTE: color = 0xFFFFD740; break;
+                        default: color = 0xFFFF80AB; break;   // FUNCTION
                     }
                     sb.setSpan(new android.text.style.ForegroundColorSpan(color), run.start, run.end, flags);
             }
