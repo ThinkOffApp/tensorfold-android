@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/ThinkOffApp/TensorFold",
   "branch": "npu-hmx-prefill",
-  "commit": "4ca6ca6b00063dc7db9d4e2145ba4693b6783d71",
+  "commit": "35948b5389809dd1bd694cac781e34f34ff7d33e",
   "zig_version": "0.17.0",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_android_lib.sh)",
