@@ -1,0 +1,528 @@
+package com.thinkoff.tensorfold;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.StatFs;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Resumable, SHA-256-verified Hugging Face model downloader driven by
+ * app/src/main/assets/qwen4.manifest.json (same pinned manifest as tensorfold-iphone).
+ */
+final class ModelDownloader {
+
+    private static final String MANIFEST_ASSET = "qwen4.manifest.json";
+    private static final String HF_BASE = "https://huggingface.co";
+    private static final long SAFETY_MARGIN_BYTES = 1024L * 1024L * 1024L; // 1 GiB
+    private static final int MAX_REDIRECTS = 8;
+    private static final int CONNECT_TIMEOUT_MS = 30_000;
+    private static final int READ_TIMEOUT_MS = 60_000;
+    /** Waits before retry 1..5 after a dropped connection; the 6th failure is shown to the user. */
+    private static final int[] RETRY_WAIT_S = {5, 10, 20, 40, 60};
+    static final String PREFS = "tf.download";
+    static final String PREF_ALLOW_MOBILE = "allowMobileData";
+
+    static final class ManifestFile {
+        final String path;
+        final long size;
+        final String sha256;
+        ManifestFile(String path, long size, String sha256) {
+            this.path = path;
+            this.size = size;
+            this.sha256 = sha256;
+        }
+    }
+
+    static final class ManifestCopy {
+        final String path;
+        final String from;
+        ManifestCopy(String path, String from) {
+            this.path = path;
+            this.from = from;
+        }
+    }
+
+    static final class Manifest {
+        final String name;
+        final String repo;
+        final String revision;
+        final String licenseName;
+        final String attribution;
+        final long totalBytes;
+        final List<ManifestFile> files;
+        final List<ManifestCopy> copies;
+
+        Manifest(String name, String repo, String revision, String licenseName,
+                 String attribution, long totalBytes,
+                 List<ManifestFile> files, List<ManifestCopy> copies) {
+            this.name = name;
+            this.repo = repo;
+            this.revision = revision;
+            this.licenseName = licenseName;
+            this.attribution = attribution;
+            this.totalBytes = totalBytes;
+            this.files = files;
+            this.copies = copies;
+        }
+
+        String fileUrl(ManifestFile f) {
+            return HF_BASE + "/" + repo + "/resolve/" + revision + "/" + f.path;
+        }
+    }
+
+    interface Listener {
+        void onProgress(long downloadedBytes, long totalBytes, int fileIndex, int fileCount,
+                        String currentFile, double mbPerSec, String phase);
+        void onComplete();
+        void onPaused(long downloadedBytes, long totalBytes);
+        void onError(String message);
+    }
+
+    private final Manifest manifest;
+    private final File destDir;
+    private final Context appContext;
+    private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private Thread worker;
+
+    private static ModelDownloader instance;
+
+    /** One downloader per process, shared by the activity (progress) and DownloadService (the work). */
+    static synchronized ModelDownloader get(Context ctx) throws Exception {
+        if (instance == null) {
+            Context app = ctx.getApplicationContext();
+            instance = new ModelDownloader(app, new File(app.getExternalFilesDir(null), "model"));
+        }
+        return instance;
+    }
+
+    ModelDownloader(Context ctx, File destDir) throws Exception {
+        this.appContext = ctx.getApplicationContext();
+        this.manifest = loadManifest(ctx);
+        this.destDir = destDir;
+    }
+
+    File getDestDir() { return destDir; }
+
+    static boolean mobileDataAllowed(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ALLOW_MOBILE, false);
+    }
+
+    static void setMobileDataAllowed(Context ctx, boolean allowed) {
+        SharedPreferences.Editor e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+        e.putBoolean(PREF_ALLOW_MOBILE, allowed).apply();
+    }
+
+    /** Null if downloading is fine on the current network, else the reason it is not. */
+    static String networkProblem(Context ctx) {
+        ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+        Network n = cm == null ? null : cm.getActiveNetwork();
+        NetworkCapabilities caps = n == null ? null : cm.getNetworkCapabilities(n);
+        if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            return "No internet connection.";
+        }
+        boolean unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        if (!unmetered && !mobileDataAllowed(ctx)) {
+            return "On mobile data. Connect to Wi-Fi, or turn on \"Use mobile data\" below.";
+        }
+        return null;
+    }
+
+    Manifest getManifest() { return manifest; }
+    boolean isRunning() { return running.get(); }
+
+    static Manifest loadManifest(Context ctx) throws Exception {
+        try (InputStream in = ctx.getAssets().open(MANIFEST_ASSET)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            JSONObject root = new JSONObject(bos.toString(StandardCharsets.UTF_8.name()));
+            String name = root.getString("name");
+            String repo = root.getString("repo");
+            String rev = root.getString("revision");
+            String lic = root.optJSONObject("license") != null
+                    ? root.getJSONObject("license").optString("name", "Apache License 2.0")
+                    : "Apache License 2.0";
+            StringBuilder attr = new StringBuilder();
+            JSONArray attrArr = root.optJSONArray("attribution");
+            if (attrArr != null) {
+                for (int i = 0; i < attrArr.length(); i++) {
+                    if (i > 0) attr.append(" ");
+                    attr.append(attrArr.getString(i));
+                }
+            }
+            long total = root.getLong("totalBytes");
+            JSONArray filesArr = root.getJSONArray("files");
+            List<ManifestFile> files = new ArrayList<>(filesArr.length());
+            for (int i = 0; i < filesArr.length(); i++) {
+                JSONObject fo = filesArr.getJSONObject(i);
+                String p = fo.getString("path");
+                validateRelativePath(p);
+                files.add(new ManifestFile(p, fo.getLong("size"), fo.getString("sha256").toLowerCase(Locale.US)));
+            }
+            List<ManifestCopy> copies = new ArrayList<>();
+            JSONArray copiesArr = root.optJSONArray("copies");
+            if (copiesArr != null) {
+                for (int i = 0; i < copiesArr.length(); i++) {
+                    JSONObject co = copiesArr.getJSONObject(i);
+                    String p = co.getString("path");
+                    String f = co.getString("from");
+                    validateRelativePath(p);
+                    validateRelativePath(f);
+                    copies.add(new ManifestCopy(p, f));
+                }
+            }
+            return new Manifest(name, repo, rev, lic, attr.toString(), total, files, copies);
+        }
+    }
+
+    private static void validateRelativePath(String p) throws IOException {
+        if (p == null || p.isEmpty() || p.startsWith("/") || p.contains("..") || p.contains("\\")) {
+            throw new IOException("Unsafe manifest path: " + p);
+        }
+    }
+
+    /** Returns how many bytes of the manifest are already present on disk (finished + .part). */
+    long currentDownloadedBytes() {
+        long done = 0;
+        for (ManifestFile f : manifest.files) {
+            File target = new File(destDir, f.path);
+            if (target.isFile() && target.length() == f.size) {
+                done += f.size;
+            } else {
+                File part = new File(destDir, f.path + ".part");
+                if (part.isFile()) {
+                    done += Math.min(part.length(), f.size);
+                }
+            }
+        }
+        return done;
+    }
+
+    long availableBytes() {
+        File probe = destDir.exists() ? destDir : destDir.getParentFile();
+        if (probe == null || !probe.exists()) return -1;
+        StatFs stat = new StatFs(probe.getAbsolutePath());
+        return stat.getAvailableBytes();
+    }
+
+    long remainingBytes() {
+        return Math.max(0L, manifest.totalBytes - currentDownloadedBytes());
+    }
+
+    void pause() {
+        cancelled.set(true);
+        Thread t = worker;
+        if (t != null) t.interrupt();
+    }
+
+    void start(Listener listener) {
+        if (!running.compareAndSet(false, true)) return;
+        cancelled.set(false);
+        worker = new Thread(() -> {
+            try {
+                runDownload(listener);
+            } finally {
+                running.set(false);
+            }
+        }, "tf-model-dl");
+        worker.start();
+    }
+
+    private void runDownload(Listener listener) {
+        try {
+            if (!destDir.exists() && !destDir.mkdirs()) {
+                listener.onError("Could not create model directory: " + destDir.getAbsolutePath());
+                return;
+            }
+            long rem = remainingBytes();
+            if (!DraftHeadBuilder.present(destDir)) rem += DraftHeadBuilder.expectedSize();
+            long avail = availableBytes();
+            if (avail >= 0 && rem + SAFETY_MARGIN_BYTES > avail) {
+                listener.onError(String.format(Locale.US,
+                        "Not enough storage: need %s free (+1 GB margin), only %s available.",
+                        formatBytes(rem), formatBytes(avail)));
+                return;
+            }
+
+            long completedBeforeCurrent = 0;
+            // Pre-sum already finished files
+            for (ManifestFile f : manifest.files) {
+                File target = new File(destDir, f.path);
+                if (target.isFile() && target.length() == f.size) {
+                    completedBeforeCurrent += f.size;
+                }
+            }
+
+            int totalFiles = manifest.files.size();
+            for (int i = 0; i < totalFiles; i++) {
+                if (cancelled.get()) {
+                    listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
+                    return;
+                }
+                ManifestFile f = manifest.files.get(i);
+                File target = new File(destDir, f.path);
+                if (target.isFile() && target.length() == f.size) {
+                    continue;
+                }
+
+                File parent = target.getParentFile();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                    listener.onError("Could not create folder: " + parent.getAbsolutePath());
+                    return;
+                }
+
+                File part = new File(destDir, f.path + ".part");
+                if (part.isFile() && part.length() > f.size) {
+                    part.delete();
+                }
+
+                boolean verified = false;
+                for (int attempt = 0; !verified; attempt++) {
+                    try {
+                        String net = networkProblem(appContext);
+                        if (net != null) throw new IOException(net);
+                        downloadSingleFile(f, part, completedBeforeCurrent, i + 1, totalFiles, listener);
+                        if (cancelled.get()) {
+                            listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
+                            return;
+                        }
+                        listener.onProgress(completedBeforeCurrent + f.size, manifest.totalBytes,
+                                i + 1, totalFiles, f.path, 0.0, "Verifying SHA-256");
+                        String actualSha = sha256File(part);
+                        if (cancelled.get()) {
+                            listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
+                            return;
+                        }
+                        if (!f.sha256.equals(actualSha)) {
+                            part.delete();
+                            throw new IOException("Checksum mismatch for " + f.path);
+                        }
+                        verified = true;
+                    } catch (IOException e) {
+                        if (cancelled.get()) {
+                            listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
+                            return;
+                        }
+                        if (attempt >= RETRY_WAIT_S.length) throw e;
+                        int wait = RETRY_WAIT_S[attempt];
+                        for (int t = wait; t > 0; t--) {
+                            String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                            listener.onProgress(currentDownloadedBytes(), manifest.totalBytes, i + 1, totalFiles,
+                                    f.path, 0.0, String.format(Locale.US, "%s Retrying in %d s (%d of %d)",
+                                            why, t, attempt + 1, RETRY_WAIT_S.length));
+                            try {
+                                Thread.sleep(1000);
+                            } catch (InterruptedException ie) {
+                                // pause() interrupts; the cancelled check below handles it
+                            }
+                            if (cancelled.get()) {
+                                listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                if (target.exists()) target.delete();
+                if (!part.renameTo(target)) {
+                    listener.onError("Could not finalize file: " + f.path);
+                    return;
+                }
+                completedBeforeCurrent += f.size;
+            }
+
+            // Materialize manifest copies (e.g. tokenizer-compat/tokenizer.json -> tokenizer.json)
+            for (ManifestCopy c : manifest.copies) {
+                File src = new File(destDir, c.from);
+                File dst = new File(destDir, c.path);
+                if (src.isFile() && (!dst.isFile() || dst.length() != src.length())) {
+                    copyFile(src, dst);
+                }
+            }
+
+            // The draft head (two tokens per pass) is not in the checkpoint as the engine needs it;
+            // build it once from the downloaded weights (about 430 MB, a minute or two).
+            if (!DraftHeadBuilder.present(destDir)) {
+                String src = manifest.repo.substring(manifest.repo.lastIndexOf('/') + 1);
+                boolean built;
+                try {
+                    built = DraftHeadBuilder.build(destDir, src, (d, t) -> {
+                    listener.onProgress(manifest.totalBytes, manifest.totalBytes, totalFiles, totalFiles,
+                            DraftHeadBuilder.FILE_NAME, 0.0,
+                            String.format(Locale.US, "Preparing draft head %d%%", (100 * d) / t));
+                    return !cancelled.get();
+                    });
+                } catch (Exception e) {
+                    throw new IOException("Preparing the draft head failed: " + e.getMessage(), e);
+                }
+                if (!built) {
+                    listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
+                    return;
+                }
+            }
+
+            listener.onProgress(manifest.totalBytes, manifest.totalBytes,
+                    totalFiles, totalFiles, "Complete", 0.0, "Ready");
+            listener.onComplete();
+        } catch (Throwable t) {
+            if (cancelled.get()) {
+                listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
+            } else {
+                String msg = t.getMessage();
+                listener.onError((msg == null || msg.isEmpty()) ? t.getClass().getSimpleName() : msg);
+            }
+        }
+    }
+
+    private void downloadSingleFile(ManifestFile f, File part, long baseCompleted,
+                                    int fileIdx, int fileCount, Listener listener) throws IOException {
+        long existing = part.isFile() ? part.length() : 0L;
+        if (existing == f.size) return;
+
+        HttpURLConnection conn = openFollowingRedirects(manifest.fileUrl(f), existing);
+        try {
+            int code = conn.getResponseCode();
+            boolean append;
+            if (code == HttpURLConnection.HTTP_PARTIAL && existing > 0) {
+                append = true;
+            } else if (code == HttpURLConnection.HTTP_OK) {
+                append = false;
+                existing = 0;
+            } else if (code == 416) { // Range Not Satisfiable
+                part.delete();
+                conn.disconnect();
+                conn = openFollowingRedirects(manifest.fileUrl(f), 0);
+                code = conn.getResponseCode();
+                if (code != HttpURLConnection.HTTP_OK) {
+                    throw new IOException("HTTP " + code + " for " + f.path);
+                }
+                append = false;
+                existing = 0;
+            } else {
+                throw new IOException("HTTP " + code + " for " + f.path);
+            }
+
+            long written = existing;
+            long lastReportMs = System.currentTimeMillis();
+            long lastReportBytes = written;
+            byte[] buf = new byte[256 * 1024];
+
+            try (InputStream in = new BufferedInputStream(conn.getInputStream(), 256 * 1024);
+                 OutputStream out = new FileOutputStream(part, append)) {
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (cancelled.get()) return;
+                    out.write(buf, 0, n);
+                    written += n;
+                    long now = System.currentTimeMillis();
+                    long dt = now - lastReportMs;
+                    if (dt >= 400) {
+                        double mbps = ((written - lastReportBytes) / 1048576.0) / (dt / 1000.0);
+                        listener.onProgress(baseCompleted + written, manifest.totalBytes,
+                                fileIdx, fileCount, f.path, mbps, "Downloading");
+                        lastReportMs = now;
+                        lastReportBytes = written;
+                    }
+                }
+                out.flush();
+            }
+
+            if (!cancelled.get() && written != f.size) {
+                throw new IOException("Truncated download for " + f.path
+                        + " (" + formatBytes(written) + " / " + formatBytes(f.size) + ")");
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private HttpURLConnection openFollowingRedirects(String urlStr, long rangeStart) throws IOException {
+        String current = urlStr;
+        for (int hops = 0; hops < MAX_REDIRECTS; hops++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setRequestProperty("User-Agent", "LocalFrontier-Android/0.3");
+            if (rangeStart > 0) {
+                conn.setRequestProperty("Range", "bytes=" + rangeStart + "-");
+            }
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) throw new IOException("Redirect without Location");
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new IOException("Too many redirects");
+    }
+
+    private String sha256File(File file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] buf = new byte[1024 * 1024];
+        try (InputStream in = new FileInputStream(file)) {
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (cancelled.get()) return "";
+                md.update(buf, 0, n);
+            }
+        }
+        byte[] digest = md.digest();
+        StringBuilder sb = new StringBuilder(64);
+        for (byte b : digest) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    private static void copyFile(File src, File dst) throws IOException {
+        File tmp = new File(dst.getParentFile(), dst.getName() + ".part");
+        byte[] buf = new byte[256 * 1024];
+        try (InputStream in = new FileInputStream(src);
+             OutputStream out = new FileOutputStream(tmp)) {
+            int n;
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        }
+        if (dst.exists()) dst.delete();
+        if (!tmp.renameTo(dst)) throw new IOException("Could not copy " + src.getName());
+    }
+
+    static String formatBytes(long bytes) {
+        if (bytes < 0) return "unknown";
+        if (bytes >= 1024L * 1024L * 1024L) {
+            return String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0));
+        }
+        if (bytes >= 1024L * 1024L) {
+            return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+        }
+        return String.format(Locale.US, "%.0f KB", bytes / 1024.0);
+    }
+}

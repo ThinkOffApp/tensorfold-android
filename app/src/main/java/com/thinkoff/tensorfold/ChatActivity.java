@@ -63,9 +63,23 @@ public final class ChatActivity extends Activity {
     private static final int DOT_ERROR = 0xFFFF5252;
 
     private static final String MODEL_DISPLAY = "Qwen4-35B-A3B";
-    private static final String DEFAULT_SYSTEM = "Keep replies to one or two short sentences.";
     private static final String CANVAS_SYSTEM =
-            "Reply with one self-contained HTML page inside a single ```html code block using plain HTML5 canvas and vanilla JavaScript, with no external libraries or network calls.";
+            "Reply with one self-contained HTML page inside a single ```html code block using plain HTML5 canvas (sized to window.innerWidth x window.innerHeight) and vanilla JavaScript, with no external libraries or network calls.";
+
+    private String defaultSystemInstruction() {
+        String name = null;
+        try {
+            name = android.provider.Settings.Global.getString(getContentResolver(), "device_name");
+        } catch (Throwable ignored) {}
+        if (name == null || name.trim().isEmpty()) {
+            String mfg = android.os.Build.MANUFACTURER == null ? "" : android.os.Build.MANUFACTURER.trim();
+            String mod = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL.trim();
+            name = mod.toLowerCase().startsWith(mfg.toLowerCase()) ? mod : (mfg + " " + mod).trim();
+        }
+        String dev = (name == null || name.trim().isEmpty()) ? "this phone" : ("this phone (" + name.trim() + ")");
+        return "You are Qwen4-35B-A3B running fully offline on " + dev
+                + " on its own GPU with the TensorFold engine. No internet and no cloud are used. Keep replies to one or two short sentences.";
+    }
 
     private static final String[] STARTER_PROMPTS = {
             "Explain why the sky is blue in 3 simple sentences.",
@@ -77,6 +91,8 @@ public final class ChatActivity extends Activity {
             Pattern.compile("```(?:html|htm)?\\s*(.*?)```", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
 
     private SpeechLoop voice;
+    private ModelDownloader downloader;
+    private static final int NOTIFICATION_REQUEST = 7341;
     private boolean stoppedByUser;
     private boolean canvasMode = false;
     private boolean modelLoadedOnce = false;
@@ -172,6 +188,11 @@ public final class ChatActivity extends Activity {
         Window w = getWindow();
         w.setStatusBarColor(BG);
         w.setNavigationBarColor(BG);
+
+        try {
+            boolean fastMode = getPreferences(0).getBoolean("fast_mode_q2", false);
+            Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
+        } catch (Exception ignored) {}
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -667,8 +688,13 @@ public final class ChatActivity extends Activity {
         }
         File cfg = new File(modelDir, "config.json");
         File tok = new File(modelDir, "tokenizer.json");
-        if (!cfg.isFile() || !tok.isFile()) {
-            return "Model files incomplete (missing config.json or tokenizer.json) in:\n" + modelDir.getAbsolutePath();
+        File idx = new File(modelDir, "model.safetensors.index.json");
+        File lastShard = new File(modelDir, "model-00011-of-00011.safetensors");
+        if (!cfg.isFile() || !tok.isFile() || !idx.isFile() || !lastShard.isFile()) {
+            return "Model files incomplete in:\n" + modelDir.getAbsolutePath();
+        }
+        if (!DraftHeadBuilder.present(modelDir)) {
+            return "Draft head not prepared yet (mtp_experts_nvfp4.safetensors).";
         }
         return null;
     }
@@ -677,21 +703,21 @@ public final class ChatActivity extends Activity {
         String err = checkModelFiles();
         errorCardContainer.removeAllViews();
         if (err != null) {
+            boolean canDownload = EngineBridge.ready();
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setGravity(Gravity.CENTER_HORIZONTAL);
-            card.setBackground(rounded(SURFACE, 16, 0x59FF5252, dp(1)));
+            card.setBackground(rounded(SURFACE, 16, canDownload ? 0x59FF00FF : 0x59FF5252, dp(1)));
             card.setPadding(dp(16), dp(14), dp(16), dp(14));
 
             TextView title = new TextView(this);
-            title.setText("Model Not Ready");
-            title.setTextSize(14);
+            title.setText(canDownload ? "Download Model (~43.7 GB)" : "Model Not Ready");
+            title.setTextSize(15);
             title.setTypeface(null, Typeface.BOLD);
-            title.setTextColor(DOT_ERROR);
+            title.setTextColor(canDownload ? LAVENDER : DOT_ERROR);
             card.addView(title);
 
             TextView msg = new TextView(this);
-            msg.setText(err);
             msg.setTextSize(12.5f);
             msg.setTextColor(TEXT_SOFT);
             msg.setGravity(Gravity.CENTER);
@@ -701,22 +727,191 @@ public final class ChatActivity extends Activity {
             msgLp.bottomMargin = dp(10);
             card.addView(msg, msgLp);
 
-            TextView retry = new TextView(this);
-            retry.setText("Retry Check");
-            retry.setTextSize(13);
-            retry.setTypeface(null, Typeface.BOLD);
-            retry.setTextColor(Color.WHITE);
-            retry.setBackground(userGradient(18));
-            retry.setPadding(dp(20), dp(8), dp(20), dp(8));
-            retry.setOnClickListener(v -> refreshModelCheck());
-            card.addView(retry);
+            if (canDownload) {
+                File modelDir = new File(getExternalFilesDir(null), "model");
+                try {
+                    if (downloader == null) downloader = ModelDownloader.get(this);
+                    ModelDownloader.Manifest mf = downloader.getManifest();
+                    long done = downloader.currentDownloadedBytes();
+                    long avail = downloader.availableBytes();
+                    String info = mf.name + " · " + ModelDownloader.formatBytes(mf.totalBytes)
+                            + " · Free: " + ModelDownloader.formatBytes(avail)
+                            + "\nResumable download from Hugging Face (" + mf.licenseName + "), SHA-256 verified.";
+                    msg.setText(info);
+
+                    ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                    bar.setMax(1000);
+                    int initPct = mf.totalBytes > 0 ? (int) ((done * 1000L) / mf.totalBytes) : 0;
+                    bar.setProgress(initPct);
+                    bar.setProgressTintList(ColorStateList.valueOf(HOTPINK));
+                    bar.setProgressBackgroundTintList(ColorStateList.valueOf(SURFACE_RAISED));
+                    LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, dp(8));
+                    barLp.bottomMargin = dp(8);
+                    card.addView(bar, barLp);
+
+                    TextView dlDetail = new TextView(this);
+                    dlDetail.setTextSize(11.5f);
+                    dlDetail.setTextColor(TEXT_MUTED);
+                    dlDetail.setGravity(Gravity.CENTER);
+                    dlDetail.setText(done > 0
+                            ? String.format(java.util.Locale.US, "Downloaded %s / %s (%.1f%%)",
+                                ModelDownloader.formatBytes(done), ModelDownloader.formatBytes(mf.totalBytes),
+                                100.0 * done / Math.max(1L, mf.totalBytes))
+                            : "Keeps going with the screen off · runs 100% offline once downloaded");
+                    LinearLayout.LayoutParams detLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    detLp.bottomMargin = dp(10);
+                    card.addView(dlDetail, detLp);
+
+                    LinearLayout btnRow = new LinearLayout(this);
+                    btnRow.setOrientation(LinearLayout.HORIZONTAL);
+                    btnRow.setGravity(Gravity.CENTER);
+
+                    TextView dlBtn = new TextView(this);
+                    dlBtn.setText(done > 0 ? "Resume Download" : "Download Model");
+                    dlBtn.setTextSize(13.5f);
+                    dlBtn.setTypeface(null, Typeface.BOLD);
+                    dlBtn.setTextColor(Color.WHITE);
+                    dlBtn.setBackground(userGradient(20));
+                    dlBtn.setPadding(dp(22), dp(9), dp(22), dp(9));
+                    btnRow.addView(dlBtn);
+
+                    TextView recheckBtn = new TextView(this);
+                    recheckBtn.setText("Recheck");
+                    recheckBtn.setTextSize(12.5f);
+                    recheckBtn.setTextColor(TEXT_SOFT);
+                    recheckBtn.setBackground(rounded(SURFACE_RAISED, 20, BORDER_STRONG, dp(1)));
+                    recheckBtn.setPadding(dp(14), dp(9), dp(14), dp(9));
+                    LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    rcLp.leftMargin = dp(8);
+                    recheckBtn.setOnClickListener(v -> refreshModelCheck());
+                    btnRow.addView(recheckBtn, rcLp);
+
+                    card.addView(btnRow);
+
+                    android.widget.CheckBox mobile = new android.widget.CheckBox(this);
+                    mobile.setText("Use mobile data (off: Wi-Fi only)");
+                    mobile.setTextSize(11.5f);
+                    mobile.setTextColor(TEXT_MUTED);
+                    mobile.setButtonTintList(ColorStateList.valueOf(HOTPINK));
+                    mobile.setChecked(ModelDownloader.mobileDataAllowed(this));
+                    mobile.setOnCheckedChangeListener((cb, on) -> ModelDownloader.setMobileDataAllowed(this, on));
+                    LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    mLp.topMargin = dp(6);
+                    mLp.gravity = Gravity.CENTER_HORIZONTAL;
+                    card.addView(mobile, mLp);
+
+                    ModelDownloader.Listener uiListener = new ModelDownloader.Listener() {
+                            @Override
+                            public void onProgress(long d, long tot, int idx, int cnt, String file, double mbps, String phase) {
+                                uiHandler.post(() -> {
+                                    int p = tot > 0 ? (int) ((d * 1000L) / tot) : 0;
+                                    bar.setProgress(p);
+                                    double pct = tot > 0 ? (100.0 * d / tot) : 0.0;
+                                    String spd = mbps > 0.05 ? String.format(java.util.Locale.US, " · %.1f MB/s", mbps) : "";
+                                    dlDetail.setText(String.format(java.util.Locale.US,
+                                            "%s (%d/%d): %s\n%s / %s (%.1f%%)%s",
+                                            phase, idx, cnt, file,
+                                            ModelDownloader.formatBytes(d), ModelDownloader.formatBytes(tot), pct, spd));
+                                    setStatus(String.format(java.util.Locale.US, "Downloading %.1f%%%s", pct, spd), HOTPINK, true);
+                                });
+                            }
+                            @Override
+                            public void onComplete() {
+                                uiHandler.post(() -> {
+                                    Toast.makeText(ChatActivity.this, "Model downloaded and verified!", Toast.LENGTH_LONG).show();
+                                    refreshModelCheck();
+                                    updateActionButton();
+                                });
+                            }
+                            @Override
+                            public void onPaused(long d, long tot) {
+                                uiHandler.post(() -> {
+                                    dlBtn.setEnabled(true);
+                                    dlBtn.setText("Resume Download");
+                                    double pct = tot > 0 ? (100.0 * d / tot) : 0.0;
+                                    dlDetail.setText(String.format(java.util.Locale.US,
+                                            "Paused at %s / %s (%.1f%%)",
+                                            ModelDownloader.formatBytes(d), ModelDownloader.formatBytes(tot), pct));
+                                    setStatus("Download paused", TEXT_MUTED, false);
+                                });
+                            }
+                            @Override
+                            public void onError(String errMsg) {
+                                uiHandler.post(() -> {
+                                    dlBtn.setEnabled(true);
+                                    dlBtn.setText("Retry / Resume");
+                                    dlDetail.setText("Error: " + errMsg);
+                                    dlDetail.setTextColor(DOT_ERROR);
+                                    setStatus("Download error — tap Retry", DOT_ERROR, false);
+                                });
+                            }
+                    };
+                    DownloadService.ui = uiListener;
+                    if (downloader.isRunning()) {
+                        dlBtn.setText("Pause");
+                        setStatus("Downloading model…", HOTPINK, true);
+                    }
+
+                    dlBtn.setOnClickListener(v -> {
+                        if (downloader.isRunning()) {
+                            DownloadService.pause(this);
+                            dlBtn.setText("Pausing…");
+                            dlBtn.setEnabled(false);
+                            return;
+                        }
+                        String net = ModelDownloader.networkProblem(this);
+                        if (net != null) {
+                            dlDetail.setText(net);
+                            dlDetail.setTextColor(DOT_ERROR);
+                            return;
+                        }
+                        dlDetail.setTextColor(TEXT_MUTED);
+                        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                                android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            // Only for the progress notification; the download runs either way.
+                            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
+                        }
+                        dlBtn.setText("Pause");
+                        setStatus("Downloading model…", HOTPINK, true);
+                        DownloadService.ui = uiListener;
+                        DownloadService.start(this);
+                    });
+
+                    TextView hint = new TextView(this);
+                    hint.setText("Or copy files via PC to: " + modelDir.getAbsolutePath());
+                    hint.setTextSize(10.5f);
+                    hint.setTextColor(TEXT_DIM);
+                    hint.setGravity(Gravity.CENTER);
+                    LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    hLp.topMargin = dp(8);
+                    card.addView(hint, hLp);
+                } catch (Throwable t) {
+                    msg.setText(err);
+                }
+            } else {
+                msg.setText(err);
+                TextView retry = new TextView(this);
+                retry.setText("Retry Check");
+                retry.setTextSize(13);
+                retry.setTypeface(null, Typeface.BOLD);
+                retry.setTextColor(Color.WHITE);
+                retry.setBackground(userGradient(18));
+                retry.setPadding(dp(20), dp(8), dp(20), dp(8));
+                retry.setOnClickListener(v -> refreshModelCheck());
+                card.addView(retry);
+            }
 
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             cardLp.bottomMargin = dp(12);
             errorCardContainer.addView(card, cardLp);
 
-            setStatus("Model folder unavailable — see card above", DOT_ERROR, false);
+            setStatus(canDownload ? "Model not downloaded yet" : "Engine library unavailable", canDownload ? HOTPINK : DOT_ERROR, false);
             return false;
         }
         setStatus("Ready · Vulkan on-device", DOT_READY, false);
@@ -978,7 +1173,7 @@ public final class ChatActivity extends Activity {
             if (history.length() == 0) {
                 String system = canvasMode
                         ? CANVAS_SYSTEM
-                        : getPreferences(0).getString("system_text", DEFAULT_SYSTEM).trim();
+                        : getPreferences(0).getString("system_text", defaultSystemInstruction()).trim();
                 if (!system.isEmpty()) {
                     history.put(new JSONObject().put("role", "system").put("content", system));
                 }
@@ -1104,7 +1299,7 @@ public final class ChatActivity extends Activity {
         system.setMinLines(2);
         system.setTextColor(Color.WHITE);
         system.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
-        system.setText(getPreferences(0).getString("system_text", DEFAULT_SYSTEM));
+        system.setText(getPreferences(0).getString("system_text", defaultSystemInstruction()));
         fields.addView(system);
 
         TextView label = new TextView(this);
@@ -1120,8 +1315,16 @@ public final class ChatActivity extends Activity {
         silence.setText(String.valueOf(getPreferences(0).getInt("voice_silence_ms", 1500) / 1000.0));
         fields.addView(silence);
 
+        android.widget.CheckBox fastBox = new android.widget.CheckBox(this);
+        fastBox.setText("Fast Mode (2-bit experts — faster, less exact)");
+        fastBox.setTextColor(LAVENDER);
+        fastBox.setTextSize(13.5f);
+        fastBox.setChecked(getPreferences(0).getBoolean("fast_mode_q2", false));
+        fastBox.setPadding(0, dp(14), 0, dp(4));
+        fields.addView(fastBox);
+
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Voice & System Settings")
+                .setTitle("Settings")
                 .setView(fields)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", null)
@@ -1140,13 +1343,18 @@ public final class ChatActivity extends Activity {
                 return;
             }
             int ms = (int) Math.round(seconds * 1000);
+            boolean fastMode = fastBox.isChecked();
             getPreferences(0).edit()
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
+                    .putBoolean("fast_mode_q2", fastMode)
                     .apply();
+            try {
+                Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
+            } catch (Exception ignored) {}
             voice.silenceMillis(ms);
             clearChat();
-            setStatus("Settings saved · new chat", DOT_READY, false);
+            setStatus(fastMode ? "Settings saved · Fast Mode (2-bit experts)" : "Settings saved · new chat", DOT_READY, false);
             dialog.dismiss();
         }));
         dialog.show();
@@ -1176,6 +1384,8 @@ public final class ChatActivity extends Activity {
     @Override
     public void onDestroy() {
         uiHandler.removeCallbacks(elapsedTicker);
+        // The download belongs to DownloadService and keeps going; only drop this screen's listener.
+        DownloadService.ui = null;
         voice.destroy();
         EngineBridge.stop();
         worker.shutdown();

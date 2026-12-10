@@ -75,12 +75,23 @@ final class SpeechLoop {
             if (destroyed) { if (tts != null) tts.shutdown(); return; }
             if (status != TextToSpeech.SUCCESS) { fail("Speech output is unavailable."); return; }
             // Never silently fall back to a voice that requires a network connection.
+            String lang = Locale.getDefault().getLanguage();
             Voice chosen = null;
-            if (tts.getVoices() != null) {
+            Voice def = tts.getDefaultVoice();
+            if (def != null && !def.isNetworkConnectionRequired()
+                    && def.getLocale() != null && lang.equals(def.getLocale().getLanguage())) {
+                chosen = def;
+            }
+            if (chosen == null && tts.getVoices() != null) {
                 for (Voice v : tts.getVoices()) {
-                    if (!v.isNetworkConnectionRequired() && v.getLocale().getLanguage().equals(Locale.getDefault().getLanguage())) {
+                    if (v == null || v.isNetworkConnectionRequired()
+                            || v.getLocale() == null || !lang.equals(v.getLocale().getLanguage())) {
+                        continue;
+                    }
+                    if (chosen == null
+                            || v.getQuality() > chosen.getQuality()
+                            || (v.getQuality() == chosen.getQuality() && v.getLatency() < chosen.getLatency())) {
                         chosen = v;
-                        break;
                     }
                 }
             }
