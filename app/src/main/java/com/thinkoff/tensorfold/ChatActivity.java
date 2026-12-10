@@ -1287,6 +1287,12 @@ public final class ChatActivity extends Activity {
                             } else {
                                 history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
                                 if (tools) spoken = parsed == null ? AgentTools.visible(fullReply) : parsed.text;
+                                if (parsed != null && depth < 2 && AgentTools.claimsAction(parsed.text)) {
+                                    // Said it did something, ran nothing: ask once more, out of the user's sight.
+                                    history.put(new JSONObject().put("role", "user").put("content", AgentTools.NUDGE));
+                                    reply.body.setText(parsed.text + "\n⚠️ Not done yet: no tool ran. Asking the model to make the call…");
+                                    followUp = true;
+                                }
                             }
                         } catch (JSONException e) {
                             history = new JSONArray();

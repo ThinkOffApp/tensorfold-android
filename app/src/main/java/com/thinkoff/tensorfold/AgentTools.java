@@ -30,7 +30,9 @@ import java.util.regex.Pattern;
 /**
  * The assistant's tools, kept light: the phone prefills the tool text at about 6 tok/s, so every token of it is
  * waiting time on the first reply of a chat. The list is written in one compact block instead of the chat template's
- * JSON schemas (88 tokens instead of 490), in the template's own call format.
+ * JSON schemas, with one example call in the template's own format. Measured on the Mac (10 Dec 2026, 12 questions):
+ * this wording made 7 of 8 tool requests clean calls and answered all 4 plain questions without a tool; a list with
+ * NAME placeholders made 4 of 8; the template's JSON schemas, shortened, cost 372 tokens and did worse.
  *
  * Nothing runs silently. A timer, alarm, event or message opens the phone's own app with the fields filled in, and
  * the user confirms there. Notes stay in a file in the app's own folder.
@@ -46,14 +48,15 @@ final class AgentTools {
         SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.US);
         return "Today is " + day.format(now) + ", the time is " + time.format(now) + ". "
                 + "Use a tool only when the request needs one.\n"
-                + "Tools. To use one, reply only with:\n"
-                + "<tool_call>\n<function=NAME>\n<parameter=NAME>\nVALUE\n</parameter>\n</function>\n</tool_call>\n"
-                + "set_timer(minutes)\n"
-                + "set_alarm(time HH:MM)\n"
-                + "add_event(title, start YYYY-MM-DD HH:MM, minutes?)\n"
-                + "send_message(to, text): the user taps Send\n"
-                + "save_note(text): remember a fact\n"
-                + "search_notes(query)";
+                + "To use a tool, reply only with a call like this:\n"
+                + "<tool_call>\n<function=set_timer>\n<parameter=minutes>\n10\n</parameter>\n</function>\n</tool_call>\n"
+                + "Tools and their parameters:\n"
+                + "set_timer: minutes\n"
+                + "set_alarm: time (HH:MM)\n"
+                + "add_event: title, start (YYYY-MM-DD HH:MM), minutes (optional)\n"
+                + "send_message: to, text (the user taps Send)\n"
+                + "save_note: text (a fact to remember)\n"
+                + "search_notes: query";
     }
 
     static final class Call {
@@ -84,9 +87,11 @@ final class AgentTools {
     }
 
     // The engine leaves out special tokens when it turns ids into text, and <tool_call> is one, so a call reaches
-    // the app as the bare <function=...> block. Both spellings are accepted.
+    // the app as the bare <function=...> block. Both spellings are accepted, and so is "function=NAME>" without its
+    // "<": with this short tool text the model wrote that in 3 of 12 test replies, the rest of the block intact.
     private static final Pattern BLOCK = Pattern.compile(
-            "(?:<tool_call>\\s*)?<function=([A-Za-z_]+)>(.*?)</function>(?:\\s*</tool_call>)?", Pattern.DOTALL);
+            "(?:<tool_call>\\s*)?<?function=([A-Za-z_]+)>(.*?)</function>(?:\\s*</tool(?:_call)?>)?", Pattern.DOTALL);
+    private static final Pattern CALL_START = Pattern.compile("<tool_call>|<?function=[A-Za-z_]+>");
     private static final Pattern PARAM = Pattern.compile("<parameter=([A-Za-z_]+)>\\s*(.*?)\\s*</parameter>", Pattern.DOTALL);
 
     static Parsed parse(String reply) {
@@ -109,18 +114,41 @@ final class AgentTools {
     /** What to show (and speak) while a reply streams: everything before a call starts. */
     static String visible(String partial) {
         int cut = partial.length();
-        for (String mark : new String[]{"<tool_call>", "<function="}) {
-            int i = partial.indexOf(mark);
-            if (i >= 0) cut = Math.min(cut, i);
-        }
-        // A half-written mark at the very end ("<func") is not shown either.
-        int lt = partial.lastIndexOf('<');
-        if (lt >= 0 && lt < cut) {
-            String tail = partial.substring(lt);
-            if ("<tool_call>".startsWith(tail) || "<function=".startsWith(tail)) cut = lt;
+        Matcher m = CALL_START.matcher(partial);
+        if (m.find()) cut = m.start();
+        // A half-written mark at the very end ("<func", "function=set_ti") is not shown either.
+        for (String mark : new String[]{"<tool_call>", "<function=", "function="}) {
+            for (int len = Math.min(mark.length() + 24, partial.length()); len > 0; len--) {
+                String tail = partial.substring(partial.length() - len);
+                boolean partialMark = mark.startsWith(tail)
+                        || (tail.startsWith(mark) && tail.substring(mark.length()).matches("[A-Za-z_]*"));
+                if (partialMark) {
+                    cut = Math.min(cut, partial.length() - len);
+                    break;
+                }
+            }
         }
         return partial.substring(0, cut).trim();
     }
+
+    /**
+     * A reply that says something was set, saved or sent although no tool ran. The model does this now and then
+     * ("I've saved your bike lock code", seen in the 10 Dec Mac test), so nothing counts as done unless a tool ran.
+     * The patterns are the iPhone app's, English only.
+     */
+    private static final Pattern[] CLAIMS = {
+            Pattern.compile("\\b(i've|i have|i just)\\s+(also\\s+|now\\s+)?(set|saved|noted|scheduled|started|added|created|jotted|recorded|stored|sent|texted|messaged)\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\b(timer|reminder|note|alarm|event|message|text)\\b[^.!?]{0,40}\\b(is set|set for|started|saved|scheduled|has been (set|saved|added|created|scheduled|noted|sent))", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bhas been (saved|set|added|noted|scheduled|created|sent)\\b", Pattern.CASE_INSENSITIVE),
+    };
+
+    static boolean claimsAction(String text) {
+        for (Pattern p : CLAIMS) if (p.matcher(text).find()) return true;
+        return false;
+    }
+
+    /** Sent as a user turn, unseen, after such a reply. On the iPhone the model then made the call it had claimed. */
+    static final String NUDGE = "[App] No tool was called, so nothing has been done yet. Call the tool now for what you just said you did.";
 
     static final class Result {
         /** The tool message the model reads. */
