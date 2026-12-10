@@ -18,8 +18,12 @@
 </p>
 
 <p align="center">
-  <strong>Two licences:</strong> the app in this repository (UI, voice, build scripts) is <a href="LICENSE">AGPL-3.0</a>.<br>
-  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/android-0.4.0">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository. <a href="#licences">Details</a>
+  <strong>Three licences:</strong> the app in this repository (UI, voice, build scripts) is <a href="LICENSE">AGPL-3.0</a>.<br>
+  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/android-0.4.0">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository; its NPU kernels are MIT. <a href="#licences">Details</a>
+</p>
+
+<p align="center">
+  Looking for the iPhone app? See <a href="https://github.com/ThinkOffApp/tensorfold-iphone">ThinkOffApp/tensorfold-iphone</a>.
 </p>
 
 ---
@@ -35,6 +39,15 @@
 </p>
 
 **Download:** [LocalFrontier-0.4.0.apk](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.4.0) (release v0.4.0).
+
+### Quick Start
+
+1. **Check the phone:** 12 GB of RAM or more, about 49 GB of free storage, Vulkan 1.2 (tested on a Galaxy Z Fold8 and a
+   Galaxy S26 Ultra).
+2. **Install the APK** from the release. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
+3. **Tap Download Model** in the app (about 47 GB, Wi-Fi only by default; it resumes after a pause).
+4. **Optional:** turn on **Fast mode** in Settings. On Snapdragon phones with the newest Hexagon NPU (v81) it reads
+   prompts on the NPU; elsewhere it reads them on the GPU.
 
 ## Demo Video
 
@@ -67,6 +80,13 @@ No server and no cloud calls: the 35B language model, speech recognition and spo
 - **On-device voice (`SpeechLoop`, `SpeechText`):** Android's own on-device speech recogniser and text-to-speech, with
   no network fallback. Listening is off while the model writes and speaks, so it does not hear its own reply.
 - **Chat UI (`ChatActivity`):** streaming text, Stop, New chat, conversation settings.
+- **Live Canvas (`ChatActivity`):** turn on **Canvas** and the HTML page the model writes runs in a view beside the
+  chat, as in the picture above (JavaScript on, no file access).
+- **Code formatting (`RichText`):** code blocks in replies get syntax colours (HTML, CSS, JavaScript and other C-like
+  code) in a monospace panel; inline code and bold show as formatting.
+- **On-device tools (`AgentTools`):** the model can set a timer or an alarm, add a calendar event, write a text
+  message, and save or search notes. Each action opens in the phone's own app for you to confirm; notes stay on the
+  phone.
 
 ---
 
@@ -139,6 +159,8 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 | --- | --- |
 | `app/src/main/java/com/thinkoff/tensorfold/ChatActivity.java` | Chat screen, streaming text, Stop, New chat, settings |
 | `app/src/main/java/com/thinkoff/tensorfold/EngineBridge.java` | Java side of the engine bridge |
+| `app/src/main/java/com/thinkoff/tensorfold/AgentTools.java` | On-device tools: timer, alarm, calendar event, text message, notes |
+| `app/src/main/java/com/thinkoff/tensorfold/RichText.java` | Reply formatting: syntax-coloured code blocks, inline code, bold |
 | `app/src/main/java/com/thinkoff/tensorfold/ModelDownloader.java`, `DownloadService.java` | In-app model download: pinned revision, SHA-256 per file, resume, retries, Wi-Fi only by default, foreground service |
 | `app/src/main/java/com/thinkoff/tensorfold/DraftHeadBuilder.java` | Builds the draft head file on the phone after the download (port of the engine's `requant_mtp_nvfp4.py`, byte-identical output) |
 | `app/src/main/assets/qwen4.manifest.json` | The model files, sizes and SHA-256 sums the app downloads |
@@ -166,8 +188,9 @@ git clone -b android-0.4.0 https://github.com/ThinkOffApp/TensorFold ../TensorFo
 git -C ../TensorFold checkout e0150fd557c4902a767e429ef53cc2d96cf357ea   # the commit in engine-pin.json
 export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
 sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
-# optional, Fast mode on the NPU: needs the Hexagon SDK
-sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
+# optional, Fast mode on the NPU: needs the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
+# container image named hexagon-cc:amd64, see the engine's vulkan_m1/hmx/build_skel.sh)
+HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
 cp ../TensorFold/vulkan_m1/hmx/build/libhmx_prefill_skel.so app/src/main/jniLibs/arm64-v8a/
 ./gradlew assembleDebug
 ```
@@ -225,7 +248,7 @@ The app reads the model from its own files folder on the phone:
 
 ## Licences
 
-Two different licences apply to what ends up on the phone. GitHub's sidebar only shows the one for this repository.
+Three licences apply to the code that ends up on the phone (the model has its own). GitHub's sidebar only shows the one for this repository.
 
 | Part | Licence | Where it lives |
 | --- | --- | --- |
