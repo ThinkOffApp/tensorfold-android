@@ -9,7 +9,8 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId 'com.thinkoff.tensorfold'
+        // The Play build passes -PTF_APP_ID=app.localfrontier.android; GitHub builds keep the original id.
+        applicationId(project.findProperty('TF_APP_ID') ?: 'com.thinkoff.tensorfold')
         minSdk 28
         targetSdk 36
         versionCode 5
