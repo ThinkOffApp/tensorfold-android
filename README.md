@@ -100,6 +100,9 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 | --- | --- |
 | `app/src/main/java/com/thinkoff/tensorfold/ChatActivity.java` | Chat screen, streaming text, Stop, New chat, settings |
 | `app/src/main/java/com/thinkoff/tensorfold/EngineBridge.java` | Java side of the engine bridge |
+| `app/src/main/java/com/thinkoff/tensorfold/ModelDownloader.java`, `DownloadService.java` | In-app model download: pinned revision, SHA-256 per file, resume, retries, Wi-Fi only by default, foreground service |
+| `app/src/main/java/com/thinkoff/tensorfold/DraftHeadBuilder.java` | Builds the draft head file on the phone after the download (port of the engine's `requant_mtp_nvfp4.py`, byte-identical output) |
+| `app/src/main/assets/qwen4.manifest.json` | The model files, sizes and SHA-256 sums the app downloads |
 | `app/src/main/java/com/thinkoff/tensorfold/SpeechLoop.java`, `SpeechText.java` | Hands-free voice: on-device recognition, speech output in chunks as tokens arrive |
 | `app/src/main/cpp/chat_jni.c` | JNI bridge to the engine's C interface |
 | `scripts/build-native.sh` | Builds the engine library from a pinned engine checkout, and the JNI library |
@@ -136,12 +139,30 @@ sh scripts/test-voice-text.sh
 
 ## Getting the Model onto the Phone
 
-There is no in-app download yet. The app reads the model from its own files folder on the phone:
-`Android/data/com.thinkoff.tensorfold/files/model/` (about 47 GB free space needed).
+### In the app (default)
+
+Open the app and tap **Download Model**. It needs 47 GB free for the model (43.7 GiB), 0.45 GB for the draft
+head and 1 GB of margin. It:
+
+- downloads the files of [`RadixArk/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4)
+  at the revision pinned in `app/src/main/assets/qwen4.manifest.json`, and checks each file's SHA-256;
+- keeps going with the screen off or the app in the background (a notification shows progress and has a Pause button);
+- uses Wi-Fi only, unless you turn on **Use mobile data** on the download card;
+- retries a dropped connection 5 times on its own, and after a pause, an error or a restart of the phone
+  **Resume** continues from where it stopped;
+- then builds the draft head file (`mtp_experts_nvfp4.safetensors`) from the downloaded weights, once, on the phone.
+  Without that file the app decodes one token per pass, slower than the numbers above.
+
+After that the app runs fully offline.
+
+### From a computer
+
+The app reads the model from its own files folder on the phone:
+`Android/data/com.thinkoff.tensorfold/files/model/`.
 
 1. Download the model from [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) on a computer.
-2. Make the draft head file once, on the computer, with the engine's script (Python 3 with NumPy). It writes
-   `mtp_experts_nvfp4.safetensors` into the model folder; without it the app decodes one token per pass:
+2. Optionally make the draft head file on the computer with the engine's script (Python 3 with NumPy); otherwise
+   the app makes it on the phone the first time you tap **Download Model**, which then only builds that file:
 
    ```sh
    python3 $TENSORFOLD_ENGINE_DIR/vulkan_m1/requant_mtp_nvfp4.py <model folder>
