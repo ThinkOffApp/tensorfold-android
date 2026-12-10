@@ -70,19 +70,22 @@ No server and no cloud calls: the 35B language model, speech recognition and spo
 
 Engine branch `npu-hmx-prefill`: Fast mode on commit `ae4e46a4c` with the app's automatic expert cache (3072 MB on a
 12 GB phone); Exact mode on the commits just before it, whose Exact path is the same, with a 4608 MB expert cache. Each
-run is a fresh process on a phone cooled to thermal status 0 first, running on battery, Power Saving off.
+run is a fresh process on a phone cooled to thermal status 0 first, Power Saving off. Exact mode ran on battery; Fast
+mode's short prompts ran on the charger, and its long prompt on battery.
 
 | Prompt | Exact: reading the prompt | Exact: writing | Fast: reading the prompt | Fast: writing |
 | --- | ---: | ---: | ---: | ---: |
-| Story (lighthouse) | 8.02 tok/s | **9.02 tok/s** | not run | not run |
-| Short fact (Finland) | 10.20 tok/s | **10.30 tok/s** | not run | not run |
-| Finnish (sauna) | 10.09 tok/s | **8.73 tok/s** | 8.09 tok/s | **11.09 tok/s** |
-| List (Norway, 10 items) | 7.77 tok/s | **10.54 tok/s** | 6.13 tok/s | **12.06 tok/s** |
-| Arithmetic (train) | 8.84 tok/s | **10.37 tok/s** | not run | not run |
-| Code (palindrome) | 9.60 tok/s | **7.75 tok/s** | not run | not run |
+| Story (lighthouse) | 8.02 tok/s | **9.02 tok/s** | 9.99 tok/s | **8.51 tok/s** |
+| Short fact (Finland) | 10.20 tok/s | **10.30 tok/s** | 10.32 tok/s | **12.60 tok/s** |
+| Finnish (sauna) | 10.09 tok/s | **8.73 tok/s** | 9.72 tok/s | **9.21 tok/s** |
+| List (Norway, 10 items) | 7.77 tok/s | **10.54 tok/s** | 9.17 tok/s | **7.83 tok/s** |
+| Arithmetic (train) | 8.84 tok/s | **10.37 tok/s** | 12.42 tok/s | **10.55 tok/s** |
+| Code (palindrome) | 9.60 tok/s | **7.75 tok/s** | 10.17 tok/s | **8.85 tok/s** |
 | Long prompt (551 tokens in) | 8.87 tok/s (mean) | 5.32 tok/s (mean) | **14.00 tok/s** | 9.11 tok/s (32 tokens) |
 
-The short prompts are under 64 tokens, so Fast mode reads them on the GPU; the NPU only takes the long prompt. On the
+The short prompts are under 64 tokens, so Fast mode reads them on the GPU; the NPU only takes the long prompt. On
+short prompts Fast mode writes at about the same speed as Exact mode (one run per prompt, and runs vary: an earlier
+Fast List run wrote 12.06 tok/s); its gain is reading long prompts, 14.00 against 8.87 tok/s. On the
 Fold8 the NPU path matched the GPU on 64 of 64 teacher-forced tokens (KL 0.0022). The Galaxy S26 Ultra has not been
 measured on this build yet.
 
