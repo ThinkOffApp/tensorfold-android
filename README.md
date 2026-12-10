@@ -19,7 +19,7 @@
 
 <p align="center">
   <strong>Two licences:</strong> the app in this repository (UI, voice, build scripts) is <a href="LICENSE">AGPL-3.0</a>.<br>
-  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/android-vulkan">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository. <a href="#licences">Details</a>
+  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/npu-hmx-prefill">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository. <a href="#licences">Details</a>
 </p>
 
 ---
@@ -28,6 +28,7 @@
 > **Preview release.** Measured on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra** only; no other phone
 > has been tried yet. The app runs the model on the phone's GPU through Vulkan (no CPU path). The numbers below
 > use the engine's speed settings (4-bit dense weights and two tokens per pass); see [Measured Numbers](#measured-numbers).
+> Version 0.4.0 adds **Fast mode**, which reads the prompt on the phone's NPU (Snapdragon Hexagon) instead of the GPU.
 
 ## Demo Video
 
@@ -52,6 +53,11 @@ No server and no cloud calls: the 35B language model, speech recognition and spo
   shaders; a phone without Vulkan 1.2 cannot run it.
 - **Two tokens per pass:** a small draft head (made from the model by a script, see below) guesses the next token, and
   one GPU pass checks both. When the guess is right, that pass gives two tokens.
+- **Exact mode and Fast mode (Settings):** Exact mode (the default) uses 4-bit cached experts and runs everything on the
+  GPU. Fast mode uses 2-bit cached experts, so more of them fit in memory, and on Snapdragon phones reads prompts of 64
+  tokens or more on the NPU (Hexagon HMX matrix unit) through `libhmx_prefill_skel.so`. Fast mode is faster and less
+  exact. On phones without that NPU, or without the library, the prompt is read on the GPU. On 12 GB phones Fast mode
+  caps the expert cache at 3072 MB to leave room for the NPU's copy of the weights.
 - **On-device voice (`SpeechLoop`, `SpeechText`):** Android's own on-device speech recogniser and text-to-speech, with
   no network fallback. Listening is off while the model writes and speaks, so it does not hear its own reply.
 - **Chat UI (`ChatActivity`):** streaming text, Stop, New chat, conversation settings.
@@ -59,6 +65,28 @@ No server and no cloud calls: the 35B language model, speech recognition and spo
 ---
 
 ## Measured Numbers
+
+### 0.4.0 on the Galaxy Z Fold8 (10 December 2026)
+
+Engine branch `npu-hmx-prefill`: Fast mode on commit `ae4e46a4c` with the app's automatic expert cache (3072 MB on a
+12 GB phone); Exact mode on the commits just before it, whose Exact path is the same, with a 4608 MB expert cache. Each
+run is a fresh process on a phone cooled to thermal status 0 first, running on battery, Power Saving off.
+
+| Prompt | Exact: reading the prompt | Exact: writing | Fast: reading the prompt | Fast: writing |
+| --- | ---: | ---: | ---: | ---: |
+| Story (lighthouse) | 8.02 tok/s | **9.02 tok/s** | not run | not run |
+| Short fact (Finland) | 10.20 tok/s | **10.30 tok/s** | not run | not run |
+| Finnish (sauna) | 10.09 tok/s | **8.73 tok/s** | 8.09 tok/s | **11.09 tok/s** |
+| List (Norway, 10 items) | 7.77 tok/s | **10.54 tok/s** | 6.13 tok/s | **12.06 tok/s** |
+| Arithmetic (train) | 8.84 tok/s | **10.37 tok/s** | not run | not run |
+| Code (palindrome) | 9.60 tok/s | **7.75 tok/s** | not run | not run |
+| Long prompt (551 tokens in) | 8.87 tok/s (mean) | 5.32 tok/s (mean) | **14.00 tok/s** | 9.11 tok/s (32 tokens) |
+
+The short prompts are under 64 tokens, so Fast mode reads them on the GPU; the NPU only takes the long prompt. On the
+Fold8 the NPU path matched the GPU on 64 of 64 teacher-forced tokens (KL 0.0022). The Galaxy S26 Ultra has not been
+measured on this build yet.
+
+### Exact mode on both phones (9 December 2026)
 
 ![Measured decode speed on the Galaxy Z Fold8 and Galaxy S26 Ultra](docs/img/android-metrics.png)
 
@@ -116,15 +144,20 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 ### Prerequisites
 
 JDK 17 or newer, Android SDK 36, NDK 27.2, Zig 0.17.0, and an engine checkout at the commit in `engine-pin.json`.
+The NPU library for Fast mode also needs Qualcomm's Hexagon SDK (6.7, under Qualcomm's own licence) to build; without
+it the app still builds and Fast mode reads prompts on the GPU.
 
 ```sh
 export ANDROID_HOME=...          # Android SDK
 export ANDROID_NDK_HOME=...      # NDK 27.2
 export ZIG=...                   # Zig 0.17.0
-git clone -b android-vulkan https://github.com/ThinkOffApp/TensorFold ../TensorFold
-git -C ../TensorFold checkout d7e9f05617daf7d76cc3c9d5b448cff6ab78cfa1   # the commit in engine-pin.json
+git clone -b npu-hmx-prefill https://github.com/ThinkOffApp/TensorFold ../TensorFold
+git -C ../TensorFold checkout ae4e46a4c48827146125051d41f51ac35c311bcc   # the commit in engine-pin.json
 export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
 sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
+# optional, Fast mode on the NPU: needs the Hexagon SDK
+sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
+cp ../TensorFold/vulkan_m1/hmx/build/libhmx_prefill_skel.so app/src/main/jniLibs/arm64-v8a/
 ./gradlew assembleDebug
 ```
 
@@ -186,7 +219,8 @@ Two different licences apply to what ends up on the phone. GitHub's sidebar only
 | Part | Licence | Where it lives |
 | --- | --- | --- |
 | **The app** (UI, voice, build scripts) | **AGPL-3.0-only** | This repository, [`LICENSE`](LICENSE) |
-| **The TensorFold engine** (runs the model) | **Apache License 2.0** | [ThinkOffApp/TensorFold](https://github.com/ThinkOffApp/TensorFold/tree/android-vulkan), a fork of [ashhart/TensorFold](https://github.com/ashhart/TensorFold) |
+| **The TensorFold engine** (runs the model) | **Apache License 2.0** | [ThinkOffApp/TensorFold](https://github.com/ThinkOffApp/TensorFold/tree/npu-hmx-prefill), a fork of [ashhart/TensorFold](https://github.com/ashhart/TensorFold) |
+| **The NPU kernels** (`libhmx_prefill_skel.so`, Fast mode) | MIT, adapted from [llama.cpp](https://github.com/ggml-org/llama.cpp) `ggml-hexagon`, notice kept | In the engine repository, `vulkan_m1/hmx/`. No Qualcomm SDK source is compiled in |
 | **The model** (`Qwen4-35B-A3B-NVFP4`) | Apache License 2.0, by its authors | [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4), downloaded separately, never stored here |
 | **Names and logos** | Not licensed | See below |
 
@@ -208,4 +242,4 @@ Not covered by that licence:
 
 Pull requests, bug reports and suggestions are welcome. Contributions to this repository are accepted under the
 repository's licence, AGPL-3.0-only. Changes to the engine itself belong in the
-[engine repository](https://github.com/ThinkOffApp/TensorFold/tree/android-vulkan).
+[engine repository](https://github.com/ThinkOffApp/TensorFold/tree/npu-hmx-prefill).
