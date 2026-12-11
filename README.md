@@ -256,7 +256,7 @@ Three licences apply to the code that ends up on the phone (the model has its ow
 | **The TensorFold engine** (runs the model) | **Apache License 2.0** | [ThinkOffApp/TensorFold](https://github.com/ThinkOffApp/TensorFold/tree/android-0.4.0), a fork of [ashhart/TensorFold](https://github.com/ashhart/TensorFold) |
 | **The NPU kernels** (`libhmx_prefill_skel.so`, Fast mode) | MIT, adapted from [llama.cpp](https://github.com/ggml-org/llama.cpp) `ggml-hexagon`, notice kept | In the engine repository, `vulkan_m1/hmx/`. No Qualcomm SDK source is compiled in |
 | **The model** (`Qwen4-35B-A3B-NVFP4`) | Apache License 2.0, by its authors | [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4), downloaded separately, never stored here |
-| **Names and logos** | Not licensed | See below |
+| **Names and logos** | Not licensed | [`TRADEMARKS.md`](TRADEMARKS.md) |
 
 The app code in this repository (everything under `app/`, `scripts/` and `tests/`, and the build files) is licensed
 under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). See `LICENSE`.
@@ -269,8 +269,10 @@ Not covered by that licence:
   this repository). The engine is licensed under the Apache License 2.0 by its authors, the TensorFold contributors. We
   do not relicense it.
 - **The models.** Each model has its own licence.
-- **Names and logos.** The TensorFold name and logo belong to the TensorFold project. The image file is in the
-  repository so that the app builds. A redistributed or modified version must use its own name and artwork.
+- **Names and logos.** The LocalFrontier name and icon and the ThinkOff name and heart logo are not licensed under
+  the AGPL. The TensorFold name and logo belong to the TensorFold project. The image files are in the repository so
+  that the app builds. A redistributed or modified version must use its own name and artwork. See
+  [`TRADEMARKS.md`](TRADEMARKS.md).
 
 ### Contributions
 
