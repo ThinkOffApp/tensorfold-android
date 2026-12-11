@@ -246,6 +246,8 @@ public final class ChatActivity extends Activity {
     private long genStartNano = 0;
     private long firstTokenNano = 0;
     private JSONArray history = new JSONArray();
+    /** The bubbles as shown, {role, text} in order, so a saved chat can be drawn again; see ChatStore. */
+    private JSONArray bubbles = new JSONArray();
 
     private final Runnable elapsedTicker = new Runnable() {
         @Override
@@ -435,6 +437,7 @@ public final class ChatActivity extends Activity {
 
         buildWelcomeView();
         refreshModelCheck();
+        restoreChat();
         updateActionButton();
         updateNewChatButton();
         updateVoiceButton(false);
@@ -504,7 +507,10 @@ public final class ChatActivity extends Activity {
         canvasToggleBtn.setTextColor(TEXT_MUTED);
         canvasToggleBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
         canvasToggleBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
-        canvasToggleBtn.setOnClickListener(v -> toggleCanvasMode());
+        canvasToggleBtn.setOnClickListener(v -> {
+            toggleCanvasMode();
+            saveChat();
+        });
         LinearLayout.LayoutParams canvasLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         canvasLp.setMarginEnd(dp(6));
@@ -1288,6 +1294,43 @@ public final class ChatActivity extends Activity {
         return new AssistantBubble(body, spinner);
     }
 
+    /** A finished reply drawn the way generate() leaves it: no spinner, normal text, code and bold styled. */
+    private void addFinishedAssistantBubble(String text) {
+        AssistantBubble reply = addAssistantBubble();
+        reply.spinner.setVisibility(View.GONE);
+        reply.body.setTextColor(TEXT_SOFT);
+        reply.body.setTypeface(null, Typeface.NORMAL);
+        reply.body.setText(styled(text));
+    }
+
+    /** Saves the chat when no reply is streaming; a reply cut short by a kill is simply not kept. */
+    private void saveChat() {
+        if (busy || bubbles.length() == 0) return;
+        ChatStore.save(getFilesDir(), history, bubbles, canvasMode, lastCanvasHtml);
+    }
+
+    /**
+     * Draws the chat saved before Android killed the app in the background. The engine starts empty in a new
+     * process and is sent the whole history each turn, so the next message reads the restored chat again.
+     */
+    private void restoreChat() {
+        JSONObject saved = ChatStore.load(getFilesDir());
+        if (saved == null || saved.optJSONArray("bubbles").length() == 0) return;
+        history = saved.optJSONArray("history");
+        bubbles = saved.optJSONArray("bubbles");
+        for (int i = 0; i < bubbles.length(); i++) {
+            JSONObject b = bubbles.optJSONObject(i);
+            if (b == null) continue;
+            if ("user".equals(b.optString("role"))) {
+                addUserBubble(b.optString("text"));
+            } else {
+                addFinishedAssistantBubble(b.optString("text"));
+            }
+        }
+        if (saved.has("canvasHtml")) loadCanvasHtml(saved.optString("canvasHtml"));
+        if (saved.optBoolean("canvas") != canvasMode) toggleCanvasMode();
+    }
+
     private void loadCanvasHtml(String html) {
         lastCanvasHtml = html;
         canvasEmptyHint.setVisibility(View.GONE);
@@ -1326,6 +1369,8 @@ public final class ChatActivity extends Activity {
         voice.stop();
         epoch++;
         history = new JSONArray();
+        bubbles = new JSONArray();
+        ChatStore.clear(getFilesDir());
         messages.removeAllViews();
         welcomeContainer.setVisibility(View.VISIBLE);
         EngineBridge.reset();
@@ -1364,6 +1409,7 @@ public final class ChatActivity extends Activity {
             boolean canvasChat = first != null && CANVAS_SYSTEM.equals(first.optString("content"));
             history.put(new JSONObject().put("role", "user").put("content",
                     canvasMode && !canvasChat ? prompt + CANVAS_TURN : prompt));
+            bubbles.put(new JSONObject().put("role", "user").put("text", prompt));
         } catch (JSONException e) {
             setStatus("Message could not be encoded", DOT_ERROR, false);
             return;
@@ -1455,6 +1501,8 @@ public final class ChatActivity extends Activity {
                     if (success[0]) {
                         String fullReply = answer.toString();
                         AgentTools.Parsed parsed = tools && !stoppedByUser ? AgentTools.parse(fullReply) : null;
+                        String display = tools ? AgentTools.visible(fullReply) : fullReply;
+                        if (display.isEmpty() && tools) display = "…";
                         try {
                             if (parsed != null && !parsed.calls.isEmpty()) {
                                 JSONArray calls = new JSONArray();
@@ -1471,7 +1519,8 @@ public final class ChatActivity extends Activity {
                                     followUp |= r.answer;
                                 }
                                 followUp &= depth < 2;
-                                reply.body.setText(styled(lines.toString()));
+                                display = lines.toString();
+                                reply.body.setText(styled(display));
                                 spoken = said.toString();
                             } else {
                                 history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
@@ -1479,7 +1528,8 @@ public final class ChatActivity extends Activity {
                                 if (parsed != null && depth < 2 && AgentTools.claimsAction(parsed.text)) {
                                     // Said it did something, ran nothing: ask once more, out of the user's sight.
                                     history.put(new JSONObject().put("role", "user").put("content", AgentTools.NUDGE));
-                                    reply.body.setText(styled(parsed.text + "\n⚠️ Not done yet: no tool ran. Asking the model to make the call…"));
+                                    display = parsed.text + "\n⚠️ Not done yet: no tool ran. Asking the model to make the call…";
+                                    reply.body.setText(styled(display));
                                     followUp = true;
                                 }
                             }
@@ -1497,6 +1547,10 @@ public final class ChatActivity extends Activity {
                                         + "here. Canvas runs HTML and JavaScript, not Python: ask for it as an HTML page.");
                             }
                         }
+                        try {
+                            bubbles.put(new JSONObject().put("role", "assistant").put("text", display));
+                        } catch (JSONException ignored) {
+                        }
                     } else {
                         history = new JSONArray();
                     }
@@ -1506,6 +1560,7 @@ public final class ChatActivity extends Activity {
                         generate(addAssistantBubble(), depth + 1, true);
                         return;
                     }
+                    if (epoch == turn) saveChat();
                     updateActionButton();
                     updateVoiceButton(voice.active());
                     updateNewChatButton();
