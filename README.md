@@ -34,8 +34,9 @@
 > use the engine's speed settings (4-bit dense weights and two tokens per pass); see [Measured Numbers](#measured-numbers).
 > Version 0.4.0 adds **Fast mode**, which reads the prompt on the phone's NPU (Snapdragon Hexagon) instead of the GPU.
 > Version 0.4.1 adds a **GPU self-check**: before the first reply it asks the model one question with a known answer,
-> and if the phone's GPU gets it wrong the app says so instead of showing garbage. The check logs the GPU driver build
-> to logcat (tag `TensorFold`), which helps us tell phones with the same chip apart.
+> and if the phone's GPU gets it wrong the app says so instead of showing garbage. If replies look wrong, open
+> **Settings > Copy diagnostics** and paste the result into a GitHub issue: it lists the app version, phone, Android
+> version, chip, GPU driver build and the self-check's answer, and no chat text.
 
 <p align="center">
   <img src="docs/img/android-0.4.0.png" alt="TensorFold for Android 0.4.0 on a Galaxy Z Fold8: the model wrote a fireworks animation, shown live next to its code. Fast mode, best runs: Fold8 22.5 tok/s prompt reading and 15.1 tok/s writing; S26 Ultra 19.6 and 13.6 tok/s. Exact mode: Fold8 8.9 and 10.5, S26 Ultra 9.4 and 11.3 tok/s." width="100%">

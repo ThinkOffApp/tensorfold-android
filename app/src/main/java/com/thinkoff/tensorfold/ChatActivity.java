@@ -108,6 +108,38 @@ public final class ChatActivity extends Activity {
             "[{\"role\":\"user\",\"content\":\"What is the capital of Finland? Answer in one short sentence.\"}]";
     private static final String GPU_CHECK_EXPECT = "Helsinki";
     private static final String GPU_CHECK_OVERRIDE = "gpu_check_override";
+    private static final String GPU_CHECK_ANSWER = "gpu_check_answer";
+
+    /**
+     * What a tester can copy and send us when replies are garbage: app version, chip, GPU driver build, Android
+     * version, phone model, mode and the self-check's answer to its fixed question. No chat text is included.
+     */
+    private String diagnostics() {
+        String version = "?";
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            version = info.versionName + " (" + info.getLongVersionCode() + ")";
+        } catch (Exception ignored) {
+        }
+        String verdict = getPreferences(0).getString(gpuCheckKey(), "not run yet");
+        String answer = getPreferences(0).getString(GPU_CHECK_ANSWER, "");
+        return "LocalFrontier diagnostics\n"
+                + "App: " + getPackageName() + " " + version + "\n"
+                + "Phone: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "\n"
+                + "Android: " + android.os.Build.VERSION.RELEASE + " (SDK " + android.os.Build.VERSION.SDK_INT + ")\n"
+                + "Chip: " + socName() + "\n"
+                + "GPU: " + GpuInfo.describe() + "\n"
+                + "Mode: " + (getPreferences(0).getBoolean("fast_mode_q2", false) ? "Fast" : "Exact") + "\n"
+                + "GPU self-check: " + verdict
+                + (getPreferences(0).getBoolean(GPU_CHECK_OVERRIDE, false) ? " (Try anyway on)" : "") + "\n"
+                + "Self-check answer (expected to contain Helsinki): " + answer + "\n";
+    }
+
+    private void copyDiagnostics() {
+        android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("LocalFrontier diagnostics", diagnostics()));
+        Toast.makeText(this, "Diagnostics copied. Paste them into your message to us.", Toast.LENGTH_LONG).show();
+    }
 
     private String gpuCheckKey() {
         long installed = 0;
@@ -140,7 +172,7 @@ public final class ChatActivity extends Activity {
             if (stoppedByUser) return null;
             verdict = out.indexOf(GPU_CHECK_EXPECT) >= 0 ? "ok" : "fail";
             runOnUiThread(() -> setStatus("Thinking on device…", MAGENTA, true));
-            getPreferences(0).edit().putString(key, verdict).apply();
+            getPreferences(0).edit().putString(key, verdict).putString(GPU_CHECK_ANSWER, out.toString()).apply();
             android.util.Log.i("TensorFold", "GPU self-check " + verdict + " on " + socName() + " (" + GpuInfo.describe() + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "): " + out);
         }
         return "ok".equals(verdict) || getPreferences(0).getBoolean(GPU_CHECK_OVERRIDE, false);
@@ -157,13 +189,15 @@ public final class ChatActivity extends Activity {
         reply.body.setText("This phone's GPU isn't supported yet (chip " + socName() + ", " + GpuInfo.describe()
                 + "). The model's start-up check gave a wrong answer, so its replies here would be garbage. "
                 + "LocalFrontier is tested on the Galaxy Z Fold8 and Galaxy S26 Ultra; another phone's GPU driver "
-                + "can give different results even with the same chip. Support for more phones is coming.");
+                + "can give different results even with the same chip. Support for more phones is coming. To help, tap "
+                + "Copy details and send them to us (GitHub issue or support@localfrontier.app).");
         setStatus("GPU not supported yet", DOT_ERROR, false);
         new AlertDialog.Builder(this)
                 .setTitle("GPU not supported yet")
                 .setMessage("The start-up check failed on this phone (" + socName() + "), so answers would be "
                         + "wrong. You can still try, but expect garbage.")
                 .setPositiveButton("OK", null)
+                .setNeutralButton("Copy details", (d, w) -> copyDiagnostics())
                 .setNegativeButton("Try anyway", (d, w) ->
                         getPreferences(0).edit().putBoolean(GPU_CHECK_OVERRIDE, true).apply())
                 .show();
@@ -1520,6 +1554,7 @@ public final class ChatActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Settings")
                 .setView(fields)
+                .setNeutralButton("Copy diagnostics", (d, w) -> copyDiagnostics())
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", null)
                 .create();
