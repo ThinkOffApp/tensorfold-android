@@ -181,6 +181,17 @@ public final class ChatActivity extends Activity {
         return d;
     }
 
+    private boolean defaultFastMode() {
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am != null) {
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            // Default to 2-bit cached experts on 8 GB phones so twice as many experts fit in RAM.
+            if (mi.totalMem > 0 && mi.totalMem < 10L * 1024 * 1024 * 1024) return true;
+        }
+        return false;
+    }
+
     /**
      * Engine switches read from the environment. Exact mode: 4-bit experts on the GPU, bit-identical output.
      * Fast mode: 2-bit experts, and the prompt is read in chunks of 128 tokens with the dense layers on the
@@ -188,10 +199,16 @@ public final class ChatActivity extends Activity {
      */
     private void applyEngineEnv(boolean fastMode) {
         boolean npu = fastMode;
+        int cacheMb = getPreferences(0).getInt("expert_cache_mb", 0);
         try {
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
             Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
             Os.setenv("TF_VK_PREFILL_CHUNK", npu ? "128" : "0", true);
+            if (cacheMb >= 256) {
+                Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
+            } else {
+                Os.unsetenv("TF_VK_CACHE_MB");
+            }
             // The NPU looks for its kernel library in the app's own native library folder first.
             Os.setenv("ADSP_LIBRARY_PATH", getApplicationInfo().nativeLibraryDir
                     + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
@@ -206,7 +223,7 @@ public final class ChatActivity extends Activity {
         w.setStatusBarColor(BG);
         w.setNavigationBarColor(BG);
 
-        applyEngineEnv(getPreferences(0).getBoolean("fast_mode_q2", false));
+        applyEngineEnv(getPreferences(0).getBoolean("fast_mode_q2", defaultFastMode()));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1426,9 +1443,22 @@ public final class ChatActivity extends Activity {
         fastBox.setText("Fast Mode (2-bit experts, and the prompt read on the NPU on Snapdragon phones: faster, less exact)");
         fastBox.setTextColor(LAVENDER);
         fastBox.setTextSize(13.5f);
-        fastBox.setChecked(getPreferences(0).getBoolean("fast_mode_q2", false));
+        fastBox.setChecked(getPreferences(0).getBoolean("fast_mode_q2", defaultFastMode()));
         fastBox.setPadding(0, dp(14), 0, dp(4));
         fields.addView(fastBox);
+
+        TextView cacheLabel = new TextView(this);
+        cacheLabel.setText("Expert cache MB (0 = auto; try 512-1280 on 8 GB phones)");
+        cacheLabel.setTextColor(LAVENDER);
+        cacheLabel.setTextSize(13);
+        cacheLabel.setPadding(0, dp(10), 0, 0);
+        fields.addView(cacheLabel);
+
+        EditText cacheEdit = new EditText(this);
+        cacheEdit.setTextColor(Color.WHITE);
+        cacheEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        cacheEdit.setText(String.valueOf(getPreferences(0).getInt("expert_cache_mb", 0)));
+        fields.addView(cacheEdit);
 
         android.widget.CheckBox toolsBox = new android.widget.CheckBox(this);
         toolsBox.setText("Tools: timer, alarm, calendar, messages, notes (you confirm each in its own app; adds about 140 tokens to the first prompt of a chat)");
@@ -1457,12 +1487,24 @@ public final class ChatActivity extends Activity {
                 silence.setError("Enter 0.5 to 5.0 seconds");
                 return;
             }
+            int cacheMb;
+            try {
+                cacheMb = Integer.parseInt(cacheEdit.getText().toString().trim());
+            } catch (NumberFormatException e) {
+                cacheEdit.setError("Enter 0 (auto) or 256 to 4608");
+                return;
+            }
+            if (cacheMb != 0 && (cacheMb < 256 || cacheMb > 4608)) {
+                cacheEdit.setError("Enter 0 (auto) or 256 to 4608");
+                return;
+            }
             int ms = (int) Math.round(seconds * 1000);
             boolean fastMode = fastBox.isChecked();
             getPreferences(0).edit()
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
                     .putBoolean("fast_mode_q2", fastMode)
+                    .putInt("expert_cache_mb", cacheMb)
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
             applyEngineEnv(fastMode);
