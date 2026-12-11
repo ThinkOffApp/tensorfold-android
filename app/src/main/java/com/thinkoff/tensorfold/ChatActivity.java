@@ -141,7 +141,7 @@ public final class ChatActivity extends Activity {
             verdict = out.indexOf(GPU_CHECK_EXPECT) >= 0 ? "ok" : "fail";
             runOnUiThread(() -> setStatus("Thinking on device…", MAGENTA, true));
             getPreferences(0).edit().putString(key, verdict).apply();
-            android.util.Log.i("TensorFold", "GPU self-check " + verdict + " on " + socName() + ": " + out);
+            android.util.Log.i("TensorFold", "GPU self-check " + verdict + " on " + socName() + " (" + GpuInfo.describe() + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "): " + out);
         }
         return "ok".equals(verdict) || getPreferences(0).getBoolean(GPU_CHECK_OVERRIDE, false);
     }
