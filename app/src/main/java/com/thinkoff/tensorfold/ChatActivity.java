@@ -154,10 +154,10 @@ public final class ChatActivity extends Activity {
     private void showGpuUnsupported(AssistantBubble reply) {
         reply.body.setTextColor(DOT_ERROR);
         reply.body.setTypeface(null, Typeface.NORMAL);
-        reply.body.setText("This phone's GPU isn't supported yet (chip " + socName() + "). The model's start-up "
-                + "check gave a wrong answer, so its replies here would be garbage. LocalFrontier is tested on "
-                + "Snapdragon 8 Elite Gen 5 phones (Galaxy Z Fold8, Galaxy S26 Ultra); support for more chips "
-                + "is coming.");
+        reply.body.setText("This phone's GPU isn't supported yet (chip " + socName() + ", " + GpuInfo.describe()
+                + "). The model's start-up check gave a wrong answer, so its replies here would be garbage. "
+                + "LocalFrontier is tested on the Galaxy Z Fold8 and Galaxy S26 Ultra; another phone's GPU driver "
+                + "can give different results even with the same chip. Support for more phones is coming.");
         setStatus("GPU not supported yet", DOT_ERROR, false);
         new AlertDialog.Builder(this)
                 .setTitle("GPU not supported yet")
