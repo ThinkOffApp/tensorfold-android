@@ -66,6 +66,17 @@ public final class ChatActivity extends Activity {
     private static final String CANVAS_SYSTEM =
             "Reply with one self-contained HTML page inside a single ```html code block using plain HTML5 canvas (sized to window.innerWidth x window.innerHeight) and vanilla JavaScript, with no external libraries or network calls.";
 
+    /** Shown in the empty Canvas pane: it is a web view, so only HTML and JavaScript run there. */
+    private static final String CANVAS_HINT = "Live HTML / Canvas Preview\n\nAsk TensorFold to build an interactive "
+            + "animation or page and it renders here automatically.\n\nCanvas runs HTML and JavaScript, not Python.";
+    /**
+     * Added to each message sent while Canvas is on, unless the chat began in Canvas mode (its system message
+     * already asks for this): with Canvas turned on mid-chat the model otherwise keeps the chat's language, for
+     * example Python turtle code, which the web view cannot run.
+     */
+    private static final String CANVAS_TURN = "\n\n(Canvas is on: answer with one self-contained HTML page in a single "
+            + "```html code block, using HTML5 canvas and vanilla JavaScript, not Python, with no external libraries.)";
+
     private String defaultSystemInstruction() {
         String name = null;
         try {
@@ -672,7 +683,7 @@ public final class ChatActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         canvasEmptyHint = new TextView(this);
-        canvasEmptyHint.setText("Live HTML / Canvas Preview\n\nAsk TensorFold to build an interactive animation or page — it will render here automatically.");
+        canvasEmptyHint.setText(CANVAS_HINT);
         canvasEmptyHint.setTextColor(TEXT_MUTED);
         canvasEmptyHint.setTextSize(13.5f);
         canvasEmptyHint.setGravity(Gravity.CENTER);
@@ -1349,7 +1360,10 @@ public final class ChatActivity extends Activity {
                     history.put(new JSONObject().put("role", "system").put("content", system));
                 }
             }
-            history.put(new JSONObject().put("role", "user").put("content", prompt));
+            JSONObject first = history.optJSONObject(0);
+            boolean canvasChat = first != null && CANVAS_SYSTEM.equals(first.optString("content"));
+            history.put(new JSONObject().put("role", "user").put("content",
+                    canvasMode && !canvasChat ? prompt + CANVAS_TURN : prompt));
         } catch (JSONException e) {
             setStatus("Message could not be encoded", DOT_ERROR, false);
             return;
@@ -1478,6 +1492,9 @@ public final class ChatActivity extends Activity {
                             String html = extractHtml(fullReply);
                             if (html != null) {
                                 loadCanvasHtml(html);
+                            } else if (lastCanvasHtml == null && fullReply.contains("```")) {
+                                canvasEmptyHint.setText("This reply has no HTML page, so there is nothing to run "
+                                        + "here. Canvas runs HTML and JavaScript, not Python: ask for it as an HTML page.");
                             }
                         }
                     } else {
