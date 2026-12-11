@@ -93,10 +93,81 @@ public final class ChatActivity extends Activity {
     private SpeechLoop voice;
     private ModelDownloader downloader;
     private static final int NOTIFICATION_REQUEST = 7341;
-    private boolean stoppedByUser;
+    private volatile boolean stoppedByUser;
     private boolean canvasMode = false;
     private boolean modelLoadedOnce = false;
     private String lastCanvasHtml = null;
+
+    /**
+     * GPU self-check: one hidden question with a known answer, run once per install before the first reply.
+     * The engine decodes greedily, so a working GPU gives the same answer every time; the reference is the
+     * Fold8 (Adreno 840) run in vulkan_m1/gpu_reference_chats.json ("The capital of Finland is Helsinki.").
+     * A GPU whose shaders compute wrong values (seen on Adreno 830) answers with garbage instead.
+     */
+    private static final String GPU_CHECK_MESSAGES =
+            "[{\"role\":\"user\",\"content\":\"What is the capital of Finland? Answer in one short sentence.\"}]";
+    private static final String GPU_CHECK_EXPECT = "Helsinki";
+    private static final String GPU_CHECK_OVERRIDE = "gpu_check_override";
+
+    private String gpuCheckKey() {
+        long installed = 0;
+        try {
+            installed = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+        } catch (Exception ignored) {
+        }
+        return "gpu_check@" + installed;
+    }
+
+    /**
+     * Runs on the worker thread. Returns true when the GPU passed (now or on an earlier run), false when it
+     * failed, and null when the user pressed stop during the check (nothing is saved then).
+     */
+    private Boolean gpuSelfCheck(String modelPath) {
+        String key = gpuCheckKey();
+        String verdict = getPreferences(0).getString(key, null);
+        if (verdict == null) {
+            runOnUiThread(() -> setStatus("Checking this phone's GPU (once)…", MAGENTA, true));
+            final StringBuilder out = new StringBuilder();
+            try {
+                EngineBridge.generate(modelPath, GPU_CHECK_MESSAGES, delta -> {
+                    out.setLength(0);
+                    out.append(new String(delta, StandardCharsets.UTF_8));
+                    if (out.indexOf(GPU_CHECK_EXPECT) >= 0 || out.length() > 120) EngineBridge.stop();
+                });
+            } catch (RuntimeException e) {
+                return true; // an engine error is reported by the real turn; the check judges only wrong answers
+            }
+            if (stoppedByUser) return null;
+            verdict = out.indexOf(GPU_CHECK_EXPECT) >= 0 ? "ok" : "fail";
+            runOnUiThread(() -> setStatus("Thinking on device…", MAGENTA, true));
+            getPreferences(0).edit().putString(key, verdict).apply();
+            android.util.Log.i("TensorFold", "GPU self-check " + verdict + " on " + socName() + ": " + out);
+        }
+        return "ok".equals(verdict) || getPreferences(0).getBoolean(GPU_CHECK_OVERRIDE, false);
+    }
+
+    private static String socName() {
+        String soc = android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MODEL : "";
+        return (soc == null || soc.isEmpty() || "unknown".equalsIgnoreCase(soc)) ? android.os.Build.HARDWARE : soc;
+    }
+
+    private void showGpuUnsupported(AssistantBubble reply) {
+        reply.body.setTextColor(DOT_ERROR);
+        reply.body.setTypeface(null, Typeface.NORMAL);
+        reply.body.setText("This phone's GPU isn't supported yet (chip " + socName() + "). The model's start-up "
+                + "check gave a wrong answer, so its replies here would be garbage. LocalFrontier is tested on "
+                + "Snapdragon 8 Elite Gen 5 phones (Galaxy Z Fold8, Galaxy S26 Ultra); support for more chips "
+                + "is coming.");
+        setStatus("GPU not supported yet", DOT_ERROR, false);
+        new AlertDialog.Builder(this)
+                .setTitle("GPU not supported yet")
+                .setMessage("The start-up check failed on this phone (" + socName() + "), so answers would be "
+                        + "wrong. You can still try, but expect garbage.")
+                .setPositiveButton("OK", null)
+                .setNegativeButton("Try anyway", (d, w) ->
+                        getPreferences(0).edit().putBoolean(GPU_CHECK_OVERRIDE, true).apply())
+                .show();
+    }
 
     private LinearLayout splitRow;
     private LinearLayout chatPane;
@@ -1281,6 +1352,14 @@ public final class ChatActivity extends Activity {
 
         worker.execute(() -> {
             try {
+                if (depth == 0) {
+                    Boolean gpuOk = gpuSelfCheck(modelPath);
+                    if (gpuOk == null) return;
+                    if (!gpuOk) {
+                        runOnUiThread(() -> showGpuUnsupported(reply));
+                        return;
+                    }
+                }
                 EngineBridge.generate(modelPath, formatted, delta -> runOnUiThread(() -> {
                     if (epoch != turn) return;
                     if (firstTokenNano == 0) {
