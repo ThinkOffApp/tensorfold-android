@@ -486,6 +486,13 @@ final class ModelDownloader {
             if (rangeStart > 0) {
                 conn.setRequestProperty("Range", "bytes=" + rangeStart + "-");
             }
+            // Registered before the first network wait, so pause() can also close a connection that hangs on the
+            // response headers.
+            activeConn = conn;
+            if (cancelled.get()) {
+                conn.disconnect();
+                throw new IOException("paused");
+            }
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
