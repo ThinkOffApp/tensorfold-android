@@ -12,10 +12,26 @@ final class ChatContext {
     private ChatContext() {}
 
     static int estimate(JSONObject m) {
-        int chars = m.optString("content").length();
+        String text = m.optString("content");
         JSONArray calls = m.optJSONArray("tool_calls");
-        if (calls != null) chars += calls.toString().length();
-        return chars / 3 + 8;
+        if (calls != null) text += calls.toString();
+        return tokens(text) + 8;
+    }
+
+    /**
+     * Estimated tokens: a third of a token per Latin character, but a whole one per CJK, kana, hangul or other wide
+     * script character and per emoji, which the tokenizer rarely merges. An estimate, not a count: the engine's own
+     * limit still stands, and two failures in a row start the chat fresh (ChatActivity).
+     */
+    static int tokens(String s) {
+        int narrow = 0, wide = 0;
+        for (int i = 0; i < s.length(); ) {
+            int c = s.codePointAt(i);
+            i += Character.charCount(c);
+            if (c < 0x0250 || (c >= 0x2000 && c < 0x2E80)) narrow++;
+            else wide++;
+        }
+        return (narrow + 2) / 3 + wide;
     }
 
     /** The chat itself when it fits; otherwise a copy with the oldest turns left out (never the last one). */

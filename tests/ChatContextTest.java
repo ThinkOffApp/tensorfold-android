@@ -32,6 +32,8 @@ public final class ChatContextTest {
 
         JSONArray huge = new JSONArray().put(m("system", "a")).put(m("user", "z".repeat(9000)));
         check(ChatContext.fit(huge, 1000).length() == 2, "last turn dropped");
+        check(ChatContext.tokens("日本語のテキスト") == 8, "CJK counts one each");
+        check(ChatContext.tokens("hello world!") == 4, "Latin a third each");
         System.out.println("ChatContextTest ok");
     }
 }
