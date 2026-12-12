@@ -1393,6 +1393,8 @@ public final class ChatActivity extends Activity {
         epoch++;
         history = new JSONArray();
         bubbles = new JSONArray();
+        failedTurns = 0;   // a failure in the old chat must not count toward the new chat's fresh start
+        turnPrompt = null;
         ChatStore.clear(getFilesDir());
         // The new chat starts with an empty Canvas: otherwise the old page stays on screen, the next save writes it
         // into the new chat's file, and the "no HTML page" hint never shows because a page seems to exist.
