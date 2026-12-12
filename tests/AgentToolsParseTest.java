@@ -17,6 +17,17 @@ public final class AgentToolsParseTest {
         check(q.calls.size() == 1, "calls " + q.calls.size());
         check("eggs".equals(q.calls.get(0).args.get("text")), "arg " + q.calls.get(0).args);
         check(!AgentTools.visible(both).contains("eggs"), "real call shown");
+        String tilde = "Example:\n~~~xml\n<function=save_note>\n<parameter=text>\nmilk\n</parameter>\n</function>\n~~~\nDone.";
+        check(AgentTools.parse(tilde).calls.isEmpty(), "~~~ example parsed as a call");
+        String plain = "The format looks like <function=save_note><parameter=text>milk</parameter></function> and that is all.";
+        AgentTools.Parsed r = AgentTools.parse(plain);
+        check(r.calls.isEmpty(), "unfenced example parsed as a call");
+        check(r.text.contains("and that is all."), "unfenced text " + r.text);
+        String real = "Sure.\n<function=set_timer>\n<parameter=minutes>\n10\n</parameter>\n</function>\n</tool_call>";
+        AgentTools.Parsed t = AgentTools.parse(real);
+        check(t.calls.size() == 1 && t.text.equals("Sure."), "real call " + t.calls.size() + " " + t.text);
+        String two = "Okay.\n<function=set_timer><parameter=minutes>5</parameter></function>\n<function=save_note><parameter=text>x</parameter></function>";
+        check(AgentTools.parse(two).calls.size() == 2, "two trailing calls");
         System.out.println("AgentToolsParseTest ok");
     }
 }

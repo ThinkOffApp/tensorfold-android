@@ -94,29 +94,44 @@ final class AgentTools {
     private static final Pattern CALL_START = Pattern.compile("<tool_call>|<?function=[A-Za-z_]+>");
     private static final Pattern PARAM = Pattern.compile("<parameter=([A-Za-z_]+)>\\s*(.*?)\\s*</parameter>", Pattern.DOTALL);
 
+    /**
+     * Only the calls that end the reply run: a call followed by more prose is an example the model is explaining, and
+     * a call inside a ``` or ~~~ code block is a quoted sample. Both stay in the text.
+     */
     static Parsed parse(String reply) {
-        List<Call> calls = new ArrayList<>();
-        StringBuilder text = new StringBuilder();
+        List<int[]> spans = new ArrayList<>();
+        List<Call> found = new ArrayList<>();
         Matcher m = BLOCK.matcher(reply);
-        int last = 0;
         while (m.find()) {
-            if (insideFence(reply, m.start())) continue;   // a quoted example in a code block is text, not a call
-            text.append(reply, last, m.start());
+            if (insideFence(reply, m.start())) continue;
             Map<String, String> args = new LinkedHashMap<>();
             Matcher p = PARAM.matcher(m.group(2));
             while (p.find()) args.put(p.group(1), p.group(2).trim());
-            calls.add(new Call(m.group(1), args));
-            last = m.end();
+            spans.add(new int[]{m.start(), m.end()});
+            found.add(new Call(m.group(1), args));
         }
-        text.append(reply.substring(last));
-        return new Parsed(text.toString().replace("<tool_call>", "").replace("</tool_call>", "").trim(), calls);
+        // Walk back from the end: a call counts while only whitespace (or a closing tag) follows it.
+        int first = spans.size();
+        int tail = reply.length();
+        for (int k = spans.size() - 1; k >= 0; k--) {
+            String after = reply.substring(spans.get(k)[1], tail).replace("</tool_call>", "").replace("<tool_call>", "");
+            if (!after.trim().isEmpty()) break;
+            first = k;
+            tail = spans.get(k)[0];
+        }
+        List<Call> calls = new ArrayList<>(found.subList(first, found.size()));
+        String text = first < spans.size() ? reply.substring(0, spans.get(first)[0]) : reply;
+        return new Parsed(text.replace("<tool_call>", "").replace("</tool_call>", "").trim(), calls);
     }
 
-    /** True when {@code at} lies inside a ``` code block: an odd number of fences opens before it. */
+    /** True when {@code at} lies inside a ``` or ~~~ code block: an odd number of that fence opens before it. */
     static boolean insideFence(String s, int at) {
-        int n = 0;
-        for (int i = s.indexOf("```"); i >= 0 && i < at; i = s.indexOf("```", i + 3)) n++;
-        return n % 2 == 1;
+        for (String f : new String[]{"```", "~~~"}) {
+            int n = 0;
+            for (int i = s.indexOf(f); i >= 0 && i < at; i = s.indexOf(f, i + 3)) n++;
+            if (n % 2 == 1) return true;
+        }
+        return false;
     }
 
     /** What to show (and speak) while a reply streams: everything before a call starts. */
