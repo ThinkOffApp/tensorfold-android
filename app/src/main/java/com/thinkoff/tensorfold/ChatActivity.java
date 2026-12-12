@@ -1371,6 +1371,12 @@ public final class ChatActivity extends Activity {
         history = new JSONArray();
         bubbles = new JSONArray();
         ChatStore.clear(getFilesDir());
+        // The new chat starts with an empty Canvas: otherwise the old page stays on screen, the next save writes it
+        // into the new chat's file, and the "no HTML page" hint never shows because a page seems to exist.
+        lastCanvasHtml = null;
+        canvasWebView.loadUrl("about:blank");
+        canvasEmptyHint.setText(CANVAS_HINT);
+        canvasEmptyHint.setVisibility(View.VISIBLE);
         messages.removeAllViews();
         welcomeContainer.setVisibility(View.VISIBLE);
         EngineBridge.reset();
