@@ -342,6 +342,11 @@ public final class ChatActivity extends Activity {
             // 28.9 tok/s against 21.1 with 128-token chunks and per-token kernels, the same tokens (12 Dec 2026).
             Os.setenv("TF_VK_PREFILL_CHUNK", npu ? "256" : "0", true);
             Os.setenv("TF_VK_PREFILL_MOE_MB", fastMode ? "1" : "0", true);
+            // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
+            // on the next turn. From olekslev's PR #1.
+            int cacheMb = getPreferences(0).getInt("expert_cache_mb", 0);
+            if (cacheMb >= 256) Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
+            else Os.unsetenv("TF_VK_CACHE_MB");
             // The NPU looks for its kernel library in the app's own native library folder first.
             Os.setenv("ADSP_LIBRARY_PATH", getApplicationInfo().nativeLibraryDir
                     + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
@@ -1801,6 +1806,19 @@ public final class ChatActivity extends Activity {
         fastBox.setPadding(0, dp(14), 0, dp(4));
         fields.addView(fastBox);
 
+        TextView cacheLabel = new TextView(this);
+        cacheLabel.setText("Expert cache MB (0 = auto; try 512-1280 on 8 GB phones)");
+        cacheLabel.setTextColor(LAVENDER);
+        cacheLabel.setTextSize(13);
+        cacheLabel.setPadding(0, dp(10), 0, 0);
+        fields.addView(cacheLabel);
+
+        EditText cacheEdit = new EditText(this);
+        cacheEdit.setTextColor(Color.WHITE);
+        cacheEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        cacheEdit.setText(String.valueOf(getPreferences(0).getInt("expert_cache_mb", 0)));
+        fields.addView(cacheEdit);
+
         android.widget.CheckBox toolsBox = new android.widget.CheckBox(this);
         toolsBox.setText("Tools: timer, alarm, calendar, messages, notes (you confirm each in its own app; adds about 140 tokens to the first prompt of a chat)");
         toolsBox.setTextColor(LAVENDER);
@@ -1829,6 +1847,17 @@ public final class ChatActivity extends Activity {
                 silence.setError("Enter 0.5 to 5.0 seconds");
                 return;
             }
+            int cacheMb;
+            try {
+                cacheMb = Integer.parseInt(cacheEdit.getText().toString().trim());
+            } catch (NumberFormatException e) {
+                cacheEdit.setError("Enter 0 (auto) or 256 to 4608");
+                return;
+            }
+            if (cacheMb != 0 && (cacheMb < 256 || cacheMb > 4608)) {
+                cacheEdit.setError("Enter 0 (auto) or 256 to 4608");
+                return;
+            }
             int ms = (int) Math.round(seconds * 1000);
             boolean fastMode = fastBox.isChecked();
             // Only a change the model sees (instructions, mode, tools) starts a new chat; saving the dialog
@@ -1837,13 +1866,17 @@ public final class ChatActivity extends Activity {
             boolean chatChanged = !system.getText().toString().equals(prev.getString("system_text", defaultSystemInstruction()))
                     || fastMode != prev.getBoolean("fast_mode_q2", true)
                     || toolsBox.isChecked() != prev.getBoolean(AgentTools.PREF, true);
+            boolean cacheChanged = cacheMb != prev.getInt("expert_cache_mb", 0);
             getPreferences(0).edit()
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
                     .putBoolean("fast_mode_q2", fastMode)
+                    .putInt("expert_cache_mb", cacheMb)
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
             voice.silenceMillis(ms);
+            // A new cache size keeps the chat: the engine reloads with it on the next turn.
+            if (cacheChanged && !chatChanged) applyEngineEnv(fastMode);
             if (chatChanged) {
                 applyEngineEnv(fastMode);
                 clearChat();
