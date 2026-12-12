@@ -309,7 +309,10 @@ public final class ChatActivity extends Activity {
         try {
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
             Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
-            Os.setenv("TF_VK_PREFILL_CHUNK", npu ? "128" : "0", true);
+            // 256-token chunks with the batched 2-bit expert kernels: on the Fold8 the 551-token prompt read at
+            // 28.9 tok/s against 21.1 with 128-token chunks and per-token kernels, the same tokens (12 Dec 2026).
+            Os.setenv("TF_VK_PREFILL_CHUNK", npu ? "256" : "0", true);
+            Os.setenv("TF_VK_PREFILL_MOE_MB", fastMode ? "1" : "0", true);
             // The NPU looks for its kernel library in the app's own native library folder first.
             Os.setenv("ADSP_LIBRARY_PATH", getApplicationInfo().nativeLibraryDir
                     + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
