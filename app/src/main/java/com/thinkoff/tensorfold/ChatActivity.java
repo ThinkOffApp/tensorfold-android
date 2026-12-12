@@ -728,6 +728,24 @@ public final class ChatActivity extends Activity {
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
         ws.setDomStorageEnabled(false);
+        // Model-written pages stay on the phone: no network loads, no navigation away, and any request that is not
+        // inline data gets an empty answer. The page's CSP (loadCanvasHtml) also covers fetch and WebSocket.
+        ws.setBlockNetworkLoads(true);
+        canvasWebView.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                return true;
+            }
+
+            @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,
+                    android.webkit.WebResourceRequest request) {
+                String scheme = request.getUrl().getScheme();
+                if ("data".equals(scheme) || "blob".equals(scheme) || "about".equals(scheme)) return null;
+                return new android.webkit.WebResourceResponse("text/plain", "utf-8",
+                        new java.io.ByteArrayInputStream(new byte[0]));
+            }
+        });
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
         frame.addView(canvasWebView, new FrameLayout.LayoutParams(
@@ -1398,7 +1416,10 @@ public final class ChatActivity extends Activity {
     private void loadCanvasHtml(String html) {
         lastCanvasHtml = html;
         canvasEmptyHint.setVisibility(View.GONE);
-        String fitHead = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        String fitHead = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+                + "script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; "
+                + "font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<style>html,body{margin:0;padding:0;max-width:100vw;max-height:100vh;overflow:hidden;}"
                 + "canvas{max-width:100vw!important;max-height:100vh!important;width:auto!important;height:auto!important;object-fit:contain!important;}</style>";
         String wrapped;

@@ -106,6 +106,8 @@ final class ModelDownloader {
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private Thread worker;
+    /** The connection being read, so pause() can close it instead of waiting out a blocked read (up to 60 s). */
+    private volatile HttpURLConnection activeConn;
 
     private static ModelDownloader instance;
 
@@ -237,6 +239,8 @@ final class ModelDownloader {
         cancelled.set(true);
         Thread t = worker;
         if (t != null) t.interrupt();
+        HttpURLConnection c = activeConn;
+        if (c != null) new Thread(c::disconnect, "download-pause").start();
     }
 
     void start(Listener listener) {
@@ -301,6 +305,7 @@ final class ModelDownloader {
                 }
 
                 boolean verified = false;
+                int mismatches = 0;
                 for (int attempt = 0; !verified; attempt++) {
                     try {
                         String net = networkProblem(appContext);
@@ -319,6 +324,12 @@ final class ModelDownloader {
                         }
                         if (!f.sha256.equals(actualSha)) {
                             part.delete();
+                            // The whole file comes again, so only once: a second mismatch means the source or the
+                            // storage is at fault, and another multi-GB download would not help.
+                            if (++mismatches >= 2) {
+                                throw new ChecksumException("Checksum mismatch for " + f.path
+                                        + " twice in a row. Check free space and storage, then try again.");
+                            }
                             throw new IOException("Checksum mismatch for " + f.path);
                         }
                         verified = true;
@@ -327,7 +338,7 @@ final class ModelDownloader {
                             listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
                             return;
                         }
-                        if (attempt >= RETRY_WAIT_S.length) throw e;
+                        if (e instanceof ChecksumException || attempt >= RETRY_WAIT_S.length) throw e;
                         int wait = RETRY_WAIT_S[attempt];
                         for (int t = wait; t > 0; t--) {
                             String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -404,6 +415,8 @@ final class ModelDownloader {
         if (existing == f.size) return;
 
         HttpURLConnection conn = openFollowingRedirects(manifest.fileUrl(f), existing);
+        activeConn = conn;
+        if (cancelled.get()) conn.disconnect();
         try {
             int code = conn.getResponseCode();
             boolean append;
@@ -416,6 +429,7 @@ final class ModelDownloader {
                 part.delete();
                 conn.disconnect();
                 conn = openFollowingRedirects(manifest.fileUrl(f), 0);
+                activeConn = conn;
                 code = conn.getResponseCode();
                 if (code != HttpURLConnection.HTTP_OK) {
                     throw new IOException("HTTP " + code + " for " + f.path);
@@ -456,6 +470,7 @@ final class ModelDownloader {
                         + " (" + formatBytes(written) + " / " + formatBytes(f.size) + ")");
             }
         } finally {
+            activeConn = null;
             conn.disconnect();
         }
     }
@@ -524,5 +539,12 @@ final class ModelDownloader {
             return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
         }
         return String.format(Locale.US, "%.0f KB", bytes / 1024.0);
+    }
+
+    /** A file that failed its checksum twice: not retried again. */
+    static final class ChecksumException extends IOException {
+        ChecksumException(String msg) {
+            super(msg);
+        }
     }
 }
