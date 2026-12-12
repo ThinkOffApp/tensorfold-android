@@ -1505,8 +1505,8 @@ public final class ChatActivity extends Activity {
     private void generate(final AssistantBubble reply, final int depth, final boolean tools) {
         // The engine takes at most 1792 prompt tokens in a 2048-token session that also holds the reply: a long chat
         // is sent as its newest turns that fit, and the whole chat stays saved and on screen.
-        int reply = canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS;
-        JSONArray sent = ChatContext.fit(history, Math.min(1792, 2048 - reply) - 64);
+        int replyTokens = canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS;
+        JSONArray sent = ChatContext.fit(history, Math.min(1792, 2048 - replyTokens) - 64);
         if (sent.length() < history.length() && !contextTrimNoted) {
             contextTrimNoted = true;
             Toast.makeText(this, "This chat is longer than the model's memory: it now remembers only the newest part. "
