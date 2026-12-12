@@ -189,6 +189,94 @@ public final class ChatActivity extends Activity {
         return "ok".equals(verdict) || getPreferences(0).getBoolean(GPU_CHECK_OVERRIDE, false);
     }
 
+    /**
+     * Driver test, for phones whose self-check fails: the self-check question under several engine settings, one
+     * engine load each, so a tester can tell us which part gives wrong answers on their GPU driver. Each setting
+     * gets its own TF_VK_CACHE_MB, which makes the engine reload (the other switches are read only at load).
+     * Values: null = the engine's default. Takes a few minutes; Stop ends it after the current setting.
+     */
+    private static final String[] DRIVER_TEST_KEYS = {"TF_VK_EXP_Q2", "TF_VK_HMX_PREFILL", "TF_VK_PREFILL_CHUNK",
+            "TF_VK_PREFILL_MOE_MB", "TF_VK_Q4", "TF_VK_Q4_LM", "TF_VK_MTP", "TF_VK_PREFILL_MB"};
+    private static final String[][] DRIVER_TEST_SETTINGS = {
+            {"Fast (app default)", "1", "1", "256", "1", null, null, null, null},
+            {"Exact", "0", "0", "0", "0", null, null, null, null},
+            {"Exact, dense 4-bit off", "0", "0", "0", "0", "0", null, null, null},
+            {"Exact, 4-bit LM head off", "0", "0", "0", "0", null, "0", null, null},
+            {"Exact, MTP off", "0", "0", "0", "0", null, null, "0", null},
+            {"Exact, batched prefill off", "0", "0", "0", "0", null, null, null, "0"},
+            {"Exact, all four off", "0", "0", "0", "0", "0", "0", "0", "0"},
+    };
+
+    private void runDriverTest() {
+        if (busy) {
+            Toast.makeText(this, "Wait for the current answer to finish first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String modelPath = getExternalFilesDir(null).getAbsolutePath() + "/model";
+        busy = true;
+        stoppedByUser = false;
+        updateActionButton();
+        final StringBuilder report = new StringBuilder(diagnostics()).append("Driver test:\n");
+        worker.execute(() -> {
+            try {
+                for (int i = 0; i < DRIVER_TEST_SETTINGS.length && !stoppedByUser; i++) {
+                    String[] row = DRIVER_TEST_SETTINGS[i];
+                    final String label = (i + 1) + "/" + DRIVER_TEST_SETTINGS.length + " " + row[0];
+                    runOnUiThread(() -> setStatus("Driver test " + label + "…", MAGENTA, true));
+                    try {
+                        for (int k = 0; k < DRIVER_TEST_KEYS.length; k++) {
+                            if (row[k + 1] == null) Os.unsetenv(DRIVER_TEST_KEYS[k]);
+                            else Os.setenv(DRIVER_TEST_KEYS[k], row[k + 1], true);
+                        }
+                        Os.setenv("TF_VK_CACHE_MB", String.valueOf(1024 + 16 * i), true);
+                    } catch (Exception e) {
+                        report.append(label).append(": could not set the engine switches\n");
+                        continue;
+                    }
+                    final StringBuilder out = new StringBuilder();
+                    long t0 = System.nanoTime();
+                    String error = null;
+                    try {
+                        EngineBridge.generate(modelPath, GPU_CHECK_MESSAGES, delta -> {
+                            out.setLength(0);
+                            out.append(new String(delta, StandardCharsets.UTF_8));
+                            if (out.indexOf(GPU_CHECK_EXPECT) >= 0 || out.length() > 120) EngineBridge.stop();
+                        });
+                    } catch (RuntimeException e) {
+                        error = e.getMessage();
+                    }
+                    long secs = (System.nanoTime() - t0) / 1_000_000_000L;
+                    String verdict = error != null ? "error" : out.indexOf(GPU_CHECK_EXPECT) >= 0 ? "ok" : "fail";
+                    String answer = (error != null ? error : out.toString()).replace('\n', ' ');
+                    if (answer.length() > 80) answer = answer.substring(0, 80) + "…";
+                    report.append(label).append(": ").append(verdict).append(" (").append(secs).append(" s) ")
+                            .append(answer).append("\n");
+                    android.util.Log.i("TensorFold", "Driver test " + label + ": " + verdict + " " + answer);
+                }
+                if (stoppedByUser) report.append("(stopped early)\n");
+            } finally {
+                runOnUiThread(() -> {
+                    applyEngineEnv(fastModeOn());
+                    busy = false;
+                    updateActionButton();
+                    setStatus("Ready", TEXT_MUTED, false);
+                    String text = report.toString();
+                    new AlertDialog.Builder(this)
+                            .setTitle("Driver test")
+                            .setMessage(text)
+                            .setPositiveButton("Copy", (d, w) -> {
+                                android.content.ClipboardManager clip =
+                                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                                clip.setPrimaryClip(android.content.ClipData.newPlainText("LocalFrontier driver test", text));
+                                Toast.makeText(this, "Copied. Paste it into your GitHub issue.", Toast.LENGTH_LONG).show();
+                            })
+                            .setNegativeButton("Close", null)
+                            .show();
+                });
+            }
+        });
+    }
+
     private static String socName() {
         String soc = android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MODEL : "";
         return (soc == null || soc.isEmpty() || "unknown".equalsIgnoreCase(soc)) ? android.os.Build.HARDWARE : soc;
@@ -1819,6 +1907,16 @@ public final class ChatActivity extends Activity {
         cacheEdit.setText(String.valueOf(getPreferences(0).getInt("expert_cache_mb", 0)));
         fields.addView(cacheEdit);
 
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            TextView driverTest = new TextView(this);
+            driverTest.setText("Run driver test (a few minutes; for phones whose GPU check fails)");
+            driverTest.setTextColor(MAGENTA);
+            driverTest.setTextSize(13.5f);
+            driverTest.setPadding(0, dp(12), 0, dp(4));
+            driverTest.setTag("driver_test");
+            fields.addView(driverTest);
+        }
+
         android.widget.CheckBox toolsBox = new android.widget.CheckBox(this);
         toolsBox.setText("Tools: timer, alarm, calendar, messages, notes (you confirm each in its own app; adds about 140 tokens to the first prompt of a chat)");
         toolsBox.setTextColor(LAVENDER);
@@ -1835,6 +1933,11 @@ public final class ChatActivity extends Activity {
                 .setPositiveButton("Save", null)
                 .create();
 
+        View driverTestRow = fields.findViewWithTag("driver_test");
+        if (driverTestRow != null) driverTestRow.setOnClickListener(v -> {
+            dialog.dismiss();
+            runDriverTest();
+        });
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             double seconds;
             try {
