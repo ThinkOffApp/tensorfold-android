@@ -254,6 +254,8 @@ public final class ChatActivity extends Activity {
     /** The open chat's ID in ChatStore; null until its first save. */
     private String chatId = null;
     private TextView chatsBtn;
+    /** The open chat was already told it is sent only in part. */
+    private boolean contextTrimNoted = false;
 
     private final Runnable elapsedTicker = new Runnable() {
         @Override
@@ -1362,6 +1364,11 @@ public final class ChatActivity extends Activity {
         if (saved == null || saved.optJSONArray("bubbles").length() == 0) return;
         chatId = ChatStore.current(getFilesDir());
         drawChat(saved);
+        if (getPreferences(0).getBoolean("turn_active", false)) {
+            getPreferences(0).edit().putBoolean("turn_active", false).apply();
+            Toast.makeText(this, "The app was closed while it was answering. Your chat is restored: send the "
+                    + "question again to get the answer.", Toast.LENGTH_LONG).show();
+        }
     }
 
     /** Puts a saved chat on screen and in the model's history (the whole history is sent each turn). */
@@ -1422,6 +1429,7 @@ public final class ChatActivity extends Activity {
         bubbles = new JSONArray();
         failedTurns = 0;   // a failure in the old chat must not count toward the new chat's fresh start
         turnPrompt = null;
+        contextTrimNoted = false;
         // The old chat stays saved in the list (Chats); the next save starts a new one.
         chatId = null;
         ChatStore.setCurrent(getFilesDir(), null);
@@ -1478,6 +1486,8 @@ public final class ChatActivity extends Activity {
             setStatus("Message could not be encoded", DOT_ERROR, false);
             return;
         }
+        saveChat();   // the question is kept even if the app is closed while answering
+        getPreferences(0).edit().putBoolean("turn_active", true).apply();
         generate(addAssistantBubble(), 0, tools);
     }
 
@@ -1486,7 +1496,15 @@ public final class ChatActivity extends Activity {
      * starts one more turn so the model can answer from the result; at most two such turns follow a question.
      */
     private void generate(final AssistantBubble reply, final int depth, final boolean tools) {
-        final String formatted = history.toString();
+        // The engine takes at most 1792 prompt tokens in a 2048-token session that also holds the reply (1024 in
+        // Canvas): a long chat is sent as its newest turns that fit, and the whole chat stays saved and on screen.
+        JSONArray sent = ChatContext.fit(history, canvasMode ? 2048 - 1024 - 64 : 1792 - 64);
+        if (sent.length() < history.length() && !contextTrimNoted) {
+            contextTrimNoted = true;
+            Toast.makeText(this, "This chat is longer than the model's memory: it now remembers only the newest part. "
+                    + "Start a new chat for a fresh topic.", Toast.LENGTH_LONG).show();
+        }
+        final String formatted = sent.toString();
         final StringBuilder answer = new StringBuilder();
         final int[] count = {0};
         final boolean[] success = {false};
@@ -1641,6 +1659,7 @@ public final class ChatActivity extends Activity {
                         return;
                     }
                     if (epoch == turn) saveChat();
+                    getPreferences(0).edit().putBoolean("turn_active", false).apply();
                     updateActionButton();
                     updateVoiceButton(voice.active());
                     updateNewChatButton();
