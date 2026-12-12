@@ -249,7 +249,7 @@ public final class ChatActivity extends Activity {
     /** The bubbles as shown, {role, text} in order, so a saved chat can be drawn again; see ChatStore. */
     private JSONArray bubbles = new JSONArray();
     /** History and bubble counts before the current question, its text, and failed questions in a row. */
-    private int turnHistoryMark = 0, turnBubbleMark = 0, failedTurns = 0;
+    private int turnHistoryMark = 0, turnBubbleMark = 0, turnViewMark = 0, failedTurns = 0;
     private String turnPrompt = null;
 
     private final Runnable elapsedTicker = new Runnable() {
@@ -1421,6 +1421,7 @@ public final class ChatActivity extends Activity {
         }
 
         input.setText("");
+        turnViewMark = messages.getChildCount();
         addUserBubble(prompt);
 
         final boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
@@ -1598,6 +1599,9 @@ public final class ChatActivity extends Activity {
                             // Undo only this question; earlier turns (and tools that already ran) stay in memory.
                             truncate(history, turnHistoryMark);
                             truncate(bubbles, turnBubbleMark);
+                            // The question leaves the screen too (it is back in the input), so what is shown matches
+                            // what is saved; the error reply stays until the next message.
+                            if (messages.getChildCount() > turnViewMark + 1) messages.removeViewAt(turnViewMark);
                             if (input.getText().length() == 0 && turnPrompt != null) input.setText(turnPrompt);
                         }
                     }
