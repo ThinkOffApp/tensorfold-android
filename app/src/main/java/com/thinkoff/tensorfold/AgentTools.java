@@ -100,6 +100,7 @@ final class AgentTools {
         Matcher m = BLOCK.matcher(reply);
         int last = 0;
         while (m.find()) {
+            if (insideFence(reply, m.start())) continue;   // a quoted example in a code block is text, not a call
             text.append(reply, last, m.start());
             Map<String, String> args = new LinkedHashMap<>();
             Matcher p = PARAM.matcher(m.group(2));
@@ -111,13 +112,22 @@ final class AgentTools {
         return new Parsed(text.toString().replace("<tool_call>", "").replace("</tool_call>", "").trim(), calls);
     }
 
+    /** True when {@code at} lies inside a ``` code block: an odd number of fences opens before it. */
+    static boolean insideFence(String s, int at) {
+        int n = 0;
+        for (int i = s.indexOf("```"); i >= 0 && i < at; i = s.indexOf("```", i + 3)) n++;
+        return n % 2 == 1;
+    }
+
     /** What to show (and speak) while a reply streams: everything before a call starts. */
     static String visible(String partial) {
         int cut = partial.length();
         Matcher m = CALL_START.matcher(partial);
-        if (m.find()) cut = m.start();
+        while (m.find()) {
+            if (!insideFence(partial, m.start())) { cut = m.start(); break; }
+        }
         // A half-written mark at the very end ("<func", "function=set_ti") is not shown either.
-        for (String mark : new String[]{"<tool_call>", "<function=", "function="}) {
+        if (!insideFence(partial, partial.length())) for (String mark : new String[]{"<tool_call>", "<function=", "function="}) {
             for (int len = Math.min(mark.length() + 24, partial.length()); len > 0; len--) {
                 String tail = partial.substring(partial.length() - len);
                 boolean partialMark = mark.startsWith(tail)
@@ -274,22 +284,41 @@ final class AgentTools {
 
     private static JSONArray loadNotes(Activity a) {
         try {
-            File f = notesFile(a);
-            if (!f.exists()) return new JSONArray();
-            return new JSONArray(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            return readNotes(a);
         } catch (Exception e) {
             return new JSONArray();
         }
     }
 
+    /** Throws when the file exists but cannot be read or parsed; an absent file is an empty list. */
+    private static JSONArray readNotes(Activity a) throws Exception {
+        File f = notesFile(a);
+        if (!f.exists()) return new JSONArray();
+        return new JSONArray(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+    }
+
     private static Result saveNote(Activity a, Call c) throws Exception {
         String text = arg(c, "text");
         if (text.isEmpty()) return Result.refused("the note is empty");
-        JSONArray notes = loadNotes(a);
+        JSONArray notes;
+        String keptAs = null;
+        try {
+            notes = readNotes(a);
+        } catch (Exception e) {
+            // Unreadable or damaged: keep the old file aside instead of writing over it.
+            File aside = new File(a.getFilesDir(), "notes-damaged-" + System.currentTimeMillis() + ".json");
+            if (!notesFile(a).renameTo(aside)) throw new IllegalStateException("the notes file can't be read and could not be kept aside");
+            keptAs = aside.getName();
+            notes = new JSONArray();
+        }
         notes.put(new JSONObject().put("t", text).put("at", System.currentTimeMillis()));
         File tmp = new File(a.getFilesDir(), "notes.json.tmp");
         Files.write(tmp.toPath(), notes.toString().getBytes(StandardCharsets.UTF_8));
         if (!tmp.renameTo(notesFile(a))) throw new IllegalStateException("could not write the notes file");
+        if (keptAs != null) {
+            return new Result("Saved. The old notes file could not be read; it was kept as " + keptAs + ".",
+                    "📝 Saved: " + text + " (old notes file was damaged, kept as " + keptAs + ")", false);
+        }
         return new Result("Saved.", "📝 Saved: " + text, false);
     }
 
