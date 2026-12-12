@@ -217,6 +217,10 @@ public final class ChatActivity extends Activity {
         stoppedByUser = false;
         updateActionButton();
         final StringBuilder report = new StringBuilder(diagnostics()).append("Driver test:\n");
+        // Every switch the test touches, as it was before, so normal chat goes on exactly as configured.
+        final String[] saved = new String[DRIVER_TEST_KEYS.length + 1];
+        for (int k = 0; k < DRIVER_TEST_KEYS.length; k++) saved[k] = Os.getenv(DRIVER_TEST_KEYS[k]);
+        saved[DRIVER_TEST_KEYS.length] = Os.getenv("TF_VK_CACHE_MB");
         worker.execute(() -> {
             try {
                 for (int i = 0; i < DRIVER_TEST_SETTINGS.length && !stoppedByUser; i++) {
@@ -256,6 +260,14 @@ public final class ChatActivity extends Activity {
                 if (stoppedByUser) report.append("(stopped early)\n");
             } finally {
                 runOnUiThread(() -> {
+                    try {
+                        for (int k = 0; k <= DRIVER_TEST_KEYS.length; k++) {
+                            String key = k < DRIVER_TEST_KEYS.length ? DRIVER_TEST_KEYS[k] : "TF_VK_CACHE_MB";
+                            if (saved[k] == null) Os.unsetenv(key);
+                            else Os.setenv(key, saved[k], true);
+                        }
+                    } catch (Exception ignored) {
+                    }
                     applyEngineEnv(fastModeOn());
                     busy = false;
                     updateActionButton();
