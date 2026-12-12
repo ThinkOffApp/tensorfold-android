@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/ThinkOffApp/TensorFold",
-  "branch": "android-0.4.0",
-  "commit": "e0150fd557c4902a767e429ef53cc2d96cf357ea",
+  "branch": "local/hmx-chunk256",
+  "commit": "8515ef86ec151f087c4d2a34effdff4e0cff1e6b",
   "zig_version": "0.17.0",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_android_lib.sh)",

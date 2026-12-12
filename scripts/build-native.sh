@@ -8,6 +8,12 @@ set -eu
 : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to the Android NDK directory (27.2 is the tested one)}"
 : "${ZIG:?Set ZIG to a Zig 0.17.0 executable}"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+PIN=$(sed -n 's/.*"commit": *"\([0-9a-f]*\)".*/\1/p' "$ROOT/engine-pin.json")
+HEAD=$(git -C "$TENSORFOLD_ENGINE_DIR" rev-parse HEAD)
+if [ "$HEAD" != "$PIN" ] && [ "${TF_ALLOW_UNPINNED:-0}" != 1 ]; then
+  echo "engine checkout is at $HEAD, engine-pin.json says $PIN (set TF_ALLOW_UNPINNED=1 to build anyway)" >&2
+  exit 1
+fi
 VK_OUT_DIR=${VK_OUT_DIR:-$ROOT/.native}
 export VK_OUT_DIR
 HOST=${NDK_HOST_TAG:-darwin-x86_64}
