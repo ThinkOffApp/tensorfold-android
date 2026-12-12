@@ -326,9 +326,16 @@ public final class ChatActivity extends Activity {
         return fastModeOn() ? "Fast mode" : "Exact mode";
     }
 
+    /**
+     * Longest reply in tokens: 768 in chat (the engine's own default of 256 cut answers short; a tester on an S25 Ultra
+     * noticed, 11 Dec 2026), 1024 in Canvas. The session holds 2048 tokens, prompt and reply together.
+     */
+    static final int CHAT_REPLY_TOKENS = 768, CANVAS_REPLY_TOKENS = 1024;
+
     private void applyEngineEnv(boolean fastMode) {
         boolean npu = fastMode;
         try {
+            Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS), true);
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
             Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
             // 256-token chunks with the batched 2-bit expert kernels: on the Fold8 the 551-token prompt read at
@@ -1153,7 +1160,7 @@ public final class ChatActivity extends Activity {
             splitDivider.setVisibility(View.VISIBLE);
             canvasPane.setVisibility(View.VISIBLE);
             try {
-                Os.setenv("TF_VK_CHAT_MAX_TOKENS", "1024", true);
+                Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(CANVAS_REPLY_TOKENS), true);
             } catch (Exception ignored) {}
             setStatus("Canvas split mode on (chat left, page right)", HOTPINK, false);
         } else {
@@ -1163,7 +1170,7 @@ public final class ChatActivity extends Activity {
             splitDivider.setVisibility(View.GONE);
             canvasPane.setVisibility(View.GONE);
             try {
-                Os.unsetenv("TF_VK_CHAT_MAX_TOKENS");
+                Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(CHAT_REPLY_TOKENS), true);
             } catch (Exception ignored) {}
             setStatus("Ready · " + modeLabel() + " · on-device", DOT_READY, false);
         }
@@ -1496,9 +1503,10 @@ public final class ChatActivity extends Activity {
      * starts one more turn so the model can answer from the result; at most two such turns follow a question.
      */
     private void generate(final AssistantBubble reply, final int depth, final boolean tools) {
-        // The engine takes at most 1792 prompt tokens in a 2048-token session that also holds the reply (1024 in
-        // Canvas): a long chat is sent as its newest turns that fit, and the whole chat stays saved and on screen.
-        JSONArray sent = ChatContext.fit(history, canvasMode ? 2048 - 1024 - 64 : 1792 - 64);
+        // The engine takes at most 1792 prompt tokens in a 2048-token session that also holds the reply: a long chat
+        // is sent as its newest turns that fit, and the whole chat stays saved and on screen.
+        int reply = canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS;
+        JSONArray sent = ChatContext.fit(history, Math.min(1792, 2048 - reply) - 64);
         if (sent.length() < history.length() && !contextTrimNoted) {
             contextTrimNoted = true;
             Toast.makeText(this, "This chat is longer than the model's memory: it now remembers only the newest part. "
