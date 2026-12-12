@@ -169,7 +169,7 @@ public final class ChatActivity extends Activity {
         String key = gpuCheckKey();
         String verdict = getPreferences(0).getString(key, null);
         if (verdict == null) {
-            runOnUiThread(() -> setStatus("Checking this phone's GPU (once)…", MAGENTA, true));
+            onUi(() -> setStatus("Checking this phone's GPU (once)…", MAGENTA, true));
             final StringBuilder out = new StringBuilder();
             try {
                 EngineBridge.generate(modelPath, GPU_CHECK_MESSAGES, delta -> {
@@ -182,7 +182,7 @@ public final class ChatActivity extends Activity {
             }
             if (stoppedByUser) return null;
             verdict = out.indexOf(GPU_CHECK_EXPECT) >= 0 ? "ok" : "fail";
-            runOnUiThread(() -> setStatus("Thinking on device…", MAGENTA, true));
+            onUi(() -> setStatus("Thinking on device…", MAGENTA, true));
             getPreferences(0).edit().putString(key, verdict).putString(GPU_CHECK_ANSWER, out.toString()).apply();
             android.util.Log.i("TensorFold", "GPU self-check " + verdict + " on " + socName() + " (" + GpuInfo.describe() + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "): " + out);
         }
@@ -226,7 +226,7 @@ public final class ChatActivity extends Activity {
                 for (int i = 0; i < DRIVER_TEST_SETTINGS.length && !stoppedByUser; i++) {
                     String[] row = DRIVER_TEST_SETTINGS[i];
                     final String label = (i + 1) + "/" + DRIVER_TEST_SETTINGS.length + " " + row[0];
-                    runOnUiThread(() -> setStatus("Driver test " + label + "…", MAGENTA, true));
+                    onUi(() -> setStatus("Driver test " + label + "…", MAGENTA, true));
                     try {
                         for (int k = 0; k < DRIVER_TEST_KEYS.length; k++) {
                             if (row[k + 1] == null) Os.unsetenv(DRIVER_TEST_KEYS[k]);
@@ -259,7 +259,7 @@ public final class ChatActivity extends Activity {
                 }
                 if (stoppedByUser) report.append("(stopped early)\n");
             } finally {
-                runOnUiThread(() -> {
+                onUi(() -> {
                     try {
                         for (int k = 0; k <= DRIVER_TEST_KEYS.length; k++) {
                             String key = k < DRIVER_TEST_KEYS.length ? DRIVER_TEST_KEYS[k] : "TF_VK_CACHE_MB";
@@ -338,7 +338,7 @@ public final class ChatActivity extends Activity {
                             : "";
                     String text = String.format(java.util.Locale.US, "Verifying SHA-256: %s of %s (%.0f MB/s%s)\nFile %d of %d: %s",
                             ModelDownloader.formatBytes(done), ModelDownloader.formatBytes(total), mbs, left, i, n, file);
-                    runOnUiThread(() -> progress.setText(text));
+                    onUi(() -> progress.setText(text));
                 });
             } catch (Exception e) {
                 report = null;
@@ -346,7 +346,7 @@ public final class ChatActivity extends Activity {
             }
             final ModelCheck.Report r = report;
             final String err = failed;
-            runOnUiThread(() -> {
+            onUi(() -> {
                 running.dismiss();
                 busy = false;
                 updateActionButton();
@@ -513,6 +513,27 @@ public final class ChatActivity extends Activity {
             return true;
         }
         return p.getBoolean("fast_mode_q2", true);
+    }
+
+    /** The welcome screen's mode line; rewritten when Settings changes the mode. */
+    private TextView welcomeSpec;
+    private volatile boolean destroyed;
+
+    /**
+     * runOnUiThread for this screen: the engine, the GPU check and the model check call back from their own threads,
+     * and a callback that lands after the screen closed (rotation, back, system kill) must not touch its views.
+     */
+    private void onUi(Runnable r) {
+        runOnUiThread(() -> {
+            if (destroyed || isDestroyed()) return;
+            r.run();
+        });
+    }
+
+    private String welcomeSpecText() {
+        return "35B MoE · NVFP4 · On-device Vulkan\n" + (fastModeOn()
+                ? "Fast mode is on: 2-bit experts, faster and a little less exact. Exact mode is in Settings."
+                : "Exact mode is on. Fast mode (faster, a little less exact) is in Settings.");
     }
 
     private String modeLabel() {
@@ -1014,9 +1035,8 @@ public final class ChatActivity extends Activity {
 
         // Subtitle
         TextView spec = new TextView(this);
-        spec.setText("35B MoE · NVFP4 · On-device Vulkan\n" + (fastModeOn()
-                ? "Fast mode is on: 2-bit experts, faster and a little less exact. Exact mode is in Settings."
-                : "Exact mode is on. Fast mode (faster, a little less exact) is in Settings."));
+        spec.setText(welcomeSpecText());
+        welcomeSpec = spec;
         spec.setGravity(Gravity.CENTER);
         spec.setTextSize(12);
         spec.setTextColor(TEXT_MUTED);
@@ -1767,11 +1787,11 @@ public final class ChatActivity extends Activity {
                     Boolean gpuOk = gpuSelfCheck(modelPath);
                     if (gpuOk == null) return;
                     if (!gpuOk) {
-                        runOnUiThread(() -> showGpuUnsupported(reply));
+                        onUi(() -> showGpuUnsupported(reply));
                         return;
                     }
                 }
-                EngineBridge.generate(modelPath, formatted, delta -> runOnUiThread(() -> {
+                EngineBridge.generate(modelPath, formatted, delta -> onUi(() -> {
                     if (epoch != turn) return;
                     if (firstTokenNano == 0) {
                         firstTokenNano = System.nanoTime();
@@ -1794,7 +1814,7 @@ public final class ChatActivity extends Activity {
                     scrollToBottom(false);
                 }));
 
-                runOnUiThread(() -> {
+                onUi(() -> {
                     success[0] = true;
                     double secs = firstTokenNano == 0 ? 0 : (System.nanoTime() - firstTokenNano) / 1e9;
                     double tps = secs > 0 ? Math.max(0, count[0] - 1) / secs : 0;
@@ -1802,14 +1822,14 @@ public final class ChatActivity extends Activity {
                             count[0], tps, Debug.getPss() / 1024), DOT_READY, false);
                 });
             } catch (Throwable e) {
-                runOnUiThread(() -> {
+                onUi(() -> {
                     reply.body.setTextColor(DOT_ERROR);
                     reply.body.setTypeface(null, Typeface.NORMAL);
                     reply.body.setText("Engine error: " + e.getMessage());
                     setStatus("Engine error: " + e.getMessage(), DOT_ERROR, false);
                 });
             } finally {
-                runOnUiThread(() -> {
+                onUi(() -> {
                     uiHandler.removeCallbacks(elapsedTicker);
                     reply.spinner.setVisibility(View.GONE);
 
@@ -2103,6 +2123,7 @@ public final class ChatActivity extends Activity {
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
             voice.silenceMillis(ms);
+            if (welcomeSpec != null) welcomeSpec.setText(welcomeSpecText());
             // A new cache size keeps the chat: the engine reloads with it on the next turn.
             if (cacheChanged && !chatChanged) applyEngineEnv(fastMode);
             if (chatChanged) {
@@ -2138,6 +2159,7 @@ public final class ChatActivity extends Activity {
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         uiHandler.removeCallbacks(elapsedTicker);
         // The download belongs to DownloadService and keeps going; only drop this screen's listener.
         DownloadService.ui = null;
