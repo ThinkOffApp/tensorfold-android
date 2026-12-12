@@ -1651,15 +1651,23 @@ public final class ChatActivity extends Activity {
             }
             int ms = (int) Math.round(seconds * 1000);
             boolean fastMode = fastBox.isChecked();
+            // Only a change the model sees (instructions, mode, tools) starts a new chat; saving the dialog
+            // unchanged or with only a new silence time keeps the conversation and its Canvas page.
+            android.content.SharedPreferences prev = getPreferences(0);
+            boolean chatChanged = !system.getText().toString().equals(prev.getString("system_text", defaultSystemInstruction()))
+                    || fastMode != prev.getBoolean("fast_mode_q2", false)
+                    || toolsBox.isChecked() != prev.getBoolean(AgentTools.PREF, true);
             getPreferences(0).edit()
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
                     .putBoolean("fast_mode_q2", fastMode)
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
-            applyEngineEnv(fastMode);
             voice.silenceMillis(ms);
-            clearChat();
+            if (chatChanged) {
+                applyEngineEnv(fastMode);
+                clearChat();
+            }
             setStatus(fastMode ? "Settings saved · Fast Mode" : "Settings saved · Exact Mode", DOT_READY, false);
             dialog.dismiss();
         }));
