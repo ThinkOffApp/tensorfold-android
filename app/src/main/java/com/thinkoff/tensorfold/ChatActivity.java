@@ -248,6 +248,9 @@ public final class ChatActivity extends Activity {
     private JSONArray history = new JSONArray();
     /** The bubbles as shown, {role, text} in order, so a saved chat can be drawn again; see ChatStore. */
     private JSONArray bubbles = new JSONArray();
+    /** History and bubble counts before the current question, its text, and failed questions in a row. */
+    private int turnHistoryMark = 0, turnBubbleMark = 0, failedTurns = 0;
+    private String turnPrompt = null;
 
     private final Runnable elapsedTicker = new Runnable() {
         @Override
@@ -1419,6 +1422,9 @@ public final class ChatActivity extends Activity {
         addUserBubble(prompt);
 
         final boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
+        turnHistoryMark = history.length();
+        turnBubbleMark = bubbles.length();
+        turnPrompt = prompt;
         try {
             if (history.length() == 0) {
                 String system = canvasMode
@@ -1577,8 +1583,21 @@ public final class ChatActivity extends Activity {
                             bubbles.put(new JSONObject().put("role", "assistant").put("text", display));
                         } catch (JSONException ignored) {
                         }
-                    } else {
-                        history = new JSONArray();
+                        failedTurns = 0;
+                    } else if (epoch == turn) {
+                        failedTurns++;
+                        if (failedTurns >= 2) {
+                            // Twice in a row: most likely the chat no longer fits, so the model starts fresh.
+                            history = new JSONArray();
+                            failedTurns = 0;
+                            reply.body.append("\n\nThis chat may be too long for the model. It starts fresh from your "
+                                    + "next message: the messages above stay here but are no longer in its memory.");
+                        } else if (depth == 0) {
+                            // Undo only this question; earlier turns (and tools that already ran) stay in memory.
+                            truncate(history, turnHistoryMark);
+                            truncate(bubbles, turnBubbleMark);
+                            if (input.getText().length() == 0 && turnPrompt != null) input.setText(turnPrompt);
+                        }
                     }
 
                     busy = false;
@@ -1594,6 +1613,10 @@ public final class ChatActivity extends Activity {
                 });
             }
         });
+    }
+
+    private static void truncate(JSONArray a, int length) {
+        while (a.length() > Math.max(0, length)) a.remove(a.length() - 1);
     }
 
     private void showVoiceSettings() {
