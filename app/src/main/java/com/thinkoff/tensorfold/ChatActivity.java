@@ -140,7 +140,7 @@ public final class ChatActivity extends Activity {
                 + "Android: " + android.os.Build.VERSION.RELEASE + " (SDK " + android.os.Build.VERSION.SDK_INT + ")\n"
                 + "Chip: " + socName() + "\n"
                 + "GPU: " + GpuInfo.describe() + "\n"
-                + "Mode: " + (getPreferences(0).getBoolean("fast_mode_q2", false) ? "Fast" : "Exact") + "\n"
+                + "Mode: " + (fastModeOn() ? "Fast" : "Exact") + "\n"
                 + "GPU self-check: " + verdict
                 + (getPreferences(0).getBoolean(GPU_CHECK_OVERRIDE, false) ? " (Try anyway on)" : "") + "\n"
                 + "Self-check answer (expected to contain Helsinki): " + answer + "\n";
@@ -304,6 +304,20 @@ public final class ChatActivity extends Activity {
      * Fast mode: 2-bit experts, and the prompt is read in chunks of 128 tokens with the dense layers on the
      * Snapdragon NPU (Hexagon HMX); without that NPU the engine reads the prompt on the GPU.
      */
+    /** Fast Mode is the default since 12 Dec 2026 (petrus): an older install is switched to it once. */
+    private boolean fastModeOn() {
+        android.content.SharedPreferences p = getPreferences(0);
+        if (!p.getBoolean("fast_default_1212", false)) {
+            p.edit().putBoolean("fast_mode_q2", true).putBoolean("fast_default_1212", true).apply();
+            return true;
+        }
+        return p.getBoolean("fast_mode_q2", true);
+    }
+
+    private String modeLabel() {
+        return fastModeOn() ? "Fast mode" : "Exact mode";
+    }
+
     private void applyEngineEnv(boolean fastMode) {
         boolean npu = fastMode;
         try {
@@ -327,7 +341,7 @@ public final class ChatActivity extends Activity {
         w.setStatusBarColor(BG);
         w.setNavigationBarColor(BG);
 
-        applyEngineEnv(getPreferences(0).getBoolean("fast_mode_q2", false));
+        applyEngineEnv(fastModeOn());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -756,7 +770,10 @@ public final class ChatActivity extends Activity {
 
         // Subtitle
         TextView spec = new TextView(this);
-        spec.setText("35B MoE · NVFP4 · On-device Vulkan");
+        spec.setText("35B MoE · NVFP4 · On-device Vulkan\n" + (fastModeOn()
+                ? "Fast mode is on: 2-bit experts, faster and a little less exact. Exact mode is in Settings."
+                : "Exact mode is on. Fast mode (faster, a little less exact) is in Settings."));
+        spec.setGravity(Gravity.CENTER);
         spec.setTextSize(12);
         spec.setTextColor(TEXT_MUTED);
         LinearLayout.LayoutParams specLp = new LinearLayout.LayoutParams(
@@ -1053,7 +1070,7 @@ public final class ChatActivity extends Activity {
             setStatus(canDownload ? "Model not downloaded yet" : "Engine library unavailable", canDownload ? HOTPINK : DOT_ERROR, false);
             return false;
         }
-        setStatus("Ready · Vulkan on-device", DOT_READY, false);
+        setStatus("Ready · " + modeLabel() + " · on-device", DOT_READY, false);
         return true;
     }
 
@@ -1123,7 +1140,7 @@ public final class ChatActivity extends Activity {
             try {
                 Os.unsetenv("TF_VK_CHAT_MAX_TOKENS");
             } catch (Exception ignored) {}
-            setStatus("Ready · Vulkan on-device", DOT_READY, false);
+            setStatus("Ready · " + modeLabel() + " · on-device", DOT_READY, false);
         }
     }
 
@@ -1620,7 +1637,7 @@ public final class ChatActivity extends Activity {
         fastBox.setText("Fast Mode (2-bit experts, and the prompt read on the NPU on Snapdragon phones: faster, less exact)");
         fastBox.setTextColor(LAVENDER);
         fastBox.setTextSize(13.5f);
-        fastBox.setChecked(getPreferences(0).getBoolean("fast_mode_q2", false));
+        fastBox.setChecked(fastModeOn());
         fastBox.setPadding(0, dp(14), 0, dp(4));
         fields.addView(fastBox);
 
@@ -1658,7 +1675,7 @@ public final class ChatActivity extends Activity {
             // unchanged or with only a new silence time keeps the conversation and its Canvas page.
             android.content.SharedPreferences prev = getPreferences(0);
             boolean chatChanged = !system.getText().toString().equals(prev.getString("system_text", defaultSystemInstruction()))
-                    || fastMode != prev.getBoolean("fast_mode_q2", false)
+                    || fastMode != prev.getBoolean("fast_mode_q2", true)
                     || toolsBox.isChecked() != prev.getBoolean(AgentTools.PREF, true);
             getPreferences(0).edit()
                     .putString("system_text", system.getText().toString())
