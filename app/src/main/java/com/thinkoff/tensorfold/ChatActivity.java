@@ -289,6 +289,99 @@ public final class ChatActivity extends Activity {
         });
     }
 
+    /**
+     * Settings > Check installed model: the model files against the manifest bundled with this build, sizes first
+     * (under a second), then every file's SHA-256 (minutes; Stop ends it). No network. A damaged or wrong-size file
+     * can be deleted so the download fetches only that one again.
+     */
+    private void runModelCheck() {
+        if (busy) {
+            Toast.makeText(this, "Wait for the current answer to finish first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final ModelDownloader.Manifest manifest;
+        try {
+            manifest = ModelDownloader.loadManifest(this);
+        } catch (Exception e) {
+            Toast.makeText(this, "The model list in this build could not be read: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        final File dir = new File(getExternalFilesDir(null), "model");
+        final java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean(false);
+        busy = true;
+        updateActionButton();
+        TextView progress = new TextView(this);
+        progress.setTextColor(TEXT_SOFT);
+        progress.setTextSize(13.5f);
+        progress.setPadding(dp(20), dp(12), dp(20), dp(4));
+        progress.setText("Checking file sizes...");
+        AlertDialog running = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Check installed model")
+                .setView(progress)
+                .setCancelable(false)
+                .setNegativeButton("Stop", (d, w) -> stop.set(true))
+                .show();
+        final long started = System.nanoTime();
+        final long[] lastShown = {0};
+        new Thread(() -> {
+            ModelCheck.Report report;
+            String failed = null;
+            try {
+                report = ModelCheck.run(dir, manifest.files, stop, (done, total, i, n, file) -> {
+                    long now = System.nanoTime();
+                    if (now - lastShown[0] < 250_000_000L && done < total) return;
+                    lastShown[0] = now;
+                    double secs = (now - started) / 1e9;
+                    double mbs = secs > 0 ? done / 1e6 / secs : 0;
+                    String left = mbs > 1 && secs > 3
+                            ? String.format(java.util.Locale.US, ", about %d min left", Math.max(1, Math.round((total - done) / 1e6 / mbs / 60)))
+                            : "";
+                    String text = String.format(java.util.Locale.US, "Verifying SHA-256: %s of %s (%.0f MB/s%s)\nFile %d of %d: %s",
+                            ModelDownloader.formatBytes(done), ModelDownloader.formatBytes(total), mbs, left, i, n, file);
+                    runOnUiThread(() -> progress.setText(text));
+                });
+            } catch (Exception e) {
+                report = null;
+                failed = e.toString();
+            }
+            final ModelCheck.Report r = report;
+            final String err = failed;
+            runOnUiThread(() -> {
+                running.dismiss();
+                busy = false;
+                updateActionButton();
+                showModelCheckReport(r, err, dir);
+            });
+        }, "tf-model-check").start();
+    }
+
+    private void showModelCheckReport(ModelCheck.Report r, String err, File dir) {
+        String text = r != null ? r.summary() : "The check failed: " + err;
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Check installed model")
+                .setMessage(text)
+                .setNegativeButton("Close", null)
+                .setNeutralButton("Copy", (d, w) -> {
+                    android.content.ClipboardManager clip =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clip.setPrimaryClip(android.content.ClipData.newPlainText("LocalFrontier model check", text));
+                    Toast.makeText(this, "Copied.", Toast.LENGTH_SHORT).show();
+                });
+        final java.util.List<String> again = r != null ? r.toFetchAgain() : new java.util.ArrayList<>();
+        if (!again.isEmpty()) {
+            b.setPositiveButton("Delete and download again", (d, w) -> {
+                int gone = 0;
+                for (String path : again) if (new File(dir, path).delete()) gone++;
+                Toast.makeText(this, gone + " file(s) deleted. Download them again from the card, then restart the app.",
+                        Toast.LENGTH_LONG).show();
+                refreshModelCheck();
+            });
+        } else if (r != null && r.count(ModelCheck.State.MISSING) > 0) {
+            b.setPositiveButton("Download", (d, w) -> refreshModelCheck());
+        }
+        b.show();
+    }
+
     private static String socName() {
         String soc = android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MODEL : "";
         return (soc == null || soc.isEmpty() || "unknown".equalsIgnoreCase(soc)) ? android.os.Build.HARDWARE : soc;
@@ -999,6 +1092,14 @@ public final class ChatActivity extends Activity {
         File lastShard = new File(modelDir, "model-00011-of-00011.safetensors");
         if (!cfg.isFile() || !tok.isFile() || !idx.isFile() || !lastShard.isFile()) {
             return "Model files incomplete in:\n" + modelDir.getAbsolutePath();
+        }
+        // Every file this build expects, at its size: an empty or half-written file is not an installed model.
+        try {
+            ModelCheck.Report sizes = ModelCheck.sizes(modelDir, ModelDownloader.loadManifest(this).files);
+            int bad = sizes.count(ModelCheck.State.MISSING) + sizes.count(ModelCheck.State.WRONG_SIZE);
+            if (bad > 0) return bad + " model file(s) missing or of the wrong size in:\n" + modelDir.getAbsolutePath();
+        } catch (Exception e) {
+            android.util.Log.w("TensorFold", "Model sizes not checked: " + e);
         }
         if (!DraftHeadBuilder.present(modelDir)) {
             return "Draft head not prepared yet (mtp_experts_nvfp4.safetensors).";
@@ -1919,6 +2020,14 @@ public final class ChatActivity extends Activity {
         cacheEdit.setText(String.valueOf(getPreferences(0).getInt("expert_cache_mb", 0)));
         fields.addView(cacheEdit);
 
+        TextView modelCheck = new TextView(this);
+        modelCheck.setText("Check installed model (sizes at once, then SHA-256 of every file: several minutes)");
+        modelCheck.setTextColor(MAGENTA);
+        modelCheck.setTextSize(13.5f);
+        modelCheck.setPadding(0, dp(12), 0, dp(4));
+        modelCheck.setTag("model_check");
+        fields.addView(modelCheck);
+
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             TextView driverTest = new TextView(this);
             driverTest.setText("Run driver test (a few minutes; for phones whose GPU check fails)");
@@ -1945,6 +2054,10 @@ public final class ChatActivity extends Activity {
                 .setPositiveButton("Save", null)
                 .create();
 
+        fields.findViewWithTag("model_check").setOnClickListener(v -> {
+            dialog.dismiss();
+            runModelCheck();
+        });
         View driverTestRow = fields.findViewWithTag("driver_test");
         if (driverTestRow != null) driverTestRow.setOnClickListener(v -> {
             dialog.dismiss();
