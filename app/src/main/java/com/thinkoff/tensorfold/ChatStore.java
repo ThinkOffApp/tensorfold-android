@@ -9,56 +9,190 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
- * The open chat, kept in one small JSON file in the app's private files folder so it survives Android killing
- * the app in the background: the history sent to the engine, the bubbles as shown (role and text, in order),
- * Canvas on or off and the last Canvas page. Written whole to a temp file and renamed over the old one, so a
- * kill during the write leaves the previous chat, never half a file.
+ * Every chat, one small JSON file each in the app's private files folder (chats/ID.json): the history sent to the
+ * engine, the bubbles as shown (role and text, in order), Canvas on or off, the last Canvas page, a title and the
+ * times. current.txt names the open chat, so it comes back after Android kills the app in the background. New chat
+ * only starts a new ID, so the old chat stays in the list. Files are written whole to a temp file and renamed over
+ * the old one, so a kill during the write leaves the previous version, never half a file.
  */
 final class ChatStore {
-    private static final String NAME = "chat.json";
+    private static final String DIR = "chats";
+    private static final String CURRENT = "current.txt";
+    /** The single file of the app before 12 Dec 2026; moved into chats/ once. */
+    private static final String LEGACY = "chat.json";
 
     private ChatStore() {}
 
-    static void save(File dir, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml) {
+    /** One row of the chat list. */
+    static final class Summary {
+        final String id;
+        final String title;
+        final long updated;
+
+        Summary(String id, String title, long updated) {
+            this.id = id;
+            this.title = title;
+            this.updated = updated;
+        }
+    }
+
+    private static File chatsDir(File dir) {
+        File d = new File(dir, DIR);
+        if (!d.isDirectory() && !d.mkdirs()) android.util.Log.w("TensorFold", "Chats folder could not be made");
+        return d;
+    }
+
+    private static boolean validId(String id) {
+        return id != null && id.matches("[0-9]{1,19}");
+    }
+
+    static String newId() {
+        return String.valueOf(System.currentTimeMillis());
+    }
+
+    /** The title shown in the list: the first question, on one line, at most 60 characters. */
+    static String titleOf(JSONArray bubbles) {
+        for (int i = 0; i < bubbles.length(); i++) {
+            JSONObject b = bubbles.optJSONObject(i);
+            if (b != null && "user".equals(b.optString("role"))) {
+                String t = b.optString("text").replaceAll("\\s+", " ").trim();
+                if (!t.isEmpty()) return t.length() > 60 ? t.substring(0, 59) + "…" : t;
+            }
+        }
+        return "Chat";
+    }
+
+    static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml) {
+        if (!validId(id)) return;
         try {
+            File f = new File(chatsDir(dir), id + ".json");
+            long created = Long.parseLong(id);
             JSONObject o = new JSONObject()
-                    .put("version", 1)
+                    .put("version", 2)
+                    .put("id", id)
+                    .put("title", titleOf(bubbles))
+                    .put("created", created)
+                    .put("updated", System.currentTimeMillis())
                     .put("history", history)
                     .put("bubbles", bubbles)
                     .put("canvas", canvas);
             if (canvasHtml != null) o.put("canvasHtml", canvasHtml);
-            File tmp = new File(dir, NAME + ".tmp");
-            try (FileOutputStream out = new FileOutputStream(tmp)) {
-                out.write(o.toString().getBytes(StandardCharsets.UTF_8));
-                out.getFD().sync();
-            }
-            if (!tmp.renameTo(new File(dir, NAME))) {
-                tmp.delete();
-                android.util.Log.w("TensorFold", "Chat could not be saved (rename failed)");
-            }
-        } catch (IOException | JSONException e) {
+            writeWhole(f, o.toString());
+            setCurrent(dir, id);
+        } catch (IOException | JSONException | NumberFormatException e) {
             android.util.Log.w("TensorFold", "Chat could not be saved: " + e);
         }
     }
 
-    /** The saved chat, or null when there is none or it cannot be read. */
-    static JSONObject load(File dir) {
-        File f = new File(dir, NAME);
+    /** The chat with this ID, or null when there is none or it cannot be read. */
+    static JSONObject load(File dir, String id) {
+        if (!validId(id)) return null;
+        return read(new File(chatsDir(dir), id + ".json"));
+    }
+
+    /** The open chat (moving the old single-file chat into the list first), or null. */
+    static JSONObject loadCurrent(File dir) {
+        migrateLegacy(dir);
+        return load(dir, current(dir));
+    }
+
+    static String current(File dir) {
+        File f = new File(dir, CURRENT);
+        if (!f.isFile()) return null;
+        try {
+            String id = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim();
+            return validId(id) ? id : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** Names the open chat; null means a new, still empty one. */
+    static void setCurrent(File dir, String id) {
+        File f = new File(dir, CURRENT);
+        if (id == null) {
+            f.delete();
+            return;
+        }
+        try {
+            writeWhole(f, id);
+        } catch (IOException e) {
+            android.util.Log.w("TensorFold", "Open chat could not be noted: " + e);
+        }
+    }
+
+    /** All saved chats, newest first. A file that cannot be read is left alone and not listed. */
+    static List<Summary> list(File dir) {
+        migrateLegacy(dir);
+        List<Summary> out = new ArrayList<>();
+        File[] files = chatsDir(dir).listFiles((d, name) -> name.endsWith(".json"));
+        if (files == null) return out;
+        for (File f : files) {
+            String id = f.getName().substring(0, f.getName().length() - 5);
+            if (!validId(id)) continue;
+            JSONObject o = read(f);
+            if (o == null || o.optJSONArray("bubbles").length() == 0) continue;
+            out.add(new Summary(id, o.optString("title", titleOf(o.optJSONArray("bubbles"))),
+                    o.optLong("updated", f.lastModified())));
+        }
+        Collections.sort(out, (a, b) -> Long.compare(b.updated, a.updated));
+        return out;
+    }
+
+    static void delete(File dir, String id) {
+        if (!validId(id)) return;
+        new File(chatsDir(dir), id + ".json").delete();
+        if (id.equals(current(dir))) setCurrent(dir, null);
+    }
+
+    private static JSONObject read(File f) {
         if (!f.isFile()) return null;
         try {
             JSONObject o = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
             if (o.optJSONArray("history") == null || o.optJSONArray("bubbles") == null) return null;
             return o;
         } catch (IOException | JSONException e) {
-            android.util.Log.w("TensorFold", "Saved chat could not be read: " + e);
+            android.util.Log.w("TensorFold", "Saved chat could not be read: " + f.getName() + " " + e);
             return null;
         }
     }
 
-    static void clear(File dir) {
-        new File(dir, NAME).delete();
-        new File(dir, NAME + ".tmp").delete();
+    private static void writeWhole(File f, String text) throws IOException {
+        File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
+        }
+        if (!tmp.renameTo(f)) {
+            tmp.delete();
+            throw new IOException("rename failed");
+        }
+    }
+
+    /** The app before 12 Dec 2026 kept one chat in chat.json: it becomes the open chat in the list. */
+    private static void migrateLegacy(File dir) {
+        File old = new File(dir, LEGACY);
+        if (!old.isFile()) return;
+        JSONObject o = read(old);
+        if (o == null || o.optJSONArray("bubbles").length() == 0) {
+            if (o != null) old.delete();   // an empty old chat; an unreadable one is left where it is
+            return;
+        }
+        String id = String.valueOf(old.lastModified() > 0 ? old.lastModified() : System.currentTimeMillis());
+        File to = new File(chatsDir(dir), id + ".json");
+        try {
+            o.put("version", 2).put("id", id).put("title", titleOf(o.optJSONArray("bubbles")))
+                    .put("created", Long.parseLong(id)).put("updated", Long.parseLong(id));
+            writeWhole(to, o.toString());
+            setCurrent(dir, id);
+            old.delete();
+        } catch (IOException | JSONException e) {
+            android.util.Log.w("TensorFold", "Old chat could not be moved: " + e);
+        }
     }
 }

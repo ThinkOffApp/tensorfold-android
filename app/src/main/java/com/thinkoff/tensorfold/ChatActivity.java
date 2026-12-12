@@ -251,6 +251,9 @@ public final class ChatActivity extends Activity {
     /** History and bubble counts before the current question, its text, and failed questions in a row. */
     private int turnHistoryMark = 0, turnBubbleMark = 0, turnViewMark = 0, failedTurns = 0;
     private String turnPrompt = null;
+    /** The open chat's ID in ChatStore; null until its first save. */
+    private String chatId = null;
+    private TextView chatsBtn;
 
     private final Runnable elapsedTicker = new Runnable() {
         @Override
@@ -480,6 +483,19 @@ public final class ChatActivity extends Activity {
         newChatBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
         newChatBtn.setOnClickListener(v -> clearChat());
         bar.addView(newChatBtn);
+
+        chatsBtn = new TextView(this);
+        chatsBtn.setText("Chats");
+        chatsBtn.setTextSize(13);
+        chatsBtn.setTypeface(null, Typeface.BOLD);
+        chatsBtn.setTextColor(LAVENDER);
+        chatsBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        chatsBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
+        chatsBtn.setOnClickListener(v -> showChats());
+        LinearLayout.LayoutParams chatsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        chatsLp.setMargins(dp(6), 0, 0, 0);
+        bar.addView(chatsBtn, chatsLp);
 
         // Center: Model title + Powered by TensorFold · Android + heart
         LinearLayout titleCol = new LinearLayout(this);
@@ -1116,6 +1132,10 @@ public final class ChatActivity extends Activity {
         boolean enabled = !busy && messages.getChildCount() > 0;
         newChatBtn.setEnabled(enabled);
         newChatBtn.setAlpha(enabled ? 1f : 0.45f);
+        if (chatsBtn != null) {
+            chatsBtn.setEnabled(!busy);
+            chatsBtn.setAlpha(!busy ? 1f : 0.45f);
+        }
     }
 
     private void toggleCanvasMode() {
@@ -1329,7 +1349,8 @@ public final class ChatActivity extends Activity {
     /** Saves the chat when no reply is streaming; a reply cut short by a kill is simply not kept. */
     private void saveChat() {
         if (busy || bubbles.length() == 0) return;
-        ChatStore.save(getFilesDir(), history, bubbles, canvasMode, lastCanvasHtml);
+        if (chatId == null) chatId = ChatStore.newId();
+        ChatStore.save(getFilesDir(), chatId, history, bubbles, canvasMode, lastCanvasHtml);
     }
 
     /**
@@ -1337,8 +1358,14 @@ public final class ChatActivity extends Activity {
      * process and is sent the whole history each turn, so the next message reads the restored chat again.
      */
     private void restoreChat() {
-        JSONObject saved = ChatStore.load(getFilesDir());
+        JSONObject saved = ChatStore.loadCurrent(getFilesDir());
         if (saved == null || saved.optJSONArray("bubbles").length() == 0) return;
+        chatId = ChatStore.current(getFilesDir());
+        drawChat(saved);
+    }
+
+    /** Puts a saved chat on screen and in the model's history (the whole history is sent each turn). */
+    private void drawChat(JSONObject saved) {
         history = saved.optJSONArray("history");
         bubbles = saved.optJSONArray("bubbles");
         for (int i = 0; i < bubbles.length(); i++) {
@@ -1395,7 +1422,9 @@ public final class ChatActivity extends Activity {
         bubbles = new JSONArray();
         failedTurns = 0;   // a failure in the old chat must not count toward the new chat's fresh start
         turnPrompt = null;
-        ChatStore.clear(getFilesDir());
+        // The old chat stays saved in the list (Chats); the next save starts a new one.
+        chatId = null;
+        ChatStore.setCurrent(getFilesDir(), null);
         // The new chat starts with an empty Canvas: otherwise the old page stays on screen, the next save writes it
         // into the new chat's file, and the "no HTML page" hint never shows because a page seems to exist.
         lastCanvasHtml = null;
@@ -1619,6 +1648,60 @@ public final class ChatActivity extends Activity {
                 });
             }
         });
+    }
+
+    /** The saved chats, newest first: tap one to open it, hold one to delete it. */
+    private void showChats() {
+        if (busy) return;
+        final java.util.List<ChatStore.Summary> chats = ChatStore.list(getFilesDir());
+        if (chats.isEmpty()) {
+            Toast.makeText(this, "No saved chats yet. Each chat is kept here when you start a new one.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        java.text.DateFormat when = java.text.DateFormat.getDateTimeInstance(
+                java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT);
+        String[] rows = new String[chats.size()];
+        for (int i = 0; i < rows.length; i++) {
+            ChatStore.Summary c = chats.get(i);
+            rows[i] = (c.id.equals(chatId) ? "● " : "") + c.title + "\n" + when.format(new java.util.Date(c.updated));
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Chats")
+                .setItems(rows, (d, which) -> openChat(chats.get(which).id))
+                .setNegativeButton("Close", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getListView().setOnItemLongClickListener((parent, view, pos, id) -> {
+            ChatStore.Summary c = chats.get(pos);
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Delete this chat?")
+                    .setMessage(c.title + "\n\nIt is removed from this phone and cannot be brought back.")
+                    .setPositiveButton("Delete", (d2, w) -> {
+                        ChatStore.delete(getFilesDir(), c.id);
+                        if (c.id.equals(chatId)) clearChat();
+                        dialog.dismiss();
+                        Toast.makeText(this, "Chat deleted", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return true;
+        }));
+        dialog.show();
+    }
+
+    private void openChat(String id) {
+        if (busy || id.equals(chatId)) return;
+        JSONObject saved = ChatStore.load(getFilesDir(), id);
+        if (saved == null) {
+            Toast.makeText(this, "That chat could not be read", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        clearChat();
+        chatId = id;
+        ChatStore.setCurrent(getFilesDir(), id);
+        drawChat(saved);
+        updateNewChatButton();
+        scrollToBottom(false);
     }
 
     private static void truncate(JSONArray a, int length) {
