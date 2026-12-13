@@ -1,0 +1,49 @@
+package com.thinkoff.tensorfold;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+
+/** TensorFold Connect's HTTP: whole requests read, bad ones refused with the right status, keys compared exactly. */
+public final class ConnectHttpTest {
+    private static void check(boolean value, String what) {
+        if (!value) throw new AssertionError(what);
+    }
+    private static ConnectHttp.Request read(String raw) throws Exception {
+        return ConnectHttp.read(new ByteArrayInputStream(raw.getBytes(StandardCharsets.UTF_8)));
+    }
+    private static int status(String raw) throws Exception {
+        try {
+            read(raw);
+            return 0;
+        } catch (ConnectHttp.BadRequest e) {
+            return e.status;
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        String body = "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        ConnectHttp.Request r = read("POST /v1/chat/completions?x=1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer lfc_abc\r\n"
+                + "Content-Length: " + body.length() + "\r\n\r\n" + body);
+        check(r.method.equals("POST") && r.path.equals("/v1/chat/completions"), "request line");
+        check(r.bodyText().equals(body), "body");
+        check("lfc_abc".equals(r.bearer()), "bearer");
+        check(read("GET / HTTP/1.1\r\nauthorization: bearer k2\r\n\r\n").bearer().equals("k2"), "bearer any case");
+        check(read("GET / HTTP/1.1\r\n\r\n").bearer() == null, "no auth");
+        check(status("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") == 411, "chunked refused");
+        check(status("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n") == 413, "too large");
+        check(status("POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc") == 400, "short body");
+        check(status("GET / HTTP/1.1\r\n") == 400, "cut-off head");
+        check(ConnectHttp.sameKey("lfc_a", "lfc_a") && !ConnectHttp.sameKey("lfc_a", "lfc_b")
+                && !ConnectHttp.sameKey("lfc_a", "lfc_ab") && !ConnectHttp.sameKey(null, "x"), "key compare");
+        check(ConnectHttp.quote("a\"b\\c\nd\u0001").equals("\"a\\\"b\\\\c\\nd\\u0001\""), "json quote");
+        String err = new String(ConnectHttp.error(401, "authentication_error", "no"), StandardCharsets.UTF_8);
+        check(err.startsWith("HTTP/1.1 401 Unauthorized\r\n") && err.endsWith("{\"error\":{\"message\":\"no\",\"type\":\"authentication_error\"}}"), "error body");
+        for (String ok : new String[]{"127.0.0.1", "10.0.0.5", "192.168.1.20", "172.16.0.1", "172.31.255.1", "169.254.3.4",
+                "::1", "fe80::1", "fd12:3456::1"}) {
+            check(ConnectHttp.isLocalNetwork(java.net.InetAddress.getByName(ok)), "local " + ok);
+        }
+        for (String no : new String[]{"8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:4860::8888", "1.1.1.1", "192.169.0.1"}) {
+            check(!ConnectHttp.isLocalNetwork(java.net.InetAddress.getByName(no)), "not local " + no);
+        }
+        System.out.println("ConnectHttpTest OK");
+    }
+}

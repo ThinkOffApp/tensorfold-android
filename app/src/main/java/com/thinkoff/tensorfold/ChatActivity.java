@@ -64,7 +64,7 @@ public final class ChatActivity extends Activity {
 
     private static final String MODEL_DISPLAY = "Qwen4-35B-A3B";
     private static final String CANVAS_SYSTEM =
-            "Reply with one self-contained HTML page inside a single ```html code block using plain HTML5 canvas (sized to window.innerWidth x window.innerHeight) and vanilla JavaScript, with no external libraries or network calls.";
+            "Reply with one self-contained HTML page inside a single ```html code block using plain HTML5 canvas (sized to window.innerWidth x window.innerHeight) and vanilla JavaScript, with no external libraries or network calls. Keep the page compact: at most 100 lines, no comments, no explanation after the code block.";
 
     /** Shown in the empty Canvas pane: it is a web view, so only HTML and JavaScript run there. */
     private static final String CANVAS_HINT = "Live HTML / Canvas Preview\n\nAsk TensorFold to build an interactive "
@@ -75,7 +75,8 @@ public final class ChatActivity extends Activity {
      * example Python turtle code, which the web view cannot run.
      */
     private static final String CANVAS_TURN = "\n\n(Canvas is on: answer with one self-contained HTML page in a single "
-            + "```html code block, using HTML5 canvas and vanilla JavaScript, not Python, with no external libraries.)";
+            + "```html code block, using HTML5 canvas and vanilla JavaScript, not Python, with no external libraries. "
+            + "Keep the page compact: at most 100 lines, no comments, no explanation after the code block.)";
 
     private String defaultSystemInstruction() {
         String name = null;
@@ -146,6 +147,56 @@ public final class ChatActivity extends Activity {
                 + "Self-check answer (expected to contain Helsinki): " + answer + "\n";
     }
 
+    /** Settings > Server address and key: what another device on the same Wi-Fi needs. */
+    private void showServerInfo() {
+        String url = ServerMode.baseUrl(this);
+        String key = ServerMode.key(this);
+        String example = "curl " + (url == null ? "http://PHONE-ADDRESS:" + ConnectServer.PORT + "/v1" : url)
+                + "/chat/completions -H \"Authorization: Bearer $KEY\" -H \"Content-Type: application/json\" "
+                + "-d '{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'";
+        String message = (ServerMode.on(this) ? "Server mode is on." : "Server mode is off: turn it on in Settings.")
+                + "\n\nBase URL: " + (url == null ? "join a Wi-Fi network first" : url)
+                + "\nModel: " + ConnectServer.MODEL_ID
+                + "\nKey: " + key
+                + "\n\nOpenAI-compatible: GET /v1/models, POST /v1/chat/completions. One question at a time. "
+                + "Only devices on this Wi-Fi are answered, never the mobile network or the internet. "
+                + "If the phone gets too hot it says busy until it cools down.\n\nTry it:\n" + example;
+        android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Server mode")
+                .setMessage(message)
+                .setPositiveButton("Copy key", (d, w) -> clip.setPrimaryClip(android.content.ClipData.newPlainText("key", key)))
+                .setNeutralButton("New key", (d, w) -> {
+                    ServerMode.newKey(this);
+                    Toast.makeText(this, "New key made: devices using the old one are refused", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Copy example", (d, w) -> clip.setPrimaryClip(android.content.ClipData.newPlainText("example", example)))
+                .show();
+    }
+
+    /** Settings > Connected apps: the apps given access through TensorFold Connect; tick one to remove its access. */
+    private void showConnectedApps() {
+        java.util.List<String> pkgs = ConnectGrants.packages(this);
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Connected apps");
+        if (pkgs.isEmpty()) {
+            b.setMessage("No app has asked for access yet. Apps that use TensorFold Connect ask here first, and "
+                    + "you choose Allow or Don't allow.").setPositiveButton("OK", null).show();
+            return;
+        }
+        String[] names = new String[pkgs.size()];
+        boolean[] remove = new boolean[pkgs.size()];
+        for (int i = 0; i < names.length; i++) names[i] = ConnectGrants.label(this, pkgs.get(i)) + "\n" + pkgs.get(i);
+        b.setMultiChoiceItems(names, remove, (d, which, checked) -> remove[which] = checked)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Remove access", (d, w) -> {
+                    int n = 0;
+                    for (int i = 0; i < remove.length; i++) if (remove[i]) { ConnectGrants.revoke(this, pkgs.get(i)); n++; }
+                    if (n > 0) Toast.makeText(this, "Access removed for " + n + (n == 1 ? " app" : " apps"), Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
     private void copyDiagnostics() {
         android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         clip.setPrimaryClip(android.content.ClipData.newPlainText("LocalFrontier diagnostics", diagnostics()));
@@ -198,7 +249,7 @@ public final class ChatActivity extends Activity {
     private static final String[] DRIVER_TEST_KEYS = {"TF_VK_EXP_Q2", "TF_VK_HMX_PREFILL", "TF_VK_PREFILL_CHUNK",
             "TF_VK_PREFILL_MOE_MB", "TF_VK_Q4", "TF_VK_Q4_LM", "TF_VK_MTP", "TF_VK_PREFILL_MB"};
     private static final String[][] DRIVER_TEST_SETTINGS = {
-            {"Fast (app default)", "1", "1", "256", "1", null, null, null, null},
+            {"Fast (app default)", "1", "1", "1024", "1", null, null, null, "1"},
             {"Exact", "0", "0", "0", "0", null, null, null, null},
             {"Exact, dense 4-bit off", "0", "0", "0", "0", "0", null, null, null},
             {"Exact, 4-bit LM head off", "0", "0", "0", "0", null, "0", null, null},
@@ -444,6 +495,11 @@ public final class ChatActivity extends Activity {
     /** History and bubble counts before the current question, its text, and failed questions in a row. */
     private int turnHistoryMark = 0, turnBubbleMark = 0, turnViewMark = 0, failedTurns = 0;
     private String turnPrompt = null;
+    /** Notes from memory for this turn's question (empty: none), and the history index of that question. */
+    private String turnNotes = "";
+    private int turnNotesAt = -1;
+    /** Most tokens of notes in front of one question (ChatContext.tokens' estimate). */
+    private static final int NOTES_CAP_TOKENS = 256;
     /** The open chat's ID in ChatStore; null until its first save. */
     private String chatId = null;
     private TextView chatsBtn;
@@ -507,12 +563,7 @@ public final class ChatActivity extends Activity {
      */
     /** Fast Mode is the default since 12 Dec 2026 (petrus): an older install is switched to it once. */
     private boolean fastModeOn() {
-        android.content.SharedPreferences p = getPreferences(0);
-        if (!p.getBoolean("fast_default_1212", false)) {
-            p.edit().putBoolean("fast_mode_q2", true).putBoolean("fast_default_1212", true).apply();
-            return true;
-        }
-        return p.getBoolean("fast_mode_q2", true);
+        return EngineSetup.fastModeOn(this);
     }
 
     /** The welcome screen's mode line; rewritten when Settings changes the mode. */
@@ -542,29 +593,14 @@ public final class ChatActivity extends Activity {
 
     /**
      * Longest reply in tokens: 768 in chat (the engine's own default of 256 cut answers short; a tester on an S25 Ultra
-     * noticed, 11 Dec 2026), 1024 in Canvas. The session holds 2048 tokens, prompt and reply together.
+     * noticed, 11 Dec 2026), 2048 in Canvas, the engine's limit (EngineSetup.MAX_REPLY). Canvas asks for a compact
+     * page, but 1024 was not enough: on the S26 Ultra (13 Dec 2026) four ribbon pages took 678, 892, exactly 1024
+     * and more than 1024 tokens, and a tap game on the Mac took 1446.
      */
-    static final int CHAT_REPLY_TOKENS = 768, CANVAS_REPLY_TOKENS = 1024;
+    static final int CHAT_REPLY_TOKENS = 768, CANVAS_REPLY_TOKENS = EngineSetup.MAX_REPLY;
 
     private void applyEngineEnv(boolean fastMode) {
-        boolean npu = fastMode;
-        try {
-            Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS), true);
-            Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
-            Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
-            // 256-token chunks with the batched 2-bit expert kernels: on the Fold8 the 551-token prompt read at
-            // 28.9 tok/s against 21.1 with 128-token chunks and per-token kernels, the same tokens (12 Dec 2026).
-            Os.setenv("TF_VK_PREFILL_CHUNK", npu ? "256" : "0", true);
-            Os.setenv("TF_VK_PREFILL_MOE_MB", fastMode ? "1" : "0", true);
-            // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
-            // on the next turn. From olekslev's PR #1.
-            int cacheMb = getPreferences(0).getInt("expert_cache_mb", 0);
-            if (cacheMb >= 256) Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
-            else Os.unsetenv("TF_VK_CACHE_MB");
-            // The NPU looks for its kernel library in the app's own native library folder first.
-            Os.setenv("ADSP_LIBRARY_PATH", getApplicationInfo().nativeLibraryDir
-                    + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
-        } catch (Exception ignored) {}
+        EngineSetup.apply(this, fastMode, canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS);
     }
 
     @Override
@@ -662,6 +698,7 @@ public final class ChatActivity extends Activity {
         canvasPane.setVisibility(View.GONE);
         splitRow.addView(canvasPane, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        layoutSplit();
 
         // Setup voice loop
         voice = new SpeechLoop(this, new SpeechLoop.Host() {
@@ -965,6 +1002,7 @@ public final class ChatActivity extends Activity {
                         new java.io.ByteArrayInputStream(new byte[0]));
             }
         });
+        watchCanvasSize();
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
         frame.addView(canvasWebView, new FrameLayout.LayoutParams(
@@ -1391,6 +1429,46 @@ public final class ChatActivity extends Activity {
         }
     }
 
+    private boolean isPortrait() {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        return m.heightPixels > m.widthPixels;
+    }
+
+    /**
+     * Canvas split: in portrait the page sits on top and the chat below (side by side was too narrow on the S26,
+     * petrus 13 Dec); in landscape the chat is left and the page right. The activity handles rotation itself, so
+     * this runs again from onConfigurationChanged. Re-adding the views keeps the web view's page.
+     */
+    private void layoutSplit() {
+        if (splitRow == null || chatPane == null || canvasPane == null) return;
+        boolean portrait = isPortrait();
+        splitRow.removeAllViews();
+        if (portrait) {
+            splitRow.setOrientation(LinearLayout.VERTICAL);
+            splitRow.addView(canvasPane, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.46f));
+            splitRow.addView(splitDivider, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+            splitRow.addView(chatPane, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.54f));
+        } else {
+            splitRow.setOrientation(LinearLayout.HORIZONTAL);
+            splitRow.addView(chatPane, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, 0.42f));
+            splitRow.addView(splitDivider, new LinearLayout.LayoutParams(
+                    dp(1), LinearLayout.LayoutParams.MATCH_PARENT));
+            splitRow.addView(canvasPane, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, 0.58f));
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        reloadCanvasOnResize = lastCanvasHtml != null;   // the page sized itself for the old shape
+        layoutSplit();
+    }
+
     private void toggleCanvasMode() {
         if (busy) {
             Toast.makeText(this, "Wait for generation to finish first", Toast.LENGTH_SHORT).show();
@@ -1406,7 +1484,7 @@ public final class ChatActivity extends Activity {
             try {
                 Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(CANVAS_REPLY_TOKENS), true);
             } catch (Exception ignored) {}
-            setStatus("Canvas split mode on (chat left, page right)", HOTPINK, false);
+            setStatus(isPortrait() ? "Canvas on (page on top, chat below)" : "Canvas on (chat left, page right)", HOTPINK, false);
         } else {
             canvasToggleBtn.setText("Canvas");
             canvasToggleBtn.setTextColor(TEXT_MUTED);
@@ -1640,6 +1718,7 @@ public final class ChatActivity extends Activity {
     }
 
     private void loadCanvasHtml(String html) {
+        html = closeCutPage(html);   // also covers a page saved before the closing-tag fix
         lastCanvasHtml = html;
         canvasEmptyHint.setVisibility(View.GONE);
         String fitHead = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
@@ -1655,7 +1734,33 @@ public final class ChatActivity extends Activity {
         } else {
             wrapped = fitHead + html;
         }
-        canvasWebView.loadDataWithBaseURL("about:blank", wrapped, "text/html", "utf-8", null);
+        // A page that sizes its canvas once (window.innerWidth x innerHeight) draws nothing if it loads before the
+        // web view has a size: a restored chat stayed black until Reload (S26, 13 Dec). So the load waits for a size.
+        pendingCanvasPage = wrapped;
+        if (canvasWebView.getWidth() > 0 && canvasWebView.getHeight() > 0) {
+            canvasWebView.loadDataWithBaseURL("about:blank", wrapped, "text/html", "utf-8", null);
+            pendingCanvasPage = null;
+        }
+    }
+
+    /** The page waiting for the web view to get a size, and whether a rotation asked for the page to load again. */
+    private String pendingCanvasPage = null;
+    private boolean reloadCanvasOnResize = false;
+
+    private void watchCanvasSize() {
+        canvasWebView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int w = r - l, h = b - t;
+            if (w <= 0 || h <= 0) return;
+            if (pendingCanvasPage != null) {
+                String page = pendingCanvasPage;
+                pendingCanvasPage = null;
+                reloadCanvasOnResize = false;
+                canvasWebView.loadDataWithBaseURL("about:blank", page, "text/html", "utf-8", null);
+            } else if (reloadCanvasOnResize && (w != or - ol || h != ob - ot)) {
+                reloadCanvasOnResize = false;
+                if (lastCanvasHtml != null) loadCanvasHtml(lastCanvasHtml);
+            }
+        });
     }
 
     private String extractHtml(String text) {
@@ -1663,16 +1768,30 @@ public final class ChatActivity extends Activity {
         Matcher m = HTML_FENCE.matcher(text);
         if (m.find()) {
             String block = m.group(1).trim();
-            if (block.contains("<") && block.contains(">")) return block;
+            if (block.contains("<") && block.contains(">")) return closeCutPage(block);
         }
         String lower = text.toLowerCase();
         int idx = lower.indexOf("<!doctype html");
         if (idx < 0) idx = lower.indexOf("<html");
         if (idx >= 0) {
             int end = lower.lastIndexOf("</html>");
-            return end > idx ? text.substring(idx, end + 7) : text.substring(idx);
+            return closeCutPage(end > idx ? text.substring(idx, end + 7) : text.substring(idx));
         }
         return null;
+    }
+
+    /**
+     * A page cut off by the reply limit often has all of its code but not the closing tags, and a web view never runs
+     * a script whose closing tag is missing: the canvas stayed black (S26, 13 Dec, a 1024-token page). Closes an open
+     * script, body and html, so a page whose code is complete runs.
+     */
+    static String closeCutPage(String html) {
+        String lower = html.toLowerCase();
+        StringBuilder tail = new StringBuilder();
+        if (lower.lastIndexOf("<script") > lower.lastIndexOf("</script>")) tail.append("\n</script>");
+        if (lower.contains("<body") && !lower.contains("</body>")) tail.append("</body>");
+        if (lower.contains("<html") && !lower.contains("</html>")) tail.append("</html>");
+        return tail.length() == 0 ? html : html + tail;
     }
 
     private void clearChat() {
@@ -1733,6 +1852,23 @@ public final class ChatActivity extends Activity {
             }
             JSONObject first = history.optJSONObject(0);
             boolean canvasChat = first != null && CANVAS_SYSTEM.equals(first.optString("content"));
+            // Notes from memory (the save_note tool's notes.json): the ones that match this question go in front of
+            // it when it is sent, quoted, under NOTES_CAP_TOKENS. The saved chat keeps the question alone.
+            turnNotes = "";
+            turnNotesAt = -1;
+            if (tools) {
+                java.util.List<NotesMemory.Note> notes = AgentTools.notesForLookup(this);
+                if (!notes.isEmpty()) {
+                    NotesMemory.Result found = NotesMemory.lookup(prompt, notes, NOTES_CAP_TOKENS, null,
+                            ChatContext::tokens);
+                    if (!found.ids.isEmpty()) {
+                        turnNotes = found.block + "\n\n";
+                        turnNotesAt = history.length();
+                        android.util.Log.i("TensorFold", "notes: " + found.ids.size() + " of " + notes.size()
+                                + " given, about " + found.tokens + " tok, " + found.candidates + " matched");
+                    }
+                }
+            }
             history.put(new JSONObject().put("role", "user").put("content",
                     canvasMode && !canvasChat ? prompt + CANVAS_TURN : prompt));
             bubbles.put(new JSONObject().put("role", "user").put("text", prompt));
@@ -1750,11 +1886,26 @@ public final class ChatActivity extends Activity {
      * starts one more turn so the model can answer from the result; at most two such turns follow a question.
      */
     private void generate(final AssistantBubble reply, final int depth, final boolean tools) {
-        // The engine takes at most 1792 prompt tokens in a 2048-token session that also holds the reply: a long chat
-        // is sent as its newest turns that fit, and the whole chat stays saved and on screen.
+        // The session holds the prompt and the reply together (EngineSetup.promptBudget): a long chat is sent as its
+        // newest turns that fit, and the whole chat stays saved and on screen.
         int replyTokens = canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS;
-        JSONArray sent = ChatContext.fit(history, Math.min(1792, 2048 - replyTokens) - 64);
-        if (sent.length() < history.length() && !contextTrimNoted) {
+        JSONArray withNotes = history;
+        JSONObject asked = turnNotesAt >= 0 ? history.optJSONObject(turnNotesAt) : null;
+        if (asked != null && !turnNotes.isEmpty()) {
+            try {
+                withNotes = new JSONArray();
+                for (int i = 0; i < history.length(); i++) {
+                    withNotes.put(i == turnNotesAt
+                            ? new JSONObject().put("role", asked.optString("role"))
+                                    .put("content", turnNotes + asked.optString("content"))
+                            : history.get(i));
+                }
+            } catch (JSONException e) {
+                withNotes = history;
+            }
+        }
+        JSONArray sent = ChatContext.fit(withNotes, EngineSetup.promptBudget(replyTokens));
+        if (sent.length() < withNotes.length() && !contextTrimNoted) {
             contextTrimNoted = true;
             Toast.makeText(this, "This chat is longer than the model's memory: it now remembers only the newest part. "
                     + "Start a new chat for a fresh topic.", Toast.LENGTH_LONG).show();
@@ -1791,7 +1942,7 @@ public final class ChatActivity extends Activity {
                         return;
                     }
                 }
-                EngineBridge.generate(modelPath, formatted, delta -> onUi(() -> {
+                EngineBridge.generate(modelPath, formatted, () -> applyEngineEnv(fastModeOn()), delta -> onUi(() -> {
                     if (epoch != turn) return;
                     if (firstTokenNano == 0) {
                         firstTokenNano = System.nanoTime();
@@ -2027,6 +2178,18 @@ public final class ChatActivity extends Activity {
         fastBox.setPadding(0, dp(14), 0, dp(4));
         fields.addView(fastBox);
 
+        // Packed experts: the engine copies Fast Mode's 2-bit experts into one file it can read in single steps. On the
+        // S26 Ultra's bench the 551-token prompt read at 55.86 tok/s against 35.69 and the answer wrote at 12.43
+        // against 8.51, the same tokens (engine 9e9809a24, 13 Dec 2026, one run each). On when the phone has the room.
+        android.widget.CheckBox packBox = new android.widget.CheckBox(this);
+        packBox.setText("Packed experts for Fast Mode (faster reading and writing; a 10.4 GB file next to the model, "
+                + "built once when the phone has 12 GB free; turning this off deletes it)");
+        packBox.setTextColor(LAVENDER);
+        packBox.setTextSize(13.5f);
+        packBox.setChecked(EngineSetup.packOn(this));
+        packBox.setPadding(0, dp(4), 0, dp(4));
+        fields.addView(packBox);
+
         TextView cacheLabel = new TextView(this);
         cacheLabel.setText("Expert cache MB (0 = auto; try 512-1280 on 8 GB phones)");
         cacheLabel.setTextColor(LAVENDER);
@@ -2066,6 +2229,32 @@ public final class ChatActivity extends Activity {
         toolsBox.setPadding(0, dp(8), 0, dp(4));
         fields.addView(toolsBox);
 
+        int connected = ConnectGrants.packages(this).size();
+        TextView connectRow = new TextView(this);
+        connectRow.setText("Connected apps (" + connected + "): apps on this phone allowed to use the model");
+        connectRow.setTextColor(MAGENTA);
+        connectRow.setTextSize(13.5f);
+        connectRow.setPadding(0, dp(12), 0, dp(4));
+        connectRow.setTag("connected_apps");
+        fields.addView(connectRow);
+
+        android.widget.CheckBox serverBox = new android.widget.CheckBox(this);
+        serverBox.setText("Server mode: other devices on your Wi-Fi can use the model with a key (runs in the "
+                + "background with a notification; best on the charger)");
+        serverBox.setTextColor(LAVENDER);
+        serverBox.setTextSize(13.5f);
+        serverBox.setChecked(ServerMode.on(this));
+        serverBox.setPadding(0, dp(8), 0, dp(4));
+        fields.addView(serverBox);
+
+        TextView serverRow = new TextView(this);
+        serverRow.setText("Server address and key");
+        serverRow.setTextColor(MAGENTA);
+        serverRow.setTextSize(13.5f);
+        serverRow.setPadding(0, dp(4), 0, dp(4));
+        serverRow.setTag("server_info");
+        fields.addView(serverRow);
+
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Settings")
                 .setView(fields)
@@ -2074,6 +2263,14 @@ public final class ChatActivity extends Activity {
                 .setPositiveButton("Save", null)
                 .create();
 
+        fields.findViewWithTag("server_info").setOnClickListener(v -> {
+            dialog.dismiss();
+            showServerInfo();
+        });
+        fields.findViewWithTag("connected_apps").setOnClickListener(v -> {
+            dialog.dismiss();
+            showConnectedApps();
+        });
         fields.findViewWithTag("model_check").setOnClickListener(v -> {
             dialog.dismiss();
             runModelCheck();
@@ -2108,6 +2305,18 @@ public final class ChatActivity extends Activity {
             }
             int ms = (int) Math.round(seconds * 1000);
             boolean fastMode = fastBox.isChecked();
+            boolean packWas = EngineSetup.packOn(this), pack = packBox.isChecked();
+            String modelDir = EngineSetup.modelPath(this);
+            if (pack && !packWas) {
+                // 10.4 GB for the file, and room left over for the phone itself.
+                long free = modelDir == null ? 0 : new java.io.File(modelDir).getUsableSpace();
+                if (free < EngineSetup.PACK_FREE_BYTES) {
+                    packBox.setError("Needs 12 GB free");
+                    Toast.makeText(this, "Packed experts need 12 GB of free storage; this phone has "
+                            + (free >> 30) + " GB free.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+            }
             // Only a change the model sees (instructions, mode, tools) starts a new chat; saving the dialog
             // unchanged or with only a new silence time keeps the conversation and its Canvas page.
             android.content.SharedPreferences prev = getPreferences(0);
@@ -2123,6 +2332,10 @@ public final class ChatActivity extends Activity {
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
             voice.silenceMillis(ms);
+            if (serverBox.isChecked() != ServerMode.on(this)) {
+                ServerMode.setOn(this, serverBox.isChecked());
+                if (serverBox.isChecked()) showServerInfo();
+            }
             if (welcomeSpec != null) welcomeSpec.setText(welcomeSpecText());
             // A new cache size keeps the chat: the engine reloads with it on the next turn.
             if (cacheChanged && !chatChanged) applyEngineEnv(fastMode);
@@ -2131,6 +2344,17 @@ public final class ChatActivity extends Activity {
                 clearChat();
             }
             setStatus(fastMode ? "Settings saved · Fast Mode" : "Settings saved · Exact Mode", DOT_READY, false);
+            if (pack != packWas) {
+                // Only a choice made here is stored; until then the app decides by free storage.
+                getPreferences(0).edit().putBoolean("q2_pack", pack).apply();
+                if (!pack && modelDir != null) {
+                    // The engine keeps using the file it has open until the app restarts; the space comes back then.
+                    new java.io.File(modelDir, "experts_q2.bin").delete();
+                    new java.io.File(modelDir, "experts_q2.bin.tmp").delete();
+                }
+                Toast.makeText(this, pack ? "Packed experts are built the next time LocalFrontier starts."
+                        : "Packed experts are off from the next time LocalFrontier starts.", Toast.LENGTH_LONG).show();
+            }
             dialog.dismiss();
         }));
         dialog.show();

@@ -1,0 +1,170 @@
+package com.thinkoff.tensorfold;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * TensorFold Connect's HTTP/1.1, no Android parts (tests/ConnectHttpTest.java): one request per connection, a
+ * Content-Length body, JSON answers and server-sent events for a streamed reply.
+ */
+final class ConnectHttp {
+    private ConnectHttp() {}
+
+    static final int MAX_HEAD = 16 * 1024, MAX_BODY = 1 << 20;
+
+    static final class Request {
+        final String method, path;
+        final Map<String, String> headers;   // names lowercased
+        final byte[] body;
+
+        Request(String method, String path, Map<String, String> headers, byte[] body) {
+            this.method = method;
+            this.path = path;
+            this.headers = headers;
+            this.body = body;
+        }
+
+        String bodyText() { return new String(body, StandardCharsets.UTF_8); }
+
+        /** The token after "Bearer ", or null. */
+        String bearer() {
+            String auth = headers.get("authorization");
+            if (auth == null) return null;
+            auth = auth.trim();
+            if (auth.length() < 7 || !auth.substring(0, 7).equalsIgnoreCase("bearer ")) return null;
+            String t = auth.substring(7).trim();
+            return t.isEmpty() ? null : t;
+        }
+    }
+
+    static final class BadRequest extends IOException {
+        final int status;
+        BadRequest(int status, String message) {
+            super(message);
+            this.status = status;
+        }
+    }
+
+    static Request read(InputStream in) throws IOException {
+        ByteArrayOutputStream head = new ByteArrayOutputStream();
+        int matched = 0;
+        while (matched < 4) {
+            int b = in.read();
+            if (b < 0) throw new BadRequest(400, "incomplete request");
+            head.write(b);
+            if (head.size() > MAX_HEAD) throw new BadRequest(431, "headers too large");
+            matched = (b == (matched % 2 == 0 ? '\r' : '\n')) ? matched + 1 : (b == '\r' ? 1 : 0);
+        }
+        String[] lines = head.toString("UTF-8").split("\r\n");
+        String[] first = lines[0].split(" ");
+        if (first.length < 2) throw new BadRequest(400, "bad request line");
+        Map<String, String> headers = new HashMap<>();
+        for (int i = 1; i < lines.length; i++) {
+            int c = lines[i].indexOf(':');
+            if (c > 0) headers.put(lines[i].substring(0, c).trim().toLowerCase(Locale.ROOT), lines[i].substring(c + 1).trim());
+        }
+        String te = headers.get("transfer-encoding");
+        if (te != null && te.toLowerCase(Locale.ROOT).contains("chunked")) throw new BadRequest(411, "chunked bodies are not supported");
+        int length;
+        try {
+            length = Integer.parseInt(headers.getOrDefault("content-length", "0"));
+        } catch (NumberFormatException e) {
+            throw new BadRequest(400, "bad Content-Length");
+        }
+        if (length < 0) throw new BadRequest(400, "bad Content-Length");
+        if (length > MAX_BODY) throw new BadRequest(413, "body too large");
+        byte[] body = new byte[length];
+        int got = 0;
+        while (got < length) {
+            int n = in.read(body, got, length - got);
+            if (n < 0) throw new BadRequest(400, "incomplete body");
+            got += n;
+        }
+        String path = first[1];
+        int q = path.indexOf('?');
+        if (q >= 0) path = path.substring(0, q);
+        return new Request(first[0].toUpperCase(Locale.ROOT), path, headers, body);
+    }
+
+    static byte[] response(int status, String json) {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        String head = "HTTP/1.1 " + status + " " + reason(status) + "\r\nContent-Type: application/json\r\nContent-Length: "
+                + body.length + "\r\nConnection: close\r\n\r\n";
+        byte[] h = head.getBytes(StandardCharsets.UTF_8);
+        byte[] out = new byte[h.length + body.length];
+        System.arraycopy(h, 0, out, 0, h.length);
+        System.arraycopy(body, 0, out, h.length, body.length);
+        return out;
+    }
+
+    static byte[] error(int status, String type, String message) {
+        return response(status, "{\"error\":{\"message\":" + quote(message) + ",\"type\":" + quote(type) + "}}");
+    }
+
+    static final byte[] STREAM_HEAD = ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+            + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+    static final byte[] DONE = "data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8);
+
+    static byte[] event(String json) { return ("data: " + json + "\n\n").getBytes(StandardCharsets.UTF_8); }
+
+    static String reason(int status) {
+        switch (status) {
+            case 200: return "OK";
+            case 400: return "Bad Request";
+            case 401: return "Unauthorized";
+            case 404: return "Not Found";
+            case 405: return "Method Not Allowed";
+            case 411: return "Length Required";
+            case 413: return "Payload Too Large";
+            case 431: return "Request Header Fields Too Large";
+            case 500: return "Internal Server Error";
+            case 503: return "Service Unavailable";
+            default: return "Error";
+        }
+    }
+
+    /** A JSON string literal. */
+    static String quote(String s) {
+        StringBuilder b = new StringBuilder(s.length() + 2).append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            switch (ch) {
+                case '"': b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                default:
+                    if (ch < 0x20) b.append(String.format(Locale.ROOT, "\\u%04x", (int) ch));
+                    else b.append(ch);
+            }
+        }
+        return b.append('"').toString();
+    }
+
+    /**
+     * Callers on this phone or its own network only: loopback, private IPv4 (10/8, 172.16/12, 192.168/16), link-local,
+     * and IPv6 unique-local (fc00::/7). Anything else, including carrier-grade NAT (100.64/10), is refused.
+     */
+    static boolean isLocalNetwork(java.net.InetAddress a) {
+        if (a == null) return false;
+        if (a.isLoopbackAddress() || a.isLinkLocalAddress() || a.isSiteLocalAddress()) return true;
+        byte[] b = a.getAddress();
+        return b.length == 16 && (b[0] & 0xfe) == 0xfc;
+    }
+
+    /** Compares two keys in time that does not depend on where they differ. */
+    static boolean sameKey(String a, String b) {
+        if (a == null || b == null) return false;
+        byte[] x = a.getBytes(StandardCharsets.UTF_8), y = b.getBytes(StandardCharsets.UTF_8);
+        if (x.length != y.length) return false;
+        int diff = 0;
+        for (int i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+        return diff == 0;
+    }
+}

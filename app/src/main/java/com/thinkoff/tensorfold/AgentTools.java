@@ -103,7 +103,7 @@ final class AgentTools {
         List<Call> found = new ArrayList<>();
         Matcher m = BLOCK.matcher(reply);
         while (m.find()) {
-            if (insideFence(reply, m.start())) continue;
+            if (quotedExample(reply, m.start())) continue;
             Map<String, String> args = new LinkedHashMap<>();
             Matcher p = PARAM.matcher(m.group(2));
             while (p.find()) args.put(p.group(1), p.group(2).trim());
@@ -122,6 +122,26 @@ final class AgentTools {
         List<Call> calls = new ArrayList<>(found.subList(first, found.size()));
         String text = first < spans.size() ? reply.substring(0, spans.get(first)[0]) : reply;
         return new Parsed(text.replace("<tool_call>", "").replace("</tool_call>", "").trim(), calls);
+    }
+
+    private static final Pattern EXAMPLE_LEAD = Pattern.compile(
+            "(?i)(for example|for instance|e\\.g\\.|an example|example|like this|such as|looks like|look like|the format is|the syntax is)\\s*:?\\s*$");
+
+    /**
+     * True when the call at {@code at} is quoted rather than made: inside a code block, after unfinished prose or an
+     * inline `code` mark on its own line, or right after "for example:" or the like.
+     */
+    static boolean quotedExample(String s, int at) {
+        if (insideFence(s, at)) return true;
+        int lineStart = s.lastIndexOf('\n', at - 1) + 1;
+        // Text before it on its line makes it an example, unless that text is a finished sentence ("Sure! " then the
+        // call, when the engine dropped the <tool_call> line break). An inline `code` mark always quotes.
+        String lead = s.substring(lineStart, at).trim();
+        if (!lead.isEmpty() && (lead.contains("`") || !(lead.endsWith(".") || lead.endsWith("!") || lead.endsWith("?")))) {
+            return true;
+        }
+        String before = s.substring(0, lineStart).replace("<tool_call>", "").replace("</tool_call>", "").trim();
+        return EXAMPLE_LEAD.matcher(before).find();
     }
 
     /** True when {@code at} lies inside a ``` or ~~~ code block: an odd number of that fence opens before it. */
@@ -303,6 +323,19 @@ final class AgentTools {
         } catch (Exception e) {
             return new JSONArray();
         }
+    }
+
+    /** The saved notes for NotesMemory: ids from 1 in file order, told = when saved. Empty when there are none. */
+    static List<NotesMemory.Note> notesForLookup(Activity a) {
+        JSONArray arr = loadNotes(a);
+        List<NotesMemory.Note> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && !o.optString("t").trim().isEmpty()) {
+                out.add(new NotesMemory.Note(i + 1, o.optString("t"), o.optLong("at")));
+            }
+        }
+        return out;
     }
 
     /** Throws when the file exists but cannot be read or parsed; an absent file is an empty list. */
