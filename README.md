@@ -66,6 +66,19 @@ A Galaxy S26 Ultra, recorded on 9 Dec 2026: a short spoken chat, then in Canvas 
 
 ---
 
+## TensorFold Connect: use the model from other apps and devices
+
+LocalFrontier shares its on-device model through an OpenAI-compatible API, so other software can use a
+35-billion-parameter model without the cloud:
+
+- **Connect:** other apps on the same phone ask once, the user taps Allow, and they get their own key for
+  `http://127.0.0.1:8765/v1`.
+- **Server mode:** tick Settings > Server mode, and a laptop or tablet on the same Wi-Fi can use the phone as a
+  private model server with one key.
+
+Any OpenAI client works by changing the base URL. The full API, the steps for Android apps and an example client are
+on the **[TensorFold Connect page](connect/README.md)**.
+
 ## How It Works
 
 No server and no cloud calls: the 35B language model, speech recognition and spoken replies all run on the phone.
