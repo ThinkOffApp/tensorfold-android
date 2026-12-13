@@ -1002,6 +1002,17 @@ public final class ChatActivity extends Activity {
                         new java.io.ByteArrayInputStream(new byte[0]));
             }
         });
+        // A model-written page with one slip in its script draws nothing and says nothing (S26, 13 Dec: three of five
+        // pages). The web view reports the slip as a console error; Canvas shows it and offers to send it back.
+        canvasWebView.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                    showCanvasError(m.message(), m.lineNumber());
+                }
+                return true;
+            }
+        });
         watchCanvasSize();
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
@@ -1016,6 +1027,34 @@ public final class ChatActivity extends Activity {
         canvasEmptyHint.setPadding(dp(24), dp(24), dp(24), dp(24));
         frame.addView(canvasEmptyHint, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        canvasErrorBar = new LinearLayout(this);
+        canvasErrorBar.setOrientation(LinearLayout.HORIZONTAL);
+        canvasErrorBar.setGravity(Gravity.CENTER_VERTICAL);
+        canvasErrorBar.setBackgroundColor(0xF01A1420);
+        canvasErrorBar.setPadding(dp(12), dp(8), dp(10), dp(8));
+        canvasErrorBar.setVisibility(View.GONE);
+        canvasErrorText = new TextView(this);
+        canvasErrorText.setTextSize(12);
+        canvasErrorText.setTextColor(TEXT_SOFT);
+        canvasErrorText.setMaxLines(3);
+        canvasErrorText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        canvasErrorBar.addView(canvasErrorText, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView fix = new TextView(this);
+        fix.setText("Fix it");
+        fix.setTextSize(12.5f);
+        fix.setTypeface(null, Typeface.BOLD);
+        fix.setTextColor(Color.WHITE);
+        fix.setPadding(dp(12), dp(6), dp(12), dp(6));
+        fix.setBackground(userGradient(12));
+        fix.setOnClickListener(v -> fixCanvasError());
+        LinearLayout.LayoutParams fixLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fixLp.setMarginStart(dp(10));
+        canvasErrorBar.addView(fix, fixLp);
+        frame.addView(canvasErrorBar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
         return pane;
     }
@@ -1721,12 +1760,15 @@ public final class ChatActivity extends Activity {
         html = closeCutPage(html);   // also covers a page saved before the closing-tag fix
         lastCanvasHtml = html;
         canvasEmptyHint.setVisibility(View.GONE);
+        canvasError = null;
+        if (canvasErrorBar != null) canvasErrorBar.setVisibility(View.GONE);
         String fitHead = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
                 + "script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; "
                 + "font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<style>html,body{margin:0;padding:0;max-width:100vw;max-height:100vh;overflow:hidden;}"
-                + "canvas{max-width:100vw!important;max-height:100vh!important;width:auto!important;height:auto!important;object-fit:contain!important;}</style>";
+                + "canvas{max-width:100vw!important;max-height:100vh!important;width:auto!important;height:auto!important;object-fit:contain!important;}</style>"
+                + "<script>" + CANVAS_CHECKS + "</script>";
         String wrapped;
         int headIdx = html.toLowerCase().indexOf("<head>");
         if (headIdx >= 0) {
@@ -1743,8 +1785,32 @@ public final class ChatActivity extends Activity {
         }
     }
 
+    /**
+     * Runs before the page's own script, on the same line as its head so the page's line numbers stay. Two mistakes
+     * a model-written page makes without any script error, both seen on the S26 on 13 Dec 2026 in one page that
+     * stayed black: the canvas is never sized (it gets the window size here unless the page gives it one), and a
+     * drawing call gets NaN or undefined (reported once as a console error "Canvas check: ... @line N", which the
+     * error bar shows and Fix it sends).
+     */
+    private static final String CANVAS_CHECKS = ""
+                + "(function(){function __cvsay(m,l){if(said)return;said=1;console.error('Canvas check: '+m+(l?' @line '+l:''));}var said=0;function __cvln(){try{var s=S"
+                + "tring(new Error().stack).split(String.fromCharCode(10));for(var i=0;i<s.length;i++){if(s[i].indexOf('__cv')>=0)continue;var m=/:([0-9]+):[0-9]+[)]? *$"
+                + "/.exec(s[i]);if(m)return +m[1];}}catch(e){}return 0;}function __cvsize(c){if(!c.hasAttribute('width')&&!c.hasAttribute('height')){c.width=innerWidth;c"
+                + ".height=innerHeight;}}new MutationObserver(function(ms){for(var k=0;k<ms.length;k++){var a=ms[k].addedNodes;for(var i=0;i<a.length;i++){var e=a[i];if("
+                + "e.tagName==='CANVAS')__cvsize(e);else if(e.querySelectorAll){var q=e.querySelectorAll('canvas');for(var j=0;j<q.length;j++)__cvsize(q[j]);}}}}).observ"
+                + "e(document,{childList:true,subtree:true});var P=window.CanvasRenderingContext2D&&CanvasRenderingContext2D.prototype;if(P)['arc','moveTo','lineTo','fil"
+                + "lRect','strokeRect','rect','ellipse','quadraticCurveTo','bezierCurveTo','translate'].forEach(function(n){var f=P[n];if(!f)return;P[n]=function __cvw()"
+                + "{if(!said)for(var i=0;i<arguments.length;i++){var v=arguments[i];if(v===undefined||(typeof v==='number'&&!isFinite(v))){__cvsay(n+'() is called with '"
+                + "+v+' as argument '+(i+1)+', so it draws nothing',__cvln());break;}}return f.apply(this,arguments);};});})();";
+
     /** The page waiting for the web view to get a size, and whether a rotation asked for the page to load again. */
     private String pendingCanvasPage = null;
+
+    /** The first script error of the page now in Canvas (null: none seen), the line it was reported at, and its bar. */
+    private String canvasError = null;
+    private int canvasErrorLine = 0;
+    private LinearLayout canvasErrorBar;
+    private TextView canvasErrorText;
     private boolean reloadCanvasOnResize = false;
 
     private void watchCanvasSize() {
@@ -1761,6 +1827,62 @@ public final class ChatActivity extends Activity {
                 if (lastCanvasHtml != null) loadCanvasHtml(lastCanvasHtml);
             }
         });
+    }
+
+    /**
+     * The first uncaught script error of the page in Canvas: shown under the page with a Fix it button. Later errors
+     * of the same page are dropped (a slip in the draw loop repeats every frame). The page's own console.error calls
+     * and blocked network loads are not script errors and are left out.
+     */
+    private void showCanvasError(String message, int line) {
+        if (canvasError != null || lastCanvasHtml == null || message == null) return;
+        boolean check = message.startsWith(CANVAS_CHECK);
+        if (!check && !message.startsWith("Uncaught")) return;
+        if (check) {   // its own line is in the message: the console line is the check's, not the page's
+            line = 0;
+            int at = message.lastIndexOf(" @line ");
+            if (at > 0) {
+                try { line = Integer.parseInt(message.substring(at + 7).trim()); } catch (NumberFormatException e) { }
+                message = message.substring(0, at);
+            }
+        }
+        canvasError = message.length() > 200 ? message.substring(0, 200) : message;
+        canvasErrorLine = line;
+        canvasErrorText.setText((check ? "This page is not drawing right:\n" + canvasError.substring(CANVAS_CHECK.length())
+                : "This page has an error, so it may not run:\n" + canvasError) + (line > 0 ? " (line " + line + ")" : ""));
+        canvasErrorBar.setVisibility(View.VISIBLE);
+    }
+
+    /** The text Fix it sends: the browser's message, the line it names and the one before (when short), and what to do. */
+    private static final String CANVAS_CHECK = "Canvas check: ";
+
+    static String canvasFixPrompt(String html, String error, int line) {
+        boolean check = error.startsWith(CANVAS_CHECK);
+        StringBuilder b = new StringBuilder(check
+                ? "The page runs without a script error but does not draw right. A check of the page found: "
+                        + error.substring(CANVAS_CHECK.length())
+                : "The page does not run. The browser reports: " + error);
+        if (line > 0 && html != null) {
+            String[] lines = html.split("\n", -1);
+            b.append(" at line ").append(line);
+            if (line <= lines.length) {
+                String src = lines[line - 1].trim();
+                if (!src.isEmpty() && src.length() <= 160) b.append(": `").append(src).append('`');
+                // A syntax slip is often at the end of the line before the one the browser names.
+                String before = line >= 2 ? lines[line - 2].trim() : "";
+                if (!before.isEmpty() && before.length() <= 160) b.append(" (the line before it: `").append(before).append("`)");
+            }
+        }
+        return b.append(check ? ". Find where that value comes from and fix it" : ". Fix this error")
+                .append(", check the rest of the script for the same kind of mistake, and reply with the full "
+                        + "corrected page.").toString();
+    }
+
+    private void fixCanvasError() {
+        if (canvasError == null) return;
+        if (busy) { setStatus("Wait for the reply to finish, then tap Fix it", HOTPINK, false); return; }
+        input.setText(canvasFixPrompt(lastCanvasHtml, canvasError, canvasErrorLine));
+        submit();
     }
 
     private String extractHtml(String text) {
