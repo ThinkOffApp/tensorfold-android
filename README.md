@@ -42,7 +42,7 @@
   <img src="docs/img/android-0.4.0.png" alt="TensorFold for Android 0.4.0 on a Galaxy Z Fold8: the model wrote a fireworks animation, shown live next to its code. Fast mode, best runs: Fold8 22.5 tok/s prompt reading and 15.1 tok/s writing; S26 Ultra 19.6 and 13.6 tok/s. Exact mode: Fold8 8.9 and 10.5, S26 Ultra 9.4 and 11.3 tok/s." width="100%">
 </p>
 
-**Download:** [LocalFrontier-0.4.1.apk](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.4.1) (release v0.4.1; same engine as 0.4.0).
+**Download:** [LocalFrontier-0.5.apk](https://github.com/ThinkOffApp/tensorfold-android/releases/latest) (release v0.5; same engine as 0.4.4).
 
 ### Quick Start
 
