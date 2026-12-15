@@ -80,8 +80,11 @@ final class NotesMemory {
         }
     }
 
-    private static final Pattern PIECE = Pattern.compile(" ?[A-Za-z]+|'[A-Za-z]+| ?\\d| ?[^\\sA-Za-z\\d']+|'|\\s+",
-            Pattern.UNICODE_CHARACTER_CLASS);
+    // No Pattern.UNICODE_CHARACTER_CLASS: Android's regex throws "flag not supported", which crashed every send once a
+    // note existed (Play, 0.4.4, Galaxy Z Fold7 on Android 17). Unicode digits and spaces are spelled out instead, so
+    // the JVM tests and the phone match the same pieces as Python's Unicode \d and \s in notes.py.
+    private static final Pattern PIECE = Pattern.compile(
+            " ?[A-Za-z]+|'[A-Za-z]+| ?\\p{Nd}| ?[^\\s\\p{Z}A-Za-z\\p{Nd}']+|'|[\\s\\p{Z}]+");
 
     /** notes.py FakeTokenizer.encode: a word keeps its leading space, "'s" is a piece of its own, a digit is one. */
     static List<Piece> standIn(String text) {

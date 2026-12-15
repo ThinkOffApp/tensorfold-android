@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Spark Chain</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0a10; overflow: hidden; touch-action: none;
+    font-family: -apple-system, system-ui, sans-serif; color: #f4f0fa; -webkit-user-select: none; user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; top: env(safe-area-inset-top, 0); left: 0; right: 0; padding: 12px 16px 0;
+    display: flex; justify-content: space-between; font-size: 15px; pointer-events: none; }
+  #hud b { color: #ff3fb4; }
+  #dl { position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 40px); display: none;
+    font-size: 12px; color: #a9a3bb; pointer-events: none; }
+  #dl .bar { height: 4px; border-radius: 2px; background: #2a2636; margin-top: 4px; overflow: hidden; }
+  #dl .fill { height: 100%; width: 0; background: linear-gradient(90deg, #ff3fb4, #9b5cff); }
+  #card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(84vw, 340px);
+    background: rgba(22, 20, 31, 0.94); border: 1px solid #3a3450; border-radius: 18px; padding: 22px 20px;
+    text-align: center; }
+  #card h1 { margin: 0 0 6px; font-size: 24px; }
+  #card p { margin: 6px 0 16px; color: #c9c3d8; font-size: 15px; line-height: 1.4; }
+  #card button { font: inherit; font-weight: 600; color: white; border: 0; border-radius: 999px; padding: 12px 26px;
+    background: linear-gradient(90deg, #ff3fb4, #9b5cff); }
+  #card .alt { display: block; margin: 12px auto 0; background: none; color: #a9a3bb; font-weight: 500; padding: 6px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><span>Level <b id="lv">1</b></span><span id="goal"></span><span id="rk"></span></div>
+<div id="dl"><span id="dltext">Downloading the model</span><div class="bar"><div class="fill" id="dlfill"></div></div></div>
+<div id="card"></div>
+<script>
+// Spark Chain: one firework per level (two on the first levels). Every spark it touches bursts and lights its
+// neighbours. Reach the level's goal to go up. Tuned with a bot that always aims at the densest cluster
+// (30 tries per level, 375x812): it clears levels 1-2 every time, levels 3 to 12 a bit under half the time (40 to 47%). Plays while the model downloads; the app calls
+// window.lfDownload(fraction) with the progress and window.lfReady() when the model can be used.
+const cv = document.getElementById('c'), cx = cv.getContext('2d');
+let W = 0, H = 0, dpr = 1;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+// Holiday edition through December (or ?theme=holiday): baubles and snowflakes, falling snow, bell notes.
+const HOLIDAY = /theme=holiday/.test(location.search) || (!/theme=plain/.test(location.search) && new Date().getMonth() === 11);
+const COLORS = HOLIDAY ? ['#ff3b4e', '#2fd27a', '#ffd23f', '#e8ecff', '#ff3fb4', '#41d1ff']
+                       : ['#ff3fb4', '#9b5cff', '#41d1ff', '#ffd23f', '#5cffa1', '#ff7a3f'];
+const snow = HOLIDAY ? Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), s: 0.4 + Math.random() * 1.2,
+                                                          d: Math.random() * 6 })) : [];
+const store = { get(k, d) { try { return +localStorage.getItem(k) || d; } catch (e) { return d; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+let best = store.get('sparkchain.best', 0);
+let level = 1, sparks = [], rings = [], rockets = [], bits = [], popped = 0, goal = 0, shots = 0, state = 'intro', chainMax = 0;
+
+function setup(l) {
+  level = l; popped = 0; chainMax = 0; rings = []; rockets = []; bits = [];
+  const n = Math.min(20 + l * 3, 70);
+  goal = Math.min(n - 2, Math.ceil(n * Math.min(0.18 + l * 0.045, 0.85)));
+  shots = l <= 2 ? 2 : 1;
+  const speed = 0.35 + Math.min(l, 12) * 0.05;
+  const r = Math.max(7, Math.min(W, H) / 48);
+  sparks = Array.from({ length: n }, () => {
+    const a = Math.random() * Math.PI * 2;
+    return { x: r + Math.random() * (W - 2 * r), y: 150 + Math.random() * (H - 200), vx: Math.cos(a) * speed,
+             vy: Math.sin(a) * speed, r, c: COLORS[(Math.random() * COLORS.length) | 0], t: Math.random() * 6,
+             flake: HOLIDAY && Math.random() < 0.3 };
+  });
+  hud();
+}
+function hud() {
+  document.getElementById('lv').textContent = level;
+  document.getElementById('goal').innerHTML = `<b>${popped}</b> / ${goal}`;
+  document.getElementById('rk').textContent = '🎆'.repeat(Math.max(shots, 0)) || ' ';
+}
+
+// Sound, started by the first tap (browsers need a gesture). Adaptive: each spark in a chain plays the next note
+// of a major pentatonic scale, so a long chain climbs into a little tune; the holiday edition uses bell tones.
+let ac = null;
+const SCALE = [0, 2, 4, 7, 9];
+function note(step, vol) {
+  if (!ac) return;
+  const semis = 12 * Math.floor(step / 5) + SCALE[step % 5];
+  const f = 392 * Math.pow(2, Math.min(semis, 30) / 12), t = ac.currentTime;
+  const partials = HOLIDAY ? [[1, 1], [2.76, 0.35], [5.4, 0.12]] : [[1, 1], [2, 0.2]];
+  for (const [k, a] of partials) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine'; o.frequency.value = f * k;
+    g.gain.setValueAtTime(vol * a, t); g.gain.exponentialRampToValueAtTime(0.0005, t + (HOLIDAY ? 1.2 : 0.35) / k);
+    o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + 1.3);
+  }
+}
+function pop(pitch, vol) {
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+  o.type = 'triangle'; o.frequency.setValueAtTime(pitch, t); o.frequency.exponentialRampToValueAtTime(pitch * 0.5, t + 0.18);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+  o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + 0.25);
+}
+
+function burst(x, y, c, chain, big) {
+  rings.push({ x, y, c, r: 0, max: Math.min(W, H) * (big ? 0.2 : Math.max(0.195 - level * 0.003, 0.13)), age: 0, chain });
+  for (let i = 0; i < (big ? 36 : 14); i++) {
+    const a = Math.random() * Math.PI * 2, s = (big ? 3 : 1.8) * (0.4 + Math.random());
+    bits.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, c });
+  }
+}
+
+cv.addEventListener('pointerdown', e => {
+  if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (err) {} }
+  if (state !== 'play' || shots <= 0) return;
+  shots--; hud();
+  rockets.push({ x: W / 2 + (e.clientX - W / 2) * 0.3, y: H + 10, tx: e.clientX, ty: e.clientY, t: 0 });
+  pop(220, 0.08);
+});
+
+function step() {
+  // rockets fly to the tap point, then burst
+  for (const k of rockets) {
+    k.t += 0.06;
+    if (k.t >= 1) { burst(k.tx, k.ty, '#ffffff', 0, true); pop(160, 0.15); k.done = true; }
+  }
+  rockets = rockets.filter(k => !k.done);
+  // rings grow, hold, fade; sparks they touch burst too
+  for (const g of rings) {
+    g.age++;
+    g.r = g.age < 18 ? g.max * (1 - Math.pow(1 - g.age / 18, 3)) : g.max;
+    if (g.age > 18 + 40) g.dead = true;
+    if (g.age > 18 + 30) continue;
+    for (const s of sparks) {
+      if (s.gone) continue;
+      if (Math.hypot(s.x - g.x, s.y - g.y) < g.r + s.r) {
+        s.gone = true; popped++; chainMax = Math.max(chainMax, g.chain + 1);
+        burst(s.x, s.y, s.c, g.chain + 1, false);
+        note(g.chain, 0.05);
+        hud();
+      }
+    }
+  }
+  rings = rings.filter(g => !g.dead);
+  for (const s of sparks) {
+    if (s.gone) continue;
+    s.x += s.vx; s.y += s.vy; s.t += 0.05;
+    if (s.x < s.r || s.x > W - s.r) s.vx *= -1;
+    if (s.y < 140 || s.y > H - s.r) s.vy *= -1;
+  }
+  for (const b of bits) { b.x += b.vx; b.y += b.vy; b.vx *= 0.97; b.vy = b.vy * 0.97 + 0.03; b.life -= 0.02; }
+  bits = bits.filter(b => b.life > 0);
+  // level over when nothing is moving and no shots are left (or the goal is reached and the chain has ended)
+  if (state === 'play' && rockets.length === 0 && rings.length === 0 && (shots === 0 || popped >= goal)) {
+    if (popped >= goal) {
+      if (level > best) { best = level; store.set('sparkchain.best', best); }
+      card(`Level ${level} cleared!`, `${popped} sparks, longest chain ${chainMax}.` + (sparks.every(s => s.gone) ? ' Every single one!' : ''),
+           `Level ${level + 1}`, () => start(level + 1));
+    } else {
+      card('So close', `${popped} of ${goal}. Aim where the sparks are thickest: each one you hit lights its neighbours.`,
+           'Try again', () => start(level));
+    }
+  }
+}
+
+function draw() {
+  cx.fillStyle = 'rgba(11,10,16,0.5)'; cx.fillRect(0, 0, W, H);
+  for (const f of snow) {
+    f.y += f.s * 0.0009; f.x += Math.sin((f.d += 0.01)) * 0.0004; if (f.y > 1) { f.y = 0; f.x = Math.random(); }
+    cx.fillStyle = 'rgba(255,255,255,0.55)'; cx.fillRect(f.x * W, f.y * H, f.s * 1.6, f.s * 1.6);
+  }
+  for (const s of sparks) {
+    if (s.gone) continue;
+    const glow = 0.6 + 0.4 * Math.sin(s.t);
+    cx.beginPath(); cx.arc(s.x, s.y, s.r * (1.9 + glow * 0.4), 0, 7); cx.fillStyle = s.c + '22'; cx.fill();
+    if (s.flake) {
+      cx.strokeStyle = s.c; cx.lineWidth = 1.6;
+      for (let i = 0; i < 3; i++) {
+        const a = s.t * 0.3 + i * Math.PI / 3, dx = Math.cos(a) * s.r * 1.1, dy = Math.sin(a) * s.r * 1.1;
+        cx.beginPath(); cx.moveTo(s.x - dx, s.y - dy); cx.lineTo(s.x + dx, s.y + dy); cx.stroke();
+      }
+    } else {
+      cx.beginPath(); cx.arc(s.x, s.y, s.r, 0, 7); cx.fillStyle = s.c; cx.fill();
+      if (HOLIDAY) {   // bauble cap and shine
+        cx.fillStyle = '#c9c3d8'; cx.fillRect(s.x - s.r * 0.3, s.y - s.r * 1.25, s.r * 0.6, s.r * 0.35);
+        cx.beginPath(); cx.arc(s.x - s.r * 0.35, s.y - s.r * 0.35, s.r * 0.22, 0, 7); cx.fillStyle = 'rgba(255,255,255,0.7)'; cx.fill();
+      }
+    }
+  }
+  for (const g of rings) {
+    const a = g.age < 48 ? 1 : Math.max(0, 1 - (g.age - 48) / 10);
+    cx.beginPath(); cx.arc(g.x, g.y, g.r, 0, 7);
+    cx.strokeStyle = g.c; cx.globalAlpha = 0.9 * a; cx.lineWidth = 2; cx.stroke();
+    cx.fillStyle = g.c; cx.globalAlpha = 0.12 * a; cx.fill(); cx.globalAlpha = 1;
+  }
+  for (const k of rockets) {
+    const x = k.x + (k.tx - k.x) * k.t, y = k.y + (k.ty - k.y) * k.t;
+    cx.beginPath(); cx.arc(x, y, 3, 0, 7); cx.fillStyle = '#fff'; cx.fill();
+  }
+  for (const b of bits) { cx.globalAlpha = b.life; cx.fillStyle = b.c; cx.fillRect(b.x - 1.5, b.y - 1.5, 3, 3); }
+  cx.globalAlpha = 1;
+}
+
+function loop() { step(); draw(); requestAnimationFrame(loop); }
+
+const cardEl = document.getElementById('card');
+let ready = false;
+function card(title, text, button, action) {
+  state = 'card';
+  cardEl.innerHTML = `<h1>${title}</h1><p>${text}</p><button id="go">${button}</button>` +
+    (ready ? '<button class="alt" id="chat">Start chatting</button>' : '') +
+    (best ? `<p style="margin:12px 0 0;font-size:13px;color:#8d87a0">Best: level ${best}</p>` : '');
+  cardEl.style.display = 'block';
+  document.getElementById('go').onclick = action;
+  const chat = document.getElementById('chat'); if (chat) chat.onclick = openChat;
+}
+function start(l) { cardEl.style.display = 'none'; setup(l); state = 'play'; }
+function openChat() {
+  // iPhone: a WKScriptMessageHandler named lf; Android: a JavascriptInterface named lfAndroid.
+  try { if (window.lfAndroid) { window.lfAndroid.postMessage('chat'); return; } } catch (e) {}
+  try { window.webkit.messageHandlers.lf.postMessage('chat'); } catch (e) {}
+}
+
+// Hooks for the app
+window.lfDownload = function (f) {
+  const d = document.getElementById('dl'); d.style.display = 'block';
+  const pct = Math.max(0, Math.min(1, f));
+  document.getElementById('dlfill').style.width = (pct * 100).toFixed(1) + '%';
+  document.getElementById('dltext').textContent = `Downloading the model: ${Math.floor(pct * 100)}%`;
+};
+window.lfReady = function () {
+  ready = true;
+  document.getElementById('dltext').textContent = 'Your model is ready. Finish the level, or start chatting.';
+  document.getElementById('dlfill').style.width = '100%';
+};
+
+setup(1);
+card(HOLIDAY ? 'Holiday Lights' : 'Spark Chain', 'Tap to launch a firework. Every ' + (HOLIDAY ? 'bauble and snowflake' : 'spark') + ' it touches bursts and sets off its neighbours. Light enough of them to reach the next level.',
+     'Play', () => start(1));
+loop();
+</script>
+</body>
+</html>

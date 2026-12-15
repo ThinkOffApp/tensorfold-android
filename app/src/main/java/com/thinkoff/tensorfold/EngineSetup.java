@@ -38,8 +38,7 @@ final class EngineSetup {
     }
 
     static String modelPath(Context c) {
-        java.io.File dir = c.getExternalFilesDir(null);
-        return dir == null ? null : dir.getAbsolutePath() + "/model";
+        return ModelSpec.current(c).path(c);
     }
 
     /** Free storage the packed experts file needs before it is built: its 10.4 GB and room left for the phone. */
@@ -51,6 +50,8 @@ final class EngineSetup {
      * build it. A phone without the room keeps reading the model files, and is asked again on the next start.
      */
     static boolean packOn(Context c) {
+        // The packed 2-bit experts file is made from Qwen4's NVFP4 experts only.
+        if (ModelSpec.current(c) != ModelSpec.QWEN4) return false;
         SharedPreferences p = prefs(c);
         if (p.contains("q2_pack")) return p.getBoolean("q2_pack", false);
         String dir = modelPath(c);
@@ -60,22 +61,32 @@ final class EngineSetup {
     }
 
     /**
-     * The engine's session holds MAX_CTX tokens, prompt and reply together, and writes replies of up to MAX_REPLY
-     * (engine branch local/vk-moe-mb: TF_VK_MAX_CTX takes 256..4096, the reply cap is 2048). On the S26 Ultra the
-     * bench's peak PSS was 5,415,595 KB with a 4096-token session against 5,488,030 KB with 2048 (13 Dec 2026, logs
-     * read). Speed with the larger session is not measured yet. An engine older than that refuses replies over 1024.
+     * The engine's session holds MAX_CTX tokens, prompt and reply together. Since engine bb382e568 a reply may ask
+     * for up to MAX_CTX tokens and the engine writes at most what is left after the prompt (ctx_room in
+     * vk_android_chat.zig); before it the cap was 2048, and a Canvas page that thought out loud was cut off at 2048
+     * (S26, 14 Dec 2026). The prompt still gets room as if the reply were REPLY_ROOM, so a long chat is trimmed the
+     * same as before and a short prompt leaves the reply more room. On the S26 Ultra the bench's peak PSS was
+     * 5,415,595 KB with a 4096-token session against 5,488,030 KB with 2048 (13 Dec 2026, logs read). Speed with the
+     * larger session is not measured yet.
      */
-    static final int MAX_CTX = 4096, MAX_REPLY = 2048;
+    static final int MAX_CTX = 4096, MAX_REPLY = MAX_CTX, REPLY_ROOM = 2048;
     /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
     private static final int PROMPT_CAP = 1792;
 
-    /** Prompt tokens that fit next to a reply of this length; 64 are kept spare for the chat template. */
+    /** Prompt tokens that fit next to a reply of this length (at most REPLY_ROOM counted); 64 spare for the template. */
     static int promptBudget(int replyTokens) {
-        return Math.min(PROMPT_CAP, MAX_CTX - replyTokens) - 64;
+        return Math.min(PROMPT_CAP, MAX_CTX - Math.min(replyTokens, REPLY_ROOM)) - 64;
+    }
+
+    static boolean npuChipKnown() {
+        return android.os.Build.VERSION.SDK_INT >= 31 && "SM8850".equals(android.os.Build.SOC_MODEL);
     }
 
     static void apply(Context c, boolean fastMode, int maxTokens) {
-        boolean npu = fastMode;
+        // The NPU library is built for Hexagon v81 (Snapdragon 8 Elite Gen 5, SM8850), the only chip it was run on
+        // (S26 Ultra, Fold8). Other Snapdragons read the prompt on the GPU. A Fold7 (SM8750, Hexagon v79) crashed
+        // on its first message with 0.4.4 (report on X, 13 Dec 2026; cause not measured).
+        boolean npu = fastMode && npuChipKnown();
         try {
             Os.setenv("TF_VK_MAX_CTX", String.valueOf(MAX_CTX), true);
             Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens), true);

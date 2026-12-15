@@ -25,7 +25,7 @@ final class ConnectServer {
     static final int PORT = 8765;
     static final String MODEL_ID = "qwen4-35b-a3b";
     /** A caller may ask for replies up to the engine's limit; the prompt is fitted next to it (EngineSetup). */
-    static final int DEFAULT_REPLY_TOKENS = 768, MAX_REPLY_TOKENS = EngineSetup.MAX_REPLY;
+    static final int DEFAULT_REPLY_TOKENS = 768, MAX_REPLY_TOKENS = EngineSetup.REPLY_ROOM;
     private static final String TAG = "TFConnect";
 
     private final Context app;

@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- GitHub builds only: installing a downloaded, checked release APK (the user confirms each install). Google
+         Play does not allow this permission, so the play flavor never has it. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <application>
+        <receiver
+            android:name=".UpdateInstallReceiver"
+            android:exported="false"/>
+    </application>
+</manifest>

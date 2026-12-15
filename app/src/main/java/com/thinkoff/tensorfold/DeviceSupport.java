@@ -1,0 +1,90 @@
+package com.thinkoff.tensorfold;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.content.pm.PackageManager;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Whether this phone is likely to run the model, judged before the big download from what the phone reports: the GPU
+ * name, Vulkan version and RAM. It only warns; the user can always download anyway.
+ *
+ * Why (14 Dec 2026): a Redmi Note 11 Pro 5G (Snapdragon 695, Adreno 619, 8 GB) downloaded the 47 GB model, then the
+ * app closed on every question. Phones that answer correctly so far are Snapdragon 8 Gen 3 and 8 Elite class
+ * (Adreno 750 to 840); an Adreno 740 (OnePlus Ace 2 Pro, issue #5) gave garbage, and no Mali, Immortalis, Xclipse or
+ * PowerVR phone has passed yet (issue #4).
+ */
+final class DeviceSupport {
+    private DeviceSupport() {}
+
+    enum Level { LIKELY, UNTESTED, TOO_OLD }
+
+    static final class Verdict {
+        final Level level;
+        /** One sentence on what was found, for the warning. Empty for LIKELY. */
+        final String reason;
+
+        Verdict(Level level, String reason) {
+            this.level = level;
+            this.reason = reason;
+        }
+    }
+
+    /** The oldest Adreno that has answered correctly so far. */
+    static final int ADRENO_TESTED = 750;
+    /** Below this an Adreno is a generation older than anything that ran (the 6xx series and before). */
+    static final int ADRENO_TOO_OLD = 700;
+    /** totalMem of an 8 GB phone reads about 7.2 to 7.6 GiB; below this it is a 6 GB phone or smaller. */
+    static final long MIN_RAM_BYTES = 6_500L * 1024 * 1024;
+    /** Vulkan 1.1 (VK_API_VERSION_1_1), which the engine's shaders need. */
+    static final int VULKAN_1_1 = 0x00401000;
+
+    private static final Pattern ADRENO = Pattern.compile("Adreno[^0-9]*([0-9]{3})");
+
+    static Verdict check(Context c) {
+        return judge(GpuInfo.describe(), totalRam(c), hasVulkan11(c));
+    }
+
+    /** The rules alone, kept apart from the phone so they can be read and tested on their own. */
+    static Verdict judge(String gpu, long ramBytes, boolean vulkan11) {
+        String g = gpu == null ? "" : gpu;
+        if (!vulkan11) return new Verdict(Level.TOO_OLD, "This phone doesn't report Vulkan 1.1, which the model's GPU code needs.");
+        if (ramBytes > 0 && ramBytes < MIN_RAM_BYTES) {
+            return new Verdict(Level.TOO_OLD, String.format(java.util.Locale.US,
+                    "This phone has about %.0f GB of RAM; the model needs 8 GB or more.", ramBytes / 1073741824.0));
+        }
+        Matcher m = ADRENO.matcher(g);
+        if (m.find()) {
+            int n = Integer.parseInt(m.group(1));
+            if (n < ADRENO_TOO_OLD) {
+                return new Verdict(Level.TOO_OLD, "Its GPU (Adreno " + n + ") is several generations older than the "
+                        + "ones the model runs on (Adreno " + ADRENO_TESTED + " and newer).");
+            }
+            if (n < ADRENO_TESTED) {
+                return new Verdict(Level.UNTESTED, "Its GPU (Adreno " + n + ") is older than the ones the model has "
+                        + "run on so far (Adreno " + ADRENO_TESTED + " and newer).");
+            }
+            return new Verdict(Level.LIKELY, "");
+        }
+        String name = g.isEmpty() ? "this phone's GPU" : g;
+        return new Verdict(Level.UNTESTED, "The model hasn't run on " + name + " yet; so far it runs on Snapdragon "
+                + "phones with an Adreno " + ADRENO_TESTED + " or newer.");
+    }
+
+    static long totalRam(Context c) {
+        try {
+            ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return mi.totalMem;
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    static boolean hasVulkan11(Context c) {
+        return c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_1_1);
+    }
+}

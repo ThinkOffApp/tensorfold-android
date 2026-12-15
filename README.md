@@ -184,7 +184,7 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 | `app/src/main/java/com/thinkoff/tensorfold/SpeechLoop.java`, `SpeechText.java` | Hands-free voice: on-device recognition, speech output in chunks as tokens arrive |
 | `app/src/main/cpp/chat_jni.c` | JNI bridge to the engine's C interface |
 | `scripts/build-native.sh` | Builds the engine library from a pinned engine checkout, and the JNI library |
-| `scripts/test-voice-text.sh`, `tests/` | Host-side test of the speech text splitting |
+| `scripts/test-voice-text.sh`, `tests/` | Host-side tests: speech text splitting, reply styling, the starters, Canvas share names, the plain-words stats line, the first-run answers |
 | `engine-pin.json` | Exact engine repository, branch and commit this app is built against |
 
 ---
@@ -209,13 +209,17 @@ sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
 # container image named hexagon-cc:amd64, see the engine's vulkan_m1/hmx/build_skel.sh)
 HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
 cp ../TensorFold/vulkan_m1/hmx/build/libhmx_prefill_skel.so app/src/main/jniLibs/arm64-v8a/
-./gradlew assembleDebug
+./gradlew assembleGithubDebug    # app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
+
+Two flavors, one per install channel: `github` (this repository's release APK, which updates itself from the next
+GitHub release after you confirm) and `play` (Google Play, which updates through Play and never holds the
+install-packages permission).
 
 Host checks (no phone needed):
 
 ```sh
-./gradlew assembleDebug lintDebug
+./gradlew assembleGithubDebug lintGithubDebug
 sh scripts/test-voice-text.sh
 ```
 

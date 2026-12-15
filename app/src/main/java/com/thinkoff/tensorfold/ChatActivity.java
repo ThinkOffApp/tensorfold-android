@@ -62,7 +62,6 @@ public final class ChatActivity extends Activity {
     private static final int DOT_READY = 0xFF4CD985;
     private static final int DOT_ERROR = 0xFFFF5252;
 
-    private static final String MODEL_DISPLAY = "Qwen4-35B-A3B";
     private static final String CANVAS_SYSTEM =
             "Reply with one self-contained HTML page inside a single ```html code block using plain HTML5 canvas (sized to window.innerWidth x window.innerHeight) and vanilla JavaScript, with no external libraries or network calls. Keep the page compact: at most 100 lines, no comments, no explanation after the code block.";
 
@@ -93,17 +92,11 @@ public final class ChatActivity extends Activity {
                 + " on its own GPU with the TensorFold engine. No internet and no cloud are used. Keep replies to one or two short sentences.";
     }
 
-    private static final String[] STARTER_PROMPTS = {
-            "Explain why the sky is blue in 3 simple sentences.",
-            "Write a clean Python function to check palindromes.",
-            "Plan a 2-day weekend itinerary in Helsinki."
-    };
-
-    private static final Pattern HTML_FENCE =
-            Pattern.compile("```(?:html|htm)?\\s*(.*?)```", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-
     private SpeechLoop voice;
     private ModelDownloader downloader;
+    /** The quiet update bar above the status line (see showUpdateBar); hidden unless an update is offered. */
+    private LinearLayout updateBar;
+    private TextView updateText, updateAction, updateNotNow;
     private static final int NOTIFICATION_REQUEST = 7341;
     private volatile boolean stoppedByUser;
     private boolean canvasMode = false;
@@ -120,6 +113,8 @@ public final class ChatActivity extends Activity {
             "[{\"role\":\"user\",\"content\":\"What is the capital of Finland? Answer in one short sentence.\"}]";
     private static final String GPU_CHECK_EXPECT = "Helsinki";
     private static final String GPU_CHECK_OVERRIDE = "gpu_check_override";
+    /** The GPU check's saved verdict when the app closed during it (see markEngineStart). */
+    private static final String GPU_CHECK_CRASH = "crash";
     private static final String GPU_CHECK_ANSWER = "gpu_check_answer";
 
     /**
@@ -197,6 +192,18 @@ public final class ChatActivity extends Activity {
                 .show();
     }
 
+    /** "LocalFrontier 0.5 (10) · GitHub build" or "... · Google Play", from the install's package id. */
+    private String versionText() {
+        String version = "?";
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            version = info.versionName + " (" + info.getLongVersionCode() + ")";
+        } catch (Exception ignored) {
+        }
+        String channel = "com.thinkoff.tensorfold".equals(getPackageName()) ? "GitHub build" : "Google Play";
+        return "LocalFrontier " + version + " · " + channel;
+    }
+
     private void copyDiagnostics() {
         android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         clip.setPrimaryClip(android.content.ClipData.newPlainText("LocalFrontier diagnostics", diagnostics()));
@@ -222,6 +229,7 @@ public final class ChatActivity extends Activity {
         if (verdict == null) {
             onUi(() -> setStatus("Checking this phone's GPU (once)…", MAGENTA, true));
             final StringBuilder out = new StringBuilder();
+            markEngineStart("GPU self-check (first question)");
             try {
                 EngineBridge.generate(modelPath, GPU_CHECK_MESSAGES, delta -> {
                     out.setLength(0);
@@ -230,6 +238,8 @@ public final class ChatActivity extends Activity {
                 });
             } catch (RuntimeException e) {
                 return true; // an engine error is reported by the real turn; the check judges only wrong answers
+            } finally {
+                clearEngineStart();
             }
             if (stoppedByUser) return null;
             verdict = out.indexOf(GPU_CHECK_EXPECT) >= 0 ? "ok" : "fail";
@@ -238,6 +248,68 @@ public final class ChatActivity extends Activity {
             android.util.Log.i("TensorFold", "GPU self-check " + verdict + " on " + socName() + " (" + GpuInfo.describe() + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "): " + out);
         }
         return "ok".equals(verdict) || getPreferences(0).getBoolean(GPU_CHECK_OVERRIDE, false);
+    }
+
+    /**
+     * Crash marker for the GPU engine's start (14 Dec 2026: on a Snapdragon 695 the app closed on every question,
+     * because the native engine took the whole process down inside the self-check, which then ran again on the next
+     * question). Written and synced before the engine starts on the GPU, deleted when the call returns; a marker
+     * found at the next launch means the app died in there, and the GPU check is saved as "crash".
+     */
+    private File engineStartFile() {
+        return new File(getFilesDir(), "engine-start-marker.txt");
+    }
+
+    private void markEngineStart(String stage) {
+        try (java.io.FileOutputStream f = new java.io.FileOutputStream(engineStartFile())) {
+            f.write((diagnostics() + "Stage: " + stage + "\n").getBytes(StandardCharsets.UTF_8));
+            f.getFD().sync();
+        } catch (java.io.IOException e) {
+            android.util.Log.w("TensorFold", "Engine start marker not saved: " + e.getMessage());
+        }
+    }
+
+    private void clearEngineStart() {
+        File f = engineStartFile();
+        if (f.isFile() && !f.delete()) android.util.Log.w("TensorFold", "Engine start marker not removed");
+    }
+
+    /** At start: a marker left from the last run means the app closed while the engine started on the GPU. */
+    private void showEngineStartCrash() {
+        File f = engineStartFile();
+        if (!f.isFile()) return;
+        String text;
+        try {
+            text = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            text = "";
+        }
+        f.delete();
+        android.util.Log.w("TensorFold", "App closed during engine start on " + socName() + " (" + GpuInfo.describe() + "): " + text);
+        // Only the self-check marks the GPU: a first load on a phone that passed can also end when Android closes the
+        // app for memory while it is in the background, which says nothing about the GPU.
+        boolean inCheck = text.contains("Stage: GPU self-check");
+        if (inCheck) getPreferences(0).edit().putString(gpuCheckKey(), GPU_CHECK_CRASH).remove(GPU_CHECK_OVERRIDE).apply();
+        final String details = text;
+        new AlertDialog.Builder(this)
+                .setTitle(inCheck ? "The model crashed on this phone" : "The app closed while loading the model")
+                .setMessage(inCheck
+                        ? "Last time, the app closed while the model was starting on this phone's GPU (chip "
+                            + socName() + ", " + GpuInfo.describe() + "). This GPU is most likely not supported yet. "
+                            + "LocalFrontier runs on Snapdragon 8 Gen 3 and 8 Elite class phones.\n\nTo help us, tap "
+                            + "Copy details and send them (GitHub issue or support@localfrontier.app). You can delete "
+                            + "the model in Settings to free its space."
+                        : "Last time, the app closed while loading the model. If it happens again, keep the app open "
+                            + "while it loads, or set a smaller expert cache in Settings. Copy details helps us if it "
+                            + "keeps happening.")
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Copy details", (d, w) -> {
+                    android.content.ClipboardManager clip =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clip.setPrimaryClip(android.content.ClipData.newPlainText("LocalFrontier crash details", details));
+                    Toast.makeText(this, "Copied.", Toast.LENGTH_SHORT).show();
+                })
+                .show();
     }
 
     /**
@@ -263,11 +335,12 @@ public final class ChatActivity extends Activity {
             Toast.makeText(this, "Wait for the current answer to finish first.", Toast.LENGTH_SHORT).show();
             return;
         }
-        final String modelPath = getExternalFilesDir(null).getAbsolutePath() + "/model";
+        final String modelPath = ModelSpec.current(this).path(this);
         busy = true;
         stoppedByUser = false;
         updateActionButton();
         final StringBuilder report = new StringBuilder(diagnostics()).append("Driver test:\n");
+        saveDriverReport(report.toString());
         // Every switch the test touches, as it was before, so normal chat goes on exactly as configured.
         final String[] saved = new String[DRIVER_TEST_KEYS.length + 1];
         for (int k = 0; k < DRIVER_TEST_KEYS.length; k++) saved[k] = Os.getenv(DRIVER_TEST_KEYS[k]);
@@ -288,6 +361,9 @@ public final class ChatActivity extends Activity {
                         report.append(label).append(": could not set the engine switches\n");
                         continue;
                     }
+                    // Saved before the engine runs: if the GPU driver takes the app down, the next start shows
+                    // the steps done so far and this one as the step that crashed.
+                    saveDriverReport(report + label + ": the app closed during this step (crash)\n");
                     final StringBuilder out = new StringBuilder();
                     long t0 = System.nanoTime();
                     String error = null;
@@ -307,6 +383,7 @@ public final class ChatActivity extends Activity {
                     report.append(label).append(": ").append(verdict).append(" (").append(secs).append(" s) ")
                             .append(answer).append("\n");
                     android.util.Log.i("TensorFold", "Driver test " + label + ": " + verdict + " " + answer);
+                    saveDriverReport(report.toString());
                 }
                 if (stoppedByUser) report.append("(stopped early)\n");
             } finally {
@@ -323,21 +400,62 @@ public final class ChatActivity extends Activity {
                     busy = false;
                     updateActionButton();
                     setStatus("Ready", TEXT_MUTED, false);
-                    String text = report.toString();
-                    new AlertDialog.Builder(this)
-                            .setTitle("Driver test")
-                            .setMessage(text)
-                            .setPositiveButton("Copy", (d, w) -> {
-                                android.content.ClipboardManager clip =
-                                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                                clip.setPrimaryClip(android.content.ClipData.newPlainText("LocalFrontier driver test", text));
-                                Toast.makeText(this, "Copied. Paste it into your GitHub issue.", Toast.LENGTH_LONG).show();
-                            })
-                            .setNegativeButton("Close", null)
-                            .show();
+                    driverReportFile().delete();
+                    showDriverReport("Driver test", report.toString());
                 });
             }
         });
+    }
+
+    /** Settings is longer than a small screen or large text allows: let it scroll so its last rows stay reachable. */
+    private ScrollView scrolling(View content) {
+        ScrollView sv = new ScrollView(this);
+        sv.addView(content);
+        return sv;
+    }
+
+    private File driverReportFile() {
+        return new File(getFilesDir(), "driver-test-report.txt");
+    }
+
+    /** Writes the report so far and syncs it to storage, so it survives the app being killed right after. */
+    private void saveDriverReport(String text) {
+        try (java.io.FileOutputStream f = new java.io.FileOutputStream(driverReportFile())) {
+            f.write(text.getBytes(StandardCharsets.UTF_8));
+            f.getFD().sync();
+        } catch (java.io.IOException e) {
+            android.util.Log.w("TensorFold", "Driver test report not saved: " + e.getMessage());
+        }
+    }
+
+    /** At start: a report left by a driver test that never finished means the app closed during it. */
+    private void showUnfinishedDriverTest() {
+        File f = driverReportFile();
+        if (!f.isFile()) return;
+        String text;
+        try {
+            text = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            text = null;
+        }
+        f.delete();
+        if (text == null || text.isEmpty()) return;
+        showDriverReport("Driver test did not finish",
+                "The app closed during the driver test. The steps up to that point:\n\n" + text);
+    }
+
+    private void showDriverReport(String title, String text) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(text)
+                .setPositiveButton("Copy", (d, w) -> {
+                    android.content.ClipboardManager clip =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clip.setPrimaryClip(android.content.ClipData.newPlainText("LocalFrontier driver test", text));
+                    Toast.makeText(this, "Copied. Paste it into your GitHub issue.", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     /**
@@ -357,7 +475,7 @@ public final class ChatActivity extends Activity {
             Toast.makeText(this, "The model list in this build could not be read: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
-        final File dir = new File(getExternalFilesDir(null), "model");
+        final File dir = ModelSpec.current(this).dir(this);
         final java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean(false);
         busy = true;
         updateActionButton();
@@ -438,19 +556,52 @@ public final class ChatActivity extends Activity {
         return (soc == null || soc.isEmpty() || "unknown".equalsIgnoreCase(soc)) ? android.os.Build.HARDWARE : soc;
     }
 
+    /** Set once the user chose Download anyway on the device warning, so it is not asked again. */
+    private static final String DEVICE_WARNING_OK = "device_warning_ok";
+
+    /** The warning before the model download on a phone DeviceSupport doubts; Download anyway runs {@code go}. */
+    private void showDeviceWarning(DeviceSupport.Verdict v, Runnable go) {
+        boolean old = v.level == DeviceSupport.Level.TOO_OLD;
+        String gb = "";
+        try {
+            gb = String.format(java.util.Locale.US, "%.0f GB", ModelDownloader.loadManifest(this).totalBytes / 1073741824.0);
+        } catch (Exception ignored) {
+            gb = "tens of GB";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(old ? "This phone is probably too old" : "Not tested on this phone yet")
+                .setMessage(v.reason + "\n\n"
+                        + (old ? "The model would most likely not run here, so the download (" + gb + ") would be wasted."
+                               : "It may work, or the app may give wrong answers or close. The download is " + gb + ".")
+                        + "\n\nPhone: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", chip "
+                        + socName() + ", " + GpuInfo.describe())
+                .setPositiveButton("Cancel", null)
+                .setNegativeButton("Download anyway", (d, w) -> {
+                    getPreferences(0).edit().putBoolean(DEVICE_WARNING_OK, true).apply();
+                    go.run();
+                })
+                .setNeutralButton("Copy details", (d, w) -> copyDiagnostics())
+                .show();
+    }
+
     private void showGpuUnsupported(AssistantBubble reply) {
         reply.body.setTextColor(DOT_ERROR);
         reply.body.setTypeface(null, Typeface.NORMAL);
+        boolean crashed = GPU_CHECK_CRASH.equals(getPreferences(0).getString(gpuCheckKey(), null));
         reply.body.setText("This phone's GPU isn't supported yet (chip " + socName() + ", " + GpuInfo.describe()
-                + "). The model's start-up check gave a wrong answer, so its replies here would be garbage. "
+                + "). " + (crashed ? "The model's start-up check closed the app here, so it can't run on this phone yet. "
+                                   : "The model's start-up check gave a wrong answer, so its replies here would be garbage. ")
                 + "LocalFrontier is tested on the Galaxy Z Fold8 and Galaxy S26 Ultra; another phone's GPU driver "
                 + "can give different results even with the same chip. Support for more phones is coming. To help, tap "
                 + "Copy details and send them to us (GitHub issue or support@localfrontier.app).");
         setStatus("GPU not supported yet", DOT_ERROR, false);
         new AlertDialog.Builder(this)
                 .setTitle("GPU not supported yet")
-                .setMessage("The start-up check failed on this phone (" + socName() + "), so answers would be "
-                        + "wrong. You can still try, but expect garbage.")
+                .setMessage(crashed
+                        ? "The start-up check closed the app on this phone (" + socName() + "). You can try again, but "
+                            + "it will most likely close again."
+                        : "The start-up check failed on this phone (" + socName() + "), so answers would be "
+                            + "wrong. You can still try, but expect garbage.")
                 .setPositiveButton("OK", null)
                 .setNeutralButton("Copy details", (d, w) -> copyDiagnostics())
                 .setNegativeButton("Try anyway", (d, w) ->
@@ -500,6 +651,10 @@ public final class ChatActivity extends Activity {
     private int turnNotesAt = -1;
     /** Most tokens of notes in front of one question (ChatContext.tokens' estimate). */
     private static final int NOTES_CAP_TOKENS = 256;
+    /** The GitHub build's package, the only one that shows the support link. */
+    private static final String SUPPORT_PACKAGE = "com.thinkoff.tensorfold";
+    private static final String SUPPORT_URL = "https://buymeacoffee.com/fkvwasecbs";
+    private static final String ISSUES_URL = "https://github.com/ThinkOffApp/tensorfold-android/issues";
     /** The open chat's ID in ChatStore; null until its first save. */
     private String chatId = null;
     private TextView chatsBtn;
@@ -582,7 +737,9 @@ public final class ChatActivity extends Activity {
     }
 
     private String welcomeSpecText() {
-        return "35B MoE · NVFP4 · On-device Vulkan\n" + (fastModeOn()
+        ModelSpec m = ModelSpec.current(this);
+        if (m != ModelSpec.QWEN4) return m.summary + " · On-device Vulkan";
+        return m.summary + " · On-device Vulkan\n" + (fastModeOn()
                 ? "Fast mode is on: 2-bit experts, faster and a little less exact. Exact mode is in Settings."
                 : "Exact mode is on. Fast mode (faster, a little less exact) is in Settings.");
     }
@@ -593,9 +750,10 @@ public final class ChatActivity extends Activity {
 
     /**
      * Longest reply in tokens: 768 in chat (the engine's own default of 256 cut answers short; a tester on an S25 Ultra
-     * noticed, 11 Dec 2026), 2048 in Canvas, the engine's limit (EngineSetup.MAX_REPLY). Canvas asks for a compact
-     * page, but 1024 was not enough: on the S26 Ultra (13 Dec 2026) four ribbon pages took 678, 892, exactly 1024
-     * and more than 1024 tokens, and a tap game on the Mac took 1446.
+     * noticed, 11 Dec 2026), and in Canvas whatever the session has left after the prompt (EngineSetup.MAX_REPLY).
+     * Canvas asks for a compact page, but 1024 was not enough: on the S26 Ultra (13 Dec 2026) four ribbon pages took
+     * 678, 892, exactly 1024 and more than 1024 tokens, and a tap game on the Mac took 1446. 2048 was not enough
+     * either when the model thought out loud first: a fireworks page was cut off at 2048 (S26, 14 Dec 2026).
      */
     static final int CHAT_REPLY_TOKENS = 768, CANVAS_REPLY_TOKENS = EngineSetup.MAX_REPLY;
 
@@ -679,6 +837,9 @@ public final class ChatActivity extends Activity {
         chatPane.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        chatPane.addView(buildUpdateBar(), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         // Telemetry bar
         chatPane.addView(buildTelemetryBar(), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -725,10 +886,20 @@ public final class ChatActivity extends Activity {
 
         buildWelcomeView();
         refreshModelCheck();
+        fetchModelList();
         restoreChat();
         updateActionButton();
         updateNewChatButton();
         updateVoiceButton(false);
+        showUnfinishedDriverTest();
+        showEngineStartCrash();
+        simulatorGame(getIntent());
+        watchOffline();
+        watchThermal();
+        // The first-run sheet (a name, what to help with), once; not over the emulator's game check.
+        if (!PersonalStartSheet.shown(this) && !getIntent().getBooleanExtra("tf_sim_game", false)) {
+            PersonalStartSheet.open(this, null);
+        }
     }
 
     private View buildTopBar() {
@@ -771,7 +942,7 @@ public final class ChatActivity extends Activity {
         centerLp.setMargins(dp(8), 0, dp(8), 0);
 
         TextView title = new TextView(this);
-        title.setText(MODEL_DISPLAY);
+        title.setText(ModelSpec.current(this).label);
         title.setTextSize(15);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(Color.WHITE);
@@ -858,17 +1029,152 @@ public final class ChatActivity extends Activity {
         spinLp.setMarginEnd(dp(7));
         row.addView(statusSpinner, spinLp);
 
+        // After a reply: "about N words a second" and a heat dot above the technical numbers; a tap hides or shows them.
+        LinearLayout statusCol = new LinearLayout(this);
+        statusCol.setOrientation(LinearLayout.VERTICAL);
+        friendlyRow = new LinearLayout(this);
+        friendlyRow.setOrientation(LinearLayout.HORIZONTAL);
+        friendlyRow.setGravity(Gravity.CENTER_VERTICAL);
+        friendlyRow.setVisibility(View.GONE);
+        friendlyWords = new TextView(this);
+        friendlyWords.setTextSize(12);
+        friendlyWords.setTypeface(null, Typeface.BOLD);
+        friendlyWords.setTextColor(TEXT_SOFT);
+        friendlyWords.setSingleLine(true);
+        friendlyRow.addView(friendlyWords);
+        heatDot = new View(this);
+        LinearLayout.LayoutParams heatLp = new LinearLayout.LayoutParams(dp(7), dp(7));
+        heatLp.setMarginStart(dp(8));
+        heatLp.setMarginEnd(dp(4));
+        friendlyRow.addView(heatDot, heatLp);
+        heatLabel = new TextView(this);
+        heatLabel.setTextSize(11);
+        heatLabel.setTextColor(TEXT_MUTED);
+        heatLabel.setSingleLine(true);
+        friendlyRow.addView(heatLabel);
+        statusCol.addView(friendlyRow);
+
         statusText = new TextView(this);
         statusText.setTextSize(11);
         statusText.setTypeface(Typeface.MONOSPACE);
         statusText.setTextColor(TEXT_MUTED);
         statusText.setMaxLines(2);
-        row.addView(statusText, new LinearLayout.LayoutParams(
+        statusCol.addView(statusText);
+        statusCol.setOnClickListener(v -> {
+            if (friendlyRow.getVisibility() != View.VISIBLE) return;
+            boolean show = !getPreferences(0).getBoolean("stats_technical", true);
+            getPreferences(0).edit().putBoolean("stats_technical", show).apply();
+            updateFriendlyStats();
+        });
+        row.addView(statusCol, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        offlineBadge = new TextView(this);
+        offlineBadge.setText("✈️ No internet needed");
+        offlineBadge.setTextSize(10.5f);
+        offlineBadge.setTypeface(null, Typeface.BOLD);
+        offlineBadge.setTextColor(LAVENDER);
+        offlineBadge.setSingleLine(true);
+        offlineBadge.setBackground(rounded(SURFACE_RAISED, 10, 0, 0));
+        offlineBadge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        offlineBadge.setContentDescription("Offline: no internet needed");
+        offlineBadge.setVisibility(View.GONE);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        badgeLp.setMarginStart(dp(7));
+        row.addView(offlineBadge, badgeLp);
 
         wrapper.addView(row, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         return wrapper;
+    }
+
+    /** The stats line's plain-words part: the last reply's words a second and the heat dot (FriendlyStats). */
+    private LinearLayout friendlyRow;
+    private TextView friendlyWords, heatLabel;
+    private View heatDot;
+    /** The last reply's measured decode speed in tokens a second; 0 when there is no measurement. */
+    private double lastDecodeTokPerSec = 0;
+    private Object thermalWatch;
+
+    /** The phone's thermal status now (PowerManager), or -1 where Android cannot tell (before Android 10). */
+    private int thermalStatus() {
+        if (android.os.Build.VERSION.SDK_INT < 29) return -1;
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        return pm == null ? -1 : pm.getCurrentThermalStatus();
+    }
+
+    /**
+     * Shows "about N words a second" and the heat dot after a reply with a measured speed, never while a reply is being
+     * written, and the technical line under it unless a tap hid it.
+     */
+    private void updateFriendlyStats() {
+        if (friendlyRow == null) return;
+        String words = busy ? null : FriendlyStats.wordsLine(lastDecodeTokPerSec);
+        if (words == null) {
+            friendlyRow.setVisibility(View.GONE);
+            statusText.setVisibility(View.VISIBLE);
+            return;
+        }
+        friendlyWords.setText(words);
+        int t = thermalStatus();
+        if (t < 0) {
+            heatDot.setVisibility(View.GONE);
+            heatLabel.setVisibility(View.GONE);
+        } else {
+            FriendlyStats.Heat heat = FriendlyStats.heat(t);
+            int color = heat == FriendlyStats.Heat.COOL ? 0xFF4CD985 : heat == FriendlyStats.Heat.WARM ? 0xFFFFB833 : 0xFFFF3B30;
+            heatDot.setBackground(circle(color, 0, 0));
+            heatLabel.setText(heat.label);
+            heatDot.setVisibility(View.VISIBLE);
+            heatLabel.setVisibility(View.VISIBLE);
+            friendlyRow.setContentDescription(words + ", phone is " + heat.label);
+        }
+        friendlyRow.setVisibility(View.VISIBLE);
+        statusText.setVisibility(getPreferences(0).getBoolean("stats_technical", true) ? View.VISIBLE : View.GONE);
+    }
+
+    /** Keeps the heat dot current while the app is open (Android 10 and later). */
+    private void watchThermal() {
+        if (android.os.Build.VERSION.SDK_INT < 29) return;
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        if (pm == null) return;
+        android.os.PowerManager.OnThermalStatusChangedListener l = status -> onUi(this::updateFriendlyStats);
+        pm.addThermalStatusListener(getMainExecutor(), l);
+        thermalWatch = l;
+    }
+
+    /** "No internet needed": shown while the phone has no network, since the model answers the same without one. */
+    private TextView offlineBadge;
+    private android.net.ConnectivityManager.NetworkCallback offlineWatch;
+
+    /**
+     * Watches whether the phone has a network (the default network's callbacks; read only, nothing is reached) to show
+     * or hide the offline badge.
+     */
+    private void watchOffline() {
+        android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+        if (cm == null) return;
+        offlineBadge.setVisibility(cm.getActiveNetwork() == null ? View.VISIBLE : View.GONE);
+        offlineWatch = new android.net.ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(android.net.Network network) {
+                onUi(() -> offlineBadge.setVisibility(View.GONE));
+            }
+
+            @Override
+            public void onLost(android.net.Network network) {
+                onUi(() -> {
+                    android.net.ConnectivityManager c = getSystemService(android.net.ConnectivityManager.class);
+                    offlineBadge.setVisibility(c == null || c.getActiveNetwork() == null ? View.VISIBLE : View.GONE);
+                });
+            }
+        };
+        try {
+            cm.registerDefaultNetworkCallback(offlineWatch);
+        } catch (RuntimeException e) {
+            offlineWatch = null;   // too many callbacks registered (should not happen): the badge just stays as it is
+        }
     }
 
     private View buildComposerBar() {
@@ -884,7 +1190,7 @@ public final class ChatActivity extends Activity {
         composerBox.setPadding(dp(14), dp(4), dp(6), dp(4));
 
         input = new EditText(this);
-        input.setHint("Message " + MODEL_DISPLAY + "...");
+        input.setHint("Message " + ModelSpec.current(this).label + "...");
         input.setTextColor(Color.WHITE);
         input.setHintTextColor(TEXT_DIM);
         input.setTextSize(15.5f);
@@ -969,6 +1275,19 @@ public final class ChatActivity extends Activity {
             if (lastCanvasHtml != null) loadCanvasHtml(lastCanvasHtml);
         });
         header.addView(reload);
+
+        TextView share = new TextView(this);
+        share.setText("Share");
+        share.setTextSize(11.5f);
+        share.setTextColor(TEXT_SOFT);
+        share.setPadding(dp(8), dp(4), dp(8), dp(4));
+        share.setBackground(rounded(SURFACE_RAISED, 10, BORDER, 1));
+        share.setContentDescription("Share page");
+        share.setOnClickListener(v -> shareCanvasPage());
+        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        shareLp.setMarginStart(dp(6));
+        header.addView(share, shareLp);
 
         pane.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1077,7 +1396,7 @@ public final class ChatActivity extends Activity {
 
         // Model Title
         TextView modelTitle = new TextView(this);
-        modelTitle.setText(MODEL_DISPLAY);
+        modelTitle.setText(ModelSpec.current(this).label);
         modelTitle.setTextSize(22);
         modelTitle.setTypeface(null, Typeface.BOLD);
         modelTitle.setTextColor(Color.WHITE);
@@ -1129,26 +1448,50 @@ public final class ChatActivity extends Activity {
         welcomeContainer.addView(errorCardContainer, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // Starter prompt cards
-        LinearLayout starters = new LinearLayout(this);
-        starters.setOrientation(LinearLayout.VERTICAL);
+        // Starters (Make, Play, Ask privately, Today): filled again when the empty chat shows, so Today follows the date.
+        startersBox = new LinearLayout(this);
+        startersBox.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams startersLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         startersLp.topMargin = dp(4);
-        welcomeContainer.addView(starters, startersLp);
+        welcomeContainer.addView(startersBox, startersLp);
+        fillStarters();
+    }
 
-        for (String prompt : STARTER_PROMPTS) {
+    /** The empty chat's starter cards. */
+    private LinearLayout startersBox;
+
+    private void fillStarters() {
+        if (startersBox == null) return;
+        startersBox.removeAllViews();
+        for (Starters.Starter starter : Starters.forDay(java.util.Calendar.getInstance())) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
             card.setBackground(rounded(SURFACE, 14, BORDER, 1));
-            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            card.setPadding(dp(14), dp(11), dp(14), dp(11));
 
+            TextView icon = new TextView(this);
+            icon.setText(starter.icon);
+            icon.setTextSize(16);
+            icon.setGravity(Gravity.CENTER);
+            card.addView(icon, new LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout words = new LinearLayout(this);
+            words.setOrientation(LinearLayout.VERTICAL);
+            words.setPadding(dp(8), 0, 0, 0);
+            TextView label = new TextView(this);
+            label.setText(starter.label);
+            label.setTextSize(14);
+            label.setTypeface(null, Typeface.BOLD);
+            label.setTextColor(Color.WHITE);
+            words.addView(label);
             TextView t = new TextView(this);
-            t.setText(prompt);
-            t.setTextSize(14);
+            t.setText(starter.prompt);
+            t.setTextSize(13);
             t.setTextColor(TEXT_SOFT);
-            card.addView(t, new LinearLayout.LayoutParams(
+            words.addView(t);
+            card.addView(words, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView arrow = new TextView(this);
@@ -1159,26 +1502,116 @@ public final class ChatActivity extends Activity {
             arrow.setPadding(dp(10), 0, 0, 0);
             card.addView(arrow);
 
-            card.setOnClickListener(v -> {
-                if (busy) return;
-                input.setText(prompt);
-                submit();
-            });
+            card.setContentDescription(starter.label + ": " + starter.prompt);
+            card.setOnClickListener(v -> runStarter(starter));
 
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             cardLp.bottomMargin = dp(8);
-            starters.addView(card, cardLp);
+            startersBox.addView(card, cardLp);
         }
+    }
+
+    /**
+     * A starter: Canvas toys turn Canvas on, private questions turn it off (the answer comes as text), then the
+     * prompt is sent as if typed (it stays in the composer when the model is not ready yet).
+     */
+    private void runStarter(Starters.Starter s) {
+        if (busy) return;
+        boolean wantCanvas = s.action == Starters.Action.CANVAS;
+        if (canvasMode != wantCanvas) {
+            toggleCanvasMode();
+            saveChat();
+        }
+        input.setText(s.prompt);
+        submit();
+    }
+
+    /** One line per model: its size, and whether it is the one in use, on the phone, partly there or not there. */
+    private String modelLine(ModelSpec m, ModelSpec current) {
+        long total = 0;
+        try {
+            total = ModelDownloader.loadManifest(this, m).totalBytes;
+        } catch (Exception ignored) {
+        }
+        long have = m.bytesOnPhone(this);
+        String state;
+        if (m == current) state = "in use";
+        else if (total > 0 && have >= total) state = "on this phone";
+        else if (have > 0) state = String.format(java.util.Locale.US, "%.1f GB downloaded", have / 1e9);
+        else state = "not downloaded";
+        String size = total > 0 ? String.format(java.util.Locale.US, " · %.1f GB", total / 1e9) : "";
+        return (m == current ? "✓ " : "") + m.label + size + " · " + state + (m.engineReady ? "" : " · test only");
+    }
+
+    /** Switch the model chats run on; the chosen one is downloaded on the next screen if it is not here yet. */
+    private void showModelSwitcher() {
+        if (busy) {
+            Toast.makeText(this, "Wait for the current answer to finish first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final java.util.List<ModelSpec> models = ModelSpec.offered(this);
+        final ModelSpec current = ModelSpec.current(this);
+        String[] lines = new String[models.size()];
+        for (int i = 0; i < lines.length; i++) lines[i] = modelLine(models.get(i), current);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Models")
+                .setItems(lines, (d, which) -> {
+                    ModelSpec chosen = models.get(which);
+                    if (chosen == current) return;
+                    new AlertDialog.Builder(this)
+                            .setTitle("Switch to " + chosen.label + "?")
+                            .setMessage("A new chat starts with it. " + current.label
+                                    + " stays on the phone, so you can switch back without downloading it again.")
+                            .setPositiveButton("Switch", (d2, w2) -> {
+                                saveChat();
+                                ModelSpec.select(this, chosen);
+                                EngineBridge.reset();
+                                recreate();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                })
+                .setNegativeButton("Close", null);
+        final java.util.List<ModelSpec> removable = new java.util.ArrayList<>();
+        for (ModelSpec m : ModelSpec.all()) if (m != current && m.bytesOnPhone(this) > 0) removable.add(m);
+        if (!removable.isEmpty()) b.setNeutralButton("Delete…", (d, w) -> confirmDeleteModel(removable));
+        b.show();
+    }
+
+    private void confirmDeleteModel(java.util.List<ModelSpec> removable) {
+        String[] names = new String[removable.size()];
+        for (int i = 0; i < names.length; i++) {
+            ModelSpec m = removable.get(i);
+            names[i] = m.label + String.format(java.util.Locale.US, " (%.1f GB)", m.bytesOnPhone(this) / 1e9);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Delete which model?")
+                .setItems(names, (d, which) -> {
+                    ModelSpec m = removable.get(which);
+                    new AlertDialog.Builder(this)
+                            .setTitle("Delete " + m.label + "?")
+                            .setMessage("Its files leave this phone. You can download it again later.")
+                            .setPositiveButton("Delete", (d2, w2) -> {
+                                File dir = m.dir(this);
+                                File[] files = dir == null ? null : dir.listFiles();
+                                if (files != null) for (File f : files) if (f.isFile()) f.delete();
+                                Toast.makeText(this, m.label + " deleted", Toast.LENGTH_SHORT).show();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private String checkModelFiles() {
         if (!EngineBridge.ready()) {
             return "Native Vulkan engine library is not packaged in this build.";
         }
-        File modelDir = new File(getExternalFilesDir(null), "model");
+        File modelDir = ModelSpec.current(this).dir(this);
         if (!modelDir.exists()) {
-            return "Model folder not found.\nCopy Qwen4-35B-A3B-NVFP4 files to:\n" + modelDir.getAbsolutePath();
+            return "Model folder not found.\nCopy " + ModelSpec.current(this).label + " files to:\n" + modelDir.getAbsolutePath();
         }
         if (!modelDir.canRead() || !modelDir.canExecute()) {
             return "Model folder exists but cannot be read by the app (check folder permissions):\n" + modelDir.getAbsolutePath();
@@ -1186,8 +1619,8 @@ public final class ChatActivity extends Activity {
         File cfg = new File(modelDir, "config.json");
         File tok = new File(modelDir, "tokenizer.json");
         File idx = new File(modelDir, "model.safetensors.index.json");
-        File lastShard = new File(modelDir, "model-00011-of-00011.safetensors");
-        if (!cfg.isFile() || !tok.isFile() || !idx.isFile() || !lastShard.isFile()) {
+        // Each file at its size is checked against the manifest just below.
+        if (!cfg.isFile() || !tok.isFile() || !idx.isFile()) {
             return "Model files incomplete in:\n" + modelDir.getAbsolutePath();
         }
         // Every file this build expects, at its size: an empty or half-written file is not an installed model.
@@ -1195,13 +1628,93 @@ public final class ChatActivity extends Activity {
             ModelCheck.Report sizes = ModelCheck.sizes(modelDir, ModelDownloader.loadManifest(this).files);
             int bad = sizes.count(ModelCheck.State.MISSING) + sizes.count(ModelCheck.State.WRONG_SIZE);
             if (bad > 0) return bad + " model file(s) missing or of the wrong size in:\n" + modelDir.getAbsolutePath();
+            ModelDownloader.Manifest m = ModelDownloader.loadManifest(this);
+            if (!ModelDownloader.sourcedConfirmed(modelDir, m)) {
+                return "This version updates part of the model (the draft head). Tap Download to check and fetch it.";
+            }
         } catch (Exception e) {
             android.util.Log.w("TensorFold", "Model sizes not checked: " + e);
         }
-        if (!DraftHeadBuilder.present(modelDir)) {
+        // The draft head is Qwen4's (multi-token prediction); other models have none.
+        if (ModelSpec.current(this) == ModelSpec.QWEN4 && !DraftHeadBuilder.present(modelDir)) {
             return "Draft head not prepared yet (mtp_experts_nvfp4.safetensors).";
         }
         return null;
+    }
+
+    /**
+     * The model list (ModelList), once per process and off the main thread. When it gives the model in use other
+     * files (only possible while none of them is on the phone), the download card shows the new size. Then the
+     * install channel's update check (ChannelUpdates, one per build flavor), which reads the same list.
+     */
+    private void fetchModelList() {
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            final java.util.List<ModelSpec> changed = ModelList.refresh(app);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!busy && changed.contains(ModelSpec.current(this))) {
+                    if (downloader != null && !downloader.isRunning()) downloader = null;
+                    refreshModelCheck();
+                }
+                ChannelUpdates.start(this);
+            });
+        }, "tf-model-list").start();
+    }
+
+    private View buildUpdateBar() {
+        updateBar = new LinearLayout(this);
+        updateBar.setOrientation(LinearLayout.HORIZONTAL);
+        updateBar.setGravity(Gravity.CENTER_VERTICAL);
+        updateBar.setPadding(dp(12), dp(8), dp(8), dp(8));
+        updateBar.setBackground(rounded(SURFACE, 14, BORDER, 1));
+        updateText = new TextView(this);
+        updateText.setTextColor(LAVENDER);
+        updateText.setTextSize(13.5f);
+        updateText.setTypeface(null, Typeface.BOLD);
+        updateBar.addView(updateText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        updateNotNow = new TextView(this);
+        updateNotNow.setText("Not now");
+        updateNotNow.setTextColor(TEXT_MUTED);
+        updateNotNow.setTextSize(13.5f);
+        updateNotNow.setPadding(dp(10), dp(4), dp(10), dp(4));
+        updateBar.addView(updateNotNow);
+        updateAction = new TextView(this);
+        updateAction.setTextColor(HOTPINK);
+        updateAction.setTextSize(13.5f);
+        updateAction.setTypeface(null, Typeface.BOLD);
+        updateAction.setPadding(dp(10), dp(4), dp(6), dp(4));
+        updateBar.addView(updateAction);
+        updateBar.setVisibility(View.GONE);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(12), dp(6), dp(12), 0);
+        wrap.addView(updateBar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        return wrap;
+    }
+
+    /**
+     * Shows the update bar: a line of text, one action, and Not now (left out when onNotNow is null). Not now and
+     * the action hide it; the action may show it again with new words (download progress, Restart to update).
+     */
+    void showUpdateBar(String text, String action, Runnable onAction, Runnable onNotNow) {
+        updateText.setText(text);
+        updateAction.setVisibility(action == null ? View.GONE : View.VISIBLE);
+        updateAction.setText(action);
+        updateAction.setOnClickListener(v -> {
+            updateBar.setVisibility(View.GONE);
+            if (onAction != null) onAction.run();
+        });
+        updateNotNow.setVisibility(onNotNow == null ? View.GONE : View.VISIBLE);
+        updateNotNow.setOnClickListener(v -> {
+            updateBar.setVisibility(View.GONE);
+            onNotNow.run();
+        });
+        updateBar.setVisibility(View.VISIBLE);
+    }
+
+    void hideUpdateBar() {
+        if (updateBar != null) updateBar.setVisibility(View.GONE);
     }
 
     private boolean refreshModelCheck() {
@@ -1216,7 +1729,21 @@ public final class ChatActivity extends Activity {
             card.setPadding(dp(16), dp(14), dp(16), dp(14));
 
             TextView title = new TextView(this);
-            title.setText(canDownload ? "Download Model (~43.7 GB)" : "Model Not Ready");
+            String sizeGb = "";
+            boolean update = false;
+            try {
+                ModelDownloader.Manifest m = ModelDownloader.loadManifest(this);
+                File dir = ModelSpec.current(this).dir(this);
+                ModelCheck.Report r = ModelCheck.sizes(dir, m.files);
+                // Every file in place and only the updated draft-head shards unconfirmed: a top-up, not the model.
+                update = r.count(ModelCheck.State.MISSING) + r.count(ModelCheck.State.WRONG_SIZE) == 0
+                        && !ModelDownloader.sourcedConfirmed(dir, m);
+                long bytes = update ? ModelDownloader.unconfirmedSourcedBytes(dir, m) : m.totalBytes;
+                sizeGb = String.format(java.util.Locale.US, update ? " (up to %.1f GB)" : " (~%.1f GB)",
+                        bytes / 1073741824.0);
+            } catch (Exception ignored) {
+            }
+            title.setText(canDownload ? (update ? "Update Model" : "Download Model") + sizeGb : "Model Not Ready");
             title.setTextSize(15);
             title.setTypeface(null, Typeface.BOLD);
             title.setTextColor(canDownload ? LAVENDER : DOT_ERROR);
@@ -1233,7 +1760,7 @@ public final class ChatActivity extends Activity {
             card.addView(msg, msgLp);
 
             if (canDownload) {
-                File modelDir = new File(getExternalFilesDir(null), "model");
+                File modelDir = ModelSpec.current(this).dir(this);
                 try {
                     if (downloader == null) downloader = ModelDownloader.get(this);
                     ModelDownloader.Manifest mf = downloader.getManifest();
@@ -1296,6 +1823,23 @@ public final class ChatActivity extends Activity {
 
                     card.addView(btnRow);
 
+                    // Spark Chain, while the model downloads (the iPhone's download game).
+                    TextView gameBtn = new TextView(this);
+                    gameBtn.setText("Play Spark Chain while you wait");
+                    gameBtn.setTextSize(13.5f);
+                    gameBtn.setTypeface(null, Typeface.BOLD);
+                    gameBtn.setTextColor(Color.WHITE);
+                    gameBtn.setGravity(Gravity.CENTER);
+                    gameBtn.setBackground(rounded(SURFACE_RAISED, 20, 0x8CFF69B4, dp(1)));
+                    gameBtn.setPadding(dp(18), dp(9), dp(18), dp(9));
+                    gameBtn.setOnClickListener(v -> openDownloadGame());
+                    gameBtn.setVisibility(downloader.isRunning() ? View.VISIBLE : View.GONE);
+                    LinearLayout.LayoutParams gameLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    gameLp.topMargin = dp(10);
+                    gameLp.gravity = Gravity.CENTER_HORIZONTAL;
+                    card.addView(gameBtn, gameLp);
+
                     android.widget.CheckBox mobile = new android.widget.CheckBox(this);
                     mobile.setText("Use mobile data (off: Wi-Fi only)");
                     mobile.setTextSize(11.5f);
@@ -1322,12 +1866,14 @@ public final class ChatActivity extends Activity {
                                             phase, idx, cnt, file,
                                             ModelDownloader.formatBytes(d), ModelDownloader.formatBytes(tot), pct, spd));
                                     setStatus(String.format(java.util.Locale.US, "Downloading %.1f%%%s", pct, spd), HOTPINK, true);
+                                    if (game != null) game.progress(d, tot);
                                 });
                             }
                             @Override
                             public void onComplete() {
                                 uiHandler.post(() -> {
                                     Toast.makeText(ChatActivity.this, "Model downloaded and verified!", Toast.LENGTH_LONG).show();
+                                    if (game != null) game.ready();
                                     refreshModelCheck();
                                     updateActionButton();
                                 });
@@ -1337,6 +1883,7 @@ public final class ChatActivity extends Activity {
                                 uiHandler.post(() -> {
                                     dlBtn.setEnabled(true);
                                     dlBtn.setText("Resume Download");
+                                    gameBtn.setVisibility(View.GONE);
                                     double pct = tot > 0 ? (100.0 * d / tot) : 0.0;
                                     dlDetail.setText(String.format(java.util.Locale.US,
                                             "Paused at %s / %s (%.1f%%)",
@@ -1349,6 +1896,7 @@ public final class ChatActivity extends Activity {
                                 uiHandler.post(() -> {
                                     dlBtn.setEnabled(true);
                                     dlBtn.setText("Retry / Resume");
+                                    gameBtn.setVisibility(View.GONE);
                                     dlDetail.setText("Error: " + errMsg);
                                     dlDetail.setTextColor(DOT_ERROR);
                                     setStatus("Download error — tap Retry", DOT_ERROR, false);
@@ -1368,6 +1916,13 @@ public final class ChatActivity extends Activity {
                             dlBtn.setEnabled(false);
                             return;
                         }
+                        // Before tens of GB: say so when this phone is unlikely to run the model (DeviceSupport).
+                        DeviceSupport.Verdict device = DeviceSupport.check(this);
+                        if (device.level != DeviceSupport.Level.LIKELY
+                                && !getPreferences(0).getBoolean(DEVICE_WARNING_OK, false)) {
+                            showDeviceWarning(device, dlBtn::performClick);
+                            return;
+                        }
                         String net = ModelDownloader.networkProblem(this);
                         if (net != null) {
                             dlDetail.setText(net);
@@ -1381,6 +1936,7 @@ public final class ChatActivity extends Activity {
                             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
                         }
                         dlBtn.setText("Pause");
+                        gameBtn.setVisibility(View.VISIBLE);
                         setStatus("Downloading model…", HOTPINK, true);
                         DownloadService.ui = uiListener;
                         DownloadService.start(this);
@@ -1423,13 +1979,41 @@ public final class ChatActivity extends Activity {
         return true;
     }
 
+    /** Spark Chain while it is open (null when closed): the download listener feeds it progress and the ready state. */
+    private DownloadGame game;
+
+    private void openDownloadGame() {
+        if (game != null) return;
+        game = DownloadGame.open(this, () -> game = null);
+        if (downloader != null) {
+            try {
+                game.progress(downloader.currentDownloadedBytes(), downloader.getManifest().totalBytes);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    /**
+     * Debug builds only, for the emulator (it has no room for the model): "--ez tf_sim_game true" opens the game at
+     * launch, "--ef tf_sim_game_fraction 0.42" shows that progress and "--ez tf_sim_game_ready true" the ready state.
+     */
+    private void simulatorGame(android.content.Intent intent) {
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        if (intent == null || !intent.getBooleanExtra("tf_sim_game", false)) return;
+        openDownloadGame();
+        float f = intent.getFloatExtra("tf_sim_game_fraction", -1f);
+        if (f >= 0) game.progress(Math.round(f * 1_000_000), 1_000_000);
+        if (intent.getBooleanExtra("tf_sim_game_ready", false)) game.ready();
+    }
+
     private void setStatus(String text, int dotColor, boolean spinning) {
         statusText.setText(text);
+        if (dotColor == DOT_ERROR) statusText.setVisibility(View.VISIBLE);   // an error shows even with the numbers hidden
         statusDot.setBackground(circle(dotColor, 0, 0));
         statusSpinner.setVisibility(spinning ? View.VISIBLE : View.GONE);
     }
 
     private void updateActionButton() {
+        for (View row : remixRows) row.setVisibility(busy ? View.GONE : View.VISIBLE);
         if (busy) {
             actionBtn.setText("■");
             actionBtn.setTextColor(Color.WHITE);
@@ -1635,10 +2219,12 @@ public final class ChatActivity extends Activity {
     private static final class AssistantBubble {
         final TextView body;
         final ProgressBar spinner;
+        final LinearLayout card;
 
-        AssistantBubble(TextView body, ProgressBar spinner) {
+        AssistantBubble(TextView body, ProgressBar spinner, LinearLayout card) {
             this.body = body;
             this.spinner = spinner;
+            this.card = card;
         }
     }
 
@@ -1666,7 +2252,7 @@ public final class ChatActivity extends Activity {
         header.addView(logo, logoLp);
 
         TextView name = new TextView(this);
-        name.setText(MODEL_DISPLAY);
+        name.setText(ModelSpec.current(this).label);
         name.setTextSize(11.5f);
         name.setTypeface(null, Typeface.BOLD);
         name.setTextColor(0xE6E6B8FF);
@@ -1704,16 +2290,58 @@ public final class ChatActivity extends Activity {
         messages.addView(row, rowLp);
         scrollToBottom(true);
 
-        return new AssistantBubble(body, spinner);
+        return new AssistantBubble(body, spinner, card);
     }
 
-    /** A finished reply drawn the way generate() leaves it: no spinner, normal text, code and bold styled. */
-    private void addFinishedAssistantBubble(String text) {
+    /**
+     * A finished reply drawn the way generate() leaves it: no spinner, normal text, code and bold styled, and the remix
+     * chips when it made a Canvas page.
+     */
+    private void addFinishedAssistantBubble(String text, boolean page) {
         AssistantBubble reply = addAssistantBubble();
         reply.spinner.setVisibility(View.GONE);
         reply.body.setTextColor(TEXT_SOFT);
         reply.body.setTypeface(null, Typeface.NORMAL);
         reply.body.setText(styled(text));
+        if (page) addRemixChips(reply);
+    }
+
+    /** The remix chip rows on screen; hidden while a reply is being written. */
+    private final java.util.List<View> remixRows = new java.util.ArrayList<>();
+
+    /** Make it a game, Add sound, Make it harder, Change colours: under a reply that made a Canvas page. */
+    private void addRemixChips(AssistantBubble reply) {
+        FlowRow row = new FlowRow(this, dp(6));
+        for (String label : CanvasCore.REMIXES) {
+            TextView chip = new TextView(this);
+            chip.setText(CanvasCore.remixIcon(label) + " " + label);
+            chip.setTextSize(12);
+            chip.setTypeface(null, Typeface.BOLD);
+            chip.setTextColor(Color.WHITE);
+            chip.setSingleLine(true);
+            chip.setBackground(rounded(SURFACE_RAISED, 14, 0x66FF69B4, dp(1)));
+            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+            chip.setContentDescription(label);
+            chip.setOnClickListener(v -> remix(label));
+            row.addView(chip);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        row.setVisibility(busy ? View.GONE : View.VISIBLE);
+        reply.card.addView(row, lp);
+        remixRows.add(row);
+    }
+
+    /** A remix chip: sent as the next message in this chat, as if typed, with Canvas on. */
+    private void remix(String text) {
+        if (busy) return;
+        if (!canvasMode) {
+            toggleCanvasMode();
+            saveChat();
+        }
+        input.setText(text);
+        submit();
     }
 
     /** Saves the chat when no reply is streaming; a reply cut short by a kill is simply not kept. */
@@ -1749,7 +2377,10 @@ public final class ChatActivity extends Activity {
             if ("user".equals(b.optString("role"))) {
                 addUserBubble(b.optString("text"));
             } else {
-                addFinishedAssistantBubble(b.optString("text"));
+                // Replies saved before the "page" mark: a page in a chat saved in Canvas mode.
+                String text = b.optString("text");
+                addFinishedAssistantBubble(text, b.optBoolean("page",
+                        saved.optBoolean("canvas") && extractHtml(text) != null));
             }
         }
         if (saved.has("canvasHtml")) loadCanvasHtml(saved.optString("canvasHtml"));
@@ -1878,6 +2509,70 @@ public final class ChatActivity extends Activity {
                         + "corrected page.").toString();
     }
 
+    /**
+     * Share: the page in Canvas as an .html file named after the question that started it (past remix chips and Fix it
+     * messages), with the LocalFrontier footer line in the shared file only, through the Android share sheet.
+     */
+    private void shareCanvasPage() {
+        if (lastCanvasHtml == null) {
+            Toast.makeText(this, "No page to share yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        File root = ShareProvider.folder(this);
+        File[] old = root.listFiles();
+        if (old != null) {   // files shared more than a day ago are no longer needed
+            long cutoff = System.currentTimeMillis() - 24L * 3600 * 1000;
+            for (File dir : old) {
+                if (dir.lastModified() >= cutoff) continue;
+                File[] inside = dir.listFiles();
+                if (inside != null) for (File f : inside) f.delete();
+                dir.delete();
+            }
+        }
+        // A folder of its own per share, so two pages from the same question do not overwrite each other mid-share.
+        File dir = new File(root, java.util.UUID.randomUUID().toString());
+        File file = new File(dir, CanvasCore.shareFileName(canvasPagePrompt()));
+        try {
+            if (!dir.mkdirs()) throw new java.io.IOException("folder not made");
+            java.nio.file.Files.write(file.toPath(), CanvasCore.shared(lastCanvasHtml).getBytes(StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            android.util.Log.w("TensorFold", "canvas share failed: " + e);
+            Toast.makeText(this, "The page could not be written for sharing", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.net.Uri uri = ShareProvider.uriFor(this, file);
+        android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType("text/html")
+                .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                .putExtra(android.content.Intent.EXTRA_TITLE, file.getName())
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(android.content.ClipData.newUri(getContentResolver(), file.getName(), uri));
+        try {
+            startActivity(android.content.Intent.createChooser(send, "Share page"));
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, "No app on this phone can take the page", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** The question behind the page in Canvas: the user's messages before the reply that made it (CanvasCore.pagePrompt). */
+    private String canvasPagePrompt() {
+        int upTo = bubbles.length();
+        for (int i = bubbles.length() - 1; i >= 0; i--) {
+            JSONObject b = bubbles.optJSONObject(i);
+            if (b != null && "assistant".equals(b.optString("role"))
+                    && lastCanvasHtml.equals(extractHtml(b.optString("text")))) {
+                upTo = i;
+                break;
+            }
+        }
+        java.util.List<String> asked = new java.util.ArrayList<>();
+        for (int i = 0; i < upTo; i++) {
+            JSONObject b = bubbles.optJSONObject(i);
+            if (b != null && "user".equals(b.optString("role"))) asked.add(b.optString("text"));
+        }
+        return CanvasCore.pagePrompt(asked);
+    }
+
     private void fixCanvasError() {
         if (canvasError == null) return;
         if (busy) { setStatus("Wait for the reply to finish, then tap Fix it", HOTPINK, false); return; }
@@ -1886,34 +2581,11 @@ public final class ChatActivity extends Activity {
     }
 
     private String extractHtml(String text) {
-        if (text == null) return null;
-        Matcher m = HTML_FENCE.matcher(text);
-        if (m.find()) {
-            String block = m.group(1).trim();
-            if (block.contains("<") && block.contains(">")) return closeCutPage(block);
-        }
-        String lower = text.toLowerCase();
-        int idx = lower.indexOf("<!doctype html");
-        if (idx < 0) idx = lower.indexOf("<html");
-        if (idx >= 0) {
-            int end = lower.lastIndexOf("</html>");
-            return closeCutPage(end > idx ? text.substring(idx, end + 7) : text.substring(idx));
-        }
-        return null;
+        return CanvasCore.pickPage(text);
     }
 
-    /**
-     * A page cut off by the reply limit often has all of its code but not the closing tags, and a web view never runs
-     * a script whose closing tag is missing: the canvas stayed black (S26, 13 Dec, a 1024-token page). Closes an open
-     * script, body and html, so a page whose code is complete runs.
-     */
     static String closeCutPage(String html) {
-        String lower = html.toLowerCase();
-        StringBuilder tail = new StringBuilder();
-        if (lower.lastIndexOf("<script") > lower.lastIndexOf("</script>")) tail.append("\n</script>");
-        if (lower.contains("<body") && !lower.contains("</body>")) tail.append("</body>");
-        if (lower.contains("<html") && !lower.contains("</html>")) tail.append("</html>");
-        return tail.length() == 0 ? html : html + tail;
+        return CanvasCore.closeCutPage(html);
     }
 
     private void clearChat() {
@@ -1935,6 +2607,8 @@ public final class ChatActivity extends Activity {
         canvasEmptyHint.setText(CANVAS_HINT);
         canvasEmptyHint.setVisibility(View.VISIBLE);
         messages.removeAllViews();
+        remixRows.clear();
+        fillStarters();
         welcomeContainer.setVisibility(View.VISIBLE);
         EngineBridge.reset();
         refreshModelCheck();
@@ -1965,15 +2639,19 @@ public final class ChatActivity extends Activity {
                 String system = canvasMode
                         ? CANVAS_SYSTEM
                         : getPreferences(0).getString("system_text", defaultSystemInstruction()).trim();
+                // The first-run answers (name, what to help with): this chat only. Connected apps and Server mode
+                // send their own messages and never get this line.
+                String personal = PersonalStartSheet.systemLine(this);
+                if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
                 if (tools) {
-                    system = (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date());
+                    system = (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date(), WebSearch.key(this) != null);
                 }
                 if (!system.isEmpty()) {
                     history.put(new JSONObject().put("role", "system").put("content", system));
                 }
             }
             JSONObject first = history.optJSONObject(0);
-            boolean canvasChat = first != null && CANVAS_SYSTEM.equals(first.optString("content"));
+            boolean canvasChat = first != null && first.optString("content").startsWith(CANVAS_SYSTEM);
             // Notes from memory (the save_note tool's notes.json): the ones that match this question go in front of
             // it when it is sent, quoted, under NOTES_CAP_TOKENS. The saved chat keeps the question alone.
             turnNotes = "";
@@ -2043,6 +2721,7 @@ public final class ChatActivity extends Activity {
         firstTokenNano = 0;
 
         voice.generationStarted();
+        updateFriendlyStats();
         updateActionButton();
         updateVoiceButton(false);
         updateNewChatButton();
@@ -2052,7 +2731,7 @@ public final class ChatActivity extends Activity {
         uiHandler.removeCallbacks(elapsedTicker);
         uiHandler.postDelayed(elapsedTicker, 300);
 
-        final String modelPath = getExternalFilesDir(null).getAbsolutePath() + "/model";
+        final String modelPath = ModelSpec.current(this).path(this);
 
         worker.execute(() -> {
             try {
@@ -2064,6 +2743,10 @@ public final class ChatActivity extends Activity {
                         return;
                     }
                 }
+                // The first load of this process also starts the engine on the GPU: marked like the self-check.
+                final boolean firstLoad = !modelLoadedOnce;
+                if (firstLoad) markEngineStart("model load and first reply");
+                try {
                 EngineBridge.generate(modelPath, formatted, () -> applyEngineEnv(fastModeOn()), delta -> onUi(() -> {
                     if (epoch != turn) return;
                     if (firstTokenNano == 0) {
@@ -2086,11 +2769,16 @@ public final class ChatActivity extends Activity {
                     setStatus(String.format("Generating · %d tok · %.1f tok/s", count[0], tps), MAGENTA, true);
                     scrollToBottom(false);
                 }));
+                } finally {
+                    if (firstLoad) clearEngineStart();
+                }
 
                 onUi(() -> {
                     success[0] = true;
                     double secs = firstTokenNano == 0 ? 0 : (System.nanoTime() - firstTokenNano) / 1e9;
                     double tps = secs > 0 ? Math.max(0, count[0] - 1) / secs : 0;
+                    // The plain-words line uses this same measurement, and none when fewer than two tokens came.
+                    lastDecodeTokPerSec = count[0] >= 2 ? tps : 0;
                     setStatus(String.format("%d tokens · %.2f tok/s decode · PSS %d MB",
                             count[0], tps, Debug.getPss() / 1024), DOT_READY, false);
                 });
@@ -2108,6 +2796,8 @@ public final class ChatActivity extends Activity {
 
                     String spoken = answer.toString();
                     boolean followUp = false;
+                    final java.util.List<AgentTools.Call> webCalls = new java.util.ArrayList<>();
+                    final String webKey = WebSearch.key(this);
                     if (success[0]) {
                         String fullReply = answer.toString();
                         AgentTools.Parsed parsed = tools && !stoppedByUser ? AgentTools.parse(fullReply) : null;
@@ -2122,6 +2812,11 @@ public final class ChatActivity extends Activity {
                                 StringBuilder lines = new StringBuilder(parsed.text);
                                 StringBuilder said = new StringBuilder(parsed.text);
                                 for (AgentTools.Call c : parsed.calls) {
+                                    // Web search goes over the network: it runs on its own thread, below.
+                                    if (c.name.equals("web_search") && depth < 2 && webKey != null) {
+                                        webCalls.add(c);
+                                        continue;
+                                    }
                                     AgentTools.Result r = AgentTools.run(this, c);
                                     history.put(new JSONObject().put("role", "tool").put("content", r.forModel));
                                     lines.append(lines.length() > 0 ? "\n" : "").append(r.shown);
@@ -2148,17 +2843,25 @@ public final class ChatActivity extends Activity {
                             followUp = false;
                             setStatus("Reply could not be saved", DOT_ERROR, false);
                         }
+                        boolean page = false;
                         if (canvasMode) {
                             String html = extractHtml(fullReply);
                             if (html != null) {
                                 loadCanvasHtml(html);
+                                addRemixChips(reply);
+                                page = true;
+                            } else if (CanvasCore.onlyDrafts(fullReply)) {
+                                canvasEmptyHint.setText("This reply has only unfinished drafts of a page (it may have "
+                                        + "run out of room), so there is nothing to run. Ask again, or for a shorter page.");
                             } else if (lastCanvasHtml == null && fullReply.contains("```")) {
                                 canvasEmptyHint.setText("This reply has no HTML page, so there is nothing to run "
                                         + "here. Canvas runs HTML and JavaScript, not Python: ask for it as an HTML page.");
                             }
                         }
                         try {
-                            bubbles.put(new JSONObject().put("role", "assistant").put("text", display));
+                            JSONObject saved = new JSONObject().put("role", "assistant").put("text", display);
+                            if (page) saved.put("page", true);
+                            bubbles.put(saved);
                         } catch (JSONException ignored) {
                         }
                         failedTurns = 0;
@@ -2181,6 +2884,44 @@ public final class ChatActivity extends Activity {
                         }
                     }
 
+                    if (!webCalls.isEmpty() && epoch == turn) {
+                        // busy stays on while the search runs; the answer to it is the next turn.
+                        setStatus("Searching the web…", MAGENTA, true);
+                        new Thread(() -> {
+                            java.util.List<AgentTools.Result> found = new java.util.ArrayList<>();
+                            for (AgentTools.Call c : webCalls) found.add(WebSearch.run(webKey, c));
+                            onUi(() -> {
+                                StringBuilder lines = new StringBuilder();
+                                for (AgentTools.Result r : found) {
+                                    try {
+                                        history.put(new JSONObject().put("role", "tool").put("content", r.forModel));
+                                    } catch (JSONException ignored) {
+                                    }
+                                    if (lines.length() > 0 || reply.body.length() > 0) lines.append('\n');
+                                    lines.append(r.shown);
+                                }
+                                reply.body.append(styled(lines.toString()));
+                                // The saved chat shows the search lines too.
+                                JSONObject last = bubbles.optJSONObject(bubbles.length() - 1);
+                                if (last != null && "assistant".equals(last.optString("role"))) {
+                                    try {
+                                        last.put("text", reply.body.getText().toString());
+                                    } catch (JSONException ignored) {
+                                    }
+                                }
+                                busy = false;
+                                if (epoch == turn) {
+                                    generate(addAssistantBubble(), depth + 1, true);
+                                } else {
+                                    saveChat();
+                                    updateActionButton();
+                                    updateVoiceButton(voice.active());
+                                    updateNewChatButton();
+                                }
+                            });
+                        }, "web-search").start();
+                        return;
+                    }
                     busy = false;
                     if (followUp && epoch == turn) {
                         generate(addAssistantBubble(), depth + 1, true);
@@ -2188,6 +2929,8 @@ public final class ChatActivity extends Activity {
                     }
                     if (epoch == turn) saveChat();
                     getPreferences(0).edit().putBoolean("turn_active", false).apply();
+                    if (!success[0]) lastDecodeTokPerSec = 0;
+                    updateFriendlyStats();
                     updateActionButton();
                     updateVoiceButton(voice.active());
                     updateNewChatButton();
@@ -2255,6 +2998,152 @@ public final class ChatActivity extends Activity {
         while (a.length() > Math.max(0, length)) a.remove(a.length() - 1);
     }
 
+    private android.graphics.drawable.GradientDrawable settingsCardBg() {
+        android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+        gd.setColor(SURFACE);
+        gd.setCornerRadius(dp(14));
+        gd.setStroke(dp(1), BORDER);
+        return gd;
+    }
+
+    private android.graphics.drawable.GradientDrawable settingsInputBg() {
+        android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+        gd.setColor(0xFF0E0E15);
+        gd.setCornerRadius(dp(10));
+        gd.setStroke(dp(1), BORDER_STRONG);
+        return gd;
+    }
+
+    private View settingsDivider() {
+        View d = new View(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        lp.setMargins(dp(16), 0, dp(16), 0);
+        d.setLayoutParams(lp);
+        d.setBackgroundColor(BORDER);
+        return d;
+    }
+
+    private TextView settingsSectionHeader(String title, boolean first) {
+        TextView tv = new TextView(this);
+        tv.setText(title.toUpperCase(java.util.Locale.US));
+        tv.setTextColor(TEXT_MUTED);
+        tv.setTextSize(11.5f);
+        tv.setTypeface(null, android.graphics.Typeface.BOLD);
+        tv.setLetterSpacing(0.08f);
+        tv.setPadding(dp(6), first ? dp(4) : dp(18), dp(6), dp(8));
+        return tv;
+    }
+
+    private LinearLayout settingsCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(settingsCardBg());
+        return card;
+    }
+
+    private android.widget.Switch addSettingsSwitchRow(LinearLayout card, String title, String subtitle, boolean checked, boolean withDivider) {
+        if (withDivider) card.addView(settingsDivider());
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(12), dp(14), dp(12));
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        textCol.setPadding(0, 0, dp(12), 0);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(15f);
+        textCol.addView(t);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(subtitle);
+            s.setTextColor(TEXT_MUTED);
+            s.setTextSize(12.5f);
+            s.setPadding(0, dp(2), 0, 0);
+            textCol.addView(s);
+        }
+
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(checked);
+        android.content.res.ColorStateList thumbColors = new android.content.res.ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{LAVENDER, 0xFF9894A8});
+        android.content.res.ColorStateList trackColors = new android.content.res.ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{PURPLE, 0xFF2B2838});
+        sw.setThumbTintList(thumbColors);
+        sw.setTrackTintList(trackColors);
+
+        row.addView(textCol);
+        row.addView(sw);
+        row.setOnClickListener(v -> sw.setChecked(!sw.isChecked()));
+        card.addView(row);
+        return sw;
+    }
+
+    private LinearLayout addSettingsActionRow(LinearLayout card, String title, String subtitle, String badge, int titleColor, boolean withDivider) {
+        if (withDivider) card.addView(settingsDivider());
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(12), dp(14), dp(12));
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        textCol.setPadding(0, 0, dp(10), 0);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(titleColor);
+        t.setTextSize(15f);
+        textCol.addView(t);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(subtitle);
+            s.setTextColor(TEXT_MUTED);
+            s.setTextSize(12.5f);
+            s.setPadding(0, dp(2), 0, 0);
+            textCol.addView(s);
+        }
+
+        row.addView(textCol);
+
+        if (badge != null && !badge.isEmpty()) {
+            TextView b = new TextView(this);
+            b.setText(badge);
+            b.setTextColor(LAVENDER);
+            b.setTextSize(13f);
+            b.setPadding(0, 0, dp(6), 0);
+            row.addView(b);
+        }
+
+        TextView chev = new TextView(this);
+        chev.setText("›");
+        chev.setTextColor(TEXT_DIM);
+        chev.setTextSize(19f);
+        row.addView(chev);
+
+        card.addView(row);
+        return row;
+    }
+
+    private EditText styleSettingsInput(EditText et) {
+        et.setTextColor(Color.WHITE);
+        et.setHintTextColor(TEXT_DIM);
+        et.setTextSize(14f);
+        et.setBackground(settingsInputBg());
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        return et;
+    }
+
     private void showVoiceSettings() {
         if (busy) {
             Toast.makeText(this, "Wait for generation to finish before changing settings", Toast.LENGTH_SHORT).show();
@@ -2262,147 +3151,330 @@ public final class ChatActivity extends Activity {
         }
         voice.stop();
 
+        final android.app.Dialog dialog = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+
+        // Top bar: Cancel | Settings | Save
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(SURFACE);
+        topBar.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        TextView cancelBtn = new TextView(this);
+        cancelBtn.setText("Cancel");
+        cancelBtn.setTextColor(TEXT_MUTED);
+        cancelBtn.setTextSize(15f);
+        cancelBtn.setPadding(dp(4), dp(6), dp(12), dp(6));
+        cancelBtn.setOnClickListener(v -> dialog.dismiss());
+
+        TextView headerTitle = new TextView(this);
+        headerTitle.setText("Settings");
+        headerTitle.setTextColor(Color.WHITE);
+        headerTitle.setTextSize(17.5f);
+        headerTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        headerTitle.setGravity(android.view.Gravity.CENTER);
+        headerTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView saveBtn = new TextView(this);
+        saveBtn.setText("Save");
+        saveBtn.setTextColor(Color.WHITE);
+        saveBtn.setTextSize(14.5f);
+        saveBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        android.graphics.drawable.GradientDrawable saveBg = new android.graphics.drawable.GradientDrawable();
+        saveBg.setColor(PURPLE);
+        saveBg.setCornerRadius(dp(18));
+        saveBtn.setBackground(saveBg);
+        saveBtn.setPadding(dp(16), dp(7), dp(16), dp(7));
+
+        topBar.addView(cancelBtn);
+        topBar.addView(headerTitle);
+        topBar.addView(saveBtn);
+        topBar.setOnApplyWindowInsetsListener((v, insets) -> {
+            int topInset = insets.getSystemWindowInsetTop();
+            v.setPadding(dp(16), topInset + dp(12), dp(16), dp(12));
+            return insets;
+        });
+        root.addView(topBar);
+
+        View topDivider = new View(this);
+        topDivider.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+        topDivider.setBackgroundColor(BORDER);
+        root.addView(topDivider);
+
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
-        fields.setPadding(dp(20), dp(14), dp(20), dp(10));
+        fields.setPadding(dp(16), dp(12), dp(16), dp(28));
 
-        TextView info = new TextView(this);
-        info.setText("System instruction (saving starts a new chat)");
-        info.setTextColor(TEXT_SOFT);
-        info.setTextSize(13);
-        fields.addView(info);
+        // ── SECTION 1: MODEL & PERFORMANCE ───────────────────────────────────
+        fields.addView(settingsSectionHeader("Model & Performance", true));
+        LinearLayout modelCard = settingsCard();
 
-        EditText system = new EditText(this);
-        system.setMinLines(2);
-        system.setTextColor(Color.WHITE);
-        system.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
-        system.setText(getPreferences(0).getString("system_text", defaultSystemInstruction()));
-        fields.addView(system);
+        LinearLayout modelRow = addSettingsActionRow(modelCard, "Model", "Switch, download, or delete models",
+                ModelSpec.current(this).label, Color.WHITE, false);
+        modelRow.setOnClickListener(v -> showModelSwitcher());
 
-        TextView label = new TextView(this);
-        label.setText("Voice silence before sending, seconds (0.5–5.0)");
-        label.setTextColor(TEXT_SOFT);
-        label.setTextSize(13);
-        label.setPadding(0, dp(12), 0, 0);
-        fields.addView(label);
+        final android.widget.Switch fastBox = addSettingsSwitchRow(modelCard,
+                "Fast Mode",
+                "2-bit experts (+ NPU prefill on Snapdragon 8 Elite Gen 5) · faster, slightly less exact",
+                fastModeOn(), true);
 
-        EditText silence = new EditText(this);
-        silence.setTextColor(Color.WHITE);
-        silence.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        silence.setText(String.valueOf(getPreferences(0).getInt("voice_silence_ms", 1500) / 1000.0));
-        fields.addView(silence);
+        final android.widget.Switch packBox = addSettingsSwitchRow(modelCard,
+                "Packed experts",
+                "10.4 GB contiguous file for faster Fast Mode (needs 12 GB free; off deletes it)",
+                EngineSetup.packOn(this), true);
 
-        android.widget.CheckBox fastBox = new android.widget.CheckBox(this);
-        fastBox.setText("Fast Mode (2-bit experts, and the prompt read on the NPU on Snapdragon phones: faster, less exact)");
-        fastBox.setTextColor(LAVENDER);
-        fastBox.setTextSize(13.5f);
-        fastBox.setChecked(fastModeOn());
-        fastBox.setPadding(0, dp(14), 0, dp(4));
-        fields.addView(fastBox);
+        // Expert cache MB input inside the Model card
+        modelCard.addView(settingsDivider());
+        LinearLayout cacheRow = new LinearLayout(this);
+        cacheRow.setOrientation(LinearLayout.HORIZONTAL);
+        cacheRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        cacheRow.setPadding(dp(16), dp(12), dp(16), dp(12));
 
-        // Packed experts: the engine copies Fast Mode's 2-bit experts into one file it can read in single steps. On the
-        // S26 Ultra's bench the 551-token prompt read at 55.86 tok/s against 35.69 and the answer wrote at 12.43
-        // against 8.51, the same tokens (engine 9e9809a24, 13 Dec 2026, one run each). On when the phone has the room.
-        android.widget.CheckBox packBox = new android.widget.CheckBox(this);
-        packBox.setText("Packed experts for Fast Mode (faster reading and writing; a 10.4 GB file next to the model, "
-                + "built once when the phone has 12 GB free; turning this off deletes it)");
-        packBox.setTextColor(LAVENDER);
-        packBox.setTextSize(13.5f);
-        packBox.setChecked(EngineSetup.packOn(this));
-        packBox.setPadding(0, dp(4), 0, dp(4));
-        fields.addView(packBox);
+        LinearLayout cacheText = new LinearLayout(this);
+        cacheText.setOrientation(LinearLayout.VERTICAL);
+        cacheText.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        cacheText.setPadding(0, 0, dp(12), 0);
+        TextView cacheTitle = new TextView(this);
+        cacheTitle.setText("Expert cache (MB)");
+        cacheTitle.setTextColor(Color.WHITE);
+        cacheTitle.setTextSize(15f);
+        TextView cacheSub = new TextView(this);
+        cacheSub.setText("0 = automatic · try 512–1280 on 8 GB phones");
+        cacheSub.setTextColor(TEXT_MUTED);
+        cacheSub.setTextSize(12.5f);
+        cacheSub.setPadding(0, dp(2), 0, 0);
+        cacheText.addView(cacheTitle);
+        cacheText.addView(cacheSub);
 
-        TextView cacheLabel = new TextView(this);
-        cacheLabel.setText("Expert cache MB (0 = auto; try 512-1280 on 8 GB phones)");
-        cacheLabel.setTextColor(LAVENDER);
-        cacheLabel.setTextSize(13);
-        cacheLabel.setPadding(0, dp(10), 0, 0);
-        fields.addView(cacheLabel);
-
-        EditText cacheEdit = new EditText(this);
-        cacheEdit.setTextColor(Color.WHITE);
+        final EditText cacheEdit = styleSettingsInput(new EditText(this));
         cacheEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        cacheEdit.setGravity(android.view.Gravity.CENTER);
         cacheEdit.setText(String.valueOf(getPreferences(0).getInt("expert_cache_mb", 0)));
-        fields.addView(cacheEdit);
+        cacheEdit.setLayoutParams(new LinearLayout.LayoutParams(dp(84), LinearLayout.LayoutParams.WRAP_CONTENT));
+        cacheRow.addView(cacheText);
+        cacheRow.addView(cacheEdit);
+        modelCard.addView(cacheRow);
+        fields.addView(modelCard);
 
-        TextView modelCheck = new TextView(this);
-        modelCheck.setText("Check installed model (sizes at once, then SHA-256 of every file: several minutes)");
-        modelCheck.setTextColor(MAGENTA);
-        modelCheck.setTextSize(13.5f);
-        modelCheck.setPadding(0, dp(12), 0, dp(4));
-        modelCheck.setTag("model_check");
-        fields.addView(modelCheck);
+        // ── SECTION 2: CAPABILITIES & CONNECT ────────────────────────────────
+        fields.addView(settingsSectionHeader("Capabilities & Connect", false));
+        LinearLayout capCard = settingsCard();
 
-        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            TextView driverTest = new TextView(this);
-            driverTest.setText("Run driver test (a few minutes; for phones whose GPU check fails)");
-            driverTest.setTextColor(MAGENTA);
-            driverTest.setTextSize(13.5f);
-            driverTest.setPadding(0, dp(12), 0, dp(4));
-            driverTest.setTag("driver_test");
-            fields.addView(driverTest);
+        final android.widget.Switch toolsBox = addSettingsSwitchRow(capCard,
+                "Phone tools",
+                "Timer, alarm, calendar, messages, notes (confirmed in each app; ~140 prompt tokens)",
+                getPreferences(0).getBoolean(AgentTools.PREF, true), false);
+
+        // Web search (Tavily)
+        capCard.addView(settingsDivider());
+        final boolean hadWebKey = WebSearch.key(this) != null;
+        LinearLayout webBlock = new LinearLayout(this);
+        webBlock.setOrientation(LinearLayout.VERTICAL);
+        webBlock.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        LinearLayout webHeader = new LinearLayout(this);
+        webHeader.setOrientation(LinearLayout.HORIZONTAL);
+        webHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView webTitle = new TextView(this);
+        webTitle.setText("Web search (Tavily)");
+        webTitle.setTextColor(Color.WHITE);
+        webTitle.setTextSize(15f);
+        webTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView webBadge = new TextView(this);
+        webBadge.setText(hadWebKey ? "Saved" : "Get free key ↗");
+        webBadge.setTextColor(hadWebKey ? DOT_READY : HOTPINK);
+        webBadge.setTextSize(12.5f);
+        if (!hadWebKey) {
+            webBadge.setOnClickListener(v -> {
+                try {
+                    startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(WebSearch.SIGNUP)));
+                } catch (android.content.ActivityNotFoundException ignored) {
+                }
+            });
         }
+        webHeader.addView(webTitle);
+        webHeader.addView(webBadge);
+        webBlock.addView(webHeader);
 
-        android.widget.CheckBox toolsBox = new android.widget.CheckBox(this);
-        toolsBox.setText("Tools: timer, alarm, calendar, messages, notes (you confirm each in its own app; adds about 140 tokens to the first prompt of a chat)");
-        toolsBox.setTextColor(LAVENDER);
-        toolsBox.setTextSize(13.5f);
-        toolsBox.setChecked(getPreferences(0).getBoolean(AgentTools.PREF, true));
-        toolsBox.setPadding(0, dp(8), 0, dp(4));
-        fields.addView(toolsBox);
+        TextView webSub = new TextView(this);
+        webSub.setText("Needs Phone tools on · 1,000 free searches/mo · only search words leave the phone");
+        webSub.setTextColor(TEXT_MUTED);
+        webSub.setTextSize(12.5f);
+        webSub.setPadding(0, dp(2), 0, dp(8));
+        webBlock.addView(webSub);
+
+        final EditText webKeyField = styleSettingsInput(new EditText(this));
+        webKeyField.setHint(hadWebKey ? "Paste new key to replace" : "tvly-...");
+        webKeyField.setSingleLine(true);
+        webKeyField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        webBlock.addView(webKeyField);
+
+        final android.widget.CheckBox webRemove = new android.widget.CheckBox(this);
+        webRemove.setText("Remove saved key (turn web search off)");
+        webRemove.setTextColor(TEXT_SOFT);
+        webRemove.setTextSize(13f);
+        webRemove.setPadding(0, dp(6), 0, 0);
+        if (hadWebKey) webBlock.addView(webRemove);
+        capCard.addView(webBlock);
+
+        final android.widget.Switch serverBox = addSettingsSwitchRow(capCard,
+                "Server mode (LAN API)",
+                "Let other devices on your Wi-Fi use this phone's model with a key",
+                ServerMode.on(this), true);
+
+        LinearLayout serverRow = addSettingsActionRow(capCard, "Server address & key",
+                "View local URL and API key", null, Color.WHITE, true);
+        serverRow.setOnClickListener(v -> showServerInfo());
 
         int connected = ConnectGrants.packages(this).size();
-        TextView connectRow = new TextView(this);
-        connectRow.setText("Connected apps (" + connected + "): apps on this phone allowed to use the model");
-        connectRow.setTextColor(MAGENTA);
-        connectRow.setTextSize(13.5f);
-        connectRow.setPadding(0, dp(12), 0, dp(4));
-        connectRow.setTag("connected_apps");
-        fields.addView(connectRow);
+        LinearLayout connectRow = addSettingsActionRow(capCard, "Connected apps",
+                "Apps on this phone allowed to use the model", String.valueOf(connected), Color.WHITE, true);
+        connectRow.setOnClickListener(v -> showConnectedApps());
+        fields.addView(capCard);
 
-        android.widget.CheckBox serverBox = new android.widget.CheckBox(this);
-        serverBox.setText("Server mode: other devices on your Wi-Fi can use the model with a key (runs in the "
-                + "background with a notification; best on the charger)");
-        serverBox.setTextColor(LAVENDER);
-        serverBox.setTextSize(13.5f);
-        serverBox.setChecked(ServerMode.on(this));
-        serverBox.setPadding(0, dp(8), 0, dp(4));
-        fields.addView(serverBox);
+        // ── SECTION 3: PERSONALIZATION & VOICE ───────────────────────────────
+        fields.addView(settingsSectionHeader("Personalization & Voice", false));
+        LinearLayout voiceCard = settingsCard();
 
-        TextView serverRow = new TextView(this);
-        serverRow.setText("Server address and key");
-        serverRow.setTextColor(MAGENTA);
-        serverRow.setTextSize(13.5f);
-        serverRow.setPadding(0, dp(4), 0, dp(4));
-        serverRow.setTag("server_info");
-        fields.addView(serverRow);
+        LinearLayout aboutRow = addSettingsActionRow(voiceCard, "About you",
+                "Your name and what you'd like help with (on-device only)", null, Color.WHITE, false);
+        aboutRow.setOnClickListener(v -> PersonalStartSheet.open(this, () -> {
+            if (history.length() > 0) {
+                Toast.makeText(this, "Saved. New chats will use it.", Toast.LENGTH_SHORT).show();
+            }
+        }));
 
-        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Settings")
-                .setView(fields)
-                .setNeutralButton("Copy diagnostics", (d, w) -> copyDiagnostics())
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", null)
-                .create();
+        // Voice silence input
+        voiceCard.addView(settingsDivider());
+        LinearLayout silenceRow = new LinearLayout(this);
+        silenceRow.setOrientation(LinearLayout.HORIZONTAL);
+        silenceRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        silenceRow.setPadding(dp(16), dp(12), dp(16), dp(12));
 
-        fields.findViewWithTag("server_info").setOnClickListener(v -> {
-            dialog.dismiss();
-            showServerInfo();
+        LinearLayout silenceText = new LinearLayout(this);
+        silenceText.setOrientation(LinearLayout.VERTICAL);
+        silenceText.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        silenceText.setPadding(0, 0, dp(12), 0);
+        TextView silTitle = new TextView(this);
+        silTitle.setText("Voice silence timeout (s)");
+        silTitle.setTextColor(Color.WHITE);
+        silTitle.setTextSize(15f);
+        TextView silSub = new TextView(this);
+        silSub.setText("Pause before sending spoken input (0.5–5.0 s)");
+        silSub.setTextColor(TEXT_MUTED);
+        silSub.setTextSize(12.5f);
+        silSub.setPadding(0, dp(2), 0, 0);
+        silenceText.addView(silTitle);
+        silenceText.addView(silSub);
+
+        final EditText silence = styleSettingsInput(new EditText(this));
+        silence.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        silence.setGravity(android.view.Gravity.CENTER);
+        silence.setText(String.valueOf(getPreferences(0).getInt("voice_silence_ms", 1500) / 1000.0));
+        silence.setLayoutParams(new LinearLayout.LayoutParams(dp(76), LinearLayout.LayoutParams.WRAP_CONTENT));
+        silenceRow.addView(silenceText);
+        silenceRow.addView(silence);
+        voiceCard.addView(silenceRow);
+
+        // System instruction
+        voiceCard.addView(settingsDivider());
+        LinearLayout sysBlock = new LinearLayout(this);
+        sysBlock.setOrientation(LinearLayout.VERTICAL);
+        sysBlock.setPadding(dp(16), dp(12), dp(16), dp(14));
+        TextView sysTitle = new TextView(this);
+        sysTitle.setText("System instruction");
+        sysTitle.setTextColor(Color.WHITE);
+        sysTitle.setTextSize(15f);
+        TextView sysSub = new TextView(this);
+        sysSub.setText("Changing this starts a new chat");
+        sysSub.setTextColor(TEXT_MUTED);
+        sysSub.setTextSize(12.5f);
+        sysSub.setPadding(0, dp(2), 0, dp(8));
+        final EditText system = styleSettingsInput(new EditText(this));
+        system.setMinLines(2);
+        system.setMaxLines(4);
+        system.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        system.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
+        system.setText(getPreferences(0).getString("system_text", defaultSystemInstruction()));
+        sysBlock.addView(sysTitle);
+        sysBlock.addView(sysSub);
+        sysBlock.addView(system);
+        voiceCard.addView(sysBlock);
+        fields.addView(voiceCard);
+
+        // ── SECTION 4: DIAGNOSTICS & ABOUT ───────────────────────────────────
+        fields.addView(settingsSectionHeader("Diagnostics & About", false));
+        LinearLayout diagCard = settingsCard();
+
+        final android.widget.Switch updatesBox = addSettingsSwitchRow(diagCard,
+                "Check for updates",
+                "Quiet notice when a new LocalFrontier version is out",
+                AppUpdates.enabled(this), false);
+
+        LinearLayout modelCheckRow = addSettingsActionRow(diagCard, "Check installed model",
+                "Verify file sizes and SHA-256 hashes", null, Color.WHITE, true);
+        modelCheckRow.setOnClickListener(v -> runModelCheck());
+
+        LinearLayout copyDiagRow = addSettingsActionRow(diagCard, "Copy diagnostics",
+                "Copy device, GPU, and engine info to clipboard", null, Color.WHITE, true);
+        copyDiagRow.setOnClickListener(v -> copyDiagnostics());
+
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            LinearLayout driverRow = addSettingsActionRow(diagCard, "Run GPU driver test",
+                    "Debug check for phones whose GPU check fails", null, LAVENDER, true);
+            driverRow.setOnClickListener(v -> runDriverTest());
+        }
+
+        // Support link: GitHub builds only (no external payment links in Google Play builds).
+        if (SUPPORT_PACKAGE.equals(getPackageName())) {
+            LinearLayout supportRow = addSettingsActionRow(diagCard, "Support LocalFrontier",
+                    "Help us buy more test phones (Pixel, Duo, …)", "♥", HOTPINK, true);
+            supportRow.setOnClickListener(v -> {
+                try {
+                    startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(SUPPORT_URL)));
+                } catch (android.content.ActivityNotFoundException e) {
+                    android.widget.Toast.makeText(this, SUPPORT_URL, android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        LinearLayout reportRow = addSettingsActionRow(diagCard, "Report a problem",
+                "Open GitHub Issues (the app never sends telemetry)", null, Color.WHITE, true);
+        reportRow.setOnClickListener(v -> {
+            try {
+                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(ISSUES_URL)));
+            } catch (android.content.ActivityNotFoundException e) {
+                android.widget.Toast.makeText(this, ISSUES_URL, android.widget.Toast.LENGTH_LONG).show();
+            }
         });
-        fields.findViewWithTag("connected_apps").setOnClickListener(v -> {
-            dialog.dismiss();
-            showConnectedApps();
-        });
-        fields.findViewWithTag("model_check").setOnClickListener(v -> {
-            dialog.dismiss();
-            runModelCheck();
-        });
-        View driverTestRow = fields.findViewWithTag("driver_test");
-        if (driverTestRow != null) driverTestRow.setOnClickListener(v -> {
-            dialog.dismiss();
-            runDriverTest();
-        });
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        fields.addView(diagCard);
+
+        // Version footer
+        TextView versionLine = new TextView(this);
+        versionLine.setText(versionText());
+        versionLine.setTextColor(TEXT_DIM);
+        versionLine.setTextSize(12f);
+        versionLine.setGravity(android.view.Gravity.CENTER);
+        versionLine.setPadding(0, dp(18), 0, dp(6));
+        fields.addView(versionLine);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        scroll.addView(fields);
+        root.addView(scroll);
+
+        dialog.setContentView(root);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+            dialog.getWindow().setStatusBarColor(SURFACE);
+            dialog.getWindow().setNavigationBarColor(BG);
+        }
+
+        saveBtn.setOnClickListener(v -> {
             double seconds;
             try {
                 seconds = Double.parseDouble(silence.getText().toString().replace(',', '.'));
@@ -2433,7 +3505,6 @@ public final class ChatActivity extends Activity {
                 // 10.4 GB for the file, and room left over for the phone itself.
                 long free = modelDir == null ? 0 : new java.io.File(modelDir).getUsableSpace();
                 if (free < EngineSetup.PACK_FREE_BYTES) {
-                    packBox.setError("Needs 12 GB free");
                     Toast.makeText(this, "Packed experts need 12 GB of free storage; this phone has "
                             + (free >> 30) + " GB free.", Toast.LENGTH_LONG).show();
                     return;
@@ -2445,6 +3516,13 @@ public final class ChatActivity extends Activity {
             boolean chatChanged = !system.getText().toString().equals(prev.getString("system_text", defaultSystemInstruction()))
                     || fastMode != prev.getBoolean("fast_mode_q2", true)
                     || toolsBox.isChecked() != prev.getBoolean(AgentTools.PREF, true);
+            String newWebKey = webKeyField.getText().toString().trim();
+            if (webRemove.isChecked()) newWebKey = "";
+            if (!newWebKey.isEmpty() || webRemove.isChecked()) {
+                WebSearch.saveKey(this, newWebKey);
+                // The model's tool list names web_search only while a key is saved.
+                chatChanged |= hadWebKey != !newWebKey.isEmpty() && toolsBox.isChecked();
+            }
             boolean cacheChanged = cacheMb != prev.getInt("expert_cache_mb", 0);
             getPreferences(0).edit()
                     .putString("system_text", system.getText().toString())
@@ -2454,9 +3532,21 @@ public final class ChatActivity extends Activity {
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
             voice.silenceMillis(ms);
+            if (updatesBox.isChecked() != AppUpdates.enabled(this)) {
+                AppUpdates.setEnabled(this, updatesBox.isChecked());
+                if (updatesBox.isChecked()) ChannelUpdates.start(this);
+                else hideUpdateBar();
+            }
             if (serverBox.isChecked() != ServerMode.on(this)) {
                 ServerMode.setOn(this, serverBox.isChecked());
-                if (serverBox.isChecked()) showServerInfo();
+                if (serverBox.isChecked()) {
+                    // The running server shows a notification; without this permission (Android 13+) it runs unseen.
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
+                    }
+                    showServerInfo();
+                }
             }
             if (welcomeSpec != null) welcomeSpec.setText(welcomeSpecText());
             // A new cache size keeps the chat: the engine reloads with it on the next turn.
@@ -2478,15 +3568,25 @@ public final class ChatActivity extends Activity {
                         : "Packed experts are off from the next time LocalFrontier starts.", Toast.LENGTH_LONG).show();
             }
             dialog.dismiss();
-        }));
+        });
         dialog.show();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        ChannelUpdates.onActivityResult(this, requestCode, resultCode);
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        ChannelUpdates.onResume(this);
         if (voice != null) voice.foreground();
-        if (!busy && messages.getChildCount() == 0) refreshModelCheck();
+        if (!busy && messages.getChildCount() == 0) {
+            refreshModelCheck();
+            fillStarters();   // Today's starter follows the date
+        }
     }
 
     @Override
@@ -2509,6 +3609,16 @@ public final class ChatActivity extends Activity {
         uiHandler.removeCallbacks(elapsedTicker);
         // The download belongs to DownloadService and keeps going; only drop this screen's listener.
         DownloadService.ui = null;
+        if (game != null) game.close();
+        if (thermalWatch != null && android.os.Build.VERSION.SDK_INT >= 29) {
+            android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+            if (pm != null) pm.removeThermalStatusListener((android.os.PowerManager.OnThermalStatusChangedListener) thermalWatch);
+        }
+        if (offlineWatch != null) {
+            try {
+                getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(offlineWatch);
+            } catch (RuntimeException ignored) {}
+        }
         voice.destroy();
         EngineBridge.stop();
         worker.shutdown();

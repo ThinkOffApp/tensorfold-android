@@ -33,7 +33,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class ModelDownloader {
 
-    private static final String MANIFEST_ASSET = "qwen4.manifest.json";
     private static final String HF_BASE = "https://huggingface.co";
     private static final long SAFETY_MARGIN_BYTES = 1024L * 1024L * 1024L; // 1 GiB
     private static final int MAX_REDIRECTS = 8;
@@ -48,11 +47,104 @@ final class ModelDownloader {
         final String path;
         final long size;
         final String sha256;
+        /**
+         * Where this one file comes from when it is not the manifest's repo, else null (both or neither). Qwen4's two
+         * shards that hold the MTP draft head, with Qwen's 8 Dec 2026 MTP update patched in, come from our own repo.
+         * They are exactly as long as RadixArk's, so for these a size never proves the file is the new one: see
+         * {@link #SOURCED_MARK}.
+         */
+        final String repo;
+        final String revision;
         ManifestFile(String path, long size, String sha256) {
+            this(path, size, sha256, null, null);
+        }
+        ManifestFile(String path, long size, String sha256, String repo, String revision) {
             this.path = path;
             this.size = size;
             this.sha256 = sha256;
+            this.repo = repo;
+            this.revision = revision;
         }
+        boolean sourced() { return repo != null; }
+    }
+
+    /**
+     * Beside the model files: the SHA-256 of each own-source file, written once that file was hashed on this phone,
+     * and "draftHead", the key of the sourced files the draft head was last built from. Without a matching line a
+     * file of the right size is an older copy until hashed.
+     */
+    static final String SOURCED_MARK = ".tf-sourced.properties";
+    private static final String DRAFT_HEAD_KEY = "draftHead";
+
+    static java.util.Properties readMark(File dir) {
+        java.util.Properties p = new java.util.Properties();
+        File f = new File(dir, SOURCED_MARK);
+        if (f.isFile()) {
+            try (InputStream in = new FileInputStream(f)) { p.load(in); } catch (IOException ignored) { }
+        }
+        return p;
+    }
+
+    private static void writeMark(File dir, java.util.Properties p) throws IOException {
+        File tmp = new File(dir, SOURCED_MARK + ".tmp");
+        try (OutputStream out = new FileOutputStream(tmp)) { p.store(out, null); }
+        if (!tmp.renameTo(new File(dir, SOURCED_MARK))) throw new IOException("Could not save " + SOURCED_MARK);
+    }
+
+    /** The own-source files' hashes in manifest order; the draft head built from other shards is stale. */
+    static String draftHeadKey(Manifest m) {
+        StringBuilder k = new StringBuilder();
+        for (ManifestFile f : m.files) if (f.sourced()) k.append(f.sha256.substring(0, 16));
+        return k.toString();
+    }
+
+    /**
+     * True when a is b from before some of b's files moved to their own source: every file of b is in a at the same
+     * path and size, at least one b takes from its repo is sourced in a, none goes the other way, and any file a adds
+     * is sourced. Two manifests that both source a file are not ordered by this, so neither drops the other
+     * (codexmb, 15 Dec 2026). Sizes cannot see such an update.
+     */
+    static boolean updatesSourced(Manifest a, Manifest b) {
+        if (a == null || b == null || a == b) return false;
+        java.util.Map<String, ManifestFile> mine = new java.util.HashMap<>();
+        for (ManifestFile x : a.files) mine.put(x.path, x);
+        boolean moved = false;
+        java.util.Set<String> theirs = new java.util.HashSet<>();
+        for (ManifestFile y : b.files) {
+            theirs.add(y.path);
+            ManifestFile x = mine.get(y.path);
+            if (x == null || x.size != y.size) return false;
+            if (x.sourced() && !y.sourced()) moved = true;
+            else if (x.sourced() || y.sourced()) {
+                if (!x.sha256.equals(y.sha256) || !java.util.Objects.equals(x.repo, y.repo)
+                        || !java.util.Objects.equals(x.revision, y.revision)) return false;
+            }
+        }
+        for (ManifestFile x : a.files) {
+            if (theirs.contains(x.path)) continue;
+            if (!x.sourced()) return false;
+            moved = true;
+        }
+        return moved;
+    }
+
+    /** Bytes of own-source files not yet confirmed here: the most an update of an installed model downloads. */
+    static long unconfirmedSourcedBytes(File dir, Manifest m) {
+        java.util.Properties p = readMark(dir);
+        long n = 0;
+        for (ManifestFile f : m.files) if (f.sourced() && !f.sha256.equals(p.getProperty(f.path))) n += f.size;
+        return n;
+    }
+
+    /** True when the manifest has no own-source files, or each was hashed here and the draft head is built from them. */
+    static boolean sourcedConfirmed(File dir, Manifest m) {
+        String key = draftHeadKey(m);
+        if (key.isEmpty()) return true;
+        java.util.Properties p = readMark(dir);
+        for (ManifestFile f : m.files) {
+            if (f.sourced() && !f.sha256.equals(p.getProperty(f.path))) return false;
+        }
+        return key.equals(p.getProperty(DRAFT_HEAD_KEY));
     }
 
     static final class ManifestCopy {
@@ -73,6 +165,8 @@ final class ModelDownloader {
         final long totalBytes;
         final List<ManifestFile> files;
         final List<ManifestCopy> copies;
+        /** The manifest as read, so ModelList can keep a copy of one that came from the model list. */
+        String json;
 
         Manifest(String name, String repo, String revision, String licenseName,
                  String attribution, long totalBytes,
@@ -88,7 +182,27 @@ final class ModelDownloader {
         }
 
         String fileUrl(ManifestFile f) {
-            return HF_BASE + "/" + repo + "/resolve/" + revision + "/" + f.path;
+            return HF_BASE + "/" + (f.sourced() ? f.repo : repo) + "/resolve/"
+                    + (f.sourced() ? f.revision : revision) + "/" + f.path;
+        }
+
+        /** Same name, source and files (path, size, SHA-256) and copies. */
+        boolean sameAs(Manifest o) {
+            if (o == null || !name.equals(o.name) || !repo.equals(o.repo) || !revision.equals(o.revision)
+                    || totalBytes != o.totalBytes || files.size() != o.files.size() || copies.size() != o.copies.size()) {
+                return false;
+            }
+            for (int i = 0; i < files.size(); i++) {
+                ManifestFile a = files.get(i), b = o.files.get(i);
+                if (!a.path.equals(b.path) || a.size != b.size || !a.sha256.equals(b.sha256)
+                        || !java.util.Objects.equals(a.repo, b.repo) || !java.util.Objects.equals(a.revision, b.revision)) {
+                    return false;
+                }
+            }
+            for (int i = 0; i < copies.size(); i++) {
+                if (!copies.get(i).path.equals(o.copies.get(i).path) || !copies.get(i).from.equals(o.copies.get(i).from)) return false;
+            }
+            return true;
         }
     }
 
@@ -109,21 +223,38 @@ final class ModelDownloader {
     /** The connection being read, so pause() can close it instead of waiting out a blocked read (up to 60 s). */
     private volatile HttpURLConnection activeConn;
 
-    private static ModelDownloader instance;
+    private static final java.util.Map<String, ModelDownloader> instances = new java.util.HashMap<>();
 
-    /** One downloader per process, shared by the activity (progress) and DownloadService (the work). */
+    /** One downloader per model and process, shared by the activity (progress) and DownloadService (the work). */
     static synchronized ModelDownloader get(Context ctx) throws Exception {
-        if (instance == null) {
-            Context app = ctx.getApplicationContext();
-            instance = new ModelDownloader(app, new File(app.getExternalFilesDir(null), "model"));
-        }
-        return instance;
+        return get(ctx, ModelSpec.current(ctx));
     }
 
-    ModelDownloader(Context ctx, File destDir) throws Exception {
+    static synchronized ModelDownloader get(Context ctx, ModelSpec spec) throws Exception {
+        ModelDownloader d = instances.get(spec.id);
+        if (d == null) {
+            Context app = ctx.getApplicationContext();
+            d = new ModelDownloader(app, spec);
+            instances.put(spec.id, d);
+        }
+        return d;
+    }
+
+    /**
+     * For a new model list: forgets the model's downloader so the next get() uses the new manifest. False, and
+     * nothing forgotten, while it is downloading.
+     */
+    static synchronized boolean dropIfIdle(ModelSpec spec) {
+        ModelDownloader d = instances.get(spec.id);
+        if (d != null && d.isRunning()) return false;
+        instances.remove(spec.id);
+        return true;
+    }
+
+    ModelDownloader(Context ctx, ModelSpec spec) throws Exception {
         this.appContext = ctx.getApplicationContext();
-        this.manifest = loadManifest(ctx);
-        this.destDir = destDir;
+        this.manifest = loadManifest(ctx, spec);
+        this.destDir = spec.dir(appContext);
     }
 
     File getDestDir() { return destDir; }
@@ -156,49 +287,67 @@ final class ModelDownloader {
     boolean isRunning() { return running.get(); }
 
     static Manifest loadManifest(Context ctx) throws Exception {
-        try (InputStream in = ctx.getAssets().open(MANIFEST_ASSET)) {
+        return loadManifest(ctx, ModelSpec.current(ctx));
+    }
+
+    /** The manifest in use for the model: from the model list, or the one bundled with this build (see ModelList). */
+    static Manifest loadManifest(Context ctx, ModelSpec spec) throws Exception {
+        return ModelList.manifest(ctx, spec);
+    }
+
+    static Manifest bundledManifest(Context ctx, ModelSpec spec) throws Exception {
+        try (InputStream in = ctx.getAssets().open(spec.manifestAsset)) {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            JSONObject root = new JSONObject(bos.toString(StandardCharsets.UTF_8.name()));
-            String name = root.getString("name");
-            String repo = root.getString("repo");
-            String rev = root.getString("revision");
-            String lic = root.optJSONObject("license") != null
-                    ? root.getJSONObject("license").optString("name", "Apache License 2.0")
-                    : "Apache License 2.0";
-            StringBuilder attr = new StringBuilder();
-            JSONArray attrArr = root.optJSONArray("attribution");
-            if (attrArr != null) {
-                for (int i = 0; i < attrArr.length(); i++) {
-                    if (i > 0) attr.append(" ");
-                    attr.append(attrArr.getString(i));
-                }
-            }
-            long total = root.getLong("totalBytes");
-            JSONArray filesArr = root.getJSONArray("files");
-            List<ManifestFile> files = new ArrayList<>(filesArr.length());
-            for (int i = 0; i < filesArr.length(); i++) {
-                JSONObject fo = filesArr.getJSONObject(i);
-                String p = fo.getString("path");
-                validateRelativePath(p);
-                files.add(new ManifestFile(p, fo.getLong("size"), fo.getString("sha256").toLowerCase(Locale.US)));
-            }
-            List<ManifestCopy> copies = new ArrayList<>();
-            JSONArray copiesArr = root.optJSONArray("copies");
-            if (copiesArr != null) {
-                for (int i = 0; i < copiesArr.length(); i++) {
-                    JSONObject co = copiesArr.getJSONObject(i);
-                    String p = co.getString("path");
-                    String f = co.getString("from");
-                    validateRelativePath(p);
-                    validateRelativePath(f);
-                    copies.add(new ManifestCopy(p, f));
-                }
-            }
-            return new Manifest(name, repo, rev, lic, attr.toString(), total, files, copies);
+            return parseManifest(bos.toString(StandardCharsets.UTF_8.name()));
         }
+    }
+
+    static Manifest parseManifest(String json) throws Exception {
+        JSONObject root = new JSONObject(json);
+        String name = root.getString("name");
+        String repo = root.getString("repo");
+        String rev = root.getString("revision");
+        String lic = root.optJSONObject("license") != null
+                ? root.getJSONObject("license").optString("name", "Apache License 2.0")
+                : "Apache License 2.0";
+        StringBuilder attr = new StringBuilder();
+        JSONArray attrArr = root.optJSONArray("attribution");
+        if (attrArr != null) {
+            for (int i = 0; i < attrArr.length(); i++) {
+                if (i > 0) attr.append(" ");
+                attr.append(attrArr.getString(i));
+            }
+        }
+        long total = root.getLong("totalBytes");
+        JSONArray filesArr = root.getJSONArray("files");
+        List<ManifestFile> files = new ArrayList<>(filesArr.length());
+        for (int i = 0; i < filesArr.length(); i++) {
+            JSONObject fo = filesArr.getJSONObject(i);
+            String p = fo.getString("path");
+            validateRelativePath(p);
+            String fRepo = fo.has("repo") ? fo.getString("repo") : null;
+            String fRev = fo.has("revision") ? fo.getString("revision") : null;
+            if ((fRepo == null) != (fRev == null)) throw new IOException(p + " needs both its repo and its revision");
+            files.add(new ManifestFile(p, fo.getLong("size"), fo.getString("sha256").toLowerCase(Locale.US), fRepo, fRev));
+        }
+        List<ManifestCopy> copies = new ArrayList<>();
+        JSONArray copiesArr = root.optJSONArray("copies");
+        if (copiesArr != null) {
+            for (int i = 0; i < copiesArr.length(); i++) {
+                JSONObject co = copiesArr.getJSONObject(i);
+                String p = co.getString("path");
+                String f = co.getString("from");
+                validateRelativePath(p);
+                validateRelativePath(f);
+                copies.add(new ManifestCopy(p, f));
+            }
+        }
+        Manifest m = new Manifest(name, repo, rev, lic, attr.toString(), total, files, copies);
+        m.json = json;
+        return m;
     }
 
     private static void validateRelativePath(String p) throws IOException {
@@ -281,6 +430,7 @@ final class ModelDownloader {
                 }
             }
 
+            java.util.Properties mark = readMark(destDir);
             int totalFiles = manifest.files.size();
             for (int i = 0; i < totalFiles; i++) {
                 if (cancelled.get()) {
@@ -290,7 +440,25 @@ final class ModelDownloader {
                 ManifestFile f = manifest.files.get(i);
                 File target = new File(destDir, f.path);
                 if (target.isFile() && target.length() == f.size) {
-                    continue;
+                    if (!f.sourced() || f.sha256.equals(mark.getProperty(f.path))) continue;
+                    // Same name and size as the file it replaces: hash it once, keep it if it is the new one.
+                    listener.onProgress(completedBeforeCurrent, manifest.totalBytes, i + 1, totalFiles, f.path, 0.0,
+                            "Checking SHA-256");
+                    String have = sha256File(target);
+                    if (cancelled.get()) {
+                        listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
+                        return;
+                    }
+                    if (f.sha256.equals(have)) {
+                        mark.setProperty(f.path, have);
+                        writeMark(destDir, mark);
+                        continue;
+                    }
+                    completedBeforeCurrent -= f.size;
+                    if (!target.delete()) {
+                        listener.onError("Could not replace the older copy of " + f.path);
+                        return;
+                    }
                 }
 
                 File parent = target.getParentFile();
@@ -338,6 +506,9 @@ final class ModelDownloader {
                             listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
                             return;
                         }
+                        // The phone refusing to write (no permission, read-only, full) does not get better by waiting.
+                        StorageException storage = StorageException.from(e, destDir);
+                        if (storage != null) throw storage;
                         if (e instanceof ChecksumException || attempt >= RETRY_WAIT_S.length) throw e;
                         int wait = RETRY_WAIT_S[attempt];
                         for (int t = wait; t > 0; t--) {
@@ -364,6 +535,10 @@ final class ModelDownloader {
                     return;
                 }
                 completedBeforeCurrent += f.size;
+                if (f.sourced()) {
+                    mark.setProperty(f.path, f.sha256);
+                    writeMark(destDir, mark);
+                }
             }
 
             // Materialize manifest copies (e.g. tokenizer-compat/tokenizer.json -> tokenizer.json)
@@ -377,6 +552,15 @@ final class ModelDownloader {
 
             // The draft head (two tokens per pass) is not in the checkpoint as the engine needs it;
             // build it once from the downloaded weights (about 430 MB, a minute or two).
+            // A draft head built from older shards would still be the right size: build it again.
+            String headKey = draftHeadKey(manifest);
+            if (!headKey.isEmpty() && !headKey.equals(mark.getProperty(DRAFT_HEAD_KEY))) {
+                File oldHead = new File(destDir, DraftHeadBuilder.FILE_NAME);
+                if (oldHead.exists() && !oldHead.delete()) {
+                    listener.onError("Could not replace the older " + DraftHeadBuilder.FILE_NAME);
+                    return;
+                }
+            }
             if (!DraftHeadBuilder.present(destDir)) {
                 String src = manifest.repo.substring(manifest.repo.lastIndexOf('/') + 1);
                 boolean built;
@@ -394,6 +578,10 @@ final class ModelDownloader {
                     listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
                     return;
                 }
+            }
+            if (!headKey.isEmpty()) {
+                mark.setProperty(DRAFT_HEAD_KEY, headKey);
+                writeMark(destDir, mark);
             }
 
             listener.onProgress(manifest.totalBytes, manifest.totalBytes,
@@ -552,6 +740,26 @@ final class ModelDownloader {
     static final class ChecksumException extends IOException {
         ChecksumException(String msg) {
             super(msg);
+        }
+    }
+
+    /** A write the phone refuses for good: shown at once instead of retried. */
+    static final class StorageException extends IOException {
+        StorageException(String msg) {
+            super(msg);
+        }
+
+        static StorageException from(IOException e, File dir) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (m.contains("EACCES") || m.contains("EPERM") || m.contains("EROFS")) {
+                return new StorageException("This app is not allowed to write into " + dir.getAbsolutePath()
+                        + ". If the model was copied there from a computer, copy all of its files the same way,"
+                        + " or delete that folder and download again.");
+            }
+            if (m.contains("ENOSPC")) {
+                return new StorageException("The phone is out of storage. Free some space, then tap Retry.");
+            }
+            return null;
         }
     }
 }

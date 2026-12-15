@@ -9,12 +9,12 @@ android {
     compileSdk 36
 
     defaultConfig {
-        // The Play build passes -PTF_APP_ID=app.localfrontier.android; GitHub builds keep the original id.
-        applicationId(project.findProperty('TF_APP_ID') ?: 'com.thinkoff.tensorfold')
+        // Each install channel has its own id: see productFlavors below.
+        applicationId 'com.thinkoff.tensorfold'
         minSdk 28
         targetSdk 36
-        versionCode 9
-        versionName '0.4.4'
+        versionCode 10
+        versionName '0.5'
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -41,8 +41,32 @@ android {
         }
     }
 
+    // One build per install channel, because each updates itself its own way.
+    //   github: the GitHub release APK (./gradlew assembleGithubDebug). Updates by downloading the next release APK
+    //           named in the model list and handing it to the system installer: REQUEST_INSTALL_PACKAGES, only in
+    //           src/github.
+    //   play:   Google Play (./gradlew bundlePlayRelease, upload key as before). Updates through Play In-App Updates;
+    //           Play does not allow REQUEST_INSTALL_PACKAGES, so this build never has it.
+    // The Play id used to come from -PTF_APP_ID=app.localfrontier.android; the play flavor sets it now.
+    flavorDimensions = ['channel']
+    productFlavors {
+        github {
+            dimension 'channel'
+            applicationId 'com.thinkoff.tensorfold'
+        }
+        play {
+            dimension 'channel'
+            applicationId 'app.localfrontier.android'
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // Google Play In-App Updates: the play build only. The GitHub build carries no Google libraries.
+    playImplementation 'com.google.android.play:app-update:2.1.0'
 }

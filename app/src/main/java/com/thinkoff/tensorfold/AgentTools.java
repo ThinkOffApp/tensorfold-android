@@ -44,6 +44,11 @@ final class AgentTools {
 
     /** Appended to the system text. Its wording is what was tried on the Mac; change it only with a new test run. */
     static String systemBlock(Date now) {
+        return systemBlock(now, false);
+    }
+
+    /** With {@code webSearch} (only while the user has saved a search key) the list gains web_search. */
+    static String systemBlock(Date now, boolean webSearch) {
         SimpleDateFormat day = new SimpleDateFormat("EEEE yyyy-MM-dd", Locale.US);
         SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.US);
         return "Today is " + day.format(now) + ", the time is " + time.format(now) + ". "
@@ -56,7 +61,8 @@ final class AgentTools {
                 + "add_event: title, start (YYYY-MM-DD HH:MM), minutes (optional)\n"
                 + "send_message: to, text (the user taps Send)\n"
                 + "save_note: text (a fact to remember)\n"
-                + "search_notes: query";
+                + "search_notes: query"
+                + (webSearch ? "\nweb_search: query (internet, for news, prices or facts you may not know)" : "");
     }
 
     static final class Call {
@@ -223,6 +229,8 @@ final class AgentTools {
                 case "send_message": return message(a, c);
                 case "save_note": return saveNote(a, c);
                 case "search_notes": return searchNotes(a, c);
+                // Goes over the network, so ChatActivity runs it off the main thread (WebSearch.run).
+                case "web_search": return Result.refused("web search is not available right now");
                 default: return Result.refused("there is no tool " + c.name);
             }
         } catch (ActivityNotFoundException e) {
