@@ -12,6 +12,8 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -137,17 +139,21 @@ final class ConnectServer {
 
     private void chat(ConnectHttp.Request req, OutputStream out, String pkg, long created) throws IOException {
         JSONArray messages = new JSONArray();
+        JSONArray sent;
         int maxTokens;
         boolean stream;
+        ConnectTools tools;
         try {
             JSONObject body = new JSONObject(req.bodyText());
+            tools = new ConnectTools(body);
+            Set<String> pending = new HashSet<>();
             JSONArray raw = body.getJSONArray("messages");
             if (raw.length() == 0) throw new IllegalArgumentException("messages must be a non-empty array.");
             for (int i = 0; i < raw.length(); i++) {
                 JSONObject m = raw.getJSONObject(i);
                 String role = m.getString("role");
                 if (role.equals("developer")) role = "system";
-                if (!role.equals("system") && !role.equals("user") && !role.equals("assistant")) continue;
+                if (!role.equals("system") && !role.equals("user") && !role.equals("assistant") && !role.equals("tool")) continue;
                 Object content = m.opt("content");
                 String text;
                 if (content instanceof String) {
@@ -165,13 +171,21 @@ final class ConnectServer {
                 } else {
                     text = "";
                 }
-                messages.put(new JSONObject().put("role", role).put("content", text));
+                JSONObject message = new JSONObject().put("role", role).put("content", text);
+                ConnectTools.history(m, message, pending);
+                messages.put(message);
             }
-            if (messages.length() == 0 || !"user".equals(messages.getJSONObject(messages.length() - 1).getString("role")))
-                throw new IllegalArgumentException("The last message must be from the user.");
+            String last = messages.length() == 0 ? "" : messages.getJSONObject(messages.length() - 1).getString("role");
+            if (!pending.isEmpty()) throw new IllegalArgumentException("Missing tool results.");
+            if (!"user".equals(last) && !"tool".equals(last))
+                throw new IllegalArgumentException("Expected a user message or a tool result.");
             int asked = body.has("max_completion_tokens") ? body.getInt("max_completion_tokens") : body.optInt("max_tokens", DEFAULT_REPLY_TOKENS);
             maxTokens = Math.max(1, Math.min(asked, MAX_REPLY_TOKENS));
             stream = body.optBoolean("stream", false);
+            // The short-chat cap would discard much of the room needed for function schemas.
+            // For tool requests reserve the requested reply and the usual 64 template tokens.
+            int budget = tools.enabled() ? EngineSetup.MAX_CTX - maxTokens - 64 : EngineSetup.promptBudget(maxTokens);
+            sent = tools.prepare(messages, budget);
         } catch (Exception e) {
             out.write(ConnectHttp.error(400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage()));
             return;
@@ -190,7 +204,6 @@ final class ConnectServer {
                     "Open LocalFrontier and ask one question first, so it can check this phone's GPU."));
             return;
         }
-        JSONArray sent = ChatContext.fit(messages, EngineSetup.promptBudget(maxTokens));
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         StringBuilder text = new StringBuilder();
         int[] pieces = {0};
@@ -209,7 +222,9 @@ final class ConnectServer {
             text.setLength(0);
             text.append(full);
             if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
-            if (stream && !piece.isEmpty()) {
+            // A partial function block is not safe to dispatch or display. Hold tool-enabled
+            // replies until we know whether to emit content or a structured tool call.
+            if (stream && !tools.enabled() && !piece.isEmpty()) {
                 try {
                     out.write(ConnectHttp.event(chunk(id, created, piece, null)));
                     out.flush();
@@ -236,21 +251,44 @@ final class ConnectServer {
         if (r != null) r.run();
         if (gone.get()) return;
         String finish = pieces[0] >= maxTokens ? "length" : "stop";
+        JSONObject call = tools.enabled() && finish.equals("stop") ? tools.parse(text.toString()) : null;
+        if (call != null) finish = "tool_calls";
+        if (tools.required && call == null && finish.equals("stop")) {
+            String message = "The model did not produce the required function call.";
+            if (stream) {
+                out.write(ConnectHttp.event("{\"error\":{\"message\":" + ConnectHttp.quote(message) + ",\"type\":\"server_error\"}}"));
+                out.write(ConnectHttp.DONE);
+            } else {
+                out.write(ConnectHttp.error(500, "server_error", message));
+            }
+            return;
+        }
         if (stream) {
+            if (call != null) {
+                out.write(ConnectHttp.event(event(id, created, ConnectTools.assistantCall(call, true), null)));
+            } else if (tools.enabled()) {
+                out.write(ConnectHttp.event(chunk(id, created, text.toString(), null)));
+            }
             out.write(ConnectHttp.event(chunk(id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {
+            String message = call != null ? ConnectTools.assistantCall(call, false)
+                    : "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(text.toString()) + "}";
             String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + MODEL_ID
-                    + "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(text.toString())
-                    + "},\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
+                    + "\",\"choices\":[{\"index\":0,\"message\":" + message + ",\"finish_reason\":\"" + finish
+                    + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
         }
         Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
     }
 
     private static String chunk(String id, long created, String delta, String finish) {
+        return event(id, created, delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}", finish);
+    }
+
+    private static String event(String id, long created, String delta, String finish) {
         return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + MODEL_ID
-                + "\",\"choices\":[{\"index\":0,\"delta\":" + (delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}")
+                + "\",\"choices\":[{\"index\":0,\"delta\":" + delta
                 + ",\"finish_reason\":" + (finish == null ? "null" : "\"" + finish + "\"") + "}]}";
     }
 }
