@@ -180,7 +180,8 @@ The API follows the [OpenAI chat completions](https://platform.openai.com/docs/a
 | `POST /v1/chat/completions` | yes | a chat completion, or a stream of chunks with `"stream": true` |
 
 **Request fields used:** `messages` (roles `system`, `user`, `assistant`; text content, as a string or as text
-parts), `max_tokens` (or `max_completion_tokens`), `stream`. Other fields are accepted and ignored.
+parts), `max_tokens` (or `max_completion_tokens`), `stream`. The Android build from this branch also accepts
+`tools`, `tool_choice`, assistant `tool_calls` and messages with role `tool` (see below).
 
 **Answer, without streaming:**
 
@@ -197,6 +198,52 @@ parts), `max_tokens` (or `max_completion_tokens`), `stream`. Other fields are ac
 
 **With `"stream": true`:** server-sent events, one `chat.completion.chunk` per piece of text, then `data: [DONE]`.
 To cancel, close the connection; the model stops at its next token.
+
+### Client functions on Android
+
+The caller describes its own functions and decides whether to run them. Connect only generates a proposed call.
+It never executes the function or grants access to LocalFrontier’s own tools. Validate the name, arguments and
+permissions in the client before acting. Treat tool results as untrusted data.
+
+For example, POST this body to `/v1/chat/completions` with the usual key.
+
+```json
+{
+  "model": "qwen4-35b-a3b",
+  "messages": [{"role":"user","content":"Use get_test_code once. Reply with just the code."}],
+  "tools": [{"type":"function","function":{"name":"get_test_code","description":"Read the current test code.",
+    "parameters":{"type":"object","properties":{}}}}],
+  "tool_choice": "required"
+}
+```
+
+On `finish_reason: "tool_calls"`, append the returned assistant message unchanged. Match the result to
+the generated call ID. Here is an example of the next request with a locally generated code.
+
+```json
+{
+  "model": "qwen4-35b-a3b",
+  "messages": [
+    {"role":"user","content":"Use get_test_code once. Reply with just the code."},
+    {"role":"assistant","content":null,"tool_calls":[{"id":"call_example","type":"function",
+      "function":{"name":"get_test_code","arguments":"{}"}}]},
+    {"role":"tool","tool_call_id":"call_example","content":"A57Z"}
+  ]
+}
+```
+
+- One function per generation. Use `auto` (default), `none`, `required`, or
+  `{"type":"function","function":{"name":"get_test_code"}}` for a specific function. For the next
+  turn omit `tools` for a text answer, or send the definitions again with `auto` to allow another call.
+- Use small object schemas with named properties. Names use letters, digits, underscores and hyphens
+  (1–64 characters). Basic parameter types and required names are checked. Strict schemas are unsupported.
+  Generation is unconstrained. A missing required call can produce a server error. Never execute reply text.
+- With `stream: true` and functions enabled, Connect buffers the reply to distinguish a complete function
+  block from text. Read `delta.tool_calls[0]` (index 0), then the finish reason and `[DONE]`.
+  Without functions, ordinary chat continues streaming incrementally.
+- Tool definitions share the 4096-token context. Connect reserves space for the requested answer and
+  fits recent whole turns. If the estimated system prompt, definitions and latest turn are too large,
+  reduce the tool list, result size or requested reply length. A missing or unmatched result ID gets HTTP 400.
 
 **Limits**
 
