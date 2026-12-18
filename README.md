@@ -39,7 +39,7 @@
 > ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
 > and paste the result into an issue. It contains no chat text.
 
-**Get it:** join the Google Play beta at [localfrontier.app](https://localfrontier.app), which has 0.6 now, or [build it yourself](#build-from-source). The 0.6 APK is added to [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases) with the announcement; until then the newest APK there is 0.5.
+**Get it:** download `LocalFrontier-0.6.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.6), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
 
 ## Models
 
