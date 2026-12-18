@@ -44,7 +44,17 @@ final class DeviceSupport {
     private static final Pattern ADRENO = Pattern.compile("Adreno[^0-9]*([0-9]{3})");
 
     static Verdict check(Context c) {
-        return judge(GpuInfo.describe(), totalRam(c), hasVulkan11(c));
+        return ModelSpec.current(c).isQwen4() ? judge(GpuInfo.describe(), totalRam(c), hasVulkan11(c))
+                : judgeSmall(GpuInfo.describe(), totalRam(c), hasVulkan11(c));
+    }
+
+    /** MiniCPM5-2B and LFM3-1.7B: run only on a Fold8 and an S26 Ultra so far (Adreno 840, 12 GB; 16 Dec 2026). */
+    static Verdict judgeSmall(String gpu, long ramBytes, boolean vulkan11) {
+        if (!vulkan11) return new Verdict(Level.TOO_OLD, "This phone doesn't report Vulkan 1.1, which the model's GPU code needs.");
+        Matcher m = ADRENO.matcher(gpu == null ? "" : gpu);
+        if (m.find() && Integer.parseInt(m.group(1)) >= 840 && ramBytes >= 10_000L * 1024 * 1024) return new Verdict(Level.LIKELY, "");
+        return new Verdict(Level.UNTESTED, "This small model has only been tested on phones with an Adreno 840 GPU and "
+                + "12 GB of RAM so far. It may well run here too.");
     }
 
     /** The rules alone, kept apart from the phone so they can be read and tested on their own. */

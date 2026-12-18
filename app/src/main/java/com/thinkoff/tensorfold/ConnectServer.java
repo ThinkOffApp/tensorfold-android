@@ -23,7 +23,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class ConnectServer {
     static final int PORT = 8765;
-    static final String MODEL_ID = "qwen4-35b-a3b";
+    private static final String QWEN4_ID = "qwen4-35b-a3b";
+
+    /** The model that answers, by the name other apps see. */
+    static String modelId(Context c) {
+        ModelSpec m = ModelSpec.current(c);
+        return m == ModelSpec.QWEN4 ? QWEN4_ID : m.id;
+    }
     /** A caller may ask for replies up to the engine's limit; the prompt is fitted next to it (EngineSetup). */
     static final int DEFAULT_REPLY_TOKENS = 768, MAX_REPLY_TOKENS = EngineSetup.REPLY_ROOM;
     private static final String TAG = "TFConnect";
@@ -123,7 +129,7 @@ final class ConnectServer {
         long created = System.currentTimeMillis() / 1000;
         if (req.path.equals("/v1/models")) {
             if (!req.method.equals("GET")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
-            out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + MODEL_ID
+            out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + modelId(app)
                     + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\"}]}"));
             return;
         }
@@ -199,7 +205,10 @@ final class ConnectServer {
         if (stream) out.write(ConnectHttp.STREAM_HEAD);
         Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
         final int replyTokens = maxTokens;
-        boolean ran = EngineBridge.tryGenerate(model, sent.toString(),
+        boolean ran = false;
+        String failed = null;
+        try {
+            ran = EngineBridge.tryGenerate(model, sent.toString(),
                 () -> EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens), delta -> {
             if (gone.get()) return;
             // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
@@ -220,8 +229,14 @@ final class ConnectServer {
                 }
             }
         });
+        } catch (RuntimeException e) {
+            // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
+            Log.w(TAG, "engine: " + e.getMessage());
+            failed = "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
+        }
+        if (gone.get() && failed != null) return;
         if (!ran) {
-            String message = "The model is answering another question. Try again in a moment.";
+            String message = failed != null ? failed : "The model is answering another question. Try again in a moment.";
             if (stream) {
                 out.write(ConnectHttp.event("{\"error\":{\"message\":" + ConnectHttp.quote(message) + ",\"type\":\"server_error\"}}"));
                 out.write(ConnectHttp.DONE);
@@ -240,7 +255,7 @@ final class ConnectServer {
             out.write(ConnectHttp.event(chunk(id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {
-            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + MODEL_ID
+            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
                     + "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(text.toString())
                     + "},\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
@@ -248,8 +263,8 @@ final class ConnectServer {
         Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
     }
 
-    private static String chunk(String id, long created, String delta, String finish) {
-        return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + MODEL_ID
+    private String chunk(String id, long created, String delta, String finish) {
+        return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + modelId(app)
                 + "\",\"choices\":[{\"index\":0,\"delta\":" + (delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}")
                 + ",\"finish_reason\":" + (finish == null ? "null" : "\"" + finish + "\"") + "}]}";
     }

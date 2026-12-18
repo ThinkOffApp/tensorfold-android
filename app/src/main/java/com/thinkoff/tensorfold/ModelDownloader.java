@@ -255,7 +255,11 @@ final class ModelDownloader {
         this.appContext = ctx.getApplicationContext();
         this.manifest = loadManifest(ctx, spec);
         this.destDir = spec.dir(appContext);
+        this.draftHead = spec.isQwen4();
     }
+
+    /** Only Qwen4 has the draft head (built from its mtp.* experts); other models finish when their files are in. */
+    private final boolean draftHead;
 
     File getDestDir() { return destDir; }
 
@@ -412,7 +416,7 @@ final class ModelDownloader {
                 return;
             }
             long rem = remainingBytes();
-            if (!DraftHeadBuilder.present(destDir)) rem += DraftHeadBuilder.expectedSize();
+            if (draftHead && !DraftHeadBuilder.present(destDir)) rem += DraftHeadBuilder.expectedSize();
             long avail = availableBytes();
             if (avail >= 0 && rem + SAFETY_MARGIN_BYTES > avail) {
                 listener.onError(String.format(Locale.US,
@@ -476,7 +480,8 @@ final class ModelDownloader {
                 int mismatches = 0;
                 for (int attempt = 0; !verified; attempt++) {
                     try {
-                        String net = networkProblem(appContext);
+                        if (attempt == 0) copyFromOtherModel(f, part, completedBeforeCurrent, i + 1, totalFiles, listener);
+                        String net = part.length() == f.size ? null : networkProblem(appContext);
                         if (net != null) throw new IOException(net);
                         downloadSingleFile(f, part, completedBeforeCurrent, i + 1, totalFiles, listener);
                         if (cancelled.get()) {
@@ -551,17 +556,17 @@ final class ModelDownloader {
             }
 
             // The draft head (two tokens per pass) is not in the checkpoint as the engine needs it;
-            // build it once from the downloaded weights (about 430 MB, a minute or two).
+            // build it once from the downloaded weights (about 430 MB, a minute or two). Qwen4 only.
             // A draft head built from older shards would still be the right size: build it again.
             String headKey = draftHeadKey(manifest);
-            if (!headKey.isEmpty() && !headKey.equals(mark.getProperty(DRAFT_HEAD_KEY))) {
+            if (draftHead && !headKey.isEmpty() && !headKey.equals(mark.getProperty(DRAFT_HEAD_KEY))) {
                 File oldHead = new File(destDir, DraftHeadBuilder.FILE_NAME);
                 if (oldHead.exists() && !oldHead.delete()) {
                     listener.onError("Could not replace the older " + DraftHeadBuilder.FILE_NAME);
                     return;
                 }
             }
-            if (!DraftHeadBuilder.present(destDir)) {
+            if (draftHead && !DraftHeadBuilder.present(destDir)) {
                 String src = manifest.repo.substring(manifest.repo.lastIndexOf('/') + 1);
                 boolean built;
                 try {
@@ -594,6 +599,66 @@ final class ModelDownloader {
                 String msg = t.getMessage();
                 listener.onError((msg == null || msg.isEmpty()) ? t.getClass().getSimpleName() : msg);
             }
+        }
+    }
+
+    /** The same file (by SHA-256 and size) in another model on this phone, or null. */
+    private File otherCopy(ManifestFile f) {
+        for (ModelSpec s : ModelSpec.offered(appContext)) {
+            File dir = s.dir(appContext);
+            if (dir == null || dir.equals(destDir)) continue;
+            try {
+                java.util.Properties mark = readMark(dir);
+                for (ManifestFile o : loadManifest(appContext, s).files) {
+                    File have = new File(dir, o.path);
+                    if (o.sha256.equals(f.sha256) && o.size == f.size && have.isFile() && have.length() == f.size
+                            && (!o.sourced() || o.sha256.equals(mark.getProperty(o.path)))) return have;
+                }
+            } catch (Exception ignored) {
+                // No manifest for that model: nothing to take from it.
+            }
+        }
+        return null;
+    }
+
+    /** Bytes still to come that another model on this phone has: copied, not downloaded. */
+    long copyableBytes() {
+        long n = 0;
+        for (ManifestFile f : manifest.files) {
+            if (new File(destDir, f.path).length() != f.size && !new File(destDir, f.path + ".part").exists()
+                    && otherCopy(f) != null) n += f.size;
+        }
+        return n;
+    }
+
+    /** Takes a file from another model on the phone when it has the same one. The SHA-256 check follows as for a download. */
+    private void copyFromOtherModel(ManifestFile f, File part, long baseCompleted, int fileIdx, int fileCount,
+                                    Listener listener) throws IOException {
+        if (part.exists()) return;
+        File from = otherCopy(f);
+        if (from == null) return;
+        long written = 0;
+        long lastMs = System.currentTimeMillis();
+        long lastBytes = 0;
+        byte[] buf = new byte[1024 * 1024];
+        boolean done = false;
+        try (InputStream in = new FileInputStream(from); OutputStream out = new FileOutputStream(part)) {
+            int n;
+            while ((n = in.read(buf)) != -1 && !cancelled.get()) {
+                out.write(buf, 0, n);
+                written += n;
+                long now = System.currentTimeMillis();
+                if (now - lastMs >= 400) {
+                    listener.onProgress(baseCompleted + written, manifest.totalBytes, fileIdx, fileCount, f.path,
+                            ((written - lastBytes) / 1048576.0) / ((now - lastMs) / 1000.0), "Copying from this phone");
+                    lastMs = now;
+                    lastBytes = written;
+                }
+            }
+            done = written == f.size;
+        } finally {
+            // Half a copy would be taken for half a download; it is quicker to copy again.
+            if (!done) part.delete();
         }
     }
 

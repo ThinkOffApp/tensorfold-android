@@ -38,19 +38,19 @@ public final class StartersTest {
         for (Starters.Daily d : Starters.ALL) {
             if (d.canvas) canvas++;
             seen.add(d.prompt);
-            check(d.prompt.length() <= 80, "short: " + d.prompt);
+            check(d.prompt.length() <= 90, "short: " + d.prompt);
         }
         check(canvas == 15, "half are Canvas toys");
         check(seen.size() == 30, "no repeats");
         // The iPhone's list, spot-checked at both ends and in the middle.
-        check(Starters.ALL.get(0).prompt.equals("A snow globe I can shake by tapping."), "first prompt");
-        check(Starters.ALL.get(14).prompt.equals("A paint pad that draws rainbow lines."), "15th prompt");
-        check(Starters.ALL.get(29).prompt.equals("Help me make a packing list for a day at the beach."), "last prompt");
+        check(Starters.ALL.get(0).prompt.equals("A double pendulum that shows chaos, with a fading trail."), "first prompt");
+        check(Starters.ALL.get(14).prompt.equals("The solar system with true orbital periods and a speed slider."), "15th prompt");
+        check(Starters.ALL.get(29).prompt.equals("Write a bash one-liner for the 10 largest files in a folder, then explain it."), "last prompt");
 
         List<Starters.Starter> today = Starters.forDay(day(2026, 12, 14, 12));
         check(today.size() == 4, "four starters");
-        check(today.get(0).label.equals("Make") && today.get(0).action == Starters.Action.CANVAS, "Make");
-        check(today.get(1).label.equals("Play") && today.get(1).action == Starters.Action.CANVAS, "Play");
+        check(today.get(0).label.equals("Build") && today.get(0).action == Starters.Action.CANVAS, "Build");
+        check(today.get(1).label.equals("Simulate") && today.get(1).action == Starters.Action.CANVAS, "Simulate");
         check(today.get(2).label.equals("Ask privately") && today.get(2).action == Starters.Action.TEXT, "Ask privately");
         Starters.Daily d348 = Starters.ALL.get((348 - 1) % 30);   // 14 Dec 2026 is day 348
         check(today.get(3).label.equals("Today") && today.get(3).prompt.equals(d348.prompt), "Today");

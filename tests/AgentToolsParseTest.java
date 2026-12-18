@@ -26,6 +26,9 @@ public final class AgentToolsParseTest {
         String real = "Sure.\n<function=set_timer>\n<parameter=minutes>\n10\n</parameter>\n</function>\n</tool_call>";
         AgentTools.Parsed t = AgentTools.parse(real);
         check(t.calls.size() == 1 && t.text.equals("Sure."), "real call " + t.calls.size() + " " + t.text);
+        String nested = "<function=tool_call>\n<function=open_app>\n<parameter=name>\nSettings\n</parameter>\n</function>\n</tool_call>";
+        AgentTools.Parsed w = AgentTools.parse(nested);
+        check(w.calls.size() == 1 && w.calls.get(0).name.equals("open_app") && "Settings".equals(w.calls.get(0).args.get("name")), "wrapped call");
         String two = "Okay.\n<function=set_timer><parameter=minutes>5</parameter></function>\n<function=save_note><parameter=text>x</parameter></function>";
         check(AgentTools.parse(two).calls.size() == 2, "two trailing calls");
         String endInline = "To save one, write <function=save_note><parameter=text>milk</parameter></function>";

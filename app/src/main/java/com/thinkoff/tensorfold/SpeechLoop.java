@@ -24,14 +24,20 @@ final class SpeechLoop {
     interface Host {
         void transcript(String text);
         void voiceStatus(String text);
+        void stageState(String state);
+        void selectVoice(TextToSpeech tts, Voice normal);
         void voiceActive(boolean active);
     }
     private final Activity activity;
     private final Host host;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable listenTask = this::listen;
+    /** A whole phone command heard before the recognizer ended the line: it runs when nothing is added for a moment. */
+    private String early = "";
+    private final Runnable runEarly = this::runEarly;
     private SpeechRecognizer recognizer;
     private TextToSpeech tts;
+    private Voice normalVoice;
     private boolean active, foreground, generating, ready, initializing, destroyed;
     private boolean permissionPending;
     private int silenceMillis = 1500;
@@ -99,14 +105,27 @@ final class SpeechLoop {
                 fail("Install an offline voice for your device language, then try Voice again.");
                 return;
             }
+            normalVoice = chosen;
             ready = true;
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                public void onStart(String id) { }
+                public void onStart(String id) {
+                    main.post(() -> {
+                        if (active && id != null && id.startsWith(speechEpoch + ":")) host.stageState("speaking");
+                    });
+                }
                 public void onDone(String id) { main.post(() -> completed(id, false)); }
                 public void onError(String id) { main.post(() -> completed(id, true)); }
             });
             listenLater();
         }));
+    }
+    private void runEarly() {
+        String l = early;
+        early = "";
+        if (l.isEmpty() || !active || !foreground || recognizer == null) return;
+        disposeRecognizer();
+        silenceRetries = 0;
+        host.transcript(l);
     }
     private void listenLater() {
         main.removeCallbacks(listenTask);
@@ -122,12 +141,21 @@ final class SpeechLoop {
             recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(activity);
             recognizer.setRecognitionListener(new RecognitionListener() {
                 private boolean valid() { return epoch == recognitionEpoch && active && foreground && !destroyed; }
-                public void onReadyForSpeech(Bundle b) { if (valid()) host.voiceStatus("Listening… tap Voice off to pause"); }
+                public void onReadyForSpeech(Bundle b) { if (valid()) { host.stageState("listening"); host.voiceStatus("Listening… tap Voice off to pause"); } }
                 public void onBeginningOfSpeech() { }
                 public void onRmsChanged(float rms) { }
                 public void onBufferReceived(byte[] bytes) { }
-                public void onEndOfSpeech() { if (valid()) host.voiceStatus("Recognizing on device…"); }
-                public void onPartialResults(Bundle b) { }
+                public void onEndOfSpeech() { if (valid()) { host.stageState("idle"); host.voiceStatus("Recognizing on device…"); } }
+                public void onPartialResults(Bundle b) {
+                    if (!valid()) return;
+                    ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    String l = r == null || r.isEmpty() || r.get(0) == null ? "" : r.get(0).trim();
+                    if (l.isEmpty() || l.equals(early)) return;
+                    main.removeCallbacks(runEarly);
+                    long ms = PhoneControl.settleMs(activity, l);
+                    early = ms > 0 ? l : "";
+                    if (ms > 0) main.postDelayed(runEarly, ms);
+                }
                 public void onEvent(int type, Bundle b) { }
                 public void onError(int error) {
                     if (!valid()) return;
@@ -142,7 +170,7 @@ final class SpeechLoop {
                     disposeRecognizer();
                     if (results == null || results.isEmpty() || results.get(0).trim().isEmpty()) { listenLater(); return; }
                     silenceRetries = 0;
-                    host.transcript(results.get(0).trim());
+                    host.transcript(PhoneControl.pick(activity, results));
                 }
             });
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -150,6 +178,8 @@ final class SpeechLoop {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            PhoneControl.expect(activity, intent);
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, (long) silenceMillis);
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, (long) silenceMillis);
             recognizer.startListening(intent);
@@ -182,6 +212,7 @@ final class SpeechLoop {
     private void enqueue(List<String> segments) {
         for (String segment : segments) {
             for (String chunk : SpeechText.chunks(segment, TextToSpeech.getMaxSpeechInputLength() - 1)) {
+                if (pending == 0) host.selectVoice(tts, normalVoice);
                 pending++;
                 host.voiceStatus("Speaking… tap Stop to interrupt");
                 String id = speechEpoch + ":" + (++utteranceNumber);
@@ -197,12 +228,16 @@ final class SpeechLoop {
         if (error) { fail("Speech output failed. Tap Voice to retry."); return; }
         if (pending > 0) pending--;
         if (pending == 0) {
+            host.stageState("idle");
             if (generating) host.voiceStatus("Thinking on device…");
             else listenLater();
         }
     }
     private void disposeRecognizer() {
         recognitionEpoch++;
+        early = "";
+        main.removeCallbacks(runEarly);
+        if (recognizer != null) host.stageState("idle");
         if (recognizer != null) { recognizer.destroy(); recognizer = null; }
     }
     private void fail(String message) { stop(); host.voiceStatus(message); }

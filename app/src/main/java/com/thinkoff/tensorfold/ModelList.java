@@ -134,6 +134,7 @@ final class ModelList {
         if (!(total instanceof Integer || total instanceof Long) || ((Number) total).longValue() != sum) {
             throw new Bad(id + ": the sizes do not add up to the total");
         }
+        if (m.optString("instructions").length() > MAX_INSTRUCTIONS) throw new Bad(id + ": the instructions are too long");
         JSONArray copies = m.optJSONArray("copies");
         for (int i = 0; copies != null && i < copies.length(); i++) {
             JSONObject c = copies.optJSONObject(i);
@@ -176,6 +177,51 @@ final class ModelList {
             out.put(family, e.optJSONObject("manifest").toString());
         }
         return out;
+    }
+
+    // ---- The user's own list (Settings, "Model list address") ----
+
+    /** Most words a list may put in front of its model's chats. Same as the iPhone app. */
+    static final int MAX_INSTRUCTIONS = 4000;
+
+    /**
+     * The Qwen4 this list offers as a second model beside the app's, as manifest JSON, or null: the first usable
+     * entry that is not one of the app's own repos. Same rule as ModelList.listedModel on the iPhone.
+     */
+    static String addedModel(List<JSONObject> entries, String appVersion, Set<String> ownRepos) {
+        for (JSONObject e : entries) {
+            String family = e.optString("family");
+            if (!family.equals("qwen4") && !family.equals("qwen4-listed")) continue;
+            JSONObject mins = e.optJSONObject("minAppVersion");
+            String min = mins == null ? null : mins.optString(PLATFORM, null);
+            Integer order = min == null ? null : compare(appVersion, min);
+            JSONObject m = e.optJSONObject("manifest");
+            if (order == null || order < 0 || ownRepos.contains(m.optString("repo"))) continue;
+            try {
+                return new JSONObject(m.toString()).put("family", "qwen4-listed").put("name", e.optString("name")).toString();
+            } catch (org.json.JSONException x) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** What the user typed as a list address: "https://" is added when missing, anything but https is refused. */
+    static String checkAddress(String typed) throws IOException {
+        String text = typed == null ? "" : typed.trim();
+        if (!text.contains("://")) text = "https://" + text;
+        java.net.URI u;
+        try {
+            u = new java.net.URI(text);
+        } catch (java.net.URISyntaxException e) {
+            throw new IOException("That does not look like a web address.");
+        }
+        String host = u.getHost();
+        if (host == null || !host.contains(".") || host.startsWith(".") || host.endsWith(".") || u.getUserInfo() != null) {
+            throw new IOException("That does not look like a web address.");
+        }
+        if (!"https".equalsIgnoreCase(u.getScheme())) throw new IOException("The address has to start with https://");
+        return text;
     }
 
     /** Negative, zero or positive as a is below, equal to or above b; null when either is not a version. */
@@ -235,6 +281,113 @@ final class ModelList {
 
     private static final Map<String, ModelDownloader.Manifest> chosen = new HashMap<>();
     private static boolean fetched;
+    /** Whether the added model was looked for in this process: most phones have none, and the screens ask often. */
+    private static boolean addedKnown;
+
+    private static final String PREF_ADDED = "added_list_address";
+
+    private static File addedFile(Context c) {
+        return new File(folder(c), "added.json");
+    }
+
+    /** The address of the list the user added, or null. */
+    static String addedAddress(Context c) {
+        return c.getSharedPreferences("tf.model", Context.MODE_PRIVATE).getString(PREF_ADDED, null);
+    }
+
+    /** The manifest of the model from the user's list, or null when there is none. */
+    static synchronized ModelDownloader.Manifest addedManifest(Context c) {
+        if (!addedKnown) {
+            addedKnown = true;
+            setAdded(decideAdded(c));
+        }
+        return chosen.get(ModelSpec.QWEN4_ADDED.id);
+    }
+
+    /** What the list says at the start of every chat with its model, or "". */
+    static String instructions(Context c, ModelSpec spec) {
+        if (spec != ModelSpec.QWEN4_ADDED) return "";
+        ModelDownloader.Manifest m = addedManifest(c);
+        try {
+            return m == null ? "" : new JSONObject(m.json).optString("instructions").trim();
+        } catch (org.json.JSONException e) {
+            return "";
+        }
+    }
+
+    private static void setAdded(ModelDownloader.Manifest m) {
+        if (m == null) {
+            chosen.remove(ModelSpec.QWEN4_ADDED.id);
+        } else {
+            chosen.put(ModelSpec.QWEN4_ADDED.id, m);
+            ModelSpec.QWEN4_ADDED.label = m.name;
+        }
+    }
+
+    private static ModelDownloader.Manifest decideAdded(Context c) {
+        String listed = null;
+        try {
+            if (addedAddress(c) != null) listed = addedIn(c, parse(read(addedFile(c))));
+        } catch (Bad ignored) {
+        }
+        try {
+            return decide(c, ModelSpec.QWEN4_ADDED, listed);
+        } catch (Exception e) {
+            android.util.Log.w("TensorFold", "Added model: " + e);
+            return null;
+        }
+    }
+
+    private static String addedIn(Context c, List<JSONObject> entries) {
+        Set<String> own = new HashSet<>();
+        for (ModelSpec s : ModelSpec.own(c)) {
+            try {
+                own.add(ModelDownloader.bundledManifest(c, s).repo);
+            } catch (Exception ignored) {
+            }
+        }
+        return addedModel(entries, appVersion(c), own);
+    }
+
+    /**
+     * Reads the list at what the user typed (call off the main thread) and keeps it when it has a model for this app.
+     * Throws what to tell the user. Returns the model's name.
+     */
+    static String add(Context c, String typed) throws IOException {
+        boolean debug = (c.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        String address = debug && typed.trim().startsWith("http://127.0.0.1:") ? typed.trim() : checkAddress(typed);
+        String body = fetch(address, TIMEOUT_MS);
+        if (body == null) throw new IOException("Nothing could be read at that address. Check it and the connection.");
+        List<JSONObject> entries;
+        try {
+            entries = parse(body);
+        } catch (Bad e) {
+            throw new IOException("There is no valid model list at that address.");
+        }
+        if (addedIn(c, entries) == null) throw new IOException("That list has no extra model this version of the app can run.");
+        write(addedFile(c), body);
+        c.getSharedPreferences("tf.model", Context.MODE_PRIVATE).edit().putString(PREF_ADDED, address).apply();
+        applyAdded(c);
+        ModelDownloader.Manifest m = addedManifest(c);
+        return m == null ? "The model" : m.name;
+    }
+
+    /** Forgets the list. Its model stays while any of it is on the phone. */
+    static void remove(Context c) {
+        c.getSharedPreferences("tf.model", Context.MODE_PRIVATE).edit().remove(PREF_ADDED).apply();
+        addedFile(c).delete();
+        applyAdded(c);
+    }
+
+    /** Takes the added list as it is now. A download that is running keeps the manifest it started with. */
+    static void applyAdded(Context c) {
+        synchronized (ModelDownloader.class) {
+            synchronized (ModelList.class) {
+                addedKnown = true;
+                if (ModelDownloader.dropIfIdle(ModelSpec.QWEN4_ADDED)) setAdded(decideAdded(c));
+            }
+        }
+    }
 
     private static File folder(Context c) {
         return new File(c.getFilesDir(), "model-list");
@@ -270,7 +423,7 @@ final class ModelList {
 
     private static Set<String> families(Context c) {
         Set<String> out = new HashSet<>();
-        for (ModelSpec s : ModelSpec.offered(c)) out.add(s.id);
+        for (ModelSpec s : ModelSpec.own(c)) out.add(s.id);
         return out;
     }
 
@@ -309,6 +462,11 @@ final class ModelList {
     static synchronized ModelDownloader.Manifest manifest(Context c, ModelSpec spec) throws Exception {
         ModelDownloader.Manifest m = chosen.get(spec.id);
         if (m != null) return m;
+        if (spec == ModelSpec.QWEN4_ADDED) {
+            m = addedManifest(c);
+            if (m == null) throw new IOException("There is no model from an added list");
+            return m;
+        }
         m = decide(c, spec, listedFromCache(c).get(spec.id));
         chosen.put(spec.id, m);
         return m;
@@ -323,7 +481,7 @@ final class ModelList {
     }
 
     private static ModelDownloader.Manifest decide(Context c, ModelSpec spec, String listedJson) throws Exception {
-        ModelDownloader.Manifest bundled = ModelDownloader.bundledManifest(c, spec);
+        ModelDownloader.Manifest bundled = spec.manifestAsset == null ? null : ModelDownloader.bundledManifest(c, spec);
         File keptFile = keptFile(c, spec);
         ModelDownloader.Manifest kept = parseOrNull(read(keptFile));
         ModelDownloader.Manifest listed = parseOrNull(listedJson);
@@ -343,11 +501,17 @@ final class ModelList {
             ModelCheck.Report r = ModelCheck.sizes(dir, m.files);
             return r.count(ModelCheck.State.MISSING) + r.count(ModelCheck.State.WRONG_SIZE) == 0;
         });
+        if (pick == null) {
+            keptFile.delete();
+            return null;
+        }
+        // The same files under new words (instructions): the list's words are the current ones.
+        if (spec == ModelSpec.QWEN4_ADDED && listed != null && pick.sameAs(listed)) pick = listed;
         // Only a manifest from the list is kept. A new app version that bundles other files for a model still says
         // the installed copy is from another version, as it did before there was a list.
-        if (pick == bundled || pick.sameAs(bundled)) {
+        if (bundled != null && pick.sameAs(bundled)) {
             if (kept != null) keptFile.delete();
-        } else if (kept == null || !pick.sameAs(kept)) {
+        } else if (kept == null || !pick.json.equals(kept.json)) {
             write(keptFile, pick.json);
         }
         return pick;
@@ -363,6 +527,13 @@ final class ModelList {
             if (fetched) return changed;
             fetched = true;
         }
+        if (addedAddress(c) != null) {
+            try {
+                add(c, addedAddress(c));
+            } catch (IOException e) {
+                android.util.Log.i("TensorFold", "Added model list not read: " + e.getMessage());
+            }
+        }
         String body = fetch(address(c), TIMEOUT_MS);
         List<JSONObject> entries;
         try {
@@ -374,6 +545,7 @@ final class ModelList {
         write(new File(folder(c), "models.json"), body);
         Map<String, String> listed = usable(entries, appVersion(c), families(c));
         for (ModelSpec spec : ModelSpec.all()) {
+            if (spec == ModelSpec.QWEN4_ADDED) continue;
             // Same lock order as ModelDownloader.get, which reads the manifest while holding its own lock.
             synchronized (ModelDownloader.class) {
                 if (apply(c, spec, listed.get(spec.id))) changed.add(spec);

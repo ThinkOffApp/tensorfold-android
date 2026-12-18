@@ -49,6 +49,11 @@ final class AgentTools {
 
     /** With {@code webSearch} (only while the user has saved a search key) the list gains web_search. */
     static String systemBlock(Date now, boolean webSearch) {
+        return systemBlock(now, webSearch, "");
+    }
+
+    /** {@code phoneLines}: the phone-control tools (PhoneControl.toolLines, control edition), or "". */
+    static String systemBlock(Date now, boolean webSearch, String phoneLines) {
         SimpleDateFormat day = new SimpleDateFormat("EEEE yyyy-MM-dd", Locale.US);
         SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.US);
         return "Today is " + day.format(now) + ", the time is " + time.format(now) + ". "
@@ -62,7 +67,12 @@ final class AgentTools {
                 + "send_message: to, text (the user taps Send)\n"
                 + "save_note: text (a fact to remember)\n"
                 + "search_notes: query"
-                + (webSearch ? "\nweb_search: query (internet, for news, prices or facts you may not know)" : "");
+                + (GroupEdition.OFFERED ? "\nwhere_am_i: none (this phone's place and surroundings now: city, altitude, air pressure, light, "
+                + "battery; for any question about where it is or what is around it)" : "")
+                + (webSearch ? "\nweb_search: query (internet, for news or facts you may not know)\n"
+                        + "market_quote: symbol (live price now: index, stock, crypto, currency, e.g. Nasdaq, AAPL, bitcoin)\n"
+                        + "These two go online: use them for anything current; never say you are offline." : "")
+                + (phoneLines == null ? "" : phoneLines);
     }
 
     static final class Call {
@@ -114,7 +124,7 @@ final class AgentTools {
             Matcher p = PARAM.matcher(m.group(2));
             while (p.find()) args.put(p.group(1), p.group(2).trim());
             spans.add(new int[]{m.start(), m.end()});
-            found.add(new Call(m.group(1), args));
+            found.add(new Call(realName(m.group(1), m.group(2)), args));
         }
         // Walk back from the end: a call counts while only whitespace (or a closing tag) follows it.
         int first = spans.size();
@@ -128,6 +138,15 @@ final class AgentTools {
         List<Call> calls = new ArrayList<>(found.subList(first, found.size()));
         String text = first < spans.size() ? reply.substring(0, spans.get(first)[0]) : reply;
         return new Parsed(text.replace("<tool_call>", "").replace("</tool_call>", "").trim(), calls);
+    }
+
+    private static final Pattern INNER = Pattern.compile("^\\s*<?function=([A-Za-z_]+)>");
+
+    /** "function=tool_call>" around the real "function=open_app>": the inner name is the tool's. */
+    private static String realName(String name, String body) {
+        if (!name.equals("tool_call") && !name.equals("function")) return name;
+        Matcher m = INNER.matcher(body);
+        return m.find() ? m.group(1) : name;
     }
 
     private static final Pattern EXAMPLE_LEAD = Pattern.compile(
@@ -231,7 +250,12 @@ final class AgentTools {
                 case "search_notes": return searchNotes(a, c);
                 // Goes over the network, so ChatActivity runs it off the main thread (WebSearch.run).
                 case "web_search": return Result.refused("web search is not available right now");
-                default: return Result.refused("there is no tool " + c.name);
+                case "market_quote": return Result.refused("live quotes are not available right now");
+                // Waits for the sensors, so it runs off the main thread too (ChatActivity, FaceToFaceClient).
+                case "where_am_i": return Result.refused("the sensors are not available right now");
+                // The model reads this and calls again by the right name (ChatActivity: twice at most).
+                default: return new Result("Not done: there is no tool " + c.name + ". Call one of your tools by its own "
+                        + "name, in the form <function=NAME>.", "⚠️ Not done: the model asked for a tool that does not exist (" + c.name + ")", true);
             }
         } catch (ActivityNotFoundException e) {
             return Result.refused("no app on this phone handles " + c.name);

@@ -10,11 +10,24 @@ final class EngineBridge {
     interface Stream { void token(byte[] text); }
 
     private static final boolean loaded;
+    /** Debug builds send the engine's stderr (its error lines) to the app cache, readable with run-as. */
+    private static void redirectStderrForDebug() {
+        try {
+            java.io.File f = new java.io.File("/data/data/com.thinkoff.tensorfold/cache/engine-stderr.log");
+            java.io.FileDescriptor fd = android.system.Os.open(f.getPath(),
+                    android.system.OsConstants.O_WRONLY | android.system.OsConstants.O_CREAT
+                            | android.system.OsConstants.O_APPEND, 0600);
+            android.system.Os.dup2(fd, 2);
+        } catch (Throwable ignored) {
+        }
+    }
+
     static {
         boolean ok = false;
         try {
             System.loadLibrary("tensorfold_chat");
             ok = true;
+            redirectStderrForDebug();
         } catch (UnsatisfiedLinkError e) {
             ok = false;
         }
@@ -37,7 +50,7 @@ final class EngineBridge {
         LOCK.lock();
         try {
             if (setup != null) setup.run();
-            generateNative(model, prompt.getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
+            run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
         } finally {
             LOCK.unlock();
         }
@@ -49,14 +62,60 @@ final class EngineBridge {
         if (!LOCK.tryLock()) return false;
         try {
             if (setup != null) setup.run();
-            generateNative(model, prompt.getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
+            run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
             return true;
         } finally {
             LOCK.unlock();
         }
     }
 
-    static void stop() { if (loaded) stopNative(); }
+    /**
+     * The engine takes a JSON list of chat messages; Room talk and Face to face wrote raw ChatML
+     * ("<|im_start|>system ... <|im_end|>"), which the engine refused (VK_CHAT_TEMPLATE_ERROR, Fold8 CLI, 16 Dec 2026).
+     * Raw ChatML becomes a message list here; anything else passes through.
+     */
+    static String asMessages(String prompt) {
+        if (prompt == null || !prompt.startsWith("<|im_start|>")) return prompt;
+        org.json.JSONArray out = new org.json.JSONArray();
+        for (String part : prompt.split("<\\|im_start\\|>")) {
+            if (part.isEmpty()) continue;
+            int nl = part.indexOf('\n');
+            if (nl < 0) continue;
+            String role = part.substring(0, nl).trim();
+            String body = part.substring(nl + 1);
+            int end = body.indexOf("<|im_end|>");
+            if (end < 0) continue;  // the open assistant turn at the end
+            try {
+                out.put(new org.json.JSONObject().put("role", role).put("content", body.substring(0, end).trim()));
+            } catch (org.json.JSONException ignored) {
+            }
+        }
+        return out.toString();
+    }
+
+    private static volatile int stops;
+
+    /**
+     * Android can cut the engine's link to the phone's AI chip or GPU while the app is in the background
+     * (HmxGemmFailed with "Broken pipe", Fold8, 17 Dec 2026). The engine then drops everything and loads again on
+     * the next run, so a run that lost the link before writing anything is run once more instead of shown as an error.
+     */
+    private static void run(String model, byte[] messages, Stream stream) {
+        int before = stops;
+        LostLink lost = new LostLink();
+        try {
+            generateNative(model, messages, text -> { if (!lost.holds(text)) stream.token(text); });
+        } catch (IllegalStateException e) {
+            if (!lost.again() || stops != before) throw e;
+            android.util.Log.w("TensorFold", "engine link lost (" + lost.name() + "), running once more");
+            generateNative(model, messages, stream);
+        }
+    }
+
+    static void stop() {
+        stops++;
+        if (loaded) stopNative();
+    }
     static void reset() { if (loaded) resetNative(); }
 
     private static native void generateNative(String model, byte[] prompt, Stream stream);

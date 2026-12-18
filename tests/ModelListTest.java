@@ -81,6 +81,27 @@ public final class ModelListTest {
         check(ModelList.usable(bundled, "0.4.4", new HashSet<>(Arrays.asList("qwen4"))).keySet().equals(Set.of("qwen4")), "no engine, no entry");
         check(ModelList.usable(bundled, "0.4.3", new HashSet<>(Arrays.asList("qwen4", "inkling2-exl3"))).isEmpty(), "older app");
 
+        // The two small dense models: their bundled manifests pass the list's checks, belong to their ModelSpec, name
+        // the pinned revision and one weights file, and the LFM3 download carries its licence text.
+        String cpm = new String(Files.readAllBytes(Paths.get("app/src/main/assets/minicpm5-2b.manifest.json")), StandardCharsets.UTF_8);
+        String lfm = new String(Files.readAllBytes(Paths.get("app/src/main/assets/lfm3-1.7b.manifest.json")), StandardCharsets.UTF_8);
+        List<JSONObject> small = ModelList.parse(list(1,
+                entry("minicpm5-2b", ModelSpec.MINICPM5_2B.id, "0.5.0", cpm),
+                entry("lfm3-1.7b", ModelSpec.LFM3_1_7B.id, "0.5.0", lfm)));
+        Map<String, String> smallUsable = ModelList.usable(small, "0.5.0", new HashSet<>(Arrays.asList("minicpm5-2b", "lfm3-1.7b")));
+        check(smallUsable.size() == 2, "both small models");
+        ModelDownloader.Manifest cm = ModelDownloader.parseManifest(cpm);
+        check(cm.repo.equals("openbmb/MiniCPM5-2B") && cm.revision.equals("42433e90dad95123ab87729fd7011e7110629556"), "MiniCPM5-2B pinned");
+        check(cm.totalBytes == 5043584039L && cm.files.size() == 8 && cm.licenseName.equals("Apache License 2.0"), "MiniCPM5-2B files");
+        ModelDownloader.Manifest lm = ModelDownloader.parseManifest(lfm);
+        check(lm.repo.equals("LiquidAI/LFM3-1.7B") && lm.revision.equals("f382538cba9c99c6706a608e91c567c7b530b751"), "LFM3-1.7B pinned");
+        check(lm.totalBytes == 3475570205L && lm.files.size() == 8 && lm.licenseName.equals("LFM Open License v1.0"), "LFM3-1.7B files");
+        boolean hasLicense = false;
+        for (ModelDownloader.ManifestFile f : lm.files) if (f.path.equals("LICENSE")) hasLicense = true;
+        check(hasLicense, "LFM3-1.7B downloads its LICENSE");
+        check(ModelSpec.byId("minicpm5-2b") == ModelSpec.MINICPM5_2B && ModelSpec.MINICPM5_2B.engineReady
+                && ModelSpec.LFM3_1_7B.engineReady && !ModelSpec.INKLING2_EXL3.engineReady, "specs");
+
         // First usable entry per family wins; an entry without an android minimum is not for Android.
         String newer = "2222222222222222222222222222222222222222";
         List<JSONObject> l = ModelList.parse(list(1,
@@ -92,6 +113,33 @@ public final class ModelListTest {
         check(new JSONObject(ModelList.usable(l, "0.5", demoOnly).get("demo")).getString("revision").equals(newer), "0.5 takes the new one");
         check(new JSONObject(ModelList.usable(l, "0.10.0", demoOnly).get("demo")).getString("revision").equals(newer), "0.10 > 0.5");
         check(ModelList.usable(l, "dev", demoOnly).isEmpty(), "unreadable version takes nothing");
+
+        // The user's own list gives a second Qwen4 beside the app's. Same cases as on the iPhone.
+        String other = new JSONObject(qwen).put("repo", "someone/Other-Qwen4").put("instructions", "Say what is known.").toString();
+        List<JSONObject> added = ModelList.parse(list(1,
+                entry("stock", "qwen4", "0.4.4", qwen),
+                entry("ios-only", "qwen4", null, other),
+                entry("later", "qwen4", "9.9", other),
+                entry("other", "qwen4", "0.5", other)));
+        Set<String> own = Set.of("RadixArk/Qwen4-35B-A3B-NVFP4");
+        JSONObject got = new JSONObject(ModelList.addedModel(added, "0.5.1", own));
+        check(got.getString("family").equals("qwen4-listed") && got.getString("name").equals("other name")
+                && got.getString("repo").equals("someone/Other-Qwen4") && got.getString("instructions").equals("Say what is known."), "the added model");
+        check(ModelDownloader.parseManifest(got.toString()).files.size() == 26, "and it is a manifest");
+        check(ModelList.addedModel(added, "0.4.9", own) == null, "older app");
+        check(ModelList.addedModel(bundled, "0.5.1", Set.of("RadixArk/Qwen4-35B-A3B-NVFP4")) == null, "the app's own list adds nothing");
+        check(refused(list(1, entry("other", "qwen4", "0.5", new JSONObject(qwen).put("instructions", "a".repeat(4001)).toString()))), "too many words");
+        check(ModelList.checkAddress("  example.org/models.json\n").equals("https://example.org/models.json"), "https is added");
+        for (String bad : new String[] {"", "hello", "http://example.org/models.json", "file:///etc/passwd", "https://",
+                "https://user:pw@example.org/a", "not an address.com/x y"}) {
+            boolean no = false;
+            try {
+                ModelList.checkAddress(bad);
+            } catch (java.io.IOException e) {
+                no = true;
+            }
+            check(no, "refused address " + bad);
+        }
 
         // A bad list is refused whole.
         String good = entry("demo", "demo", "0.4.4", demo());
