@@ -13,7 +13,7 @@ final class EngineBridge {
     /** Debug builds send the engine's stderr (its error lines) to the app cache, readable with run-as. */
     private static void redirectStderrForDebug() {
         try {
-            java.io.File f = new java.io.File("/data/data/com.thinkoff.tensorfold/cache/engine-stderr.log");
+            java.io.File f = new java.io.File("/data/data/com.thinkoff.tensorfold.lab/cache/engine-stderr.log");
             java.io.FileDescriptor fd = android.system.Os.open(f.getPath(),
                     android.system.OsConstants.O_WRONLY | android.system.OsConstants.O_CREAT
                             | android.system.OsConstants.O_APPEND, 0600);
@@ -116,7 +116,12 @@ final class EngineBridge {
         stops++;
         if (loaded) stopNative();
     }
-    static void reset() { if (loaded) resetNative(); }
+    static void reset() {
+        if (!loaded) return;
+        LOCK.lock();
+        try { resetNative(); }
+        finally { LOCK.unlock(); }
+    }
 
     private static native void generateNative(String model, byte[] prompt, Stream stream);
     private static native void stopNative();

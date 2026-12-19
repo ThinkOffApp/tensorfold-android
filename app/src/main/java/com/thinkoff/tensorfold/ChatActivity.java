@@ -1404,6 +1404,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         actionBtn.setOnClickListener(v -> {
             if (busy) {
                 stoppedByUser = true;
+                Thread pending=mcpWorker;if(pending!=null)pending.interrupt();
                 PhoneControl.stop();
                 voice.stop();
                 EngineBridge.stop();
@@ -1889,7 +1890,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     if (downloader != null && !downloader.isRunning()) downloader = null;
                     refreshModelCheck();
                 }
-                ChannelUpdates.start(this);
+                // Lab builds use manual APK updates.
             });
         }, "tf-model-list").start();
     }
@@ -3263,6 +3264,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                     system = (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date(),
                             WebSearch.key(this) != null, PhoneControl.ready(this) && ModelSpec.current(this).worksPhone() ? PhoneControl.toolLines() : "");
                 }
+                enabledMcp=tools ? McpSettings.selected : null;
+                mcpHistory=history;
+                if(enabledMcp!=null) system+=McpSettings.prompt(enabledMcp);
                 if (!system.isEmpty()) {
                     history.put(new JSONObject().put("role", "system").put("content", system));
                 }
@@ -3346,6 +3350,19 @@ public final class ChatActivity extends Activity implements FaceStage {
             contextTrimNoted = true;
             Toast.makeText(this, "This chat is longer than the model's memory: it now remembers only the newest part. "
                     + "Start a new chat for a fresh topic.", Toast.LENGTH_LONG).show();
+        }
+        if (tools && enabledMcp!=null && enabledMcp==McpSettings.selected && mcpHistory==history && sent.length()>0) {
+            try {
+                JSONArray copy = new JSONArray(sent.toString());
+                JSONObject args = new JSONObject().put("type","object").put("properties",
+                        new JSONObject().put("arguments",new JSONObject().put("type","object")))
+                        .put("required",new JSONArray().put("arguments"));
+                JSONObject fn = new JSONObject().put("name","mcp_remote")
+                        .put("description",enabledMcp.operation.getName()+" "+enabledMcp.operation.getDescription())
+                        .put("parameters",args);
+                copy.getJSONObject(0).put("lab_tools",new JSONArray().put(new JSONObject().put("type","function").put("function",fn)));
+                sent=copy;
+            } catch(JSONException ignored) {}
         }
         final String formatted = sent.toString();
         final StringBuilder answer = new StringBuilder();
@@ -3452,6 +3469,10 @@ public final class ChatActivity extends Activity implements FaceStage {
                         String display = tools ? AgentTools.visible(fullReply) : fullReply;
                         if (display.isEmpty() && tools) display = "…";
                         try {
+                            if(parsed!=null && !parsed.calls.isEmpty() && fullReply.contains("function=mcp_remote")) {
+                                handleMcp(reply,turn,depth,parsed,fullReply);
+                                return;
+                            }
                             if (parsed != null && !parsed.calls.isEmpty()) {
                                 JSONArray calls = new JSONArray();
                                 for (AgentTools.Call c : parsed.calls) calls.put(c.toJson());
@@ -3686,6 +3707,57 @@ public final class ChatActivity extends Activity implements FaceStage {
                 finishPhoneTurn(reply, turn);
             });
         }, "phone-control").start();
+    }
+
+    private McpSettings.Selected enabledMcp;
+    private JSONArray mcpHistory;
+    private volatile Thread mcpWorker;
+    private void handleMcp(AssistantBubble reply,int turn,int depth,AgentTools.Parsed parsed,String raw) {
+        if(epoch!=turn)return;
+        McpSettings.Selected dest=enabledMcp;
+        AgentTools.Call c=parsed.calls.get(0);
+        String args=c.args.get("arguments");
+        java.util.function.Consumer<String> end=msg->{
+            if(epoch!=turn)return;
+            reply.body.setText(msg);
+            try{
+                history.put(new JSONObject().put("role","assistant").put("content",msg));
+                bubbles.put(new JSONObject().put("role","assistant").put("text",msg));
+            }catch(Exception ignored){}
+            finishPhoneTurn(reply,turn);
+        };
+        if(dest==null||dest!=McpSettings.selected||mcpHistory!=history||depth>=2||parsed.calls.size()!=1||
+           !"mcp_remote".equals(c.name)||args==null||args.length()>4096||c.args.size()!=1||
+           !raw.trim().matches("(?s)<tool_call>\\s*<function=mcp_remote>\\s*<parameter=arguments>\\s*[^<]*</parameter>\\s*</function>\\s*</tool_call>")){
+            end.accept("MCP call blocked. Check the tool and start a new chat.");return;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Allow this MCP call?")
+            .setMessage(dest.remote.getUrl()+"\n"+dest.operation.getName()+"\n\n"+args)
+            .setCancelable(false).setNegativeButton("Deny",(d,w)->end.accept("MCP call denied."))
+            .setPositiveButton("Send once",(d,w)->{
+                if(epoch!=turn||stoppedByUser||dest!=McpSettings.selected){end.accept("Cancelled");return;}
+                setStatus("Waiting for MCP…",MAGENTA,true);
+                mcpWorker=new Thread(()->{
+                    try{
+                        String result=dest.remote.invoke(dest.operation,args);
+                        onUi(()->{
+                            if(epoch!=turn||destroyed)return;
+                            if(stoppedByUser||dest!=McpSettings.selected){end.accept("Result discarded.");return;}
+                            try{
+                                history.put(new JSONObject().put("role","assistant").put("content","").put("tool_calls",new JSONArray().put(c.toJson())));
+                                history.put(new JSONObject().put("role","tool").put("content",result));
+                                String label="MCP · "+dest.operation.getName();
+                                reply.body.setText(label);
+                                bubbles.put(new JSONObject().put("role","assistant").put("text",label));
+                                busy=false;
+                                generate(addAssistantBubble(),depth+1,false);
+                            }catch(Exception e){end.accept("Could not display MCP result.");}
+                        });
+                    }catch(Exception e){onUi(()->end.accept("MCP interrupted or failed. Check server before retrying."));}
+                    finally{mcpWorker=null;}
+                },"mcp-call");
+                mcpWorker.start();
+            }).show();
     }
 
     private void finishPhoneTurn(AssistantBubble reply, int turn) {
@@ -4033,6 +4105,32 @@ public final class ChatActivity extends Activity implements FaceStage {
         topDivider.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
         topDivider.setBackgroundColor(BORDER);
         root.addView(topDivider);
+        {
+            android.widget.Button mcp = new android.widget.Button(this);
+            mcp.setText("MCP servers");
+            mcp.setOnClickListener(v -> new McpSettings(this).show());
+            root.addView(mcp);
+            android.widget.Button cold = new android.widget.Button(this);
+            cold.setText("Cold · short cache test");
+            cold.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"cold").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
+            root.addView(cold);
+            android.widget.Button room = new android.widget.Button(this);
+            room.setText("Do the test · room temperature");
+            room.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"room").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
+            root.addView(room);
+            if (PhoneLab.last(this,"cold").isFile() || PhoneLab.last(this,"room").isFile()) {
+                LinearLayout reports = new LinearLayout(this);
+                if (PhoneLab.last(this,"cold").isFile()) {
+                    android.widget.Button shareCold = new android.widget.Button(this); shareCold.setText("Share cold");
+                    shareCold.setOnClickListener(v -> PhoneLab.share(this,"cold")); reports.addView(shareCold,new LinearLayout.LayoutParams(0,-2,1));
+                }
+                if (PhoneLab.last(this,"room").isFile()) {
+                    android.widget.Button shareRoom = new android.widget.Button(this); shareRoom.setText("Share room");
+                    shareRoom.setOnClickListener(v -> PhoneLab.share(this,"room")); reports.addView(shareRoom,new LinearLayout.LayoutParams(0,-2,1));
+                }
+                root.addView(reports);
+            }
+        }
 
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
@@ -4606,8 +4704,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             }
             if (updatesBox.isChecked() != AppUpdates.enabled(this)) {
                 AppUpdates.setEnabled(this, updatesBox.isChecked());
-                if (updatesBox.isChecked()) ChannelUpdates.start(this);
-                else hideUpdateBar();
+                hideUpdateBar();
             }
             if (serverBox.isChecked() != ServerMode.on(this)) {
                 ServerMode.setOn(this, serverBox.isChecked());

@@ -1,0 +1,140 @@
+const std = @import("std");
+const Engine = @import("vk_engine.zig").VkQwen4Engine;
+const State = @import("labstate.zig").State;
+const row = @import("labrow.zig");
+extern fn ATrace_beginSection(name: [*:0]const u8) void;
+extern fn ATrace_endSection() void;
+extern fn lf_keys(data: [*]const u16, count: u32) void;
+extern fn lab_gpu_ns() u64;
+extern fn lab_rpc_ns() u64;
+const Stop = std.atomic.Value(bool);
+fn ns() u64 {
+    var ts: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts);
+    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
+}
+
+// Prefix and tail use the same position-aware decode path. No draft head is
+// needed to classify, and no MTP KV or saved last stream is written.
+const Tail = struct { start: u64 = 0, tokens: usize = 0 };
+fn feed(tail: ?*Tail, e: *Engine, ids: []const u32, begin: usize, end: usize, final: bool, stop: *Stop) !u32 {
+    var i = begin;
+    const unit: usize = if (e.has_mtp) 2 else 1;
+    const cap = e.prefillChunkTokens();
+    while (cap >= unit and end - i >= unit + 1) {
+        if (stop.load(.acquire)) return error.Cancelled;
+        const n = @min(cap, (end - i - 1) / unit * unit);
+        try e.prefillChunk(ids[i .. i + n], ids[i + n]);
+        i += n;
+    }
+    if (tail) |t| {
+        t.* = .{ .start = ns(), .tokens = end - i };
+        ATrace_beginSection("LF final step");
+    }
+    defer if (tail != null) ATrace_endSection();
+    var stream: u32 = 0;
+    while (i < end) {
+        if (stop.load(.acquire)) return error.Cancelled;
+        if (e.has_mtp and i + 1 < end) {
+            _ = try e.stepPair(ids[i], ids[i + 1], true, final and i + 2 == end);
+            stream = 1;
+            i += 2;
+        } else {
+            _ = try e.step(ids[i], final and i + 1 == end);
+            stream = 0;
+            i += 1;
+        }
+    }
+    return stream;
+}
+
+pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, gpu: bool, eos: ?u32, eot: ?u32, stop: *Stop, buf: []u8) ![]const u8 {
+    if (ids.len == 0 or ids.len > @import("labstate.zig").limit or ids.len + 10 >= e.MAX_CTX) return error.InvalidDecisionLength;
+    const split: usize = if (cut < 0) ids.len -| @abs(cut) else @intCast(cut);
+    if (split >= ids.len) return error.InvalidCut;
+    if (e.ec.lab_trace == null) {
+        const tcache = try e.a.create(@import("labcache.zig").Trace);
+        tcache.init(e.ec.w_stride + e.ec.s_stride + 12);
+        e.ec.lab_trace = tcache;
+    }
+    const trace = e.ec.lab_trace.?;
+    trace.begin();
+    const gpu_before = lab_gpu_ns();
+    const rpc_before = lab_rpc_ns();
+    e.ec.lab_record = true;
+    defer e.ec.lab_record = false;
+    const t = ns();
+    e.ec.protectHot();
+    const old_hits = e.ec.hits;
+    const old_miss = e.ec.misses;
+    const old_loads = e.ec.loads;
+    var chat: State = .{};
+    defer chat.free();
+    {
+        ATrace_beginSection("LF save chat");
+        defer ATrace_endSection();
+        try chat.save(e);
+    }
+    const t1 = ns();
+    var restored = false;
+    defer {
+        e.decision_only = false;
+        e.lab_gpu = false;
+        if (!restored) chat.restore(e);
+    }
+    e.decision_only = true;
+    const hit = e.lab_prefix.matches(ids[0..split]);
+    {
+        ATrace_beginSection("LF decision prefix");
+        defer ATrace_endSection();
+        if (hit) {
+            e.lab_prefix.restore(e);
+        } else {
+            e.reset();
+            if (split != 0) {
+                _ = try feed(null, e, ids, 0, split, false, stop);
+                try e.lab_prefix.save(e);
+            }
+        }
+    }
+    const t2 = ns();
+    const before = e.lab_hmx;
+    const fallback = e.lab_fallback;
+    e.lab_gpu = gpu;
+    var tail: Tail = .{};
+    var stream = blk: {
+        ATrace_beginSection(if (gpu) "LF suffix GPU" else if (e.lab_short) "LF suffix short HMX" else "LF suffix auto");
+        defer ATrace_endSection();
+        break :blk try feed(&tail, e, ids, split, ids.len, true, stop);
+    };
+    const t3 = ns();
+    var depth: usize = 0;
+    while (!stop.load(.acquire)) {
+        const r = blk: {
+            ATrace_beginSection("LF read logits");
+            defer ATrace_endSection();
+            break :blk try row.readRow(e.b_logits.asU16(), e.VOCAB, stream);
+        };
+        const end = (eos != null and r.top == eos.?) or (eot != null and r.top == eot.?);
+        if (r.mass >= 0.10 or r.top_probability < 0.5 or depth >= 8 or end) {
+            const t4 = ns();
+            ATrace_beginSection("LF restore chat");
+            chat.restore(e);
+            ATrace_endSection();
+            restored = true;
+            const t5 = ns();
+            const first = try std.fmt.bufPrint(buf, "LAB {d:.7} {d:.7} {d:.7} mass={d:.7} bounded={d} depth={d} tokens={d} reuse={d} suffix={d} top={d} p={d:.6} hmx={d} fallback={d} gpuForced={d} hits={d} misses={d} loads={d} savedChat={d} stateKiB={d} save_us={d} prefix_us={d} suffix_us={d} read_us={d} restore_us={d} native_us={d} refs={d} sim512={d} sim1024={d} sim2048={d} slots={d}", .{ r.probabilities[0], r.probabilities[1], r.probabilities[2], r.mass, r.bounded, depth, ids.len, if (hit) split else 0, ids.len - split, r.top, r.top_probability, e.lab_hmx -% before, e.lab_fallback -% fallback, @intFromBool(gpu), e.ec.hits - old_hits, e.ec.misses - old_miss, e.ec.loads - old_loads, chat.len, (chat.used + e.lab_prefix.used) / 1024, (t1 - t) / 1000, (t2 - t1) / 1000, (t3 - t2) / 1000, (t4 - t3) / 1000, (t5 - t4) / 1000, (t5 - t) / 1000, trace.refs, trace.models[0].misses, trace.models[1].misses, trace.models[2].misses, e.ec.slots });
+            const extra = try std.fmt.bufPrint(buf[first.len..], " prefixUsedKiB={d} prefixReservedKiB={d} tempChatKiB={d} shortHmx={d} lru={d} tailTokens={d} tail_us={d} chunk_us={d}", .{ e.lab_prefix.used / 1024, e.lab_prefix.data.len / 1024, chat.data.len / 1024, @intFromBool(e.lab_short), @intFromBool(!e.ec.evict_lfu), tail.tokens, (t3 - tail.start) / 1000, (tail.start - t2) / 1000 });
+            const offset = first.len + extra.len;
+            const perf = try std.fmt.bufPrint(buf[offset..], " pf={d} agree={d} decay={d} pfIssued={d} pfUsed={d} pfUnusedNext={d} pf_us={d} fence_us={d} rpc_us={d}", .{e.pf_max,@intFromBool(e.ec.lab_agree),e.ec.lab_decay,trace.issued,trace.used,trace.issued-trace.used,trace.pf_ns/1000,(lab_gpu_ns()-gpu_before)/1000,(lab_rpc_ns()-rpc_before)/1000});
+            if(trace.refs>trace.keys.len) return error.TraceOverflow;
+            lf_keys(&trace.keys,trace.refs);
+            const look = try std.fmt.bufPrint(buf[offset+perf.len..], " aheadIssued={d} aheadUsed={d} ahead_us={d}", .{trace.chunk_sent,trace.chunk_used,trace.chunk_ns/1000});
+            return buf[0 .. offset + perf.len + look.len];
+        }
+        _ = try e.step(r.top, true);
+        stream = 0;
+        depth += 1;
+    }
+    return error.Cancelled;
+}

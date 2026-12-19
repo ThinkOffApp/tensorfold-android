@@ -1,0 +1,1 @@
+[{"role": "user", "content": "Reply with only the result of 17 plus 25."}, {"role": "assistant", "content": "42."}, {"role": "user", "content": "Add one to your previous answer. Reply with the number only."}]

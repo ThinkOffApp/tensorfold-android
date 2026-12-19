@@ -1,0 +1,57 @@
+#include <stdint.h>
+#include <jni.h>
+#include <string.h>
+static _Thread_local int plain;
+static _Thread_local uint16_t payload[32768];
+static _Thread_local int length;
+void lf_mode(int baseline) { plain=baseline; length=0; }
+void lf_keys(const uint16_t *keys, unsigned count) {
+    length=0;
+    if (count && count<=32768) {
+        memcpy(payload,keys,count*2);
+        length=count*2;
+    }
+}
+JNIEXPORT jbyteArray JNICALL Java_com_thinkoff_tensorfold_LabProfile_keys(JNIEnv *env,jclass cls) {
+    if (!length) return NULL;
+    jbyteArray out=(*env)->NewByteArray(env,length);
+    if (out) (*env)->SetByteArrayRegion(env,out,0,length,(const jbyte*)payload);
+    length=0;
+    return out;
+}
+uint64_t plain_lab_gpu_ns(void);
+uint64_t trained_lab_gpu_ns(void);
+uint64_t lab_gpu_ns(void) { return plain ? plain_lab_gpu_ns() : trained_lab_gpu_ns(); }
+int plain_tf_vk_l0_begin(void *ctx);
+int trained_tf_vk_l0_begin(void *ctx);
+int tf_vk_l0_begin(void *ctx) { return plain ? plain_tf_vk_l0_begin(ctx) : trained_tf_vk_l0_begin(ctx); }
+void plain_tf_vk_l0_dispatch(void *ctx, uint32_t pipe_id, int32_t set_id,
+                       const void *pc, uint32_t pc_bytes,
+                       uint32_t gx, uint32_t gy, uint32_t gz);
+void trained_tf_vk_l0_dispatch(void *ctx, uint32_t pipe_id, int32_t set_id,
+                       const void *pc, uint32_t pc_bytes,
+                       uint32_t gx, uint32_t gy, uint32_t gz);
+void tf_vk_l0_dispatch(void *ctx, uint32_t pipe_id, int32_t set_id,
+                       const void *pc, uint32_t pc_bytes,
+                       uint32_t gx, uint32_t gy, uint32_t gz) { plain ? plain_tf_vk_l0_dispatch(ctx,pipe_id,set_id,pc,pc_bytes,gx,gy,gz) : trained_tf_vk_l0_dispatch(ctx,pipe_id,set_id,pc,pc_bytes,gx,gy,gz); }
+void plain_tf_vk_l0_dispatch_nb(void *ctx, uint32_t pipe_id, int32_t set_id,
+                          const void *pc, uint32_t pc_bytes,
+                          uint32_t gx, uint32_t gy, uint32_t gz);
+void trained_tf_vk_l0_dispatch_nb(void *ctx, uint32_t pipe_id, int32_t set_id,
+                          const void *pc, uint32_t pc_bytes,
+                          uint32_t gx, uint32_t gy, uint32_t gz);
+void tf_vk_l0_dispatch_nb(void *ctx, uint32_t pipe_id, int32_t set_id,
+                          const void *pc, uint32_t pc_bytes,
+                          uint32_t gx, uint32_t gy, uint32_t gz) { plain ? plain_tf_vk_l0_dispatch_nb(ctx,pipe_id,set_id,pc,pc_bytes,gx,gy,gz) : trained_tf_vk_l0_dispatch_nb(ctx,pipe_id,set_id,pc,pc_bytes,gx,gy,gz); }
+void plain_tf_vk_l0_barrier(void *ctx);
+void trained_tf_vk_l0_barrier(void *ctx);
+void tf_vk_l0_barrier(void *ctx) { plain ? plain_tf_vk_l0_barrier(ctx) : trained_tf_vk_l0_barrier(ctx); }
+int plain_tf_vk_l0_submit_wait(void *ctx);
+int trained_tf_vk_l0_submit_wait(void *ctx);
+int tf_vk_l0_submit_wait(void *ctx) { return plain ? plain_tf_vk_l0_submit_wait(ctx) : trained_tf_vk_l0_submit_wait(ctx); }
+int plain_tf_vk_l0_submit_async(void *ctx);
+int trained_tf_vk_l0_submit_async(void *ctx);
+int tf_vk_l0_submit_async(void *ctx) { return plain ? plain_tf_vk_l0_submit_async(ctx) : trained_tf_vk_l0_submit_async(ctx); }
+int plain_tf_vk_l0_wait(void *ctx);
+int trained_tf_vk_l0_wait(void *ctx);
+int tf_vk_l0_wait(void *ctx) { return plain ? plain_tf_vk_l0_wait(ctx) : trained_tf_vk_l0_wait(ctx); }

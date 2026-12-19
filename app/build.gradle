@@ -10,11 +10,11 @@ android {
 
     defaultConfig {
         // Each install channel has its own id: see productFlavors below.
-        applicationId 'com.thinkoff.tensorfold'
+        applicationId 'com.thinkoff.tensorfold.lab'
         minSdk 28
         targetSdk 36
-        versionCode 13
-        versionName '0.6'
+        versionCode 19
+        versionName "0.6-lab7"
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -52,7 +52,7 @@ android {
     productFlavors {
         github {
             dimension 'channel'
-            applicationId 'com.thinkoff.tensorfold'
+            applicationId 'com.thinkoff.tensorfold.lab'
         }
         play {
             dimension 'channel'
@@ -78,3 +78,10 @@ dependencies {
     // Google Play In-App Updates: the play build only. The GitHub build carries no Google libraries.
     playImplementation 'com.google.android.play:app-update:2.1.0'
 }
+
+dependencies {
+    implementation "io.modelcontextprotocol:kotlin-sdk-client:0.14.0"
+    implementation "io.ktor:ktor-client-okhttp:3.4.3"
+    testImplementation "junit:junit:4.13.2"
+}
+dependencies { testImplementation files("libs/json.jar") }

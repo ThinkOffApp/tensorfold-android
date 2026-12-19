@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the app's native libraries into app/src/main/jniLibs/arm64-v8a:
-#   libtensorfold_vulkan.so  the TensorFold engine (Vulkan), built by the engine's own vulkan_m1/build_android_lib.sh
+#   libtensorfold_vulkan.so  the TensorFold engine (Vulkan), built by the engine's own vulkan_m1/build_lab.sh
 #   libtensorfold_chat.so    the JNI bridge (app/src/main/cpp/chat_jni.c), linked against it
 # TENSORFOLD_ENGINE_DIR is a checkout of the engine at the commit in engine-pin.json.
 set -eu
@@ -21,7 +21,7 @@ TOOL="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST"
 JNI="$ROOT/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$VK_OUT_DIR" "$JNI"
 
-sh "$TENSORFOLD_ENGINE_DIR/vulkan_m1/build_android_lib.sh"
+sh "$TENSORFOLD_ENGINE_DIR/vulkan_m1/build_lab.sh"
 
 "$TOOL/bin/aarch64-linux-android28-clang" -O2 -fPIC -shared "$ROOT/app/src/main/cpp/chat_jni.c" \
   -L "$VK_OUT_DIR" -ltensorfold_vulkan -Wl,-z,max-page-size=16384 -Wl,-soname,libtensorfold_chat.so -o "$VK_OUT_DIR/libtensorfold_chat.so"

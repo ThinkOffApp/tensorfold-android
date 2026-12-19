@@ -1,0 +1,20 @@
+# S26 Inference Lab
+
+This unofficial Android research fork is based on ThinkOffApp/tensorfold-android at fbfbb83. Its native sources under TensorFold/ are an overlay for the exact engine revision in engine-pin.json. The original Android and engine licenses, notices and trademark terms apply. The app uses a separate test package. Use your own signing identity for local testing. Changing signatures prevents in-place upgrades.
+
+## Build from this fork
+
+Start in the repository root. Use JDK 21, Android SDK 36, NDK r27c and Zig 0.17.0. Set ANDROID_NDK_HOME and ZIG as described in the upstream README. On Linux set NDK_HOST_TAG=linux-x86_64. Use a dedicated, clean engine checkout for the overlay.
+
+```sh
+git clone --branch android-0.6 https://github.com/ThinkOffApp/TensorFold.git ../s26-engine
+export TENSORFOLD_ENGINE_DIR="$(cd ../s26-engine && pwd)"
+git -C "$TENSORFOLD_ENGINE_DIR" checkout --detach a9e3f7a7b8357f000118165fce48bf8b7e7d6bed
+cp -R s26/TensorFold/vulkan_m1 s26/TensorFold/zig "$TENSORFOLD_ENGINE_DIR/"
+export LAB_PROFDATA="$PWD/s26/tools/lab5.profdata"
+sh scripts/build-native.sh
+```
+
+Supply the upstream v81 Hexagon skeleton libhmx_prefill_skel.so in app/src/main/jniLibs/arm64-v8a before assembling. See the upstream build instructions for Hexagon tools. The stock Vulkan .so lacks the lab interfaces. Use the locally compiled library. Run `./gradlew testGithubDebugUnitTest assembleGithubDebug lintGithubDebug`. The included PGO data contains aggregate counters for the C code. Signing keys, weights, device reports and the Hexagon binary are excluded.
+
+See [Lab 7](LAB7.md) for the on-device protocol. Paths for tools and host checks are relative to s26/.

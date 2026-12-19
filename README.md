@@ -1,3 +1,5 @@
+> **Unofficial S26 Inference Lab fork** · [Build and test instructions](s26/README.md). The original upstream README follows.
+
 <p align="center">
   <img src="app/src/main/res/drawable/tensorfold_logo.png" alt="TensorFold logo" height="104">
   &nbsp;&nbsp;&nbsp;&nbsp;
