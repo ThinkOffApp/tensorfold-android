@@ -1,10 +1,10 @@
-"""Lab 8. python3 analyze.py <profile.zip> > decisions.csv
+"""Lab 9. python3 analyze.py <profile.zip> > decisions.csv
 Audit a single run. Print summaries to stderr, keeping different runs separate.
 """
 import csv, io, json, re, statistics, struct, sys, zipfile, zlib
 from pathlib import Path
 
-BUDGETS = (1024,2048,768,1536,1536,768,2048,1024)
+BUDGETS = (1024,2048,1536,2048,2048,1536,2048,1024)
 def require(ok, msg):
     if not ok: raise ValueError(msg)
 
@@ -29,7 +29,7 @@ def parse(file):
             require(z.getinfo(name).file_size<=32*1024**2,name)
             return z.read(name)
         lines=read('lab.txt').decode().splitlines()
-        require(lines[0].startswith('LF lab v8 '),'Expected a Lab 8 profile')
+        require(lines[0].startswith('LF lab v9 '),'Expected a Lab 9 profile')
         print(lines[0],file=sys.stderr)
         trace=frames(read('experts.bin'))
         logs=[json.loads(t) for t in read('counters.jsonl').splitlines()]
@@ -57,24 +57,26 @@ def parse(file):
         require(n not in seen and trace[n]==(d['refs'],d['misses']) and d['refs']==d['hits']+d['misses'],f'references {n}')
         seen.add(n)
         block,i=d['block'],d['caseId']
-        require(0<=block<8 and 0<=i<8 and d['pass']==8,'bad trial')
+        require(0<=block<8 and 0<=i<8 and d['pass']==9,'bad trial')
         require(d['suffix']==(16,14,14,10,9,9,18,38)[i],f'unexpected tokenization {n}')
         mb=BUDGETS[block]
         require(d['requestedMiB']==alloc[n]['budgetMiB']==mb and d['slots']==alloc[n]['slots']==mb*1048576//983052, f'allocation {n}')
         t=d['thermalStart']
         cut={-1:17,0:18,1:16,2:14}.get(t)
+        slot=d['requestedVariant']
+        if i==7 and slot in (4,5):cut=240
         require(d['threshold']==cut and (d['hmx']>0)==(d['suffix']>=cut) and d['fallback']==0, f'route {n}')
         require(d['pf']==2 and d['decay']==98 and d['ahead']==d['hot']==d['plain']==d['lru']==0, f'policy {n}')
         v=d['variant']
         j=d['order']
-        require(v==d['requestedVariant'] and 0<=v<8 and d['gpuForced']==int(not d['hmx']),f'variant or dispatch {n}')
+        require(v==(6 if i==7 and slot==7 else slot) and 0<=slot<8 and d['gpuForced']==int(not d['hmx']),f'variant or dispatch {n}')
         if d['warmup']:
             require(v==0 and -3<=j<0 and i==j+3 and (block,i) not in warm,'bad warmup')
             warm.add((block,i))
             continue
         k=j if block<4 else 63-j
         schedule=(0,1,7,2,6,3,5,4)
-        require(0<=j<64 and i==k//8 and v==(schedule[k%8]+i+2*min(block,7-block))%8,f'schedule {n}')
+        require(0<=j<64 and i==k//8 and slot==(schedule[k%8]+i+2*min(block,7-block))%8,f'schedule {n}')
         require(all((block,p) in warm for p in range(3)), 'missing preparation')
         exercised=(d['direct']==v&1 and d['pad']==(v&d['suffix']&1)
             and (d['merged']>0)==bool(v&2) and (d['overlap']>0)==bool(v&4)
@@ -86,21 +88,24 @@ def parse(file):
         require(abs(sum(probs)-1)<1e-5 and min(probs)>=0 and 0<=mass<=1.00001,'invalid scores')
         correct=probs.index(max(probs))==(0,1,2,0,1,2,1,2)[i] and mass>=0.1
         stable=t>=0 and t==before.get('thermal',-1)==after.get('thermal',-1)
-        row={k:d[k] for k in 'seq block caseId order variant direct pad merged overlap asyncLoads replay depth top requestedMiB slots thermalStart threshold suffix hmx wall_ms loads refs hits misses native_us suffix_us chunk_us tail_us fence_us rpc_us'.split()}
+        row={k:d[k] for k in 'seq block caseId order requestedVariant variant direct pad merged overlap asyncLoads replay depth top requestedMiB slots thermalStart threshold suffix hmx wall_ms loads refs hits misses native_us suffix_us chunk_us tail_us fence_us rpc_us'.split()}
         row.update(p0=probs[0],p1=probs[1],p2=probs[2],mass=mass,exercised=exercised,correct=correct,stable=stable,thermalEnd=after.get('thermal',-1),
             batteryDeciC=before.get('batteryDeciC'),availableKiB=after.get('MemAvailable'),swapKiB=after.get('VmSwap'))
         for key in ('read_bytes','major_faults','cpu_ms'):
             row[key]=after[key]-before[key] if key in before and key in after else None
-        require((block,i,v) not in measured,'duplicate observation')
-        measured[block,i,v]=row
+        require((block,i,slot) not in measured,'duplicate observation')
+        measured[block,i,slot]=row
     require(seen==trace.keys(),'incomplete frame coverage')
-    for (block,i,v),row in measured.items():
+    for (block,i,slot),row in measured.items():
         base=measured.get((block,i,0))
         dp=max(abs(row[p]-base[p]) for p in ('p0','p1','p2')) if base else None
         dm=abs(row['mass']-base['mass']) if base else None
         row.update(probDelta=dp,massDelta=dm,blockPassed=block in passed,
             valid=bool(base and block in passed and row['correct'] and row['exercised'] and
-                base['correct'] and row['top']==base['top'] and dp<=.01 and dm<=.01))
+                base['exercised'] and base['correct'] and row['top']==base['top'] and dp<=.01 and dm<=.01))
+    for (block,i,slot),row in measured.items():
+        gpu=measured.get((block,i,4)) if i==7 and slot==5 else None
+        row['gpuPairMassDelta']=abs(row['mass']-gpu['mass']) if gpu else None
     return measured
 
 def matched(a,b):
@@ -113,7 +118,7 @@ def summarize(rows):
         return f'{statistics.median(values):+.1f} ms (n={len(values)})' if values else 'unmatched'
     for mb in sorted(set(BUDGETS)):
         for v in range(8):
-            group=[r for r in rows.values() if r['requestedMiB']==mb and r['variant']==v]
+            group=[r for r in rows.values() if r['requestedMiB']==mb and r['requestedVariant']==v]
             if not group:
                 log(mb,'MiB',v,'missing')
                 continue
@@ -123,7 +128,7 @@ def summarize(rows):
                 for ref,values in [((b,i,0),variant),((0 if b<4 else 7,i,v),cache)]:
                     base=rows.get(ref)
                     if matched(r,base):values.append(r['wall_ms']-base['wall_ms'])
-            log(mb,'MiB',v,'usable',sum(r['valid'] for r in group),'/16',
+            log(mb,'MiB',v,'usable',sum(r['valid'] for r in group),'/'+str(8*BUDGETS.count(mb)),
                 'vs baseline',fmt(variant),'vs 1024',fmt(cache))
     if len(rows)!=512:log('PARTIAL',len(rows),'/512 measured decisions')
     if not all(r['valid'] for r in rows.values()):log('INVALID observations excluded from comparisons')

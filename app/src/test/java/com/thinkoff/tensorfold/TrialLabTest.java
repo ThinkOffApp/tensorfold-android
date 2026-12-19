@@ -11,8 +11,9 @@ public class TrialLabTest {
   Set<Integer> seen=new HashSet<>();
   for(int i=0;i<4;i++){
    assertEquals(TrialLab.BUDGETS[i],TrialLab.BUDGETS[7-i]);
-   assertTrue(seen.add(TrialLab.BUDGETS[i]));
+   seen.add(TrialLab.BUDGETS[i]);
   }
+  assertEquals(3,seen.size());
   assertEquals(512,TrialLab.COUNT*TrialLab.BUDGETS.length);
   for(int b=0;b<8;b++){
    boolean[][] byCase=new boolean[8][8],byPosition=new boolean[8][8],pairs=new boolean[8][8];
@@ -32,7 +33,7 @@ public class TrialLabTest {
  @Test public void variants()throws Exception{
   for(int id=0;id<8;id++)for(int v=0;v<8;v++){
    JSONArray arr=new JSONArray(TrialLab.adaptive(TrialLab.request(id,v),0));
-   assertEquals(v,arr.getJSONObject(0).getInt("variant"));
+   assertEquals(TrialLab.effective(id,v),arr.getJSONObject(0).getInt("variant"));
    assertEquals(58,arr.getJSONObject(0).getInt("cut"));
    assertEquals("Input:\n"+TrialLab.INPUT[id],arr.getJSONObject(1).getString("content"));
    ChoiceLab.Row r=new ChoiceLab.Row("LAB 0 1 0 mass=1 direct="+(v&1)+" suffix=9 pad="+(v&1)+
@@ -40,6 +41,16 @@ public class TrialLabTest {
    assertTrue(TrialLab.exercised(r,v));
    assertFalse(TrialLab.exercised(r,v^2));
   }
+ }
+ @Test public void regression()throws Exception{
+  assertFalse(TrialLab.within(.0010165,.0162428));
+  assertTrue(TrialLab.within(.01,.01));
+  assertEquals(6,TrialLab.effective(7,7));
+  assertEquals(7,TrialLab.effective(6,7));
+  assertEquals(240,new JSONArray(TrialLab.adaptive(TrialLab.request(7,5),2)).getJSONObject(0).getInt("threshold"));
+  long[][] s=new long[8][];
+  s[0]=new long[64];s[0][7]=-1;s[0][0]=9999;
+  assertTrue(TrialLab.summary(s).contains("0.0 → 0.0 (n=7 each)"));
  }
  @Test public void memory(){
   assertEquals(819,TrialLab.expectedSlots(768));
