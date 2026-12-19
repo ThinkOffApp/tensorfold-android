@@ -36,7 +36,7 @@ final class LabProfile {
     LabProfile(Activity a, String runId) {
         activity = a;
         this.runId = runId;
-        dir = new File(a.getNoBackupFilesDir(),"lab7-" + runId);
+        dir = new File(a.getNoBackupFilesDir(),"lab8-" + runId);
         events = new File(dir,"counters.jsonl");
     }
 
@@ -184,7 +184,7 @@ final class LabProfile {
         }catch(Exception ignored){}
     }
     static void zip(Activity a, File out, String runId)throws IOException {
-        File base=new File(a.getNoBackupFilesDir(),"lab7-" + runId);
+        File base=new File(a.getNoBackupFilesDir(),"lab8-" + runId);
         try(ZipOutputStream z=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(out)))){
             File trace=new File(base,"requests.jsonl");
             if(trace.isFile()){

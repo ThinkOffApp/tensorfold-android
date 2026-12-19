@@ -60,6 +60,7 @@ threadlocal var lab_pf: usize = 2;
 extern fn lf_mode(plain: c_int) void;
 threadlocal var lab_hot: usize = 0;
 threadlocal var lab_ahead: usize = 0;
+threadlocal var lab_variant: u8 = 0;
 threadlocal var lab_threshold: usize = 0;
 threadlocal var lab_plain: bool = false;
 threadlocal var lab_decay: u64 = 98;
@@ -89,6 +90,9 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
         const decay = obj.get("decay") orelse std.json.Value{ .integer = 98 };
         const hot = obj.get("hot") orelse std.json.Value{ .integer = 0 };
         const ahead = obj.get("ahead") orelse std.json.Value{ .integer = 0 };
+        const variant = obj.get("variant") orelse std.json.Value{ .integer = 0 };
+        if (variant != .integer or variant.integer < 0 or variant.integer > 7) return 1;
+        lab_variant = @intCast(variant.integer);
         const threshold = obj.get("threshold") orelse std.json.Value{ .integer = 0 };
         const plain = obj.get("plain") orelse std.json.Value{ .bool = false };
         if(hot!=.integer or hot.integer<0 or hot.integer>25 or ahead!=.integer or ahead.integer<0 or ahead.integer>8 or threshold!=.integer or threshold.integer<0 or threshold.integer>240) return 1;
@@ -246,8 +250,8 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         eng.lab_short = if(adaptive) suffix>=lab_threshold else lab_short;
         const force_gpu = if(adaptive) suffix<lab_threshold else lab_gpu;
         defer eng.lab_short = false;
-        const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, &buf);
-        const info = try std.fmt.bufPrint(buf[response.len..], " hot={d} protected={d} ahead={d} threshold={d} plain={d}", .{lab_hot,eng.ec.lab_count,lab_ahead,lab_threshold,@intFromBool(lab_plain)});
+        const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, &buf);
+        const info = try std.fmt.bufPrint(buf[response.len..], " hot={d} protected={d} ahead={d} threshold={d} plain={d} variant={d} direct={d} pad={d} merged={d} overlap={d} asyncLoads={d} replay={d}", .{lab_hot,eng.ec.lab_count,lab_ahead,lab_threshold,@intFromBool(lab_plain),lab_variant,@intFromBool(eng.lab_direct),eng.lab_pad,eng.lab_saved,eng.lab_overlap,eng.lab_async_loads,@intFromBool(eng.lab_replay)});
         callback(ctx, response.ptr, response.len+info.len);
         return;
     }

@@ -13,9 +13,33 @@ public class TrialLabTest {
    assertEquals(TrialLab.BUDGETS[i],TrialLab.BUDGETS[7-i]);
    assertTrue(seen.add(TrialLab.BUDGETS[i]));
   }
-  assertEquals(96,TrialLab.COUNT*TrialLab.BUDGETS.length);
-  assertEquals(12,TrialLab.INPUT.length);
-  for(int i=0;i<3;i++)assertEquals(TrialLab.INPUT[i],TrialLab.INPUT[i+9]);
+  assertEquals(512,TrialLab.COUNT*TrialLab.BUDGETS.length);
+  for(int b=0;b<8;b++){
+   boolean[][] byCase=new boolean[8][8],byPosition=new boolean[8][8],pairs=new boolean[8][8];
+   for(int j=0;j<64;j++){
+    int id=TrialLab.caseId(b,j),v=TrialLab.mode(b,j);
+    assertEquals(v,TrialLab.mode(7-b,63-j));
+    assertEquals(id,TrialLab.caseId(7-b,63-j));
+    assertFalse(byCase[id][v]);byCase[id][v]=true;
+    assertFalse(byPosition[j%8][v]);byPosition[j%8][v]=true;
+    if(j%8!=0){
+     int prev=TrialLab.mode(b,j-1);
+     assertFalse(pairs[prev][v]);pairs[prev][v]=true;
+    }
+   }
+  }
+ }
+ @Test public void variants()throws Exception{
+  for(int id=0;id<8;id++)for(int v=0;v<8;v++){
+   JSONArray arr=new JSONArray(TrialLab.adaptive(TrialLab.request(id,v),0));
+   assertEquals(v,arr.getJSONObject(0).getInt("variant"));
+   assertEquals(58,arr.getJSONObject(0).getInt("cut"));
+   assertEquals("Input:\n"+TrialLab.INPUT[id],arr.getJSONObject(1).getString("content"));
+   ChoiceLab.Row r=new ChoiceLab.Row("LAB 0 1 0 mass=1 direct="+(v&1)+" suffix=9 pad="+(v&1)+
+    " merged="+(v&2)+" overlap="+(v&4)+" depth=0 replay=0");
+   assertTrue(TrialLab.exercised(r,v));
+   assertFalse(TrialLab.exercised(r,v^2));
+  }
  }
  @Test public void memory(){
   assertEquals(819,TrialLab.expectedSlots(768));
@@ -54,8 +78,8 @@ public class TrialLabTest {
  }
  @Test public void partial(){
   long[][] s=new long[8][];
-  s[0]=new long[12];
-  assertTrue(TrialLab.summary(s).contains("n=12"));
+  s[0]=new long[64];
+  assertTrue(TrialLab.summary(s).contains("n=8 each"));
   assertTrue(TrialLab.summary(s).contains("2048 MiB  unavailable"));
  }
  @Test public void oldTruncationBoundary()throws Exception{

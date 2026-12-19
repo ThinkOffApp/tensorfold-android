@@ -21,6 +21,25 @@ fn feed(tail: ?*Tail, e: *Engine, ids: []const u32, begin: usize, end: usize, fi
     var i = begin;
     const unit: usize = if (e.has_mtp) 2 else 1;
     const cap = e.prefillChunkTokens();
+    if (tail != null and final and e.lab_variant & 1 != 0 and e.has_mtp) {
+        const n = end - begin;
+        const padded = n + (n & 1);
+        if (padded <= cap and padded <= @import("labstate.zig").limit) {
+            if (stop.load(.acquire)) return error.Cancelled;
+            var batch: [@import("labstate.zig").limit]u32 = undefined;
+            @memcpy(batch[0..n], ids[begin..end]);
+            // The last causal lane is unused on odd requests. Never continue from it.
+            if (padded > n) batch[n] = batch[n - 1];
+            try e.prefillChunk(batch[0..padded], 0);
+            tail.?.* = .{ .start = ns(), .tokens = 0 };
+            ATrace_beginSection("LF prefill head");
+            defer ATrace_endSection();
+            try e.projectLastPair(padded / 2);
+            e.lab_direct = true;
+            e.lab_pad = padded - n;
+            return if (padded > n) 0 else 1;
+        }
+    }
     while (cap >= unit and end - i >= unit + 1) {
         if (stop.load(.acquire)) return error.Cancelled;
         const n = @min(cap, (end - i - 1) / unit * unit);
@@ -48,7 +67,7 @@ fn feed(tail: ?*Tail, e: *Engine, ids: []const u32, begin: usize, end: usize, fi
     return stream;
 }
 
-pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, gpu: bool, eos: ?u32, eot: ?u32, stop: *Stop, buf: []u8) ![]const u8 {
+pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, eos: ?u32, eot: ?u32, stop: *Stop, buf: []u8) ![]const u8 {
     if (ids.len == 0 or ids.len > @import("labstate.zig").limit or ids.len + 10 >= e.MAX_CTX) return error.InvalidDecisionLength;
     const split: usize = if (cut < 0) ids.len -| @abs(cut) else @intCast(cut);
     if (split >= ids.len) return error.InvalidCut;
@@ -80,6 +99,7 @@ pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, gpu: bool, eos: ?u32, eo
     defer {
         e.decision_only = false;
         e.lab_gpu = false;
+        e.lab_variant = 0;
         if (!restored) chat.restore(e);
     }
     e.decision_only = true;
@@ -101,6 +121,13 @@ pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, gpu: bool, eos: ?u32, eo
     const before = e.lab_hmx;
     const fallback = e.lab_fallback;
     e.lab_gpu = gpu;
+    e.lab_variant = variant;
+    e.lab_direct = false;
+    e.lab_replay = false;
+    e.lab_pad = 0;
+    e.lab_saved = 0;
+    e.lab_overlap = 0;
+    e.lab_async_loads = 0;
     var tail: Tail = .{};
     var stream = blk: {
         ATrace_beginSection(if (gpu) "LF suffix GPU" else if (e.lab_short) "LF suffix short HMX" else "LF suffix auto");
@@ -131,6 +158,14 @@ pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, gpu: bool, eos: ?u32, eo
             lf_keys(&trace.keys,trace.refs);
             const look = try std.fmt.bufPrint(buf[offset+perf.len..], " aheadIssued={d} aheadUsed={d} ahead_us={d}", .{trace.chunk_sent,trace.chunk_used,trace.chunk_ns/1000});
             return buf[0 .. offset + perf.len + look.len];
+        }
+        if (depth == 0 and e.lab_pad != 0 and !e.lab_replay) {
+            // Restore a real last-token state before any bounded continuation.
+            e.lab_replay = true;
+            e.lab_variant &= 6;
+            if (split == 0) e.reset() else e.lab_prefix.restore(e);
+            stream = try feed(null, e, ids, split, ids.len, true, stop);
+            continue;
         }
         _ = try e.step(r.top, true);
         stream = 0;

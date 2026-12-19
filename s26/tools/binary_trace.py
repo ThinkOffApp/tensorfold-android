@@ -1,4 +1,4 @@
-"""Validate Lab 7's binary expert trace and summarize request coverage."""
+"""Validate Lab 8's binary expert trace and summarize request coverage."""
 import struct
 import sys
 import zlib

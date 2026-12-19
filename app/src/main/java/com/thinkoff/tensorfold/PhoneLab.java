@@ -20,7 +20,7 @@ final class PhoneLab {
  int failures,hmx,loads;
  boolean ready;
  PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
- static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab7-"+runId+".txt");}
+ static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab8-"+runId+".txt");}
  static void copy(Activity a, String runId){
   try{
    String report=new String(Files.readAllBytes(last(a,runId).toPath()),StandardCharsets.UTF_8);
@@ -43,7 +43,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   File copy=new File(dir,detailed?"LF-Lab7-"+runId+"-profile.zip":"LF-Lab7-"+runId+"-test.txt");
+   File copy=new File(dir,detailed?"LF-Lab8-"+runId+"-profile.zip":"LF-Lab8-"+runId+"-test.txt");
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
    Intent i=new Intent(Intent.ACTION_SEND).setType(detailed?"application/zip":"text/plain").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -101,8 +101,8 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   log("LF lab v7 pass="+runId+" cacheMiB="+java.util.Arrays.toString(TrialLab.BUDGETS)+" BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
-   log("Independent cache allocations. Three preparation decisions per block excluded. HMX threshold none/light/moderate=18/16/14 new tokens.");
+   log("LF lab v8 pass="+runId+" cacheMiB="+java.util.Arrays.toString(TrialLab.BUDGETS)+" BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   log("8 variants × 8 inputs × 8 allocations. Bits 1 direct, 2 fewer waits, 4 confirmed overlap. Three preparation decisions per block excluded. HMX threshold none/light/moderate=18/16/14 new tokens.");
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
    profile.start();EngineBridge.reset();log("Engine reset before pass");
    McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->{try{log("operations="+target.remote.list().size());}catch(Exception e){throw new IOException("Remote discovery failed");}});

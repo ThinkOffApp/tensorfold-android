@@ -2212,6 +2212,13 @@ pub const VkQwen4Engine = struct {
     lab_tokenizer: ?@import("tokenizer").Tokenizer = null,
     decision_only: bool = false,
     lab_gpu: bool = false,
+    lab_variant: u8 = 0,
+    lab_direct: bool = false,
+    lab_replay: bool = false,
+    lab_pad: usize = 0,
+    lab_saved: usize = 0,
+    lab_overlap: usize = 0,
+    lab_async_loads: u64 = 0,
     lab_short: bool = false,
     lab_hmx: u32 = 0,
     lab_fallback: u32 = 0,
@@ -3601,20 +3608,7 @@ pub const VkQwen4Engine = struct {
             if (L + 1 < eng.mc.layers) {
                 eng.recordFrontM2(eng.layers[L + 1]);
             } else if (want_logits) {
-                const pc_fn: PcWbNormM2 = .{ .hidden = eng.D, .streams = eng.S, .do_wb = 0, .round_hf = 1, .eps = eng.mc.eps, .inj_stride = INJ_STRIDE_B / 2 };
-                c.tf_vk_l0_dispatch(eng.vk, c.VK_PIPE_HC_WB_NORM_M2, eng.s_final_norm, &pc_fn, @sizeOf(PcWbNormM2), eng.S, 2, 1);
-                const pc_fd: PcQ8M2 = .{ .n = eng.LR, .k = eng.W, .out_off = 0, .act = 1, .streams = eng.S, .y_stride = eng.LR };
-                c.tf_vk_l0_dispatch(eng.vk, eng.p_gemv_m2, eng.s_final_down, &pc_fd, @sizeOf(PcQ8M2), (eng.LR + 15) / 16, 1, 1);
-                const pc_fu: PcUpMix = .{ .hidden = eng.D, .streams = eng.S, .k = eng.LR };
-                if (eng.q4_mode) {
-                    c.tf_vk_l0_dispatch(eng.vk, c.VK_PIPE_HC_UP_MIX_Q4_M2, eng.s_final_up, &pc_fu, @sizeOf(PcUpMix), (eng.D + 3) / 4, 1, 1);
-                } else {
-                    c.tf_vk_l0_dispatch_nb(eng.vk, c.VK_PIPE_HC_UP_MIX, eng.s_final_up, &pc_fu, @sizeOf(PcUpMix), (eng.D + 3) / 4, 1, 1);
-                    c.tf_vk_l0_dispatch_nb(eng.vk, c.VK_PIPE_HC_UP_MIX, eng.s_final_up_t1, &pc_fu, @sizeOf(PcUpMix), (eng.D + 3) / 4, 1, 1);
-                    c.tf_vk_l0_barrier(eng.vk);
-                }
-                const pc_lm: PcQ8M2 = .{ .n = eng.VOCAB, .k = eng.D, .out_off = 0, .act = 0, .streams = eng.S, .y_stride = eng.VOCAB };
-                c.tf_vk_l0_dispatch(eng.vk, eng.p_lm_m2, eng.s_lm_head, &pc_lm, @sizeOf(PcQ8M2), (eng.VOCAB + 15) / 16, 1, 1);
+                eng.recordPairHead();
                 const pc_am: PcArgmax = .{ .vocab = eng.VOCAB };
                 c.tf_vk_l0_dispatch_nb(eng.vk, c.VK_PIPE_ARGMAX_P1, eng.s_argmax_p1, &pc_am, @sizeOf(PcArgmax), 256, 1, 1);
                 c.tf_vk_l0_dispatch_nb(eng.vk, c.VK_PIPE_ARGMAX_P1, eng.s_argmax_p1_t1, &pc_am, @sizeOf(PcArgmax), 256, 1, 1);
@@ -3668,6 +3662,33 @@ pub const VkQwen4Engine = struct {
     fn copyBytes(eng: *VkQwen4Engine, set: i32, src_off: usize, dst_off: usize, bytes: usize) void {
         const pc: PcCopy = .{ .src_off = @intCast(src_off / 4), .dst_off = @intCast(dst_off / 4), .n = @intCast(bytes / 4) };
         c.tf_vk_l0_dispatch_nb(eng.vk, c.VK_PIPE_COPY_U32, set, &pc, @sizeOf(PcCopy), (pc.n + 255) / 256, 1, 1);
+    }
+
+    fn recordPairHead(eng: *VkQwen4Engine) void {
+        const pc_fn: PcWbNormM2 = .{ .hidden = eng.D, .streams = eng.S, .do_wb = 0, .round_hf = 1, .eps = eng.mc.eps, .inj_stride = INJ_STRIDE_B / 2 };
+        c.tf_vk_l0_dispatch(eng.vk, c.VK_PIPE_HC_WB_NORM_M2, eng.s_final_norm, &pc_fn, @sizeOf(PcWbNormM2), eng.S, 2, 1);
+        const pc_fd: PcQ8M2 = .{ .n = eng.LR, .k = eng.W, .out_off = 0, .act = 1, .streams = eng.S, .y_stride = eng.LR };
+        c.tf_vk_l0_dispatch(eng.vk, eng.p_gemv_m2, eng.s_final_down, &pc_fd, @sizeOf(PcQ8M2), (eng.LR + 15) / 16, 1, 1);
+        const pc_fu: PcUpMix = .{ .hidden = eng.D, .streams = eng.S, .k = eng.LR };
+        if (eng.q4_mode) {
+            c.tf_vk_l0_dispatch(eng.vk, c.VK_PIPE_HC_UP_MIX_Q4_M2, eng.s_final_up, &pc_fu, @sizeOf(PcUpMix), (eng.D + 3) / 4, 1, 1);
+        } else {
+            c.tf_vk_l0_dispatch_nb(eng.vk, c.VK_PIPE_HC_UP_MIX, eng.s_final_up, &pc_fu, @sizeOf(PcUpMix), (eng.D + 3) / 4, 1, 1);
+            c.tf_vk_l0_dispatch_nb(eng.vk, c.VK_PIPE_HC_UP_MIX, eng.s_final_up_t1, &pc_fu, @sizeOf(PcUpMix), (eng.D + 3) / 4, 1, 1);
+            c.tf_vk_l0_barrier(eng.vk);
+        }
+        const pc_lm: PcQ8M2 = .{ .n = eng.VOCAB, .k = eng.D, .out_off = 0, .act = 0, .streams = eng.S, .y_stride = eng.VOCAB };
+        c.tf_vk_l0_dispatch(eng.vk, eng.p_lm_m2, eng.s_lm_head, &pc_lm, @sizeOf(PcQ8M2), (eng.VOCAB + 15) / 16, 1, 1);
+    }
+
+    pub fn projectLastPair(eng: *VkQwen4Engine, units: usize) !void {
+        const ck = &(eng.ck orelse return error.PrefillChunkOff);
+        if (!eng.decision_only or ck.unit_tok != 2 or units == 0 or units * 2 > ck.max_tok) return error.BadPrefillChunk;
+        if (c.tf_vk_l0_begin(eng.vk) != 0) return error.VkBeginFailed;
+        eng.copyBytes(ck.s_h_in, (units - 1) * ck.h_bytes, 0, ck.h_bytes);
+        c.tf_vk_l0_barrier(eng.vk);
+        eng.recordPairHead();
+        if (c.tf_vk_l0_submit_wait(eng.vk) != 0) return error.VkSubmitFailed;
     }
 
     pub fn prefillChunkTokens(eng: *VkQwen4Engine) u32 {
@@ -4471,7 +4492,20 @@ pub const VkQwen4Engine = struct {
                 eng.ec.lab_n=0;
                 eng.ec.lab_prior[L]=counts;
             }
-            const use_overlap = ck.moe_mb_on and fast_a5 and ck.s_combine_mb >= 0 and n_u >= 16;
+            const reduce = eng.lab_variant & 2 != 0;
+            const extend = eng.lab_variant & 4 != 0 and ut == 2 and ck.hc_mb_on and ls.s_sh_gua_mb >= 0 and ls.s_sh_down_mb >= 0;
+            const use_overlap = ck.moe_mb_on and (fast_a5 or extend) and ck.s_combine_mb >= 0 and n_u >= 16;
+            // Non-batched router snapshots are complete after the Phase A fence.
+            if (!fast_a5 and use_overlap) {
+                for (0..n_units) |u| {
+                    const sb = u * ck.snap_stride;
+                    @memcpy(ck.b_h.ptr[u * ck.h_bytes ..][0..ck.h_bytes], ck.b_snap.ptr[sb..][0..ck.h_bytes]);
+                    @memcpy(ck.b_mlp_mixed_mb.ptr[u * ck.sz_mixed ..][0..ck.sz_mixed], ck.b_snap.ptr[sb + ck.off_mixed ..][0..ck.sz_mixed]);
+                    @memcpy(ck.b_picks_mb.ptr[u * ck.sz_picks ..][0..ck.sz_picks], ck.b_snap.ptr[sb + ck.off_picks ..][0..ck.sz_picks]);
+                    @memcpy(ck.b_wts_mb.ptr[u * ck.sz_picks ..][0..ck.sz_picks], ck.b_snap.ptr[sb + ck.off_wts ..][0..ck.sz_picks]);
+                    @memcpy(ck.b_mlp_inj_mb.ptr[u * ck.sz_inj ..][0..ck.sz_inj], ck.b_snap.ptr[sb + ck.off_inj ..][0..ck.sz_inj]);
+                }
+            }
             if (fast_a5 and !use_overlap) {
                 for (0..n_units) |u| {
                     const sb = u * ck.snap_stride;
@@ -4485,7 +4519,13 @@ pub const VkQwen4Engine = struct {
             const misses0 = eng.ec.misses;
             const k2s = eng.ec.key_to_slot[L * 256 ..][0..256];
             if (use_overlap) {
-                // Overlapped 4-batch ping-pong Phase B + Phase C (100% bit-exact):
+                if (extend) {
+                    eng.lab_overlap += 1;
+                    // Retain slot and token indices. Schedule resident experts first,
+                    // so later confirmed reads can run during the routed GPU work.
+                    @import("labplan.zig").residentFirst(order[0..n_u], k2s);
+                }
+                // Overlapped multi-batch ping-pong Phase B + Phase C (100% bit-exact):
                 // Step 0: Launch shared MLP async on GPU while CPU+UFS loads Batch 0 experts.
                 // Step b (0..3): Wait previous GPU batch, launch Batch b routed MoE async while loading Batch b+1.
                 // Final batch appends combine_mb + wb_mb and waits.
@@ -4529,6 +4569,10 @@ pub const VkQwen4Engine = struct {
                 };
 
                 const n_batches: usize = blk: {
+                    if (reduce) {
+                        eng.lab_saved += 2;
+                        break :blk 2;
+                    }
                     if (std.c.getenv("TF_VK_OVERLAP_BATCHES")) |v| {
                         const nb = std.fmt.parseInt(usize, std.mem.span(v), 10) catch 4;
                         break :blk @max(@as(usize, 2), @min(@as(usize, 16), nb));
@@ -4539,8 +4583,10 @@ pub const VkQwen4Engine = struct {
                     const b0 = (bi * n_u) / n_batches;
                     const b1 = ((bi + 1) * n_u) / n_batches;
                     const tbl0: u64 = if (do_prof) nowNs() else 0;
+                    const loads_before = eng.ec.loads;
                     const np = try eng.ec.demandChunk(&eng.r, L, order[b0..b1], &counts, ck.pin_list[total_pin..]);
                     if (do_prof) t_b_load_ns += nowNs() - tbl0;
+                    if (extend) eng.lab_async_loads += eng.ec.loads - loads_before;
                     total_pin += np;
 
                     const use_alt = (bi & 1) == 1;
@@ -4737,7 +4783,10 @@ pub const VkQwen4Engine = struct {
                         .half_slots = eng.ec.half_slots,
                     };
                     c.tf_vk_l0_dispatch(vk, c.VK_PIPE_MOE_DOWN_MB, ck.s_moe_down_mb, &pc_md_mb, @sizeOf(PcMoeDownMb), (eng.D + 3) / 4, n_moe_tiles, 1);
-                    if (do_prof) {
+                    // Dispatch already inserts a shader barrier. Omit only the
+                    // extra host fence used to split the profiler measurement.
+                    if (do_prof and reduce) eng.lab_saved += 1;
+                    if (do_prof and !reduce) {
                         if (c.tf_vk_l0_submit_wait(vk) != 0) return error.VkSubmitFailed;
                         t_c_routed_ns += nowNs() - tpc0;
                         if (c.tf_vk_l0_begin(vk) != 0) return error.VkBeginFailed;

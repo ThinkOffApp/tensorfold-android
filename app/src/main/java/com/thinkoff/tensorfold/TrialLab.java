@@ -8,16 +8,25 @@ import static com.thinkoff.tensorfold.PhoneLab.require;
 /** Same workload, fresh engine at each real allocation, mirrored visit order. */
 final class TrialLab {
  static final int[] BUDGETS={1024,2048,768,1536,1536,768,2048,1024};
- static final int PREP=3, COUNT=12;
- // First and last triplets repeat the three changing-input cases from Lab 6.
+ static final int PREP=3, MODES=8, COUNT=64;
  static final String[] INPUT={
   CASES[1],CASES[0],CASES[2],
   "Wonderful!", "Broken.", "Tuesday.",
-  "The new keyboard feels excellent and sounds great.",
   "The subscription was expensive and the support team ignored me.",
-  "The server accepts JSON requests. Each record contains a date, a numeric identifier, and a list of strings. The response contains the number of records processed.",
-  CASES[1],CASES[0],CASES[2]
+  "The server accepts JSON requests. Each record contains a date, a numeric identifier, and a list of strings. The response contains the number of records processed."
  };
+ static final int[] LABEL={0,1,2,0,1,2,1,2};
+ // Williams design. Balance position and immediate predecessor within each
+ // block, then mirror the entire measurement order on the return visit.
+ private static final int[] ORDER={0,1,7,2,6,3,5,4};
+ static int index(int block,int j){return block<4?j:COUNT-1-j;}
+ static int caseId(int block,int j){return index(block,j)/MODES;}
+ static int mode(int block,int j){
+  return (ORDER[index(block,j)%MODES]+caseId(block,j)+Math.min(block,7-block)*2)%MODES;
+ }
+ static String request(int id,int mode){
+  return compact(INPUT[id]).replace("\"cut\":","\"variant\":"+mode+",\"cut\":");
+ }
  // Status 0: Vulkan won through 17. Light was mixed. Moderate: HMX won from 14.
  static int cutoff(int thermal){
   if(thermal<0)return 17; // original dispatch when status is unavailable
@@ -62,29 +71,44 @@ final class TrialLab {
    int before=lab.loads;
    lab.chat();
    require(lab.loads==before+1,"fresh engine required");
-   long[] times=new long[COUNT],shortTimes=new long[6];
-   int right=0,hmx=0,miss=0,loads=0;
+   long[] times=new long[COUNT];
+   Row[][] rows=new Row[INPUT.length][MODES];
+   int right=0,hmx=0,invalid=0;
    for(int j=-PREP;j<COUNT;j++){
     boolean warm=j<0;
-    int id=warm?j+PREP:j;
-    lab.tags=" pass=7 block="+block+" caseId="+id+" warmup="+(warm?1:0);
-    Row r=new Row(lab.infer(ChoiceLab.compact(INPUT[id])));
+    int id=warm?j+PREP:caseId(block,j);
+    int v=warm?0:mode(block,j);
+    lab.tags=" pass=8 block="+block+" caseId="+id+" order="+j+" requestedVariant="+v+" warmup="+(warm?1:0);
+    Row r=new Row(lab.infer(request(id,v)));
     verify(r,lab.dispatchStatus,mb,warm);
+    require(field(r.raw,"variant")==v,"wrong native variant");
     if(warm)continue;
-    times[j]=lab.lastMs;
-    if(j<3 || j>=9)shortTimes[j<3?j:j-6]=lab.lastMs;
-    if(r.winner==id%3 && r.mass>=0.10)right++;
+    times[id*MODES+v]=lab.lastMs;
+    rows[id][v]=r;
+    if(r.winner==LABEL[id] && r.mass>=0.10)right++;
     hmx+=field(r.raw,"hmx");
-    miss+=field(r.raw,"misses");
-    loads+=field(r.raw,"loads");
+    if(!exercised(r,v)){
+     lab.log("INVALID block="+block+" caseId="+id+" variant="+v+" incomplete path");
+     invalid++;
+    }
    }
    lab.tags="";
-   lab.log(stats("Cache "+mb+" MiB block="+block,times)+" reliable="+right+"/"+COUNT+
-     " hmx="+hmx+" misses="+miss+" loads="+loads);
-   lab.log(stats("Short "+mb+" MiB",shortTimes));
+   int changed=0,topChanges=0;
+   double maxP=0,maxMass=0;
+   for(Row[] group:rows)for(Row r:group){
+    Row base=group[0];
+    if(r.winner!=base.winner)changed++;
+    if(field(r.raw,"top")!=field(base.raw,"top"))topChanges++;
+    for(int k=0;k<3;k++)maxP=Math.max(maxP,Math.abs(r.p[k]-base.p[k]));
+    maxMass=Math.max(maxMass,Math.abs(r.mass-base.mass));
+   }
+   lab.log("Matrix "+mb+" MiB block="+block+" reliable="+right+"/"+COUNT+
+     " hmx="+hmx+" invalid="+invalid+" winnerChanges="+changed+" topChanges="+topChanges+
+     " maxProbabilityDelta="+maxP+" maxMassDelta="+maxMass);
    require(lab.continued().equals(lab.baseline) && lab.lastPrefix==lab.controlReuse && lab.lastPrefix>0,"chat continuation changed");
    require(lab.loads==before+1,"unexpected reload");
-   require(right==COUNT && hmx>0 && hmx<COUNT,"accuracy or accelerator coverage");
+   require(right==COUNT && hmx>0 && hmx<COUNT && invalid==0 && changed==0 && topChanges==0 &&
+     maxP<=0.01 && maxMass<=0.01,"accuracy, score drift or coverage");
    lab.completed++;
    lab.scores[block]=times;
   }finally{
@@ -92,20 +116,25 @@ final class TrialLab {
    lab.inSweep=false;
   }
  }
+ static boolean exercised(Row r,int v){
+  String s=r.raw;
+  return field(s,"direct")==(v&1) && field(s,"pad")==((v&1)&field(s,"suffix"))
+    && (field(s,"merged")>0)==((v&2)!=0) && (field(s,"overlap")>0)==((v&4)!=0)
+    && field(s,"depth")==0 && field(s,"replay")==0;
+ }
  static String summary(long[][] scores){
-  StringBuilder s=new StringBuilder("Median ms · mixed inputs");
+  StringBuilder s=new StringBuilder("Median ms · baseline → all three");
   for(int mb:new int[]{768,1024,1536,2048}){
-   int used=0;
-   long[] times=new long[COUNT*2];
-   for(int b=0;b<BUDGETS.length;b++)if(BUDGETS[b]==mb && scores[b]!=null){
-    System.arraycopy(scores[b],0,times,used,COUNT);
-    used+=COUNT;
-   }
    s.append("\n").append(mb).append(" MiB  ");
-   if(used==0)s.append("unavailable");
-   else {
+   for(int v:new int[]{0,7}){
+    int used=0;
+    long[] times=new long[INPUT.length*2];
+    for(int b=0;b<BUDGETS.length;b++)if(BUDGETS[b]==mb && scores[b]!=null)
+     for(int i=0;i<INPUT.length;i++)times[used++]=scores[b][i*MODES+v];
+    if(used==0){s.append("unavailable");break;}
     Arrays.sort(times,0,used);
-    s.append((times[used/2-1]+times[used/2])/2.0).append(" (n=").append(used).append(")");
+    s.append((times[used/2-1]+times[used/2])/2.0);
+    if(v==0)s.append(" → ");else s.append(" (n=").append(used).append(" each)");
    }
   }
   return s.toString();
