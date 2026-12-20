@@ -58,6 +58,11 @@ pub const State = struct {
         const n = e.b_ple_tail.len / banks;
         self.part(mode, e.b_ple_tail.ptr[n * self.bank ..][0..n]);
     }
+    pub fn fullBytes(e: anytype) usize {
+        var probe: State = .{ .full = true, .pos = e.pos, .bank = e.cur_bank };
+        probe.walk(e, .size);
+        return probe.used;
+    }
     pub fn save(self: *State, e: anytype) !void {
         self.len = 0;
         self.pos = e.pos;

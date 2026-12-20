@@ -14,6 +14,13 @@ public class CalloTurnTest {
             (choice.equals("A")?"[0.9,0.07,0.03]":"[0.1,0.85,0.05]")+"}";
         return t;
     }
+    @Test public void checkpointBudget(){
+        assertEquals(512,EngineSetup.expertBudget(0,true,1024));
+        assertEquals(1024,EngineSetup.expertBudget(0,false,1024));
+        assertEquals(2048,EngineSetup.expertBudget(2048,true,1024));
+        assertTrue(AnswerLab.service(0,10).endsWith("Requested job=110"));
+        assertFalse(AnswerLab.service(0,10).equals(AnswerLab.service(1,10)));
+    }
     @Test public void eligibilityAndFixtures(){
         for(int i=0;i<12;i++){
             assertNotNull(AnswerLab.openGold(i));

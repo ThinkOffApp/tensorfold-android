@@ -155,6 +155,12 @@ final class EngineSetup {
         return automaticCache;
     }
 
+    static final int HOT_MIB = 512;
+    static int expertBudget(int setting, boolean sharedModel, int automatic) {
+        if (setting != 0) return setting;
+        return sharedModel ? HOT_MIB : automatic;
+    }
+
     static void apply(Context c, boolean fastMode, int maxTokens) {
         // The NPU library is built for Hexagon v81 (Snapdragon 8 Elite Gen 5, SM8850), the only chip it was run on
         // (S26 Ultra, Fold8). Other Snapdragons read the prompt on the GPU. A Fold7 (SM8750, Hexagon v79) crashed
@@ -189,11 +195,12 @@ final class EngineSetup {
             else Os.unsetenv("TF_VK_Q2_PACK");
             // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
             // on the next turn. From olekslev's PR #1.
-            Os.setenv("TF_LF_SHARED", "on", true);
+            boolean sharedModel = npu && ModelSpec.current(c) == ModelSpec.QWEN4;
+            Os.setenv("TF_LF_SHARED", sharedModel ? "on" : "single", true);
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
             // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android
             // closed the app in the middle of a talk (16 Dec 2026, LOW_MEMORY).
-            if (cacheMb == 0) cacheMb = automaticCacheMb(c);
+            cacheMb = expertBudget(cacheMb, sharedModel, cacheMb == 0 && !sharedModel ? automaticCacheMb(c) : 0);
             if (cacheMb >= 256) Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
             else Os.unsetenv("TF_VK_CACHE_MB");
             // The NPU looks for its kernel library in the app's own native library folder first.

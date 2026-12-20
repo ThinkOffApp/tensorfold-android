@@ -149,7 +149,7 @@ final class EngineBridge {
                         android.os.SystemClock.sleep(300);
                         android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
                         manager.getMemoryInfo(m);
-                        android.util.Log.i("TensorFold", "Expert trim bytes=" + freed + " remainingMiB=" + (m.availMem >> 20));
+                        android.util.Log.i("TensorFold", "Cache trim bytes=" + freed + " remainingMiB=" + (m.availMem >> 20));
                         if (!LabMemory.pressured(m.availMem >> 20, m.threshold >> 20, m.lowMemory)) return;
                     }
                     // Unsupported, already trimmed, or still under pressure.

@@ -52,3 +52,92 @@ test "restore active bank, full attention and MTP beyond decision limit" {
         if (i == 2 or i == 3 or i == 5 or i == 6) try std.testing.expect(b[1152] == 0);
     }
 }
+
+test "pool checks lookahead, chooses longest exact prefix, and trims LRU by bytes" {
+    const pool_mod = @import("chat_pool.zig");
+    var pool: pool_mod.Pool = .{};
+    defer pool.clear();
+    pool.configure(512, false);
+    try std.testing.expectEqual(512 * pool_mod.mib, pool.budget);
+    var storage: [1200]u8 = @splat(42);
+    const b = Buf{ .ptr = &storage, .len = storage.len };
+    var eng = Engine{
+        .layers = .{.{ .b_state = b, .b_conv = b, .lab_k = b, .lab_v = b }},
+        .b_ple_tail = b,
+        .mtp = .{ .kc = b, .vc = b, .b_saved_h = b },
+    };
+    const ids = &eng.stepped_ids;
+    try std.testing.expect(try pool.insert(&eng, ids));
+    const cost = pool.bytes;
+    ids[576] = 99;
+    try std.testing.expect(pool.lookup(ids) == null);
+    ids[576] = 11;
+    try std.testing.expect(pool.lookup(ids[0..576]) == null);
+    eng.pos = 384;
+    eng.stepped_len = 384;
+    eng.mtp_pos = 384;
+    try std.testing.expect(try pool.insert(&eng, ids));
+    try std.testing.expectEqual(576, pool.lookup(ids).?.len);
+    ids[500] = 33;
+    try std.testing.expectEqual(384, pool.lookup(ids).?.len);
+    ids[500] = 11;
+    pool.limit(cost, 8);
+    try std.testing.expectEqual(384, pool.lookup(ids).?.len);
+    try std.testing.expectEqual(1, pool.evictions);
+    try std.testing.expect(try pool.insert(&eng, ids));
+    try std.testing.expectEqual(1, pool.count);
+    ids[0] = 13;
+    try std.testing.expect(pool.lookup(ids) == null);
+    try std.testing.expect(try pool.insert(&eng, ids));
+    try std.testing.expectEqual(2, pool.evictions);
+    try std.testing.expect(pool.pressure() > 0);
+    pool.configure(512, false);
+    try std.testing.expect(pool.count == 0 and pool.bytes == 0 and pool.capacity == 1);
+    pool.limit(1, 8);
+    try std.testing.expect(!try pool.insert(&eng, ids));
+}
+
+test "two switching blocks start cold and the multi-entry arm reuses all six repeats" {
+    const pool_mod = @import("chat_pool.zig");
+    var pool: pool_mod.Pool = .{};
+    defer pool.clear();
+    for ([_]usize{ 768, 1024, 2048 }, [_]usize{ 256, 96, 96 }) |experts, expected| {
+        pool.configure(experts, false);
+        try std.testing.expectEqual(expected * pool_mod.mib, pool.budget);
+    }
+    var storage: [1200]u8 = @splat(42);
+    const b = Buf{ .ptr = &storage, .len = storage.len };
+    var eng = Engine{
+        .layers = .{.{ .b_state = b, .b_conv = b, .lab_k = b, .lab_v = b }},
+        .b_ple_tail = b,
+        .mtp = .{ .kc = b, .vc = b, .b_saved_h = b },
+    };
+    for (0..2) |block| {
+        for (0..2) |arm| {
+            const multi = arm == block;
+            for (0..6) |i| {
+                pool.configure(512, !multi or i == 0);
+                const key: u8 = @intCast(3 * block + i % 3);
+                eng.stepped_ids[0] = key;
+                eng.stepped_ids[590] = @intCast(i);
+                const ids = &eng.stepped_ids;
+                if (pool.lookup(ids)) |snapshot| {
+                    try std.testing.expect(multi and i >= 3);
+                    storage[0] = 255;
+                    snapshot.restore(&eng);
+                    try std.testing.expectEqual(key, storage[0]);
+                } else {
+                    try std.testing.expect(!multi or i < 3);
+                    storage[0] = key;
+                    try std.testing.expect(try pool.insert(&eng, ids));
+                }
+                try std.testing.expectEqual(if (multi) @min(i + 1, 3) else @as(usize, 1), pool.count);
+            }
+        }
+    }
+    const size = pool.bytes;
+    try std.testing.expectEqual(size, pool.pressure());
+    pool.configure(512, false);
+    try std.testing.expectEqual(96 * pool_mod.mib, pool.budget);
+    try std.testing.expect(pool.lookup(&eng.stepped_ids) == null);
+}

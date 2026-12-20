@@ -83,7 +83,7 @@ final class AnswerLab {
         int pos=0;
         for(int arm:policies(group,id)){
             lab.guard();
-            lab.progress("Beta 24 · "+(completed+1)+"/76 · "+new String[]{"Short answers","One-letter choices","HumanEval JS"}[group]);
+            lab.progress("Beta 25 · "+(completed+1)+"/76 · "+new String[]{"Short answers","One-letter choices","HumanEval JS"}[group]);
             CalloTurn turn=session();
             int startSeq=lab.profile.sequence+1;
             int thermal=lab.profile.thermal();
@@ -102,7 +102,7 @@ final class AnswerLab {
                 upstream++;
                 lab.log("UPSTREAM_SCORE seq="+startSeq+" scores="+turn.scores);
             }
-            lab.log("TURN24 group="+group+" id="+id+" task="+(group==2?task.getInt("id"):group==0?OPEN[id]:id)+
+            lab.log("TURN25 group="+group+" id="+id+" task="+(group==2?task.getInt("id"):group==0?OPEN[id]:id)+
                 " pos="+pos+" arm="+arm+" firstSeq="+startSeq+" lastSeq="+lab.profile.sequence+
                 " path="+turn.path+" status="+status+" cap="+lab.replyLimit+" tokens="+turn.tokens+
                 " shortTokens="+turn.shortTokens+" stop="+turn.stop+" calls="+turn.calls+" thermal="+thermal+
@@ -141,7 +141,7 @@ final class AnswerLab {
                 if(id>0)require(row.getInt("reuse")==59,"prefix evicted");
                 boolean right=row.getString("choice").equals(ValueLab.CHOICE[id][4]);
                 if(right){if(t.budget==0)fastCorrect++;else thinkCorrect++;}
-                lab.log("THINK24 id="+id+" pos="+pos+" seq="+lab.profile.sequence+" ms="+t.decisionMs+
+                lab.log("THINK25 id="+id+" pos="+pos+" seq="+lab.profile.sequence+" ms="+t.decisionMs+
                     " right="+(right?1:0)+" accepted="+accepted+" scores="+row);
             }
             pairs++;
@@ -170,7 +170,7 @@ final class AnswerLab {
         }
         queuedMs=pending.scores.getLong("wait_ms");
         require(slot==1 && pending.scores.getInt("slot")==0 && queuedMs>0,"slot isolation");
-        lab.log("QUEUE24 longer="+longer+" agent="+slot+" wait_ms="+queuedMs+" total_ms="+pending.decisionMs+" scores="+pending.scores);
+        lab.log("QUEUE25 longer="+longer+" agent="+slot+" wait_ms="+queuedMs+" total_ms="+pending.decisionMs+" scores="+pending.scores);
     }
 
     static final String[][] FRESH={
@@ -200,12 +200,12 @@ final class AnswerLab {
             boolean right=f[4].equals(ValueLab.clean(t.answer));
             if(!known && right)adaptiveCorrect++;
             if(!known && t.fast!=null)retried++;
-            lab.log((known?"RETRY24":"ADAPT24")+" id="+id+" ms="+(CalloTurn.now()-start)+" retry="+(t.fast!=null?1:0)+
+            lab.log((known?"RETRY25":"ADAPT25")+" id="+id+" ms="+(CalloTurn.now()-start)+" retry="+(t.fast!=null?1:0)+
                     " right="+(right?1:0)+" path="+t.path+" gold="+f[4]+" scores="+(t.fast==null?t.scores:t.fast));
         }
     }
 
-    int reused,matched,correctPrefix;
+    int reused,matched,correctPrefix,editMatches;
     static String document(int group,boolean edit){
         StringBuilder s=new StringBuilder(group==0?"Read the service log. Return only the requested HTTP status as digits.\n":
                 "Read these JavaScript definitions and evaluate the requested expression. Return only the integer.\n");
@@ -226,9 +226,10 @@ final class AnswerLab {
         String result=lab.infer(messages.toString());
         boolean ok=gold.equals(ValueLab.clean(result));
         if(ok)correctPrefix++;
-        lab.log("PREFIX24 group="+group+" id="+id+" mode="+mode+" kind="+kind+" seq="+lab.profile.sequence+
+        lab.log("PREFIX25 group="+group+" id="+id+" mode="+mode+" kind="+kind+" seq="+lab.profile.sequence+
             " ms="+lab.lastMs+" wall="+(CalloTurn.now()-start)+" first="+lab.firstMs+" decode="+lab.decodeMs+
             " tokens="+lab.generated+" reused="+lab.lastPrefix+" right="+(ok?1:0)+" hash="+result.hashCode()+
+            " source="+lab.poolSource+" entries="+lab.poolEntries+" bytes="+lab.poolBytes+
             " thermal="+lab.dispatchStatus+" batteryDeciC="+lab.profile.batteryTemperature()+
             " pss="+android.os.Debug.getPss()+" free="+(lab.memory().availMem>>20));
         return result;
@@ -246,14 +247,15 @@ final class AnswerLab {
                     CalloTurn t=session();
                     t.budget=16;
                     t.decide(openQuestion(0),null);
-                    lab.log("INTERLEAVE24 group="+g+" ms="+t.decisionMs+" scores="+t.scores);
+                    lab.log("INTERLEAVE25 group="+g+" ms="+t.decisionMs+" scores="+t.scores);
                 }
                 JSONArray input=new JSONArray().put(McpLab.msg("user",doc+query(g,id)));
                 String gold=g==0?(id%5==0?"503":"200"):Integer.toString(id+10);
                 String previous=null;
                 for(String mode:((pos+g)%2==0?new String[]{"on","off"}:new String[]{"off","on"})){
                     String result=probe(g,id,mode,"pair",input,gold);
-                    if(mode.equals("on") && lab.lastPrefix>0)reused++;
+                    if(mode.equals("on") && lab.lastPrefix>0 && lab.poolSource.equals("shared"))reused++;
+                    if(mode.equals("off"))require(lab.lastPrefix==0,"unexpected control hit");
                     if(previous!=null && result.equals(previous))matched++;
                     previous=result;
                 }
@@ -263,18 +265,79 @@ final class AnswerLab {
             String reply=probe(g,0,"on","edit",edited,g==0?"200":"17");
             require(lab.lastPrefix==0,"stale checkpoint accepted");
             String full=probe(g,0,"off","edit",edited,g==0?"200":"17");
-            lab.log("EDIT24 group="+g+" equal="+reply.equals(full));
+            if(reply.equals(full))editMatches++;
+            lab.log("EDIT25 group="+g+" equal="+reply.equals(full));
             edited.put(McpLab.msg("assistant",reply)).put(McpLab.msg("user",query(g,5)));
             String follow=probe(g,5,"on","follow",edited,g==0?"503":"15");
             String reference=probe(g,5,"off","follow",edited,g==0?"503":"15");
-            lab.log("FOLLOW24 group="+g+" equal="+follow.equals(reference));
+            if(follow.equals(reference))editMatches++;
+            lab.log("FOLLOW25 group="+g+" equal="+follow.equals(reference));
         }
-        require(reused==8 && lab.loads==1 && lab.fallbacks==0 && lab.budgets==lab.profile.sequence,"prefix coverage or backend drift");
+        require(reused==8 && matched==8 && editMatches==4 && lab.loads==1 && lab.fallbacks==0 && lab.budgets==lab.profile.sequence,"prefix coverage or backend drift");
+    }
+
+    int multiHits,switchMatches;
+    long released;
+    static String service(int doc,int job){
+        return "Service "+(char)('A'+doc)+"\n"+document(0,false)+query(0,job);
+    }
+    String request(String text)throws Exception{
+        return lab.infer(new JSONArray().put(McpLab.msg("user",text)).toString());
+    }
+    void switching()throws Exception{
+        // Reverse arm order in the second block. Start each arm with one fresh entry.
+        for(int block=0;block<2;block++){
+            String[] reference=new String[6];
+            for(int arm=0;arm<2;arm++){
+                boolean multi=arm==block;
+                for(int i=0;i<6;i++){
+                    int doc=i%3, job=i<3?10:17;
+                    lab.shared=multi && i>0?"on":"single";
+                    String answer=request(service(3*block+doc,job));
+                    boolean equal=arm==0 || reference[i].equals(answer);
+                    if(arm==0)reference[i]=answer;
+                    else if(equal)switchMatches++;
+                    boolean hit=lab.poolSource.equals("shared");
+                    if(multi && hit)multiHits++;
+                    lab.log("SWITCH25 block="+block+" arm="+arm+" mode="+(multi?"multi":"single")+
+                        " round="+(i/3)+" doc="+doc+" seq="+lab.profile.sequence+" source="+lab.poolSource+
+                        " reused="+lab.lastPrefix+" ms="+lab.lastMs+" first="+lab.firstMs+" tokens="+lab.generated+
+                        " right="+((job==10?"503":"200").equals(ValueLab.clean(answer))?1:0)+" equal="+equal+
+                        " entries="+lab.poolEntries+" bytes="+lab.poolBytes+" cap="+lab.poolCap+" evictions="+lab.poolEvictions+
+                        " thermal="+lab.dispatchStatus+" batteryDeciC="+lab.profile.batteryTemperature());
+                    boolean expected=multi && i>=3;
+                    require((expected?hit && lab.lastPrefix>0:lab.poolSource.equals("saved") && lab.lastPrefix==0)
+                        && lab.poolEntries==(multi?Math.min(3,i+1):1),"unexpected switching state");
+                }
+            }
+        }
+        require(multiHits==6 && switchMatches==12,"checkpoint coverage or output mismatch");
+    }
+    void pressure()throws Exception{
+        lab.shared="on";
+        int initial=lab.poolEvictions,last=-1;
+        for(int doc=6;doc<15 && lab.poolEvictions==initial;doc++){
+            request(service(doc,10));
+            last=doc;
+            require(lab.poolSource.equals("saved") && lab.poolCap==512*1024*1024,"missing pool save");
+        }
+        require(last>=6 && lab.poolEvictions>initial,"no eviction observed");
+        request(service(last,17));
+        require(lab.poolSource.equals("shared"),"lost newest entry");
+        int before=lab.poolBytes;
+        released=EngineBridge.trimExpertsForLab();
+        request("Reply with only 42.");
+        lab.log("PRESSURE25 before="+before+" released="+released+" after="+lab.poolBytes+
+            " entries="+lab.poolEntries+" cap="+lab.poolCap+" evictions="+(lab.poolEvictions-initial));
+        require(released==before && before>0 && lab.poolEntries==0 && lab.poolBytes==0 &&
+            lab.poolCap==96*1024*1024,"pressure release or reduced cap failed");
+        require(lab.poolRows==lab.profile.sequence && lab.budgets==lab.profile.sequence &&
+            lab.loads==1 && lab.hmx>0 && lab.fallbacks==0,"pool trace, expert allocation or backend drift");
     }
 
     void run(){
         try{
-            lab.check("2/40 · Start Python and verify upstream Callo",()->{
+            lab.check("2/42 · Start Python and verify upstream Callo",()->{
                 lab.infer(new JSONArray().put(McpLab.msg("user","Reply with the number 42.")).toString());
                 long start=CalloTurn.now();
                 String version=CalloTurn.module(lab.a).get("VERSION").toString();
@@ -286,10 +349,10 @@ final class AnswerLab {
                 require(warm.scores.getInt("passes")==1,"missing inference");
             });
             if(lab.failures!=0 || lab.stop){lab.log("SKIP after startup failure or cancellation");return;}
-            lab.check("3/40 · Upstream classification",this::routes);
+            lab.check("3/42 · Upstream classification",this::routes);
             for(int i=0;i<32 && !lab.stop;i++){
                 final int group=i/12,id=i%12;
-                lab.check((4+i)+"/40 · "+new String[]{"Direct or hand off","Closed choice","Code"}[group],()->{
+                lab.check((4+i)+"/42 · "+new String[]{"Direct or hand off","Closed choice","Code"}[group],()->{
                     if(group!=2){block(group,id,null,null);return;}
                     JSONArray tasks=new JSONArray(new String(PhoneLab.read(lab.a.getAssets().open("humaneval14.json")),StandardCharsets.UTF_8));
                     try(JavaScriptSandbox box=JavaScriptSandbox.isSupported()?
@@ -298,20 +361,22 @@ final class AnswerLab {
                     }
                 });
             }
-            lab.check("36/40 · Thinking off versus 16 tokens",this::reasoning);
-            lab.check("37/40 · Queue a decision during agent work",()->{contention(false);contention(true);});
-            lab.check("38/40 · Fresh adaptive questions",this::fresh);
-            lab.check("39/40 · Coverage",()->{
+            lab.check("36/42 · Thinking off versus 16 tokens",this::reasoning);
+            lab.check("37/42 · Queue a decision during agent work",()->{contention(false);contention(true);});
+            lab.check("38/42 · Fresh adaptive questions",this::fresh);
+            lab.check("39/42 · Coverage",()->{
                 require(pairs==12 && queuedMs>0,"missing upstream tests");
                 require(scored==24 && completed==76 && upstream==24 && lab.profile.sequence==calls+1,"incomplete run");
                 require(lab.budgets==lab.profile.sequence && lab.loads==1 && lab.hmx>0 && lab.fallbacks==0,"cache or engine drift");
             });
-            lab.check("40/40 · Shared prompt comparison",this::checkpoints);
+            lab.check("40/42 · Shared prompt comparison",this::checkpoints);
+            lab.check("41/42 · Alternate three service logs",this::switching);
+            lab.check("42/42 · Eviction and memory release",this::pressure);
         }finally{lab.replyLimit=96;lab.shared="on";}
     }
 
     String summary(){
-        StringBuilder s=new StringBuilder("Prefix hits "+reused+"/8 · identical "+matched+"/8 · graded "+correctPrefix+"/26 · Adaptive "+adaptiveCorrect+"/12 · retries "+retried+"\nChoice accuracy off "+fastCorrect+"/12 · thinking "+thinkCorrect+"/12 · queue "+queuedMs+" ms\nCallo routes "+scored+"/24 · correct "+raw+" → "+guarded+" · false direct "+unsafe+
+        StringBuilder s=new StringBuilder("Switch hits "+multiHits+"/6 · identical "+switchMatches+"/12 · released "+(released>>20)+" MiB\nPrefix hits "+reused+"/8 · identical "+matched+"/8 · graded "+correctPrefix+"/26 · Adaptive "+adaptiveCorrect+"/12 · retries "+retried+"\nChoice accuracy off "+fastCorrect+"/12 · thinking "+thinkCorrect+"/12 · queue "+queuedMs+" ms\nCallo routes "+scored+"/24 · correct "+raw+" → "+guarded+" · false direct "+unsafe+
             "\nTurns "+completed+"/76 · direct "+direct+"/12 · one-pass choices "+choice+"/12 · code stops "+stopped);
         for(int g=0;g<3;g++){
             s.append("\n").append(new String[]{"Short","Choice","Code"}[g]);

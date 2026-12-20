@@ -102,6 +102,7 @@ pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, 
         ATrace_beginSection("LF save chat");
         defer ATrace_endSection();
         try chat.save(e);
+        e.temp_checkpoint = chat.data.len;
     }
     const t1 = ns();
     var restored = false;

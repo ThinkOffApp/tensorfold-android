@@ -4218,11 +4218,13 @@ public final class ChatActivity extends Activity implements FaceStage {
         cacheText.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         cacheText.setPadding(0, 0, dp(12), 0);
         TextView cacheTitle = new TextView(this);
-        cacheTitle.setText("Expert cache (MB)");
+        cacheTitle.setText("Expert cache (MiB)");
         cacheTitle.setTextColor(Color.WHITE);
         cacheTitle.setTextSize(15f);
         TextView cacheSub = new TextView(this);
-        cacheSub.setText("0 = automatic · try 512–1280 on 8 GB phones");
+        cacheSub.setText(EngineSetup.npuChipKnown() && ModelSpec.current(this)==ModelSpec.QWEN4
+                ? "0 = automatic. Fast mode uses 512 MiB for experts and up to 512 MiB for shared prompts. Larger expert settings reduce prompt storage."
+                : "0 = automatic · try 512–1280 on 8 GB phones");
         cacheSub.setTextColor(TEXT_MUTED);
         cacheSub.setTextSize(12.5f);
         cacheSub.setPadding(0, dp(2), 0, 0);
@@ -4647,15 +4649,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             EngineBridge.diagnostics(this, on);
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Test Callo and shared prompt checkpoints at 1 GiB",
+        addSettingsActionRow(debug, "Do the test", "Test 512 MiB of experts, switching between prompts and memory release",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            new PhoneLab(this, "beta24").start();
+            new PhoneLab(this, "beta25").start();
         });
-        for (String id : new String[]{"beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
+        for (String id : new String[]{"beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
             if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
+                addSettingsActionRow(debug, "Share " + ("beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
                         "Copy report or share ZIP", null, Color.WHITE, true)
                         .setOnClickListener(v -> PhoneLab.share(this,id));
             }

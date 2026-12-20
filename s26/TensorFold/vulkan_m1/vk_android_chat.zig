@@ -25,6 +25,8 @@ const renderMessages = chat_prompt.renderMessages;
 // JNI calls this only between completed requests under EngineBridge.LOCK.
 export fn lf_shrink_experts() i64 {
     const eng = cached_engine orelse return -1;
+    const freed = eng.shared_chat.pressure();
+    if (freed > 0 and (eng.want_cache_mb orelse 0) != 2048) return @intCast(freed);
     return eng.shrinkExperts();
 }
 
@@ -263,6 +265,16 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         break :blk created;
     };
     const t_loaded = nowNs();
+    const shared_policy = if (std.c.getenv("TF_LF_SHARED")) |z| std.mem.span(z) else "on";
+    const pool = &eng.shared_chat;
+    pool.configure(eng.want_cache_mb, std.mem.eql(u8, shared_policy, "single"));
+    eng.temp_checkpoint = 0;
+    var restore_ns: u64 = 0;
+    var save_ns: u64 = 0;
+    var source: []const u8 = if (lab_choice) "decision" else "miss";
+    defer if (std.c.getenv("TF_VK_PROFILE") != null) {
+        std.debug.print("LAB_POOL source={s} entries={d} bytes={d} cap={d} decisions={d} temporary={d} evictions={d} save_ns={d} restore_ns={d}\n", .{ source, pool.count, pool.bytes, pool.budget, eng.lab_prefix.data.len + eng.lab_question.data.len, eng.temp_checkpoint, pool.evictions, save_ns, restore_ns });
+    };
 
     if (std.c.getenv("TF_VK_PROFILE") != null) {
         const ec = &eng.ec;
@@ -393,28 +405,31 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     // skip reset() and only prefill the new suffix tokens!
     var prefill_start: usize = 0;
     // MTP absorbs the first token beyond a chunk. Include it in the key.
-    const shared_policy = if (std.c.getenv("TF_LF_SHARED")) |z| std.mem.span(z) else "on";
     const split = decode_trial == null and eng.has_mtp and eng.mtp != null and
         eng.prefillChunkTokens() > 0 and ids.len >= 272 and !std.mem.eql(u8, shared_policy, "off");
     const cut_chat: usize = if (split) @min(1024, (ids.len - 16) / 64 * 64) else 0;
-    const snapshot = &eng.shared_chat;
-    const cached: usize = snapshot.len;
     const prev_len: usize = eng.stepped_len;
     const disable_reuse = blk: {
         if (std.c.getenv("TF_VK_DISABLE_PREFIX_REUSE")) |v| break :blk std.mem.span(v).len > 0 and std.mem.span(v)[0] == '1';
         break :blk false;
     };
     if (decode_trial == null and !disable_reuse and prev_len > 0 and ids.len > prev_len and std.mem.eql(u32, ids[0..prev_len], eng.stepped_ids[0..prev_len]) and (!eng.has_mtp or eng.mtp_pos + 1 == prev_len)) {
+        source = "live";
         prefill_start = prev_len;
         if (eng.has_mtp) {
             try eng.mtpAbsorbSaved(ids[prefill_start]);
         }
-    } else if (split and !disable_reuse and !std.mem.eql(u8, shared_policy, "seed") and
-        cached > 0 and cached < ids.len and eng.shared_next == ids[cached] and snapshot.matches(ids[0..cached])) {
-        snapshot.restore(eng);
-        prefill_start = cached;
     } else {
-        eng.reset();
+        const start = nowNs();
+        const saved = if (split and !disable_reuse and !std.mem.eql(u8, shared_policy, "seed")) pool.lookup(ids) else null;
+        if (saved) |snapshot| {
+            snapshot.restore(eng);
+            restore_ns = nowNs() - start;
+            source = "shared";
+            prefill_start = snapshot.len;
+        } else {
+            eng.reset();
+        }
     }
 
     const eos_im_end = tokenizer.specialTokenId("<|im_end|>");
@@ -494,8 +509,9 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
             try eng.prefillChunk(ids[ck_i .. ck_i + n], ids[ck_i + n]);
             ck_i += n;
             if (seed and ck_i == cut_chat and eng.pos == ck_i and eng.mtp_pos == ck_i and eng.stepped_len == ck_i) {
-                snapshot.save(eng) catch { snapshot.len = 0; };
-                eng.shared_next = ids[ck_i];
+                const started = nowNs();
+                source = if (pool.insert(eng, ids) catch false) "saved" else "skipped";
+                save_ns = nowNs() - started;
             }
         }
         chunked_tokens = body;

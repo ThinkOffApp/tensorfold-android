@@ -152,7 +152,16 @@ final class LabProfile {
         } catch(Exception ignored) {}
     }
 
+    private long peakShared,peakDecision,peakTemporary;
     void nativeLine(String line) {
+        if(line.startsWith("LAB_POOL ")){
+            long shared=ChoiceLab.field(line,"bytes"), decision=ChoiceLab.field(line,"decisions"),
+                    temporary=ChoiceLab.field(line,"temporary");
+            peakShared=Math.max(peakShared,shared);
+            peakDecision=Math.max(peakDecision,decision);
+            peakTemporary=Math.max(peakTemporary,temporary);
+            maxCheckpointKiB=Math.max(maxCheckpointKiB,(shared+decision+temporary+1023)/1024);
+        }
         if (line.startsWith("LAB_ALLOC ")) {
             lastAllocation=line;
             int reserved=ChoiceLab.field(line,"prefixReservedKiB");
@@ -176,7 +185,8 @@ final class LabProfile {
     String summary() {
         return "Profile: max_sampled_PSS_MiB="+(maximumPss/1024)+" min_available_MiB="+
             (lowestAvailable==Long.MAX_VALUE?-1:lowestAvailable)+" peak_checkpoint_buffers_KiB="+maxCheckpointKiB+
-            " max_prefix_reserved_KiB="+maxPrefixKiB+" C_PGO="+pgo+" binary="+valid+"/"+decisions+" refs="+references;
+            " peak_shared_bytes="+peakShared+" peak_decision_bytes="+peakDecision+
+            " peak_temporary_bytes="+peakTemporary+" max_prefix_reserved_KiB="+maxPrefixKiB+" C_PGO="+pgo+" binary="+valid+"/"+decisions+" refs="+references;
     }
 
     private static void append(File f,String line)throws IOException{

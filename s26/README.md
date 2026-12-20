@@ -1,5 +1,7 @@
 # S26 Inference Lab
 
+[Beta 25 · More room for prompt checkpoints](BETA25.md)
+
 [Beta 24 · Shared prompt checkpoints](BETA24.md)
 
 [Beta 23 · 512, 1024 and 2048 MiB comparison](BETA23.md)

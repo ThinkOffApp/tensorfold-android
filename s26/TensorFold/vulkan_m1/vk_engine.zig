@@ -2254,8 +2254,8 @@ fn pickSafeCacheMb(_: std.Io, _: std.mem.Allocator, q4_mode: bool, hmx_prefill: 
 }
 
 pub const VkQwen4Engine = struct {
-    shared_chat: @import("labstate.zig").State = .{ .full = true },
-    shared_next: u32 = 0,
+    shared_chat: @import("chat_pool.zig").Pool = .{},
+    temp_checkpoint: usize = 0,
     lab_question: @import("labstate.zig").State = .{},
     lab_prefix: @import("labstate.zig").State = .{},
     lab_tokenizer: ?@import("tokenizer").Tokenizer = null,
@@ -3234,7 +3234,7 @@ pub const VkQwen4Engine = struct {
     }
 
     pub fn deinit(eng: *VkQwen4Engine) void {
-        eng.shared_chat.free();
+        eng.shared_chat.clear();
         eng.lab_prefix.free();
         eng.lab_question.free();
         if(eng.ec.lab_trace)|t| eng.a.destroy(t);
