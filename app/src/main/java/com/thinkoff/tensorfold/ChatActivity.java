@@ -3277,7 +3277,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     system = (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date(),
                             WebSearch.key(this) != null, PhoneControl.ready(this) && ModelSpec.current(this).worksPhone() ? PhoneControl.toolLines() : "");
                 }
-                enabledMcp=tools ? McpSettings.selected : null;
+                enabledMcp=!canvasMode ? McpSettings.selected : null;
                 mcpHistory=history;
                 if(enabledMcp!=null) system+=McpSettings.prompt(enabledMcp);
                 if (!system.isEmpty()) {
@@ -3364,7 +3364,9 @@ public final class ChatActivity extends Activity implements FaceStage {
             Toast.makeText(this, "This chat is longer than the model's memory: it now remembers only the newest part. "
                     + "Start a new chat for a fresh topic.", Toast.LENGTH_LONG).show();
         }
-        if (tools && enabledMcp!=null && enabledMcp==McpSettings.selected && mcpHistory==history && sent.length()>0) {
+        final boolean mcpActive = (tools || depth == 0) && !canvasMode && enabledMcp != null
+                && enabledMcp == McpSettings.selected && mcpHistory == history && sent.length() > 0;
+        if (mcpActive) {
             try {
                 JSONArray copy = new JSONArray(sent.toString());
                 JSONObject args = new JSONObject().put("type","object").put("properties",
@@ -3430,7 +3432,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     String text = new String(delta, StandardCharsets.UTF_8);
                     answer.setLength(0);
                     answer.append(text);
-                    String shown = tools ? AgentTools.visible(text) : text;
+                    String shown = (tools || mcpActive) ? AgentTools.visible(text) : text;
                     if (shown.isEmpty()) reply.body.setText(tools ? "…" : "");
                     else paceText(reply, shown);
                     if (stageGenerating) {
@@ -3478,7 +3480,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                     final String webKey = WebSearch.key(this);
                     if (success[0]) {
                         String fullReply = answer.toString();
-                        AgentTools.Parsed parsed = tools && !stoppedByUser ? AgentTools.parse(fullReply) : null;
+                        boolean remoteCall = mcpActive && fullReply.contains("function=mcp_remote");
+                        AgentTools.Parsed parsed = (tools || remoteCall) && !stoppedByUser ? AgentTools.parse(fullReply) : null;
                         String display = tools ? AgentTools.visible(fullReply) : fullReply;
                         if (display.isEmpty() && tools) display = "…";
                         try {
@@ -3486,7 +3489,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 handleMcp(reply,turn,depth,parsed,fullReply);
                                 return;
                             }
-                            if (parsed != null && !parsed.calls.isEmpty()) {
+                            if (tools && parsed != null && !parsed.calls.isEmpty()) {
                                 JSONArray calls = new JSONArray();
                                 for (AgentTools.Call c : parsed.calls) calls.put(c.toJson());
                                 history.put(new JSONObject().put("role", "assistant")
@@ -4118,57 +4121,6 @@ public final class ChatActivity extends Activity implements FaceStage {
         topDivider.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
         topDivider.setBackgroundColor(BORDER);
         root.addView(topDivider);
-        {
-            android.widget.Button mcp = new android.widget.Button(this);
-            mcp.setText("MCP servers");
-            mcp.setOnClickListener(v -> new McpSettings(this).show());
-            root.addView(mcp);
-            LinearLayout streamTests = new LinearLayout(this);
-            android.widget.Button runStreams = new android.widget.Button(this);
-            runStreams.setText(R.string.lab_stream_test);
-            runStreams.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"streams").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
-            streamTests.addView(runStreams,new LinearLayout.LayoutParams(0,-2,1));
-            if (PhoneLab.last(this,"streams").isFile()) {
-                android.widget.Button shareStreams = new android.widget.Button(this);
-                shareStreams.setText(R.string.lab_stream_share);
-                shareStreams.setOnClickListener(v -> PhoneLab.share(this,"streams"));
-                streamTests.addView(shareStreams);
-            }
-            root.addView(streamTests);
-            LinearLayout diagnostic = new LinearLayout(this);
-            android.widget.Button hidden = new android.widget.Button(this);
-            hidden.setText(R.string.lab_hidden_test);
-            hidden.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"hidden").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
-            diagnostic.addView(hidden,new LinearLayout.LayoutParams(0,-2,1));
-            if (PhoneLab.last(this,"hidden").isFile()) {
-                android.widget.Button share = new android.widget.Button(this);
-                share.setText(R.string.lab_hidden_share);
-                share.setOnClickListener(v -> PhoneLab.share(this,"hidden"));
-                diagnostic.addView(share);
-            }
-            root.addView(diagnostic);
-            android.widget.Button cold = new android.widget.Button(this);
-            cold.setText("Cold · Lab 15 test");
-            cold.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"cold").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
-            root.addView(cold);
-            android.widget.Button room = new android.widget.Button(this);
-            room.setText("Room · Lab 15 test");
-            room.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"room").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
-            root.addView(room);
-            if (PhoneLab.last(this,"cold").isFile() || PhoneLab.last(this,"room").isFile()) {
-                LinearLayout reports = new LinearLayout(this);
-                if (PhoneLab.last(this,"cold").isFile()) {
-                    android.widget.Button shareCold = new android.widget.Button(this); shareCold.setText("Share cold");
-                    shareCold.setOnClickListener(v -> PhoneLab.share(this,"cold")); reports.addView(shareCold,new LinearLayout.LayoutParams(0,-2,1));
-                }
-                if (PhoneLab.last(this,"room").isFile()) {
-                    android.widget.Button shareRoom = new android.widget.Button(this); shareRoom.setText("Share room");
-                    shareRoom.setOnClickListener(v -> PhoneLab.share(this,"room")); reports.addView(shareRoom,new LinearLayout.LayoutParams(0,-2,1));
-                }
-                root.addView(reports);
-            }
-        }
-
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.setPadding(dp(16), dp(12), dp(16), dp(28));
@@ -4176,6 +4128,12 @@ public final class ChatActivity extends Activity implements FaceStage {
         // ── SECTION 1: MODEL & PERFORMANCE ───────────────────────────────────
         fields.addView(settingsSectionHeader("Model & Performance", true));
         LinearLayout modelCard = settingsCard();
+        android.widget.Switch beta = addSettingsSwitchRow(modelCard, "Beta optimizations",
+                "Accelerate Qwen4 decoding. Answers may change. Start a new chat after switching.",
+                EngineSetup.prefs(this).getBoolean("beta_optimizations", true), false);
+        beta.setOnCheckedChangeListener((button, on) ->
+                EngineSetup.prefs(this).edit().putBoolean("beta_optimizations", on).apply());
+
 
         LinearLayout modelRow = addSettingsActionRow(modelCard, "Model", "Switch, download, or delete models",
                 ModelSpec.current(this).label, Color.WHITE, false);
@@ -4232,6 +4190,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         fields.addView(settingsSectionHeader("Capabilities & Connect", false));
         LinearLayout capCard = settingsCard();
 
+        LinearLayout mcpRow = addSettingsActionRow(capCard, "MCP servers",
+                "Add a server or enable a tool for new chats. Works independently of Phone tools.",
+                "Manage", LAVENDER, false);
+        mcpRow.setOnClickListener(v -> new McpSettings(this).show());
         final android.widget.Switch toolsBox = addSettingsSwitchRow(capCard,
                 "Phone tools",
                 "Timer, alarm, calendar, messages, notes (confirmed in each app; ~140 prompt tokens)",
@@ -4620,12 +4582,37 @@ public final class ChatActivity extends Activity implements FaceStage {
                 "Verify file sizes and SHA-256 hashes", null, Color.WHITE, true);
         modelCheckRow.setOnClickListener(v -> runModelCheck());
 
-        LinearLayout copyDiagRow = addSettingsActionRow(diagCard, "Copy diagnostics",
+        android.widget.Switch diagnostics = addSettingsSwitchRow(diagCard, "Diagnostics",
+                "Show benchmarks and save engine logs locally. Logs may contain private data.",
+                EngineSetup.prefs(this).getBoolean("diagnostics", false), true);
+        LinearLayout debug = new LinearLayout(this);
+        debug.setOrientation(LinearLayout.VERTICAL);
+        diagCard.addView(debug);
+        debug.setVisibility(diagnostics.isChecked() ? View.VISIBLE : View.GONE);
+        diagnostics.setOnCheckedChangeListener((button, on) -> {
+            EngineSetup.prefs(this).edit().putBoolean("diagnostics", on).apply();
+            EngineBridge.diagnostics(this, on);
+            debug.setVisibility(on ? View.VISIBLE : View.GONE);
+        });
+        addSettingsActionRow(debug, "Do the test", "Run the full Beta 18 benchmark with fixed token caps",
+                null, LAVENDER, true).setOnClickListener(v -> {
+            if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
+            dialog.dismiss();
+            new PhoneLab(this, "final").start();
+        });
+        for (String id : new String[]{"final","streams","hidden","cold","room"}) {
+            if (PhoneLab.last(this,id).isFile()) {
+                addSettingsActionRow(debug, "Share " + ("final".equals(id) ? "Beta 18" : id) + " results",
+                        "Copy report or share ZIP", null, Color.WHITE, true)
+                        .setOnClickListener(v -> PhoneLab.share(this,id));
+            }
+        }
+        LinearLayout copyDiagRow = addSettingsActionRow(debug, "Copy diagnostics",
                 "Copy device, GPU, and engine info to clipboard", null, Color.WHITE, true);
         copyDiagRow.setOnClickListener(v -> copyDiagnostics());
 
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            LinearLayout driverRow = addSettingsActionRow(diagCard, "Run GPU driver test",
+            LinearLayout driverRow = addSettingsActionRow(debug, "Run GPU driver test",
                     "Debug check for phones whose GPU check fails", null, LAVENDER, true);
             driverRow.setOnClickListener(v -> runDriverTest());
         }

@@ -56,7 +56,7 @@ final class TrialLab {
  static String adaptive(String input,int thermal){
   String prefix="[{\"lab_choice\":true,";
   if(!input.startsWith(prefix))return input;
-  return prefix+"\"threshold\":"+(input.contains("\"vkProbe\":true")?240:input.contains("\"layerProbe\":true")?14:cutoff(thermal))+","+input.substring(prefix.length());
+  return prefix+"\"threshold\":"+(input.contains("\"vkProbe\":true")?240:(input.contains("\"layerProbe\":true") || input.contains("\"finalProbe\":true"))?14:cutoff(thermal))+","+input.substring(prefix.length());
  }
  static int expectedSlots(int mb){return (int)(((long)mb<<20)/(983040L+12));}
  static void verify(Row row,int thermal,int mb,int id,int credit,boolean warm)throws Exception{

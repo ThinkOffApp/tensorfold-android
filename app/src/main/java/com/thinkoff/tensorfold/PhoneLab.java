@@ -17,14 +17,15 @@ final class PhoneLab {
  final String runId;
  HiddenLab hidden;
  StreamLab streams;
- String admission(){return streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
- static String dirName(String id){return ("streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
+ FinalLab finals;
+ String admission(){return finals!=null?"1/22":streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
+ static String dirName(String id){return ("final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
  AlertDialog dialog;
  volatile boolean stop;
  int failures,hmx,loads;
  boolean installed,ready;
  String startupDetail="";
- PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
+ PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("final".equals(runId))finals=new FinalLab(this);if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
  static File last(Activity a, String runId){return new File(a.getFilesDir(),dirName(runId)+".txt");}
  static void copy(Activity a, String runId){
   try{
@@ -48,7 +49,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   String base=(runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
+   String base=(runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
    File copy=new File(dir,base+(detailed?"-profile.zip":"-test.txt"));
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
@@ -143,14 +144,14 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   int protocol=streams!=null?17:hidden==null?15:16;
-   log("LF lab v"+protocol+" pass="+runId+" build=17 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   int protocol=finals!=null?18:streams!=null?17:hidden==null?15:16;
+   log("LF lab v"+protocol+" pass="+runId+" build=18 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
-   log(streams!=null?"Fixed 2048 MiB. Decode only. Both MTP lanes. Four policies, 256 tokens.":hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
+   log(finals!=null?"Fixed 2048 MiB. Caps 256 article, 96 JSON, 192 JS. No remote tools.":streams!=null?"Fixed 2048 MiB. Decode only. Both MTP lanes. Four policies, 256 tokens.":hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
        "Fixed 2048 MiB. Layer 0 residuals. Calibration cases are synthetic. No remote tools.");
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
    profile.start();EngineBridge.reset();log("Engine reset before pass");
-   if(hidden==null && streams==null){
+   if(finals==null && hidden==null && streams==null){
     McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->{try{log("operations="+target.remote.list().size());}catch(Exception e){throw new IOException("Remote discovery failed");}});
     check("1/22 · MCP discovery and lookup",()->McpLab.test(this,false));
    }
@@ -163,7 +164,9 @@ final class PhoneLab {
     installed=true;
    });
    if(installed && !stop)ready=awaitMemory();
-   if(ready && !stop && streams!=null){
+   if(ready && !stop && finals!=null){
+    finals.run();
+   }else if(ready && !stop && streams!=null){
     streams.run();
    }else if(ready && !stop && hidden!=null){
     check("2/9 · Chat state",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
@@ -179,7 +182,7 @@ final class PhoneLab {
     });
     check("4/22 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
     suite.run();
-   }else log((streams!=null?"SKIP 2–14. ":hidden==null?"SKIP 3–22. ":"SKIP 2–9. ")+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
+   }else log((finals!=null?"SKIP 2–22. ":streams!=null?"SKIP 2–14. ":hidden==null?"SKIP 3–22. ":"SKIP 2–9. ")+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
 
    if(profile.lastAllocation!=null) log(profile.lastAllocation);
    log(profile.summary());
@@ -189,7 +192,7 @@ final class PhoneLab {
         "\nInference did not start. No routing, Hexagon or trim results.";
    }else{
     summary=(stop?"Stopped":"Finished")+" pass="+runId+"\nStructural failures: "+failures+
-        "\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+(streams!=null?streams.summary():hidden==null?suite.summary():hidden.summary());
+        "\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+(finals!=null?finals.summary():streams!=null?streams.summary():hidden==null?suite.summary():hidden.summary());
    }
    log(summary);
   }catch(Exception | LinkageError e){summary=e.toString();log("FAIL "+summary);}
@@ -273,7 +276,7 @@ final class PhoneLab {
   long start=SystemClock.elapsedRealtimeNanos();
   try{
    require(EngineBridge.tryGenerate(path,request,()->{EngineSetup.apply(a,true,replyLimit);
-    try{android.system.Os.setenv("TF_VK_CACHE_MB",Integer.toString(budget),true);}
+    try{android.system.Os.setenv("TF_LF_BETA","0",true);android.system.Os.setenv("TF_VK_CACHE_MB",Integer.toString(budget),true);}
     catch(android.system.ErrnoException e){throw new IllegalStateException(e);}
     LabProfile.enableTiming(true);},bytes->{
     if(ttft[0]<0)ttft[0]=(SystemClock.elapsedRealtimeNanos()-start)/1000000;

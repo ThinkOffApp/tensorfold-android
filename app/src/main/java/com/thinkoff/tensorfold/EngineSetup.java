@@ -147,6 +147,8 @@ final class EngineSetup {
         // on its first message with 0.4.4 (report on X, 13 Dec 2026; cause not measured).
         boolean npu = fastMode && npuChipKnown();
         try {
+            EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
+            Os.setenv("TF_LF_BETA", prefs(c).getBoolean("beta_optimizations", true) ? "1" : "0", true);
             Os.setenv("TF_VK_MAX_CTX", String.valueOf(MAX_CTX), true);
             Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens), true);
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);

@@ -62,7 +62,7 @@ final class McpSettings {
   new AlertDialog.Builder(a).setTitle("MCP servers").setItems(names.toArray(new String[0]),(d,i)->{
    if(i==files.length){add();return;}
    File f=files[i];
-   new AlertDialog.Builder(a).setTitle(names.get(i)).setItems(new String[]{"Connect and select tool","Disconnect","Remove"},(x,k)->{
+   new AlertDialog.Builder(a).setTitle(names.get(i)).setItems(new String[]{"Enable MCP · select tool","Disable MCP","Remove"},(x,k)->{
     if(k==0){try{connect(f,load(f));}catch(Exception e){notice("Unable to read server");}return;}
     if(selected!=null&&f.equals(selected.source))selected=null;
     if(k==2&&!f.delete())notice("Removal failed");

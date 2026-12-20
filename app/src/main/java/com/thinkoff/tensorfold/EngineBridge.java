@@ -10,15 +10,28 @@ final class EngineBridge {
     interface Stream { void token(byte[] text); }
 
     private static final boolean loaded;
-    /** Debug builds send the engine's stderr (its error lines) to the app cache, readable with run-as. */
-    private static void redirectStderrForDebug() {
+    private static java.io.FileDescriptor saved;
+    static synchronized void diagnostics(android.content.Context context, boolean on) {
+        if (on == (saved != null)) return;
         try {
-            java.io.File f = new java.io.File("/data/data/com.thinkoff.tensorfold.lab/cache/engine-stderr.log");
-            java.io.FileDescriptor fd = android.system.Os.open(f.getPath(),
-                    android.system.OsConstants.O_WRONLY | android.system.OsConstants.O_CREAT
-                            | android.system.OsConstants.O_APPEND, 0600);
-            android.system.Os.dup2(fd, 2);
-        } catch (Throwable ignored) {
+            if (!on) {
+                android.system.Os.dup2(saved, 2);
+                android.system.Os.close(saved);
+                saved = null;
+                return;
+            }
+            try (java.io.FileOutputStream stream = new java.io.FileOutputStream(
+                    new java.io.File(context.getCacheDir(), "engine-stderr.log"), true)) {
+                java.io.FileDescriptor original = android.system.Os.dup(java.io.FileDescriptor.err);
+                try {
+                    android.system.Os.dup2(stream.getFD(), 2);
+                    saved = original;
+                } finally {
+                    if (saved == null) android.system.Os.close(original);
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.w("LocalFrontier", "Unable to switch engine diagnostics", e);
         }
     }
 
@@ -27,7 +40,6 @@ final class EngineBridge {
         try {
             System.loadLibrary("tensorfold_chat");
             ok = true;
-            redirectStderrForDebug();
         } catch (UnsatisfiedLinkError e) {
             ok = false;
         }

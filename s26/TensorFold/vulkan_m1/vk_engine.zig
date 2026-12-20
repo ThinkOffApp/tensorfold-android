@@ -2269,6 +2269,9 @@ pub const VkQwen4Engine = struct {
     lab_gdn_out: VkBuf,
     lab_branch: VkBuf,
     lab_mixed: VkBuf,
+    lab_weights: VkBuf,
+    beta_arm: u8 = 0,
+    beta_stats: ?*@import("lab18.zig").Stats = null,
     lab_router: VkBuf,
     lab_direct: bool = false,
     lab_replay: bool = false,
@@ -3152,6 +3155,7 @@ pub const VkQwen4Engine = struct {
             .lab_gdn_out = b_gdn_out,
             .lab_branch = b_branch,
             .lab_mixed = b_mixed,
+            .lab_weights = b_wts,
             .lab_router = b_rlog,
             .b_ple_emb = b_ple_emb,
             .b_ple_tail = b_ple_tail,
@@ -3527,7 +3531,7 @@ pub const VkQwen4Engine = struct {
         c.tf_vk_l0_barrier(eng.vk);
     }
 
-    fn recordFrontM2(eng: *VkQwen4Engine, ls: LayerSets, capture: bool) void {
+    fn recordFrontM2(eng: *VkQwen4Engine, ls: LayerSets, layer_idx: usize, capture: bool) void {
         const vk = eng.vk;
         if (ls.has_ple) {
             const pc_pk: PcQ8M2 = .{ .n = eng.W, .k = @intCast(eng.mc.ple_dim), .out_off = 0, .act = 0, .streams = eng.S, .y_stride = eng.W + eng.D };
@@ -3606,7 +3610,7 @@ pub const VkQwen4Engine = struct {
             eng.copyBytes(ck.s_hmx_mixed_out, 0, 0, ck.sz_mixed);
             c.tf_vk_l0_barrier(vk);
         }
-        const pc_mn: PcWbNormM2 = .{ .hidden = eng.D, .streams = eng.S, .do_wb = 1, .round_hf = if (eng.skip_equal) 3 else 1, .eps = eng.mc.eps, .inj_stride = INJ_STRIDE_B / 2 };
+        const pc_mn: PcWbNormM2 = .{ .hidden = eng.D, .streams = eng.S, .do_wb = if (eng.beta_arm == 14) 1 | (@import("lab18.zig").mask(layer_idx) << 1) else 1, .round_hf = if (eng.skip_equal) 3 else 1, .eps = eng.mc.eps, .inj_stride = INJ_STRIDE_B / 2 };
         c.tf_vk_l0_dispatch(vk, c.VK_PIPE_HC_WB_NORM_M2, ls.s_mlp_wbnorm, &pc_mn, @sizeOf(PcWbNormM2), eng.S, 2, 1);
         const pc_md: PcQ8M2 = .{ .n = eng.LR, .k = eng.W, .out_off = 0, .act = 1, .streams = eng.S, .y_stride = eng.LR };
         c.tf_vk_l0_dispatch_nb(vk, eng.p_gemv_sn_m2, ls.s_mlp_down, &pc_md, @sizeOf(PcQ8M2), (eng.LR + 3) / 4, 1, 1);
@@ -3769,7 +3773,7 @@ pub const VkQwen4Engine = struct {
         if (c.tf_vk_l0_begin(eng.vk) != 0) return error.VkBeginFailed;
         if (eng.lab_probe and want_logits and (eng.pos == 89 or eng.pos == 91 or eng.pos == 94))
             eng.probeInput(eng.b_h.ptr[0..4*eng.W], if (eng.pos == 94) 2 else 1);
-        eng.recordFrontM2(eng.layers[0], eng.lab_hidden != 0 and want_logits and
+        eng.recordFrontM2(eng.layers[0], 0, eng.lab_hidden != 0 and want_logits and
             (eng.pos == 89 or eng.pos == 91 or eng.pos == 94));
         if (c.tf_vk_l0_submit_wait(eng.vk) != 0) return error.VkSubmitFailed;
 
@@ -3807,7 +3811,16 @@ pub const VkQwen4Engine = struct {
             if (eng.census) |profile| {
                 profile.sample(L,0,eng.ck.?.b_h.asU16(),eng.b_h.asU16(),2);
             }
-            const n_uniq = try eng.ec.demandUnionM2(&eng.r, L, picks_u32[0..eng.TK], picks1_u32[0..eng.TK]);
+            var keep = [_]usize{eng.TK, eng.TK};
+            if (eng.beta_stats) |stats| {
+                for (0..2) |lane| {
+                    const off = lane * (PICKS_STRIDE_B / 4);
+                    keep[lane] = stats.select(eng.beta_arm, picks_u32[off..][0..8],
+                        eng.lab_weights.asF32()[off..][0..9], eng.lab_router.asF32()[lane * (RLOG_STRIDE_B / 4)..][0..256],
+                        eng.ec.key_to_slot[L * 256 ..][0..256]);
+                }
+            }
+            const n_uniq = try eng.ec.demandUnionM2(&eng.r, L, picks_u32[0..keep[0]], picks1_u32[0..keep[1]]);
 
             if (c.tf_vk_l0_begin(eng.vk) != 0) return error.VkBeginFailed;
             if (eng.census != null) eng.saveStreamPair(1);
@@ -3815,7 +3828,7 @@ pub const VkQwen4Engine = struct {
             if (eng.census != null) eng.saveStreamPair(2);
 
             if (L + 1 < eng.mc.layers) {
-                eng.recordFrontM2(eng.layers[L + 1], false);
+                eng.recordFrontM2(eng.layers[L + 1], L + 1, false);
             } else if (want_logits) {
                 eng.recordPairHead();
                 const pc_am: PcArgmax = .{ .vocab = eng.VOCAB };
@@ -4710,7 +4723,7 @@ pub const VkQwen4Engine = struct {
                     eng.pos = @intCast(pos0 + u * ut);
                     if (ut == 2) {
                         eng.cur_bank = bank0 ^ @as(u32, @intCast(u & 1));
-                        eng.recordFrontM2(ls, hidden_suffix and L == 0 and u + 1 == n_units);
+                        eng.recordFrontM2(ls, L, hidden_suffix and L == 0 and u + 1 == n_units);
                     } else {
                         eng.recordFront(ls, false);
                     }
