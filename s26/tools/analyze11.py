@@ -1,4 +1,4 @@
-"""Run on one Lab 11 archive. Write decision CSV on stdout and diagnostics on stderr."""
+"""Run on one Lab 11 or 12 archive. Write decision CSV on stdout and diagnostics on stderr."""
 import csv
 import itertools
 import json
@@ -59,7 +59,8 @@ def analyze(path):
             require(z.getinfo(name).file_size<=32*1024**2,name)
             return z.read(name)
         lines=read('lab.txt').decode().splitlines()
-        require(lines[0].startswith('LF lab v11 '),'Expected a Lab 11 profile')
+        version=12 if lines[0].startswith('LF lab v12 ') else 11
+        require(lines[0].startswith(f'LF lab v{version} '),'Expected a Lab 11 or 12 profile')
         log(lines[0])
         for line in lines:
             if line.startswith(('ADMISSION ', 'PRESSURE ', 'SKIP ', 'FAIL ')):log(line)
@@ -82,7 +83,12 @@ def analyze(path):
             require(all(re.fullmatch('[a-f0-9]+',x[key]) for key in METRICS),'invalid fingerprint')
             require(all(math.isfinite(float(x[key])) for key in ('gap','e97','floor')),'invalid margin')
             d[k]=x
+    checks={}
     for line in lines:
+        if line.startswith('VERIFY '):
+            v=fields(line)
+            require(v['parent'] not in checks,'duplicate verification')
+            checks[v['parent']]=v
         if line.startswith('ROUTE '):
             x=fields(line)
             require(x['seq'] not in reported,'duplicate routing result')
@@ -95,7 +101,7 @@ def analyze(path):
         x=fields(line)
         n,k=x['seq'],x['kind']
         require(n not in decisions and data[n]==(x['refs'],x['misses']) and x['hits']+x['misses']==x['refs'],f'trace {n}')
-        require(x['pass']==11 and x['uniqueCredit']==x['fallback']==0 and x['savedChat']>0,'engine state')
+        require(x['pass']==version and x['uniqueCredit']==x['fallback']==0 and x['savedChat']>0,'engine state')
         a=alloc[n]
         small=k==5 and x['stage']>=2
         require(a['budgetMiB']==x['requestedMiB']==2048 and x['slots']==a['slots']==(1092 if small else 2184)
@@ -107,6 +113,8 @@ def analyze(path):
         mass=float(line.split(' mass=')[1].split()[0])
         require(min(p)>=0 and abs(sum(p)-1)<1e-5 and 0<=mass<=1.00001,'invalid scores')
         x.update(p0=p[0],p1=p[1],p2=p[2],mass=mass)
+        if version==12:
+            require(x['ioMode']==(x['mode'] if k==7 else 0) and x['transient']==int(k==8),'leaked experimental mode')
         if k in (0,1,2):
             f,r,i=x['format'],x['rotation'],x['id']
             result=classify(x,p,mass)
@@ -124,6 +132,26 @@ def analyze(path):
                 else:
                     require(i not in demo and (f,r)==(2,0),'live route')
                     demo.add(i)
+                    if version==12:require(x['reuse']==87,'live prefix miss')
+                x['route_ms']=x['wall_ms']
+                if version==12 and f==2 and (x['abstain'] or max(p)<.75):
+                    require(n in checks,'missing full check')
+                    x['needs_check']=1
+        elif k==8 and version==12:
+            parent=x['parent']
+            require(parent in decisions and parent in checks,'unmatched verification')
+            first=decisions[parent]
+            v=checks.pop(parent)
+            require(first.get('needs_check') and x['id']==first['id'] and x['rotation']==first['rotation']
+                    and v['seq']==n==parent+1 and x['reuse']==0 and x['suffix']==LENGTH[x['id']]+64,'check context')
+            x['format']=1
+            x.update(classify(x,p,mass))
+            require(v['route']==x['route'] and v['total_ms']==first['wall_ms']+x['wall_ms'],'verification outcome')
+            first.update(initial_route=first['route'],route=x['route'],route_ms=v['total_ms'])
+        elif k in (6,7) and version==12:
+            require(x['suffix']==LENGTH[x.get('id',0)]+12 and x['hmx'] and x['direct']==0,'I/O fixture')
+            if k==7 or x['stage']==1:require(x['reuse']==87,'compact prefix miss')
+            if k==7 and x['mode']&4:require(x['ioCap']==(4 if cutoff==14 else 6),'adaptive worker cap')
         elif k in (3,4):
             i=x['id']
             require(x['suffix']==PROBES[i],'probe tokens')
@@ -161,7 +189,28 @@ def analyze(path):
     for sample in mem:
         if sample['point'] in ('before_trim','after_trim','settled_trim'):
             log(sample['point'],'PSS KiB',sample.get('pss_KiB'),'available MiB',sample.get('available_MiB'))
-    require(len(decisions)==212 and len(accuracy)==168 and len(warm)==7 and demo=={1,17,23},'incomplete decision matrix')
+    target=212
+    if version==12:
+        require(not checks,'orphan checks')
+        snapshots=[x for x in decisions.values() if x['kind']==6]
+        def signature(x):return tuple(x[k] for k in ('p0','p1','p2','mass','top'))
+        require([x['stage'] for x in snapshots]==[0,1] and signature(snapshots[0])==signature(snapshots[1]),'live prefix replay')
+        modes=(0,1,2,4,7)
+        io=[x for x in decisions.values() if x['kind']==7]
+        require([(x['rep'],x['mode'],x['id']) for x in io]==[(r,m,i) for r in (0,1)
+            for m in (modes if r==0 else modes[::-1]) for i in (0,9,14,17)],'I/O schedule')
+        for i in (0,9,14,17):
+            require(len({signature(x) for x in io if x['id']==i})==1,'I/O score drift')
+        for mode in modes:
+            g=[x for x in io if x['mode']==mode]
+            done=sum(x['vectored'] for x in g)
+            log('I/O mode',mode,'median ms',statistics.median(x['wall_ms'] for x in g),'vector reads',done,
+                'retries',sum(x['retried'] for x in g),'unexercised' if mode&1 and not done else '')
+        g=[x for x in accuracy.values() if x['format']==2]
+        log('Compact incl verification, checks',sum(x.get('needs_check',0) for x in g),
+            'mean ms',statistics.mean(x['route_ms'] for x in g),'p95 ms',sorted(x['route_ms'] for x in g)[math.ceil(.95*len(g))-1])
+        target=254+sum(x['kind']==8 for x in decisions.values())
+    require(len(decisions)==target and len(accuracy)==168 and len(warm)==7 and demo=={1,17,23},'incomplete decision matrix')
     require(len(probes)==len(layers)==24,'incomplete probe matrix')
     compare(probes,layers)
     require(set(shrink)==set(range(4)),'incomplete trim')

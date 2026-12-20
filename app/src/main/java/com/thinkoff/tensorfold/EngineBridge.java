@@ -118,12 +118,29 @@ final class EngineBridge {
     }
     private static final java.util.concurrent.atomic.AtomicBoolean releasing =
             new java.util.concurrent.atomic.AtomicBoolean();
-    static void releaseUnderPressure() {
+    static void releaseUnderPressure(android.app.ActivityManager manager) {
         if (!loaded || !releasing.compareAndSet(false, true)) return;
         new Thread(() -> {
             LOCK.lock();
             try {
                 if (!PhoneLab.active.get()) {
+                    long freed = -1;
+                    try {
+                        System.loadLibrary("tensorfold_vulkan");
+                        freed = LabProfile.shrinkExperts();
+                    } catch (LinkageError unavailable) {
+                        android.util.Log.w("TensorFold", "Partial trim unavailable");
+                    }
+                    if (freed > 0) {
+                        // Keep the requested budget unchanged so the next turn can
+                        // reuse the reduced engine. Allow driver accounting to settle.
+                        android.os.SystemClock.sleep(300);
+                        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+                        manager.getMemoryInfo(m);
+                        android.util.Log.i("TensorFold", "Expert trim bytes=" + freed + " remainingMiB=" + (m.availMem >> 20));
+                        if (!LabMemory.pressured(m.availMem >> 20, m.threshold >> 20, m.lowMemory)) return;
+                    }
+                    // Unsupported, already trimmed, or still under pressure.
                     EngineSetup.reduceAutomaticCache();
                     resetNative();
                 }
@@ -133,8 +150,7 @@ final class EngineBridge {
             }
         }, "cache-release").start();
     }
-    // Only the test harness can request a partial trim. Avoid changing the
-    // live chat pressure path until the phone verifies the post-trim state.
+    // The controlled drill never silently substitutes a full reset.
     static long trimExpertsForLab() {
         if (!PhoneLab.active.get() || !LOCK.tryLock()) return -8;
         try { return LabProfile.shrinkExperts(); }

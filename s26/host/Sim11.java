@@ -9,7 +9,7 @@ import org.json.*;
 public class Sim11 {
     public static void main(String[] args)throws Exception {
         PhoneLab lab=new PhoneLab();
-        lab.log("LF lab v11 synthetic");
+        lab.log("LF lab v12 synthetic");
         new FocusLab(lab).run();
         lab.log("Structural failures: 0");
         lab.log("Engine initializations: 1");
@@ -82,8 +82,11 @@ class PhoneLab {
         int k=m.get("kind"),i=m.getOrDefault("id",7),f=m.getOrDefault("format",0),r=m.getOrDefault("rotation",0);
         JSONObject input0=new JSONArray(TrialLab.adaptive(input,0)).getJSONObject(0);
         int cut=input0.getInt("cut"),threshold=input0.getInt("threshold"),v=input0.getInt("variant");
-        int length=k<3?FocusLab.LENGTH[i]+new int[]{0,64,12}[f]:TrialLab.LENGTH[i];
-        int label=k<3?(RouteSuite.expected(i)+3-r)%3:2;
+        if(k==6)i=0;
+        if(k==6||k==7)f=2;
+        if(k==8)f=1;
+        int length=k<3||k>=6?FocusLab.LENGTH[i]+new int[]{0,64,12}[f]:TrialLab.LENGTH[i];
+        int label=k<3||k>=6?(RouteSuite.expected(i)+3-r)%3:2;
         String prefix="seq="+n+" ";
         int slots=shrunk?1092:2184;
         profile.lastAllocation="LAB_ALLOC budgetMiB=2048 slots="+slots+" vkKiB="+(4000000-(shrunk?838656:0))+
@@ -100,9 +103,13 @@ class PhoneLab {
         }
         int use=length>=threshold?1:0;
         hmx+=use;
-        String result="LAB "+new String[]{"1 0 0","0 1 0","0 0 1"}[label]+" mass=1 reuse="+cut+" suffix="+length+
+        int mode=input0.optInt("trialIO",0);
+        boolean verify=input0.optBoolean("verifyRoute",false);
+        boolean uncertain=f==2 && i==17 && (k==1||k==2);
+        String result="LAB "+(uncertain?"0.70 0.25 0.05":new String[]{"1 0 0","0 1 0","0 0 1"}[label])+" mass=1 reuse="+(verify?0:cut)+" suffix="+length+
             " variant="+v+" direct="+v+" slots="+slots+" hmx="+use+" gpuForced="+(1-use)+" threshold="+threshold+
             " pad="+(length%2*v)+" top="+(32+label)+" savedChat=40 refs=1 hits=0 misses=1 depth=0 replay=0"+
+            " ioMode="+mode+" ioCap="+((mode&4)==0?8:6)+" vectored="+(mode&1)+" retried=0 transient="+(verify?1:0)+
             " uniqueCredit=0 fallback=0 merged=0 overlap=0";
         log(prefix+"wall_ms=1"+tags+" requestedMiB=2048 thermalStart=0 "+result);
         DataOutputStream bin=new DataOutputStream(trace);

@@ -21,7 +21,7 @@ final class PhoneLab {
  boolean installed,ready;
  String startupDetail="";
  PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
- static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab11-"+runId+".txt");}
+ static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab12-"+runId+".txt");}
  static void copy(Activity a, String runId){
   try{
    String report=new String(Files.readAllBytes(last(a,runId).toPath()),StandardCharsets.UTF_8);
@@ -44,7 +44,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   File copy=new File(dir,detailed?"LF-Lab11-"+runId+"-profile.zip":"LF-Lab11-"+runId+"-test.txt");
+   File copy=new File(dir,detailed?"LF-Lab12-"+runId+"-profile.zip":"LF-Lab12-"+runId+"-test.txt");
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
    Intent i=new Intent(Intent.ACTION_SEND).setType(detailed?"application/zip":"text/plain").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -105,7 +105,7 @@ final class PhoneLab {
       new File(path,"experts_q2.bin").length()==10360983552L;
   LabMemory.Admission gate=new LabMemory.Admission(packed);
   long start=SystemClock.elapsedRealtime();
-  profile.phase("2/16 · Memory admission");
+  profile.phase("2/17 · Memory admission");
   while(!stop){
    guard();
    ActivityManager.MemoryInfo m=memory();
@@ -126,7 +126,7 @@ final class PhoneLab {
     profile.sample("admission_timeout",true);
     return false;
    }
-   String progress="2/16 · Qwen4 files verified. Checking memory.\n\n"+startupDetail+
+   String progress="2/17 · Qwen4 files verified. Checking memory.\n\n"+startupDetail+
        "\nStable samples "+gate.stable+"/"+LabMemory.Admission.SAMPLES+
        " · Retrying for up to "+(LabMemory.Admission.WAIT_SECONDS-elapsed/1000)+" s";
    a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(progress);});
@@ -138,14 +138,14 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   log("LF lab v11 pass="+runId+" build=11.1 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   log("LF lab v12 pass="+runId+" build=12 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
    log("Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.");
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
    profile.start();EngineBridge.reset();log("Engine reset before pass");
    McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->{try{log("operations="+target.remote.list().size());}catch(Exception e){throw new IOException("Remote discovery failed");}});
-   check("1/16 · MCP discovery and lookup",()->McpLab.test(this,false));
-   check("2/16 · Qwen4 installation",()->{
+   check("1/17 · MCP discovery and lookup",()->McpLab.test(this,false));
+   check("2/17 · Qwen4 installation",()->{
     JSONArray files=new JSONObject(new String(read(a.getAssets().open("qwen4.manifest.json")),"UTF-8")).getJSONArray("files");
     for(int i=0;i<files.length();i++){
      JSONObject f=files.getJSONObject(i);
@@ -155,7 +155,7 @@ final class PhoneLab {
    });
    if(installed && !stop)ready=awaitMemory();
    if(ready && !stop){
-    check("3/16 · Qwen4 MCP round trips",()->{
+    check("3/17 · Qwen4 MCP round trips",()->{
      for(int n=0;n<3;n++){
       guard();
       long start=SystemClock.elapsedRealtime();
@@ -163,9 +163,9 @@ final class PhoneLab {
       log("MCP_LIVE index="+n+" elapsed_ms="+(SystemClock.elapsedRealtime()-start));
      }
     });
-    check("4/16 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
+    check("4/17 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
     suite.run();
-   }else log("SKIP 3–16. "+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
+   }else log("SKIP 3–17. "+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
 
    if(profile.lastAllocation!=null) log(profile.lastAllocation);
    log(profile.summary());

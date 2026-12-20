@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include "labread.h"
 extern int64_t lf_shrink_experts(void);
 #include <jni.h>
 #include <string.h>

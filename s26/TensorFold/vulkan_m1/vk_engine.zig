@@ -574,6 +574,10 @@ const ExpertCache = struct {
     lab_agree: bool = false,
     lab_decay: u64 = 90,
     lab_unique: bool = false,
+    io_mode: u8 = 0,
+    io_limit: std.atomic.Value(usize) = std.atomic.Value(usize).init(16),
+    vectored: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    retried: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
     lab_hot: usize = 0,
     lab_count: usize = 0,
     lab_keep: [4096]bool = @splat(false),
@@ -1078,21 +1082,12 @@ const ExpertCache = struct {
         }
     }
 
+    extern fn lf_read_q2(fd: c_int, off: u64, w: [*]u8, nw: usize, s: [*]u8, ns: usize, tail: [*]u8, nt: usize) c_int;
     fn loadOneProj(ec: *ExpertCache, r: *reader_mod.Reader, m: MissProj, tid: usize) void {
         const sl = m.pslot;
         if (m.chunk_idx == 254) {
             const pbuf = ec.pack_scratch[tid].?;
             const off: u64 = Q2_PACK_HEADER_BYTES + (@as(u64, m.layer) * 256 + m.eid) * @as(u64, ec.q2_pack_rec_stride);
-            var ok = false;
-            if (ec.q2_pack_odirect) {
-                ok = preadAll(ec.q2_pack_dir_fd, pbuf, off);
-            }
-            if (!ok) ok = preadAll(ec.q2_pack_buf_fd, pbuf, off);
-            if (!ok) {
-                std.debug.print("FATAL: packed q2 expert pread failed layer={d} eid={d}\n", .{ m.layer, m.eid });
-                ec.io_err.store(1, .release);
-                return;
-            }
             const wdst: []u8 = if (m.is_stage)
                 ec.stage_w[sl * ec.w_stride ..][0..ec.w_stride]
             else blk: {
@@ -1104,8 +1099,26 @@ const ExpertCache = struct {
                 ec.stage_s[sl * ec.s_stride ..][0..ec.s_stride]
             else
                 ec.b_s.ptr[sl * ec.s_stride ..][0..ec.s_stride];
-            @memcpy(wdst, pbuf[0..ec.w_stride]);
-            @memcpy(sdst, pbuf[ec.w_stride..][0..ec.s_stride]);
+            const tail = pbuf[ec.w_stride + ec.s_stride ..];
+            const attempt = ec.io_mode & 1 != 0 and !m.is_stage;
+            const fd = if (ec.q2_pack_odirect) ec.q2_pack_dir_fd else ec.q2_pack_buf_fd;
+            if (attempt and lf_read_q2(fd, off, wdst.ptr, wdst.len, sdst.ptr, sdst.len, tail.ptr, tail.len) != 0) {
+                _ = ec.vectored.fetchAdd(1, .monotonic);
+            } else {
+                if (attempt) _ = ec.retried.fetchAdd(1, .monotonic);
+                var ok = false;
+                if (ec.q2_pack_odirect) {
+                    ok = preadAll(ec.q2_pack_dir_fd, pbuf, off);
+                }
+                if (!ok) ok = preadAll(ec.q2_pack_buf_fd, pbuf, off);
+                if (!ok) {
+                    std.debug.print("FATAL: packed q2 expert pread failed layer={d} eid={d}\n", .{ m.layer, m.eid });
+                    ec.io_err.store(1, .release);
+                    return;
+                }
+                @memcpy(wdst, pbuf[0..ec.w_stride]);
+                @memcpy(sdst, pbuf[ec.w_stride..][0..ec.s_stride]);
+            }
             const gs_bytes = pbuf[ec.w_stride + ec.s_stride ..][0..12];
             const g0: f32 = @bitCast(std.mem.readInt(u32, gs_bytes[0..4], .little));
             const g1: f32 = @bitCast(std.mem.readInt(u32, gs_bytes[4..8], .little));
@@ -1243,6 +1256,7 @@ const ExpertCache = struct {
             }
             if (ec.stop.load(.acquire)) return;
             last_gen = cur;
+            if (tid >= ec.io_limit.load(.acquire)) continue;
             const r = ec.r_ptr.?;
             while (true) {
                 const s = ec.job_state.load(.acquire);
@@ -1751,8 +1765,15 @@ const ExpertCache = struct {
         ec.runJobs(r, n_jobs) catch {};
     }
 
+    fn byOffset(_: void, a: MissProj, b: MissProj) bool {
+        return if (a.layer == b.layer) a.eid < b.eid else a.layer < b.layer;
+    }
+
     fn runJobs(ec: *ExpertCache, r: *reader_mod.Reader, n_jobs: usize) !void {
         if (n_jobs == 0) return;
+        // Placement and eviction are already finished. Only reorder the pending reads.
+        if (ec.io_mode & 2 != 0 and n_jobs > 1 and ec.q2_pack_buf_fd >= 0)
+            std.mem.sort(MissProj, ec.miss_jobs[0..n_jobs], {}, byOffset);
         ec.io_err.store(0, .release);
         if (ec.n_bg == 0 or n_jobs == 1) {
             for (0..n_jobs) |i| ec.loadOneProj(r, ec.miss_jobs[i], 0);
@@ -3656,8 +3677,16 @@ pub const VkQwen4Engine = struct {
                 @memcpy(&saved_pf0, pf_picks_u32[0..eng.TK]);
                 @memcpy(&saved_pf1, pf_picks1_u32[0..eng.TK]);
             }
-            if (eng.lab_probe and want_logits and eng.pos == 94)
-                eng.probePair(L, 0, 2, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
+            if (eng.lab_probe and want_logits) {
+                // MTP implements a single step as stepPair(tok, tok, false, true).
+                // Only the first lane contributes to an odd-length decision.
+                const lanes: usize = switch (eng.pos) {
+                    89, 91 => 1,
+                    94 => 2,
+                    else => 0,
+                };
+                if (lanes != 0) eng.probePair(L, 0, lanes, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
+            }
             const n_uniq = try eng.ec.demandUnionM2(&eng.r, L, picks_u32[0..eng.TK], picks1_u32[0..eng.TK]);
 
             if (c.tf_vk_l0_begin(eng.vk) != 0) return error.VkBeginFailed;

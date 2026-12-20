@@ -47,6 +47,15 @@ public class FocusLabTest {
         }
     }
 
+    @Test public void arithmeticConclusions(){
+        assertTrue(FocusLab.correctNumber(1,"17 plus 25 equals **42**."));
+        assertTrue(FocusLab.correctNumber(17,"17 + 25 = 42\n42 × 3 = 126\n126 - 26 = 100\n\n100"));
+        assertTrue(FocusLab.correctNumber(1,"42."));
+        assertFalse(FocusLab.correctNumber(1,"142"));
+        assertFalse(FocusLab.correctNumber(17,"100\n101"));
+        assertFalse(FocusLab.correctNumber(1,"42 or 43"));
+    }
+
     @Test public void balanced()throws Exception {
         for(int r=0;r<3;r++){
             int[] order=FocusLab.order(r), counts=new int[3];
