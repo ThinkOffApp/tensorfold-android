@@ -10,7 +10,7 @@ def run(data):
 
 if __name__=='__main__':
     rows,log=run(sys.argv[1])
-    assert len(rows)==258 and 'first different membership' in log and 'PASS structural' in log
+    assert len(rows)==298 and 'first different membership' in log and 'PASS structural' in log
     with zipfile.ZipFile(sys.argv[1]) as z:
         contents={name:z.read(name) for name in z.namelist()}
     for file,old,new in [
@@ -19,16 +19,17 @@ if __name__=='__main__':
         ('lab.txt',b'raw=0',b'raw=2'),
         ('lab.txt',b'reloads=0',b'reloads=1'),
         ('lab.txt',b'threshold=240',b'threshold=14'),
-        ('lab.txt',b'ioMode=7',b'ioMode=1'),
-        ('lab.txt',b'transient=1',b'transient=0'),
+        ('lab.txt',b'ioMode=0',b'ioMode=1'),
+        ('lab.txt',b'verification=1',b'verification=0'),
+        ('lab.txt',b'generated=512',b'generated=0'),
         ('experts.bin',b'\x01\x80',b'\x00\x80')
     ]:
         data=io.BytesIO()
-        assert old in contents[file]
+        assert old in contents[file],old
         with zipfile.ZipFile(data,'w') as z:
             for key,value in contents.items():
                 z.writestr(key,value.replace(old,new,1) if key==file else value)
         try:run(data)
         except ValueError:pass
         else:raise AssertionError(old)
-    print('PASS simulated runner, 258 decisions, 24 probes, recovery and 8 corruptions')
+    print('PASS simulated runner, 298 decisions, 24 probes, recovery and 9 corruptions')

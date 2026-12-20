@@ -67,7 +67,7 @@ extern fn lf_mode(plain: c_int) void;
 threadlocal var lab_hot: usize = 0;
 threadlocal var lab_ahead: usize = 0;
 threadlocal var trial_io: u8 = 0;
-threadlocal var transient_prefix: bool = false;
+threadlocal var verify_route: bool = false;
 threadlocal var lab_unique: bool = false;
 threadlocal var lab_probe: bool = false;
 threadlocal var lab_variant: u8 = 0;
@@ -109,7 +109,7 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
         if (test_io != .integer or test_io.integer < 0 or test_io.integer > 7) return 1;
         trial_io = @intCast(test_io.integer);
         const verify = obj.get("verifyRoute") orelse std.json.Value{ .bool = false };
-        transient_prefix = verify == .bool and verify.bool;
+        verify_route = verify == .bool and verify.bool;
         const probe = obj.get("layerProbe") orelse std.json.Value{ .bool = false };
         lab_probe = probe == .bool and probe.bool;
         const threshold = obj.get("threshold") orelse std.json.Value{ .integer = 0 };
@@ -236,7 +236,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     if (std.c.getenv("TF_VK_PROFILE") != null) {
         const ec = &eng.ec;
         const expert_bytes = ec.b_w0.len + ec.b_w1.len + ec.b_s.len + ec.b_gs_gate.len + ec.b_gs_up.len + ec.b_gs_down.len;
-        std.debug.print("LAB_ALLOC budgetMiB={d} vkKiB={d} expertSubsetKiB={d} rpcKiB={d} slots={d} prefixReservedKiB={d} traceBytes={d}\n", .{ eng.want_cache_mb orelse 0, tf_lab_vk_bytes(eng.vk) / 1024, expert_bytes / 1024, tf_lab_hmx_bytes() / 1024, ec.slots, eng.lab_prefix.data.len / 1024, if (ec.lab_trace != null) @as(usize, @sizeOf(@import("labcache.zig").Trace)) else 0 });
+        std.debug.print("LAB_ALLOC budgetMiB={d} vkKiB={d} expertSubsetKiB={d} rpcKiB={d} slots={d} prefixReservedKiB={d} traceBytes={d}\n", .{ eng.want_cache_mb orelse 0, tf_lab_vk_bytes(eng.vk) / 1024, expert_bytes / 1024, tf_lab_hmx_bytes() / 1024, ec.slots, (eng.lab_prefix.data.len + eng.lab_question.data.len) / 1024, if (ec.lab_trace != null) @as(usize, @sizeOf(@import("labcache.zig").Trace)) else 0 });
     }
     if (eng.lab_tokenizer == null) eng.lab_tokenizer = try tok.loadTokenizer(io, a, model);
     const tokenizer = &eng.lab_tokenizer.?;
@@ -251,13 +251,14 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         eng.ec.lab_agree = lab_agree;
         eng.ec.lab_decay = lab_decay;
         eng.ec.lab_unique = lab_unique;
-        // Verification never replaces the compact prefix. A temporary
-        // checkpoint is freed on both success and error.
-        const previous_prefix = eng.lab_prefix;
-        if (transient_prefix) eng.lab_prefix = .{};
-        defer if (transient_prefix) {
-            eng.lab_prefix.free();
-            eng.lab_prefix = previous_prefix;
+        // Full questions and verification share a second exact-token cache.
+        // Drop it on leaving the routing suite. Restore ownership on error too.
+        if (lab_cut != 59 and lab_cut != 87) eng.lab_question.free();
+        const question = lab_cut == 59;
+        const State = @import("labstate.zig").State;
+        if (question) std.mem.swap(State, &eng.lab_question, &eng.lab_prefix);
+        defer if (question) {
+            std.mem.swap(State, &eng.lab_question, &eng.lab_prefix);
         };
         const limit: usize = if (trial_io & 4 == 0) eng.ec.n_bg + 1 else if (lab_threshold <= 14) 4 else 6;
         eng.ec.io_limit.store(limit, .release);
@@ -291,11 +292,11 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         eng.lab_probe = lab_probe and ((suffix == 38 and lab_cut == 58) or ((suffix == 17 or suffix == 15) and lab_cut == 75));
         defer eng.lab_probe = false;
         const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, &buf);
-        const info = try std.fmt.bufPrint(buf[response.len..], " hot={d} protected={d} ahead={d} threshold={d} plain={d} variant={d} direct={d} pad={d} merged={d} overlap={d} asyncLoads={d} replay={d} uniqueCredit={d} ioMode={d} ioCap={d} vectored={d} retried={d} transient={d}", .{lab_hot,eng.ec.lab_count,lab_ahead,lab_threshold,@intFromBool(lab_plain),lab_variant,@intFromBool(eng.lab_direct),eng.lab_pad,eng.lab_saved,eng.lab_overlap,eng.lab_async_loads,@intFromBool(eng.lab_replay),@intFromBool(eng.ec.lab_unique),trial_io,limit,eng.ec.vectored.load(.acquire),eng.ec.retried.load(.acquire),@intFromBool(transient_prefix)});
+        const info = try std.fmt.bufPrint(buf[response.len..], " hot={d} protected={d} ahead={d} threshold={d} plain={d} variant={d} direct={d} pad={d} merged={d} overlap={d} asyncLoads={d} replay={d} uniqueCredit={d} ioMode={d} ioCap={d} vectored={d} retried={d} verification={d} questionKiB={d}", .{lab_hot,eng.ec.lab_count,lab_ahead,lab_threshold,@intFromBool(lab_plain),lab_variant,@intFromBool(eng.lab_direct),eng.lab_pad,eng.lab_saved,eng.lab_overlap,eng.lab_async_loads,@intFromBool(eng.lab_replay),@intFromBool(eng.ec.lab_unique),trial_io,limit,eng.ec.vectored.load(.acquire),eng.ec.retried.load(.acquire),@intFromBool(verify_route),(if (question) eng.lab_prefix.data.len else eng.lab_question.data.len) / 1024});
         callback(ctx, response.ptr, response.len+info.len);
         return;
     }
-    // The prefix owns a detached checkpoint. Keep one across chat turns.
+    // The prefix owns a detached checkpoint. Keep checkpoints across chat turns.
     // State.matches checks the exact token sequence before any restoration.
     // Engine replacement/reset frees it. Release the per-call trace here.
     if (eng.ec.lab_trace) |t| {

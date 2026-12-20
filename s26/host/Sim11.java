@@ -9,7 +9,7 @@ import org.json.*;
 public class Sim11 {
     public static void main(String[] args)throws Exception {
         PhoneLab lab=new PhoneLab();
-        lab.log("LF lab v12 synthetic");
+        lab.log("LF lab v13 synthetic");
         new FocusLab(lab).run();
         lab.log("Structural failures: 0");
         lab.log("Engine initializations: 1");
@@ -66,7 +66,9 @@ class PhoneLab {
     void pressureCheck(){}
     String chat(){return "42";}
     String continued(){return baseline;}
+    int generated=512,decodeMs=50000,firstMs=1000,dispatchStatus=0;
     String infer(String input)throws Exception {
+        if(tags.isEmpty() && input.contains("science article")){profile.sequence++;budgets++;lastMs=51000;return "article";}
         if(tags.isEmpty())return input.contains("multiply")?"100":"42";
         int n=++profile.sequence;
         profile.sample("before",false);
@@ -106,10 +108,10 @@ class PhoneLab {
         int mode=input0.optInt("trialIO",0);
         boolean verify=input0.optBoolean("verifyRoute",false);
         boolean uncertain=f==2 && i==17 && (k==1||k==2);
-        String result="LAB "+(uncertain?"0.70 0.25 0.05":new String[]{"1 0 0","0 1 0","0 0 1"}[label])+" mass=1 reuse="+(verify?0:cut)+" suffix="+length+
+        String result="LAB "+(uncertain?"0.70 0.25 0.05":new String[]{"1 0 0","0 1 0","0 0 1"}[label])+" mass=1 reuse="+cut+" suffix="+length+
             " variant="+v+" direct="+v+" slots="+slots+" hmx="+use+" gpuForced="+(1-use)+" threshold="+threshold+
             " pad="+(length%2*v)+" top="+(32+label)+" savedChat=40 refs=1 hits=0 misses=1 depth=0 replay=0"+
-            " ioMode="+mode+" ioCap="+((mode&4)==0?8:6)+" vectored="+(mode&1)+" retried=0 transient="+(verify?1:0)+
+            " ioMode="+mode+" ioCap="+((mode&4)==0?8:6)+" vectored="+(mode&1)+" retried=0 questionKiB=64000 verification="+(verify?1:0)+
             " uniqueCredit=0 fallback=0 merged=0 overlap=0";
         log(prefix+"wall_ms=1"+tags+" requestedMiB=2048 thermalStart=0 "+result);
         DataOutputStream bin=new DataOutputStream(trace);

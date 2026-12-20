@@ -36,7 +36,7 @@ final class LabProfile {
     LabProfile(Activity a, String runId) {
         activity = a;
         this.runId = runId;
-        dir = new File(a.getNoBackupFilesDir(),"lab12-" + runId);
+        dir = new File(a.getNoBackupFilesDir(),"lab13-" + runId);
         events = new File(dir,"counters.jsonl");
     }
 
@@ -153,13 +153,21 @@ final class LabProfile {
     }
 
     void nativeLine(String line) {
-        if (line.startsWith("LAB_ALLOC ")) lastAllocation=line;
+        if (line.startsWith("LAB_ALLOC ")) {
+            lastAllocation=line;
+            int reserved=ChoiceLab.field(line,"prefixReservedKiB");
+            maxPrefixKiB=Math.max(maxPrefixKiB,reserved);
+            maxCheckpointKiB=Math.max(maxCheckpointKiB,(long)reserved+currentChatKiB);
+        }
         try { append(new File(dir,"prefill.txt"),"seq="+sequence+" "+line); } catch(IOException ignored) {}
     }
 
+    private int currentChatKiB;
     void memory(String result) {
+        currentChatKiB=0;
         if (!result.startsWith("LAB ")) return;
         try {
+            currentChatKiB=ChoiceLab.field(result,"tempChatKiB");
             maxPrefixKiB=Math.max(maxPrefixKiB,ChoiceLab.field(result,"prefixReservedKiB"));
             maxCheckpointKiB=Math.max(maxCheckpointKiB,(long)ChoiceLab.field(result,"prefixReservedKiB")+ChoiceLab.field(result,"tempChatKiB"));
         } catch(RuntimeException ignored) {}
@@ -185,7 +193,7 @@ final class LabProfile {
         }catch(Exception ignored){}
     }
     static void zip(Activity a, File out, String runId)throws IOException {
-        File base=new File(a.getNoBackupFilesDir(),"lab12-" + runId);
+        File base=new File(a.getNoBackupFilesDir(),"lab13-" + runId);
         try(ZipOutputStream z=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(out)))){
             File trace=new File(base,"requests.jsonl");
             if(trace.isFile()){

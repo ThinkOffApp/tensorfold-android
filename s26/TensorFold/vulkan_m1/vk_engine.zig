@@ -2233,6 +2233,7 @@ fn pickSafeCacheMb(_: std.Io, _: std.mem.Allocator, q4_mode: bool, hmx_prefill: 
 }
 
 pub const VkQwen4Engine = struct {
+    lab_question: @import("labstate.zig").State = .{},
     lab_prefix: @import("labstate.zig").State = .{},
     lab_tokenizer: ?@import("tokenizer").Tokenizer = null,
     decision_only: bool = false,
@@ -3195,6 +3196,7 @@ pub const VkQwen4Engine = struct {
 
     pub fn deinit(eng: *VkQwen4Engine) void {
         eng.lab_prefix.free();
+        eng.lab_question.free();
         if(eng.ec.lab_trace)|t| eng.a.destroy(t);
         if(eng.lab_tokenizer)|*t| t.deinit();
         if (eng.hmx_prefill) {
