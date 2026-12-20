@@ -5,10 +5,35 @@ import java.util.Arrays;
 import static com.thinkoff.tensorfold.ChoiceLab.*;
 import static com.thinkoff.tensorfold.PhoneLab.require;
 
-/** Same workload, fresh engine at each real allocation, mirrored visit order. */
+/** Randomized crossover with a fresh engine per allocation. */
 final class TrialLab {
- static final int[] BUDGETS={1024,2048,1536,2048,2048,1536,2048,1024};
- static final int PREP=3, MODES=8, COUNT=64;
+ static final int BLOCKS=18;
+ static final int[] LENGTH={16,14,14,10,9,9,18,38,9,17,13,23,21,21,15,17};
+ static final int[] CREDIT=new int[BLOCKS],FLIP=new int[BLOCKS];
+ static final int[][] ORDER=new int[BLOCKS][16];
+ static final long SEED=0x5261009L;
+ // Each pair gets one randomized input order, two fresh engine allocations,
+ // randomized policy order and independent treatment flips.
+ static {
+  java.util.Random rng=new java.util.Random(SEED);
+  for(int b=0;b<BLOCKS;b+=2){
+   CREDIT[b]=b==16 || rng.nextBoolean()?0:1;
+   CREDIT[b+1]=b==16?0:1-CREDIT[b];
+   FLIP[b]=rng.nextInt(2); FLIP[b+1]=rng.nextInt(2);
+   for(int group=0;group<16;group+=8){
+    for(int i=0;i<8;i++){
+     int k=group+rng.nextInt(i+1);
+     ORDER[b][group+i]=ORDER[b][k];
+     ORDER[b][k]=group+i;
+    }
+   }
+   ORDER[b+1]=ORDER[b].clone();
+  }
+ }
+ static int arm(int b,int position,int round){return (position&1)^round^FLIP[b];}
+ static int mode(int id,int arm){return arm==0?0:LENGTH[id]<=18?7:6;}
+ static int cut(int id){return id<8?58:RouteCases.CUT;}
+ static int label(int id){return id<8?LABEL[id]:RouteCases.LABEL[id-8];}
  static final String[] INPUT={
   CASES[1],CASES[0],CASES[2],
   "Wonderful!", "Broken.", "Tuesday.",
@@ -16,19 +41,10 @@ final class TrialLab {
   "The server accepts JSON requests. Each record contains a date, a numeric identifier, and a list of strings. The response contains the number of records processed."
  };
  static final int[] LABEL={0,1,2,0,1,2,1,2};
- // Williams design. Balance position and immediate predecessor within each
- // block, then mirror the entire measurement order on the return visit.
- private static final int[] ORDER={0,1,7,2,6,3,5,4};
- static int index(int block,int j){return block<4?j:COUNT-1-j;}
- static int caseId(int block,int j){return index(block,j)/MODES;}
- static int mode(int block,int j){
-  return (ORDER[index(block,j)%MODES]+caseId(block,j)+Math.min(block,7-block)*2)%MODES;
- }
- // The longest fixture compares a Vulkan-only pair and a guarded combined path.
- static boolean probe(int id,int v){return id==7 && (v==4 || v==5);}
- static int effective(int id,int v){return id==7 && v==7?6:v;}
- static String request(int id,int mode){
-  return compact(INPUT[id]).replace("\"cut\":","\"variant\":"+effective(id,mode)+(probe(id,mode)?",\"vkProbe\":true":"")+",\"cut\":");
+ static String request(int id,int v,int credit,boolean diagnostic,boolean gpu){
+  String raw=id<8?compact(INPUT[id]):RouteCases.request(id-8);
+  return raw.replace("\"cut\":","\"variant\":"+v+",\"uniqueCredit\":"+(credit==1)+
+    (diagnostic?",\"layerProbe\":true":"")+(gpu?",\"vkProbe\":true":"")+",\"cut\":");
  }
  // Status 0: Vulkan won through 17. Light was mixed. Moderate: HMX won from 14.
  static int cutoff(int thermal){
@@ -41,90 +57,16 @@ final class TrialLab {
   return prefix+"\"threshold\":"+(input.contains("\"vkProbe\":true")?240:cutoff(thermal))+","+input.substring(prefix.length());
  }
  static int expectedSlots(int mb){return (int)(((long)mb<<20)/(983040L+12));}
- static boolean enoughMemory(int mb,long available,long threshold,boolean low){
-  return !low && available>=Math.max(threshold+256,mb+2200L);
- }
- static void verify(Row row,int thermal,int mb,boolean warm)throws Exception{
+ static void verify(Row row,int thermal,int mb,int id,int credit,boolean warm)throws Exception{
   String r=row.raw;
   int cutoff=thermal==240?240:cutoff(thermal);
   boolean target=field(r,"suffix")>=cutoff;
   require(field(r,"threshold")==cutoff && (field(r,"hmx")>0)==target
     && field(r,"gpuForced")==(target?0:1) && field(r,"fallback")==0,"dispatch mismatch");
   require(field(r,"slots")==expectedSlots(mb),"slot count mismatch");
-  require(field(r,"lru")==0 && field(r,"pf")==2 && field(r,"decay")==98 &&
+  require(field(r,"lru")==0 && field(r,"pf")==2 && field(r,"decay")==98 && field(r,"uniqueCredit")==credit &&
     field(r,"hot")==0 && field(r,"ahead")==0 && field(r,"plain")==0,"unexpected policy");
-  if(!warm)require(field(r,"reuse")==58 && field(r,"savedChat")>0,"prefix or chat state lost");
- }
- static void sweep(PhoneLab lab,int block)throws Exception{
-  int mb=BUDGETS[block];
-  lab.guard();
-  EngineBridge.reset();
-  lab.budget=mb;
-  lab.profile.sample("reset",true);
-  ActivityManager.MemoryInfo mem=lab.memory();
-  long avail=mem.availMem>>20;
-  lab.log("CACHE block="+block+" budget="+mb+" available_MiB="+avail);
-  if(!enoughMemory(mb,avail,mem.threshold>>20,mem.lowMemory)){
-   lab.skipped++;
-   lab.log("SKIP block="+block+" insufficient available memory for "+mb+" MiB");
-   return;
-  }
-  lab.inSweep=true;
-  try{
-   int before=lab.loads;
-   lab.chat();
-   require(lab.loads==before+1,"fresh engine required");
-   long[] times=new long[COUNT];
-   Row[][] rows=new Row[INPUT.length][MODES];
-   int right=0,hmx=0,invalid=0;
-   for(int j=-PREP;j<COUNT;j++){
-    boolean warm=j<0;
-    int id=warm?j+PREP:caseId(block,j);
-    int v=warm?0:mode(block,j);
-    lab.tags=" pass=9 block="+block+" caseId="+id+" order="+j+" requestedVariant="+v+" warmup="+(warm?1:0);
-    Row r=new Row(lab.infer(request(id,v)));
-    verify(r,probe(id,v)?240:lab.dispatchStatus,mb,warm);
-    require(field(r.raw,"variant")==effective(id,v),"wrong native variant");
-    if(warm)continue;
-    times[id*MODES+v]=lab.lastMs;
-    rows[id][v]=r;
-    if(r.winner==LABEL[id] && r.mass>=0.10)right++;
-    hmx+=field(r.raw,"hmx");
-   }
-   lab.tags="";
-   int changed=0,topChanges=0;
-   double maxP=0,maxMass=0;
-   for(int id=0;id<INPUT.length;id++)for(int v=0;v<MODES;v++){
-    Row base=rows[id][0],r=rows[id][v];
-    boolean top=field(r.raw,"top")==field(base.raw,"top");
-    if(r.winner!=base.winner)changed++;
-    if(!top)topChanges++;
-    double dp=0,dm=Math.abs(r.mass-base.mass);
-    for(int k=0;k<3;k++)dp=Math.max(dp,Math.abs(r.p[k]-base.p[k]));
-    maxP=Math.max(maxP,dp);
-    maxMass=Math.max(maxMass,dm);
-    boolean path=exercised(r,effective(id,v)) && exercised(base,0);
-    if(!path || !top || r.winner!=LABEL[id] || base.winner!=LABEL[id] ||
-       Math.min(r.mass,base.mass)<0.10 || !within(dp,dm)){
-     invalid++;
-     times[id*MODES+v]=-1;
-     lab.log("EXCLUDED block="+block+" caseId="+id+" requestedVariant="+v+
-       " probabilityDelta="+dp+" massDelta="+dm+" path="+path+" topMatch="+top);
-    }
-   }
-   lab.log("Matrix "+mb+" MiB block="+block+" reliable="+right+"/"+COUNT+
-     " hmx="+hmx+" invalid="+invalid+" winnerChanges="+changed+" topChanges="+topChanges+
-     " maxProbabilityDelta="+maxP+" maxMassDelta="+maxMass);
-   require(lab.continued().equals(lab.baseline) && lab.lastPrefix==lab.controlReuse && lab.lastPrefix>0,"chat continuation changed");
-   require(lab.loads==before+1,"unexpected reload");
-   require(hmx>0 && hmx<COUNT,"accelerator coverage");
-   lab.rejected+=invalid;
-   lab.completed++;
-   lab.scores[block]=times;
-  }finally{
-   lab.tags="";
-   lab.inSweep=false;
-  }
+  if(!warm)require(field(r,"reuse")==cut(id) && field(r,"savedChat")>0,"prefix or chat state lost");
  }
  static boolean within(double dp,double dm){return dp<=0.01 && dm<=0.01;}
  static boolean exercised(Row r,int v){
@@ -133,21 +75,95 @@ final class TrialLab {
     && (field(s,"merged")>0)==((v&2)!=0) && (field(s,"overlap")>0)==((v&4)!=0)
     && field(s,"depth")==0 && field(s,"replay")==0;
  }
- static String summary(long[][] scores){
-  StringBuilder s=new StringBuilder("Median ms · baseline → guarded");
-  for(int mb:new int[]{1024,1536,2048}){
-   s.append("\n").append(mb).append(" MiB  ");
-   for(int v:new int[]{0,7}){
-    int used=0;
-    long[] times=new long[INPUT.length*4];
-    for(int b=0;b<BUDGETS.length;b++)if(BUDGETS[b]==mb && scores[b]!=null)
-     for(int i=0;i<INPUT.length;i++)if(scores[b][i*MODES]>=0 && scores[b][i*MODES+7]>=0)times[used++]=scores[b][i*MODES+v];
-    if(used==0){s.append("unavailable");break;}
-    Arrays.sort(times,0,used);
-    s.append((times[(used-1)/2]+times[used/2])/2.0);
-    if(v==0)s.append(" → ");else s.append(" (n=").append(used).append(" each)");
+ static Row run(PhoneLab lab,int b,int id,int round,int pos,int arm,int probe)throws Exception{
+  boolean diag=probe>=0, gpu=diag && probe>=2, warm=round<0;
+  int v=diag?probe%2:mode(id,arm);
+  lab.tags=" pass=10 block="+b+" caseId="+id+" round="+round+" position="+pos+" arm="+arm+
+    " probe="+probe+" requestedVariant="+v+" requestedCredit="+CREDIT[b]+" warmup="+(warm?1:0);
+  int lines=lab.layers;
+  Row r=new Row(lab.infer(request(id,v,CREDIT[b],diag,gpu)));
+  verify(r,gpu?240:lab.dispatchStatus,lab.budget,id,CREDIT[b],warm);
+  require(field(r.raw,"suffix")==LENGTH[id] && field(r.raw,"variant")==v,"tokenization or variant mismatch");
+  if(diag)require(lab.layers-lines==82,"missing layer summaries");
+  return r;
+ }
+ static void sweep(PhoneLab lab,int b)throws Exception{
+  try {block(lab,b);}
+  catch(PhoneLab.Pressure e){
+   lab.skipped++;lab.log("ABORT block="+b+" pressure cap="+lab.cap);
+   if(lab.cap==0)lab.stop=true;
+  }finally{lab.tags="";lab.inSweep=false;}
+ }
+ static void block(PhoneLab lab,int b)throws Exception{
+  lab.guard();
+  EngineBridge.reset();
+  lab.profile.sample("reset",true);
+  ActivityManager.MemoryInfo mem=lab.memory();
+  int target=Math.min(lab.cap,b<16?LabMemory.DEFAULT:LabMemory.EXTRA);
+  int mb=LabMemory.choose(target,mem.availMem>>20,mem.threshold>>20,mem.lowMemory);
+  lab.log("CACHE block="+b+" target="+target+" budget="+mb+" credit="+CREDIT[b]+" flip="+FLIP[b]+" available_MiB="+(mem.availMem>>20));
+  if(mb==0 || (b>=16 && mb<LabMemory.EXTRA)){
+   lab.skipped++;lab.log("SKIP block="+b+" insufficient reserve");return;
+  }
+  lab.budget=mb;lab.inSweep=true;
+  int before=lab.loads;
+  lab.chat();
+  require(lab.loads==before+1,"fresh engine required");
+  Row[][] rows=new Row[16][2];
+  long[] times=new long[32];
+  int reliable=0,excluded=0,matched=0,hmx=0;
+  for(int group=0;group<16;group+=8){
+   run(lab,b,group,-1,-1,0,-1);
+   for(int round=0;round<2;round++)for(int k=group;k<group+8;k++){
+    int id=ORDER[b][k],a=arm(b,k,round);
+    Row r=run(lab,b,id,round,k,a,-1);
+    rows[id][a]=r;times[id*2+a]=lab.lastMs;
+    if(r.winner==label(id) && r.mass>=0.10)reliable++;
+    hmx+=field(r.raw,"hmx");
    }
   }
-  return s.toString();
+  for(int id=0;id<16;id++){
+   Row base=rows[id][0],r=rows[id][1];
+   double dp=0,dm=Math.abs(r.mass-base.mass);
+   for(int k=0;k<3;k++)dp=Math.max(dp,Math.abs(r.p[k]-base.p[k]));
+   boolean route=field(r.raw,"hmx")==field(base.raw,"hmx");
+   boolean valid=base.winner==label(id) && r.winner==label(id) && Math.min(r.mass,base.mass)>=.10 &&
+     field(r.raw,"top")==field(base.raw,"top") && exercised(base,0) && exercised(r,mode(id,1)) && within(dp,dm);
+   if(!valid || !route){
+    times[id*2]=times[id*2+1]=-1;excluded++;
+    lab.log("EXCLUDED block="+b+" caseId="+id+" sameBackend="+route+" dp="+dp+" dm="+dm+
+      " expected="+label(id)+" baseline="+base.winner+" guarded="+r.winner);
+   }else matched++;
+  }
+  lab.rejected+=excluded;
+  lab.log("DECISIONS block="+b+" labelled="+reliable+"/32 matched="+matched+"/16 hmx="+hmx);
+  require(hmx>0 && hmx<32,"accelerator coverage");
+  lab.tags="";
+  require(lab.continued().equals(lab.baseline) && lab.lastPrefix==lab.controlReuse && lab.lastPrefix>0,"chat continuation changed");
+  require(lab.loads==before+1,"unexpected reload");
+  lab.completed++;lab.scores[b]=times;lab.sizes[b]=mb;
+  lab.log("VALIDATED block="+b);
+  // Separate diagnostics after the timed work and chat check, before reset.
+  if(lab.probes<2){
+   run(lab,b,7,-1,-1,0,-1);
+   for(int probe=0;probe<4;probe++)run(lab,b,7,2,probe,probe%2,probe);
+   lab.probes++;
+  }
+ }
+ static String summary(long[][] scores,int[] sizes){
+  StringBuilder out=new StringBuilder("2 GiB · p50 / p95 ms");
+  for(int g=0;g<16;g+=8){
+   out.append(g==0?"\nSentiment":"\nRouting");
+   for(int arm=0;arm<2;arm++){
+    long[] a=new long[BLOCKS*8];int n=0;
+    for(int b=0;b<BLOCKS;b++)if(scores[b]!=null && sizes[b]==2048)
+     for(int k=g;k<g+8;k++)if(scores[b][2*k]>=0 && scores[b][2*k+1]>=0)a[n++]=scores[b][2*k+arm];
+    if(n==0){out.append(" unavailable");break;}
+    a=Arrays.copyOf(a,n);
+    out.append(arm==0?"  ":" → ").append(percentile(a,50)).append("/").append(percentile(a,95));
+    if(arm==1)out.append(" (").append(n).append(" pairs)");
+   }
+  }
+  return out.toString();
  }
 }

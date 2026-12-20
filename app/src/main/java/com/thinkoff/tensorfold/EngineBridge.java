@@ -116,6 +116,23 @@ final class EngineBridge {
         stops++;
         if (loaded) stopNative();
     }
+    private static final java.util.concurrent.atomic.AtomicBoolean releasing =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    static void releaseUnderPressure() {
+        if (!loaded || !releasing.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            LOCK.lock();
+            try {
+                if (!PhoneLab.active.get()) {
+                    EngineSetup.reduceAutomaticCache();
+                    resetNative();
+                }
+            } finally {
+                LOCK.unlock();
+                releasing.set(false);
+            }
+        }, "cache-release").start();
+    }
     static void reset() {
         if (!loaded) return;
         LOCK.lock();

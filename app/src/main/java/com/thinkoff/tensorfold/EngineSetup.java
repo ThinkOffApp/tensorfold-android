@@ -123,6 +123,11 @@ final class EngineSetup {
 
     private static int automaticCache = -1;
 
+    // Bound subsequent automatic allocations for this process only.
+    static synchronized void reduceAutomaticCache() {
+        automaticCache = automaticCache <= 0 ? 1024 : Math.max(512, automaticCache / 2);
+    }
+
     /** Once per run: a changed value makes the engine load again. 0 leaves it to the engine (16 GB phones). */
     private static synchronized int automaticCacheMb(Context c) {
         if (automaticCache < 0) {
@@ -130,6 +135,7 @@ final class EngineSetup {
             ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
             automaticCache = mem.totalMem >= 13_500L << 20 ? 0
                     : (int) Math.max(512, Math.min(3072, (mem.availMem >> 20) - 2200));
+            if (npuChipKnown() && automaticCache > 0) automaticCache = Math.min(LabMemory.DEFAULT, automaticCache);
             android.util.Log.i("LF-F2F", "expert cache " + automaticCache + " MB, free " + (mem.availMem >> 20) + " MB");
         }
         return automaticCache;

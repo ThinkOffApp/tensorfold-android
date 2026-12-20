@@ -573,6 +573,7 @@ const ExpertCache = struct {
     lab_record: bool = false,
     lab_agree: bool = false,
     lab_decay: u64 = 90,
+    lab_unique: bool = false,
     lab_hot: usize = 0,
     lab_count: usize = 0,
     lab_keep: [4096]bool = @splat(false),
@@ -1644,7 +1645,10 @@ const ExpertCache = struct {
         var in_batch: usize = 0;
         for (eids) |eid| {
             const key: usize = layer * 256 + eid;
-            ec.heat[key] +|= @as(u32, counts[eid]) << 16;
+            // One load services all tokens in a chunk. Estimate demand
+            // per chunk instead of letting long prompts dominate eviction.
+            const credit: u32 = if (ec.lab_unique) 1 else counts[eid];
+            ec.heat[key] +|= credit << 16;
             if (ec.key_to_slot[key] >= 0) continue;
             const pslot = ec.evictVictim(&.{});
             const psu: usize = @intCast(pslot);
@@ -2213,6 +2217,9 @@ pub const VkQwen4Engine = struct {
     decision_only: bool = false,
     lab_gpu: bool = false,
     lab_variant: u8 = 0,
+    lab_probe: bool = false,
+    lab_mixed: VkBuf,
+    lab_router: VkBuf,
     lab_direct: bool = false,
     lab_replay: bool = false,
     lab_pad: usize = 0,
@@ -3091,6 +3098,8 @@ pub const VkQwen4Engine = struct {
             .ck = ck,
             .b_h = b_h,
             .b_picks = b_picks,
+            .lab_mixed = b_mixed,
+            .lab_router = b_rlog,
             .b_ple_emb = b_ple_emb,
             .b_ple_tail = b_ple_tail,
             .b_logits = b_logits,
@@ -3555,6 +3564,28 @@ pub const VkQwen4Engine = struct {
         }
     }
 
+    // Read only after the existing phase-A fence. Log per-lane summaries for
+    // the synthetic fixture, never the activation vectors or the input text.
+    fn probePair(eng: *VkQwen4Engine, layer: usize, idx: usize, h: VkBuf, mix: VkBuf, router: VkBuf, picks: VkBuf) void {
+        if (eng.NE != 256 or eng.TK != 8) return;
+        for (0..2) |lane| {
+            const n = 2 * idx + lane;
+            const scores = router.asF32()[n * (RLOG_STRIDE_B / 4) ..][0..256];
+            const chosen = picks.asU32()[n * (PICKS_STRIDE_B / 4) ..][0..8];
+            var inside: f32 = std.math.inf(f32);
+            var outside: f32 = -std.math.inf(f32);
+            for (scores,0..) |value,id| {
+                if (std.mem.indexOfScalar(u32,chosen,@intCast(id)) != null) {
+                    inside = @min(inside,value);
+                } else outside = @max(outside,value);
+            }
+            const fp = std.hash.Wyhash.hash;
+            const hs = h.ptr[n*eng.W*2..][0..eng.W*2];
+            const ms = mix.ptr[n*eng.D*2..][0..eng.D*2];
+            std.debug.print("LAB_LAYER layer={d} lane={d} hidden={x} mixed={x} logits={x} picks={x} gap={d:.8} e97={d:.8} floor={d:.8}\n", .{layer,lane,fp(0,hs),fp(0,ms),fp(0,std.mem.sliceAsBytes(scores)),fp(0,std.mem.sliceAsBytes(chosen)),inside-outside,scores[97],inside});
+        }
+    }
+
     pub fn stepPair(eng: *VkQwen4Engine, tok0: u32, tok1: u32, force_accept: ?bool, want_logits: bool) !struct { id0: u32, id1: u32, accepted: bool } {
         if (eng.pos + 1 >= eng.MAX_CTX) return error.ContextOverflow;
         var emb0: [4096]u8 = undefined;
@@ -3600,6 +3631,8 @@ pub const VkQwen4Engine = struct {
                 @memcpy(&saved_pf0, pf_picks_u32[0..eng.TK]);
                 @memcpy(&saved_pf1, pf_picks1_u32[0..eng.TK]);
             }
+            if (eng.lab_probe and want_logits and eng.pos == 94)
+                eng.probePair(L, 0, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
             const n_uniq = try eng.ec.demandUnionM2(&eng.r, L, picks_u32[0..eng.TK], picks1_u32[0..eng.TK]);
 
             if (c.tf_vk_l0_begin(eng.vk) != 0) return error.VkBeginFailed;
@@ -4466,6 +4499,14 @@ pub const VkQwen4Engine = struct {
             // Phase B: union of the chunk's routed experts for layer L, loaded once and pinned.
             const tpb0: u64 = if (do_prof) nowNs() else 0;
             const fast_a5 = use_hmx_chunk and !ls.has_ple and ck.hc_mb_on;
+            if (eng.lab_probe and ut == 2 and pos0 == 58 and toks.len == 38) {
+                if (fast_a5) {
+                    eng.probePair(L, n_units-1, ck.b_h, ck.b_mlp_mixed_mb, ck.b_rlog_mb, ck.b_picks_mb);
+                } else {
+                    // The fallback records the last pair into the single-pair buffers.
+                    eng.probePair(L, 0, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
+                }
+            }
             var counts: [256]u16 = @splat(0);
             var order: [256]u32 = undefined;
             var n_u: usize = 0;

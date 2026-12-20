@@ -20,7 +20,7 @@ final class PhoneLab {
  int failures,hmx,loads;
  boolean ready;
  PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
- static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab9-"+runId+".txt");}
+ static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab10-"+runId+".txt");}
  static void copy(Activity a, String runId){
   try{
    String report=new String(Files.readAllBytes(last(a,runId).toPath()),StandardCharsets.UTF_8);
@@ -43,7 +43,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   File copy=new File(dir,detailed?"LF-Lab9-"+runId+"-profile.zip":"LF-Lab9-"+runId+"-test.txt");
+   File copy=new File(dir,detailed?"LF-Lab10-"+runId+"-profile.zip":"LF-Lab10-"+runId+"-test.txt");
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
    Intent i=new Intent(Intent.ACTION_SEND).setType(detailed?"application/zip":"text/plain").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -101,13 +101,14 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   log("LF lab v9 pass="+runId+" cacheMiB="+java.util.Arrays.toString(TrialLab.BUDGETS)+" BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
-   log("8 variants × 8 inputs × 8 allocations. 38-token probes 4/5 Vulkan, 7 guarded. Bits 1 direct, 2 fewer waits, 4 confirmed overlap. Three preparation decisions per block excluded. HMX threshold none/light/moderate=18/16/14 new tokens.");
+   log("LF lab v10 pass="+runId+" seed="+TrialLab.SEED+" BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   trim.set(false);
+   log("16 core blocks at 2048 MiB, two optional 2304 MiB blocks. Paired token vs chunk credit, guarded direct scoring through 18 new tokens. Route labels A direct, B main model, C tool.");
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
    profile.start();EngineBridge.reset();log("Engine reset before pass");
    McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->{try{log("operations="+target.remote.list().size());}catch(Exception e){throw new IOException("Remote discovery failed");}});
-   check("1/13 · MCP discovery and lookup",()->McpLab.test(this,false));
-   check("2/13 · Qwen4 installation",()->{
+   check("1/24 · MCP discovery and lookup",()->McpLab.test(this,false));
+   check("2/24 · Qwen4 installation",()->{
     JSONArray files=new JSONObject(new String(read(a.getAssets().open("qwen4.manifest.json")),"UTF-8")).getJSONArray("files");
     for(int i=0;i<files.length();i++){
      JSONObject f=files.getJSONObject(i);
@@ -116,25 +117,46 @@ final class PhoneLab {
     ready=true;
    });
    if(ready){
-    check("3/13 · Qwen4 MCP round trip",()->McpLab.test(this,true));
-    check("4/13 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
-    for(int b=0;b<TrialLab.BUDGETS.length && !stop;b++){
+    check("3/24 · Qwen4 MCP round trips",()->{
+     for(int n=0;n<3;n++){
+      guard();
+      long start=SystemClock.elapsedRealtime();
+      McpLab.test(this,true);
+      log("MCP_LIVE index="+n+" elapsed_ms="+(SystemClock.elapsedRealtime()-start));
+     }
+    });
+    check("4/24 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
+    for(int b=0;b<TrialLab.BLOCKS && !stop;b++){
+     if(b==16){
+    check("21/24 · Cache release and reload",()->{
+     if(completed==0 || cap<=1024 || budget<=1024){log("SKIP release drill");return;}
+     int count=loads;
+     release("drill");
+     budget=1024;
+     ActivityManager.MemoryInfo m=memory();
+     if(LabMemory.choose(1024,m.availMem>>20,m.threshold>>20,m.lowMemory)==0){log("SKIP reload reserve");return;}
+     long start=SystemClock.elapsedRealtime();
+     chat();require(loads==count+1 && continued().equals(baseline),"reload verification");
+     log("RELOAD budget=1024 chat_ms="+(SystemClock.elapsedRealtime()-start));
+    });
+     }
      final int block=b;
-     check((5+b)+"/13 · Cache "+TrialLab.BUDGETS[b]+" MiB · "+(b+1)+"/8",()->TrialLab.sweep(this,block));
+     check((5+b+(b>=16?1:0))+"/24 · Target "+(b<16?2048:2304)+" MiB · "+(b+1)+"/18",()->TrialLab.sweep(this,block));
     }
-    check("13/13 · Validate sweep",()->{
+    check("24/24 · Validate sweep",()->{
      log("Completed blocks="+completed+" skipped="+skipped+" verified allocations="+budgets+"/"+profile.sequence);
      require(profile.valid>0 && profile.valid==profile.decisions,"binary trace incomplete");
      require(hmx>0 && fallbacks==0,"Hexagon coverage");
      require(budgets>0 && budgets==profile.sequence,"cache allocation mismatch");
-     require(completed+skipped==8 && completed>0,"incomplete cache sweep");
-     require(profile.valid==completed*(TrialLab.PREP+TrialLab.COUNT),"missing decisions");
+     require(completed+skipped==TrialLab.BLOCKS && completed>0,"incomplete cache sweep");
+     require(profile.valid>=completed*34,"missing decisions");
+     require(probes==2,"diagnostics incomplete");
     });
-   }else log("SKIP 3–13. Complete the Qwen4 download.");
+   }else log("SKIP 3–24. Complete the Qwen4 download.");
 
    if(profile.lastAllocation!=null) log(profile.lastAllocation);
    log(profile.summary());
-   summary=(stop?"Stopped":ready?"Finished":"Qwen4 installation required")+" pass="+runId+"\nStructural failures: "+failures+"\nExcluded decisions: "+rejected+"\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\nSkipped blocks: "+skipped+"\n"+TrialLab.summary(scores);
+   summary=(stop?"Stopped":ready?"Finished":"Qwen4 installation required")+" pass="+runId+"\nStructural failures: "+failures+"\nExcluded pairs: "+rejected+"\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\nSkipped blocks: "+skipped+"\n"+TrialLab.summary(scores,sizes);
    log(summary);
   }catch(Exception | LinkageError e){summary=e.toString();log("FAIL "+summary);}
   finally{
@@ -144,9 +166,10 @@ final class PhoneLab {
   }
  }
  String tags="";
- int rejected,budgets,budget=1024,dispatchStatus,completed,skipped;
+ int rejected,budgets,probes,layers,cap=LabMemory.EXTRA,budget=1024,dispatchStatus,completed,skipped;
  boolean inSweep;
- final long[][] scores=new long[TrialLab.BUDGETS.length][];
+ final int[] sizes=new int[TrialLab.BLOCKS];
+ final long[][] scores=new long[TrialLab.BLOCKS][];
  String baseline;
 
  long lastMs;
@@ -164,12 +187,29 @@ final class PhoneLab {
  static byte[] read(InputStream in)throws IOException{
   try(InputStream stream=in){ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=stream.read(buf))!=-1)b.write(buf,0,n);return b.toByteArray();}
  }
+ static final AtomicBoolean trim=new AtomicBoolean();
+ static final class Pressure extends IOException {}
+ void release(String reason){
+  profile.sample("before_release",true);
+  long before=Debug.getPss(),start=SystemClock.elapsedRealtime();
+  EngineBridge.reset();
+  long elapsed=SystemClock.elapsedRealtime()-start;
+  long after=Debug.getPss();
+  profile.sample("after_release",true);
+  log("RELEASE reason="+reason+" oldMiB="+budget+" beforeKiB="+before+" afterKiB="+after+" elapsed_ms="+elapsed);
+ }
+ void pressureCheck()throws IOException{
+  ActivityManager.MemoryInfo mem=memory();
+  if(trim.getAndSet(false) || LabMemory.pressured(mem.availMem>>20,mem.threshold>>20,mem.lowMemory)){
+   cap=Math.min(cap,LabMemory.smaller(budget));
+   release("pressure");
+   if(cap==0)stop=true;
+   throw new Pressure();
+  }
+ }
  String infer(String input)throws Exception{
   guard();
-  if(inSweep){
-   ActivityManager.MemoryInfo mem=memory();
-   require(!mem.lowMemory && mem.availMem>mem.threshold+(256L<<20),"low memory during cache test");
-  }
+  pressureCheck();
   dispatchStatus=profile.thermal();
   String request=TrialLab.adaptive(input,dispatchStatus);
   String meta=tags+" requestedMiB="+budget+" thermalStart="+dispatchStatus;
@@ -212,6 +252,7 @@ final class PhoneLab {
     BufferedReader r=new BufferedReader(new InputStreamReader(stream,StandardCharsets.UTF_8));
     String s;
     while((s=r.readLine())!=null){
+     if(s.startsWith("LAB_LAYER ")){layers++;profile.nativeLine(s);}
      if(s.startsWith("VK_PREFILL_PROF ")||s.startsWith("LAB_ALLOC ")||s.startsWith("LAB_CHUNK "))profile.nativeLine(s);
      if(s.startsWith("LAB_ALLOC ")){
       int count=ChoiceLab.field(s,"slots");
@@ -226,6 +267,7 @@ final class PhoneLab {
     }
    }
   }
+  pressureCheck();
   require(!result[0].isEmpty(),"no output");return result[0];
  }
 }

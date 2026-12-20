@@ -8,90 +8,87 @@ import java.util.*;
 
 public class TrialLabTest {
  @Test public void balanced(){
-  Set<Integer> seen=new HashSet<>();
-  for(int i=0;i<4;i++){
-   assertEquals(TrialLab.BUDGETS[i],TrialLab.BUDGETS[7-i]);
-   seen.add(TrialLab.BUDGETS[i]);
-  }
-  assertEquals(3,seen.size());
-  assertEquals(512,TrialLab.COUNT*TrialLab.BUDGETS.length);
-  for(int b=0;b<8;b++){
-   boolean[][] byCase=new boolean[8][8],byPosition=new boolean[8][8],pairs=new boolean[8][8];
-   for(int j=0;j<64;j++){
-    int id=TrialLab.caseId(b,j),v=TrialLab.mode(b,j);
-    assertEquals(v,TrialLab.mode(7-b,63-j));
-    assertEquals(id,TrialLab.caseId(7-b,63-j));
-    assertFalse(byCase[id][v]);byCase[id][v]=true;
-    assertFalse(byPosition[j%8][v]);byPosition[j%8][v]=true;
-    if(j%8!=0){
-     int prev=TrialLab.mode(b,j-1);
-     assertFalse(pairs[prev][v]);pairs[prev][v]=true;
-    }
+  int count=0;
+  for(int b=0;b<18;b++){
+   boolean[] seen=new boolean[16];
+   int first=0;
+   if(b<16)assertEquals(1,TrialLab.CREDIT[b]+TrialLab.CREDIT[b^1]);
+   if(TrialLab.CREDIT[b]==1)count++;
+   assertArrayEquals(TrialLab.ORDER[b],TrialLab.ORDER[b^1]);
+   for(int k=0;k<16;k++){
+    int id=TrialLab.ORDER[b][k];
+    assertFalse(seen[id]);seen[id]=true;
+    assertEquals(k/8,id/8);
+    first+=TrialLab.arm(b,k,0);
+    assertEquals(1,TrialLab.arm(b,k,0)+TrialLab.arm(b,k,1));
    }
+   assertEquals(8,first);
   }
+  assertEquals(8,count);
  }
  @Test public void variants()throws Exception{
-  for(int id=0;id<8;id++)for(int v=0;v<8;v++){
-   JSONArray arr=new JSONArray(TrialLab.adaptive(TrialLab.request(id,v),0));
-   assertEquals(TrialLab.effective(id,v),arr.getJSONObject(0).getInt("variant"));
-   assertEquals(58,arr.getJSONObject(0).getInt("cut"));
-   assertEquals("Input:\n"+TrialLab.INPUT[id],arr.getJSONObject(1).getString("content"));
-   ChoiceLab.Row r=new ChoiceLab.Row("LAB 0 1 0 mass=1 direct="+(v&1)+" suffix=9 pad="+(v&1)+
-    " merged="+(v&2)+" overlap="+(v&4)+" depth=0 replay=0");
-   assertTrue(TrialLab.exercised(r,v));
-   assertFalse(TrialLab.exercised(r,v^2));
+  for(int id=0;id<16;id++)for(int arm=0;arm<2;arm++){
+   int v=TrialLab.mode(id,arm);
+   String raw=TrialLab.request(id,v,1,false,false);
+   checkJsonObject(raw,id,v);
+   assertEquals(arm==1 && TrialLab.LENGTH[id]<=18,v==7);
+   for(int t=-1;t<=2;t++)
+    assertEquals(new int[]{17,18,16,14}[t+1],new JSONArray(TrialLab.adaptive(raw,t)).getJSONObject(0).getInt("threshold"));
   }
+  String diag=TrialLab.adaptive(TrialLab.request(7,1,0,true,true),0);
+  assertEquals(240,new JSONArray(diag).getJSONObject(0).getInt("threshold"));
+  assertTrue(new JSONArray(diag).getJSONObject(0).getBoolean("layerProbe"));
  }
- @Test public void regression()throws Exception{
-  assertFalse(TrialLab.within(.0010165,.0162428));
-  assertTrue(TrialLab.within(.01,.01));
-  assertEquals(6,TrialLab.effective(7,7));
-  assertEquals(7,TrialLab.effective(6,7));
-  assertEquals(240,new JSONArray(TrialLab.adaptive(TrialLab.request(7,5),2)).getJSONObject(0).getInt("threshold"));
-  long[][] s=new long[8][];
-  s[0]=new long[64];s[0][7]=-1;s[0][0]=9999;
-  assertTrue(TrialLab.summary(s).contains("0.0 → 0.0 (n=7 each)"));
+ static void checkJsonObject(String raw,int id,int v)throws Exception{
+  JSONArray a=new JSONArray(raw);
+  assertEquals(v,a.getJSONObject(0).getInt("variant"));
+  assertEquals(id<8?58:75,a.getJSONObject(0).getInt("cut"));
+  assertTrue(a.getJSONObject(0).getBoolean("uniqueCredit"));
+  assertEquals("Input:\n"+(id<8?TrialLab.INPUT[id]:RouteCases.INPUT[id-8]),a.getJSONObject(1).getString("content"));
+ }
+ static ChoiceLab.Row row(int suffix,int hmx,int cut)throws Exception{
+  return new ChoiceLab.Row("LAB 1 0 0 mass=1 threshold=18 suffix="+suffix+" hmx="+hmx+
+    " gpuForced="+(1-hmx)+" fallback=0 slots=2184 lru=0 pf=2 decay=98 uniqueCredit=0 hot=0 ahead=0 plain=0 reuse="+cut+" savedChat=40");
+ }
+ @Test public void checkActualDispatch()throws Exception{
+  TrialLab.verify(row(18,1,58),0,2048,6,0,false);
+  TrialLab.verify(row(17,0,75),0,2048,9,0,false);
+  try{TrialLab.verify(row(18,0,58),0,2048,6,0,false);fail();}catch(IOException expected){}
+ }
+ @Test public void checkPolicyAndState()throws Exception{
+  ChoiceLab.Row r=row(17,0,75);
+  try{TrialLab.verify(r,0,2048,9,1,false);fail();}catch(IOException expected){}
+  try{TrialLab.verify(r,0,2048,6,0,false);fail();}catch(IOException expected){}
+  try{TrialLab.verify(r,0,1024,9,0,false);fail();}catch(IOException expected){}
+ }
+ @Test public void activated()throws Exception{
+  ChoiceLab.Row r=new ChoiceLab.Row("LAB 1 0 0 mass=1 direct=1 pad=1 suffix=17 merged=4 overlap=39 depth=0 replay=0");
+  assertTrue(TrialLab.exercised(r,7));
+  assertFalse(TrialLab.exercised(r,6));
+  assertFalse(TrialLab.exercised(r,3));
+  assertFalse(TrialLab.exercised(r,5));
  }
  @Test public void memory(){
-  assertEquals(819,TrialLab.expectedSlots(768));
-  assertEquals(1092,TrialLab.expectedSlots(1024));
-  assertEquals(1638,TrialLab.expectedSlots(1536));
   assertEquals(2184,TrialLab.expectedSlots(2048));
-  assertFalse(TrialLab.enoughMemory(2048,4000,216,false));
-  assertTrue(TrialLab.enoughMemory(2048,4300,216,false));
-  assertFalse(TrialLab.enoughMemory(2048,4300,216,true));
+  assertEquals(2457,TrialLab.expectedSlots(2304));
+  assertEquals(2304,LabMemory.choose(2304,5400,216,false));
+  assertEquals(2048,LabMemory.choose(2304,5000,216,false));
+  assertEquals(1536,LabMemory.choose(2048,4000,216,false));
+  assertEquals(1024,LabMemory.choose(2048,3500,216,false));
+  assertEquals(0,LabMemory.choose(2048,5000,216,true));
+  assertEquals(0,LabMemory.choose(2048,3000,216,false));
+  assertTrue(LabMemory.pressured(896,216,false));
+  assertFalse(LabMemory.pressured(1024,216,false));
+  assertTrue(LabMemory.pressured(1024,700,false));
+  assertEquals(0,LabMemory.smaller(1024));
+  assertEquals(1536,LabMemory.smaller(2048));
  }
- @Test public void thermal()throws Exception{
-  String chat="[{\"role\":\"user\",\"content\":\"test\"}]";
-  assertEquals(chat,TrialLab.adaptive(chat,2));
-  for(int t=-1;t<=2;t++)for(String input:TrialLab.INPUT){
-   int threshold=new int[]{17,18,16,14}[t+1];
-   String json=TrialLab.adaptive(ChoiceLab.compact(input),t);
-   assertTrue(json.startsWith("[{\"lab_choice\":true,"));
-   JSONArray arr=new JSONArray(json);
-   assertEquals(58,arr.getJSONObject(0).getInt("cut"));
-   assertEquals(threshold,arr.getJSONObject(0).getInt("threshold"));
-   assertEquals("Input:\n"+input,arr.getJSONObject(1).getString("content"));
-  }
- }
- static ChoiceLab.Row row(int status,int n,boolean h)throws Exception{
-  return new ChoiceLab.Row("LAB 0 1 0 mass=1 threshold="+TrialLab.cutoff(status)+" suffix="+n+
-    " hmx="+(h?1:0)+" gpuForced="+(h?0:1)+" fallback=0 slots=1092 lru=0 pf=2 decay=98 hot=0 ahead=0 plain=0 reuse=58 savedChat=40");
- }
- @Test public void actualRoute()throws Exception{
-  for(int t=0;t<=2;t++){
-   int n=TrialLab.cutoff(t);
-   TrialLab.verify(row(t,n-1,false),t,1024,false);
-   TrialLab.verify(row(t,n,true),t,1024,false);
-   try{TrialLab.verify(row(t,n,false),t,1024,false);fail();}catch(IOException expected){}
-   try{TrialLab.verify(row(t,n,true),t,1536,false);fail();}catch(IOException expected){}
-  }
- }
- @Test public void partial(){
-  long[][] s=new long[8][];
-  s[0]=new long[64];
-  assertTrue(TrialLab.summary(s).contains("n=8 each"));
-  assertTrue(TrialLab.summary(s).contains("2048 MiB  unavailable"));
+ @Test public void regression(){
+  assertFalse(TrialLab.within(.0010165,.0162428));
+  assertTrue(TrialLab.within(.01,.01));
+  long[][] times=new long[18][];times[0]=new long[32];
+  times[0][0]=-1;times[0][1]=9999;
+  assertTrue(TrialLab.summary(times,new int[]{2048}).contains("0/0 → 0/0 (7 pairs)"));
  }
  @Test public void oldTruncationBoundary()throws Exception{
   for(int n:new int[]{127,128,129,255,256,257,7024,32768}){

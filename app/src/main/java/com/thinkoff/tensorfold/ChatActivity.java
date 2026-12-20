@@ -788,6 +788,19 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+        getSystemService(android.app.ActivityManager.class).getMemoryInfo(m);
+        // UI_HIDDEN alone is a lifecycle event. Check actual pressure as well.
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE ||
+                LabMemory.pressured(m.availMem >> 20, m.threshold >> 20, m.lowMemory)) {
+            if (PhoneLab.active.get()) PhoneLab.trim.set(true);
+            else EngineBridge.releaseUnderPressure();
+        }
+    }
+
+    @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
 
@@ -4111,11 +4124,11 @@ public final class ChatActivity extends Activity implements FaceStage {
             mcp.setOnClickListener(v -> new McpSettings(this).show());
             root.addView(mcp);
             android.widget.Button cold = new android.widget.Button(this);
-            cold.setText("Cold · full matrix");
+            cold.setText("Cold · decision benchmark");
             cold.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"cold").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
             root.addView(cold);
             android.widget.Button room = new android.widget.Button(this);
-            room.setText("Room · full matrix");
+            room.setText("Room · decision benchmark");
             room.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"room").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
             root.addView(room);
             if (PhoneLab.last(this,"cold").isFile() || PhoneLab.last(this,"room").isFile()) {
