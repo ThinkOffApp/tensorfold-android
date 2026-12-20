@@ -2257,6 +2257,12 @@ pub const VkQwen4Engine = struct {
     lab_variant: u8 = 0,
     lab_probe: bool = false,
 
+    // Hidden lab only. These handles borrow the existing Vulkan buffers.
+    lab_hidden: u8 = 0,
+    lab_capture: ?*@import("labhidden.zig").Capture = null,
+    lab_gdn_in: VkBuf,
+    lab_gdn_out: VkBuf,
+    lab_branch: VkBuf,
     lab_mixed: VkBuf,
     lab_router: VkBuf,
     lab_direct: bool = false,
@@ -3137,6 +3143,9 @@ pub const VkQwen4Engine = struct {
             .ck = ck,
             .b_h = b_h,
             .b_picks = b_picks,
+            .lab_gdn_in = b_gdn_in,
+            .lab_gdn_out = b_gdn_out,
+            .lab_branch = b_branch,
             .lab_mixed = b_mixed,
             .lab_router = b_rlog,
             .b_ple_emb = b_ple_emb,
@@ -3214,6 +3223,7 @@ pub const VkQwen4Engine = struct {
         eng.lab_prefix.free();
         eng.lab_question.free();
         if(eng.ec.lab_trace)|t| eng.a.destroy(t);
+        if (eng.lab_capture) |cap| eng.a.destroy(cap);
         if(eng.lab_tokenizer)|*t| t.deinit();
         if (eng.hmx_prefill) {
             for (eng.layers) |ls| {
@@ -3504,7 +3514,7 @@ pub const VkQwen4Engine = struct {
         return am_out[0];
     }
 
-    fn recordFrontM2(eng: *VkQwen4Engine, ls: LayerSets) void {
+    fn recordFrontM2(eng: *VkQwen4Engine, ls: LayerSets, capture: bool) void {
         const vk = eng.vk;
         if (ls.has_ple) {
             const pc_pk: PcQ8M2 = .{ .n = eng.W, .k = @intCast(eng.mc.ple_dim), .out_off = 0, .act = 0, .streams = eng.S, .y_stride = eng.W + eng.D };
@@ -3574,6 +3584,14 @@ pub const VkQwen4Engine = struct {
             c.tf_vk_l0_dispatch(vk, eng.p_gemv_m2, ls.s_wout, &pc_wo, @sizeOf(PcQ8M2), (eng.D + 15) / 16, 1, 1);
         }
 
+        // Only the single-pair path reuses its attention gates and mixed
+        // buffer for the MLP. Copy them to otherwise idle chunk scratch.
+        if (capture) {
+            const ck = &eng.ck.?;
+            eng.copyBytes(ck.s_hmx_inj_out, 0, 0, ck.sz_inj);
+            eng.copyBytes(ck.s_hmx_mixed_out, 0, 0, ck.sz_mixed);
+            c.tf_vk_l0_barrier(vk);
+        }
         const pc_mn: PcWbNormM2 = .{ .hidden = eng.D, .streams = eng.S, .do_wb = 1, .round_hf = 1, .eps = eng.mc.eps, .inj_stride = INJ_STRIDE_B / 2 };
         c.tf_vk_l0_dispatch(vk, c.VK_PIPE_HC_WB_NORM_M2, ls.s_mlp_wbnorm, &pc_mn, @sizeOf(PcWbNormM2), eng.S, 2, 1);
         const pc_md: PcQ8M2 = .{ .n = eng.LR, .k = eng.W, .out_off = 0, .act = 1, .streams = eng.S, .y_stride = eng.LR };
@@ -3631,8 +3649,38 @@ pub const VkQwen4Engine = struct {
     fn probeInput(eng: *VkQwen4Engine, data: []const u8, lanes: usize) void {
         for (0..lanes) |lane| {
             const off = lane*eng.W*2;
+            if (eng.lab_hidden != 0) {
+                const dest = &eng.lab_capture.?.before[lane];
+                @memcpy(std.mem.asBytes(dest),data[off..][0..eng.W*2]);
+            }
             std.debug.print("LAB_INPUT lane={d} emb={x}\n", .{lane,std.hash.Wyhash.hash(0,data[off..][0..eng.W*2])});
         }
+    }
+
+    // At this fence, GDN input, output, and attention branch are still
+    // live. HMX keeps its gates separate, Vulkan pairs use saved scratch.
+    fn hiddenLane(eng: *VkQwen4Engine, idx: usize, lane: usize, h: []const u8) void {
+        const ck = &eng.ck.?;
+        const batch = eng.lab_variant == 1 and !eng.lab_gpu and eng.lab_hidden != 3;
+        const n = if (batch) 2 * idx + lane else lane;
+        const xin = if (batch) ck.b_hmx_gdn_in else eng.lab_gdn_in;
+        const xout = if (batch) ck.b_hmx_attn_out else eng.lab_gdn_out;
+        const br = if (batch) ck.b_hmx_branch else eng.lab_branch;
+        const gate = ck.b_hmx_inj.asU16()[n*(INJ_STRIDE_B/2)..][0..4];
+        const mix = ck.b_hmx_mixed.asU16()[n*eng.D..][0..eng.D];
+        const z = xin.asU16()[n*eng.PW_STRIDE..];
+        const a = xout.asU16()[n*eng.VW..][0..eng.VW];
+        const b = br.asU16()[n*eng.D..][0..eng.D];
+        const fp = std.hash.Wyhash.hash;
+        const pre = &eng.lab_capture.?.before[lane];
+        const replicated = std.mem.eql(u16,pre[0..6144],pre[2048..8192]);
+        std.debug.print("LAB_FRONT lane={d} mode={d} hmx={d} row={d} replicated={d} input={x} mix={x} qkv={x} z={x} ba={x} recur={x} branch={x}\n", .{
+            lane,eng.lab_hidden,@intFromBool(batch),n,@intFromBool(replicated),fp(0,std.mem.sliceAsBytes(pre[0..2048])),
+            fp(0,std.mem.sliceAsBytes(mix)),fp(0,std.mem.sliceAsBytes(z[0..eng.CH])),
+            fp(0,std.mem.sliceAsBytes(z[eng.CH..][0..eng.VW])),fp(0,std.mem.sliceAsBytes(z[eng.CH+eng.VW..][0..2*eng.VH])),
+            fp(0,std.mem.sliceAsBytes(a)),fp(0,std.mem.sliceAsBytes(b)),
+        });
+        eng.lab_capture.?.inspect(eng.lab_hidden,lane,std.mem.bytesAsSlice(u16,@as([]align(2) const u8,@alignCast(h))),b,gate);
     }
 
     fn probePair(eng: *VkQwen4Engine, layer: usize, idx: usize, lanes: usize, h: VkBuf, mix: VkBuf, router: VkBuf, picks: VkBuf) void {
@@ -3658,6 +3706,7 @@ pub const VkQwen4Engine = struct {
             const hs = h.ptr[n*eng.W*2..][0..eng.W*2];
             const ms = mix.ptr[n*eng.D*2..][0..eng.D*2];
             if (layer == 0) {
+                if (eng.lab_hidden != 0) eng.hiddenLane(idx,lane,hs);
                 // Narrow the first divergence to 64-element blocks without dumping activations.
                 for ([_][]const u8{hs,ms},0..) |buf,stage| {
                     var text: [3072]u8 = undefined;
@@ -3706,7 +3755,8 @@ pub const VkQwen4Engine = struct {
         if (c.tf_vk_l0_begin(eng.vk) != 0) return error.VkBeginFailed;
         if (eng.lab_probe and want_logits and (eng.pos == 89 or eng.pos == 91 or eng.pos == 94))
             eng.probeInput(eng.b_h.ptr[0..4*eng.W], if (eng.pos == 94) 2 else 1);
-        eng.recordFrontM2(eng.layers[0]);
+        eng.recordFrontM2(eng.layers[0], eng.lab_hidden != 0 and want_logits and
+            (eng.pos == 89 or eng.pos == 91 or eng.pos == 94));
         if (c.tf_vk_l0_submit_wait(eng.vk) != 0) return error.VkSubmitFailed;
 
         const picks_u32 = eng.b_picks.asU32();
@@ -3738,7 +3788,7 @@ pub const VkQwen4Engine = struct {
             eng.recordMoeM2(ls, n_uniq);
 
             if (L + 1 < eng.mc.layers) {
-                eng.recordFrontM2(eng.layers[L + 1]);
+                eng.recordFrontM2(eng.layers[L + 1], false);
             } else if (want_logits) {
                 eng.recordPairHead();
                 const pc_am: PcArgmax = .{ .vocab = eng.VOCAB };
@@ -4148,6 +4198,8 @@ pub const VkQwen4Engine = struct {
         if (eng.lab_probe and eng.lab_variant & 1 != 0 and ut == 2 and
             ((pos0 == 58 and toks.len == 38) or (pos0 == 75 and (toks.len == 16 or toks.len == 18))))
             eng.probeInput(ck.b_h.ptr[(n_units-1)*ck.h_bytes..][0..4*eng.W], if (pos0 == 75) 1 else 2);
+        const hidden_suffix = eng.lab_hidden != 0 and eng.lab_variant == 1 and ut == 2 and
+            ((pos0 == 58 and toks.len == 38) or (pos0 == 75 and (toks.len == 16 or toks.len == 18)));
         const saved_pf = eng.pf_max;
         eng.pf_max = 0; // no next-layer prefetch inside a chunk (it only warms the cache)
         defer eng.pf_max = saved_pf;
@@ -4168,7 +4220,15 @@ pub const VkQwen4Engine = struct {
 
         var use_hmx_chunk: bool = !eng.lab_gpu and eng.hmx_prefill and ck.hmx_on and ut == 2 and (n_units >= 8 or (eng.decision_only and eng.lab_short and n_units >= 3));
         var L: usize = 0;
+        if (hidden_suffix and !eng.lab_gpu and (!use_hmx_chunk or !ck.hc_mb_on))
+            return error.UnsupportedHiddenBatch;
+        const hidden_mask = if (hidden_suffix) @import("labhidden.zig").mask(eng.lab_hidden) else null;
         layer_loop: while (L < eng.mc.layers) {
+            // Isolate the effect of running the entire first suffix layer
+            // on Vulkan. Resume the original HMX schedule from layer one.
+            const gpu_zero = hidden_suffix and eng.lab_hidden == 3 and L == 0;
+            if (gpu_zero) use_hmx_chunk = false;
+            defer if (gpu_zero) { use_hmx_chunk = true; };
             const ls = eng.layers[L];
             const tp0: u64 = if (do_prof) nowNs() else 0;
 
@@ -4357,6 +4417,28 @@ pub const VkQwen4Engine = struct {
                     return error.HmxGemmFailed;
                 }
 
+                // All eight cells run these two shadow dispatches on exactly
+                // the last pair. Substitute only selected fields, leaving
+                // the earlier rows and the A/B projections unchanged.
+                if (hidden_mask != null and L == 0) {
+                    const mask = hidden_mask.?;
+                    const row = n_tok - 2;
+                    const src = ck.b_hmx_mixed.asU16()[row*eng.D..][0..2*eng.D];
+                    @memcpy(eng.lab_mixed.asU16()[0..src.len],src);
+                    if (c.tf_vk_l0_begin(vk) != 0) return error.VkBeginFailed;
+                    const pc_qkv: PcQ8M2 = .{ .n = eng.CH, .k = eng.D, .out_off = 0, .act = 0, .streams = eng.S, .y_stride = eng.PW_STRIDE };
+                    c.tf_vk_l0_dispatch_nb(vk, eng.p_gemv_m2, ls.s_qkv, &pc_qkv, @sizeOf(PcQ8M2), (eng.CH + 15) / 16, 1, 1);
+                    const pc_z: PcQ8M2 = .{ .n = eng.VW, .k = eng.D, .out_off = eng.CH, .act = 0, .streams = eng.S, .y_stride = eng.PW_STRIDE };
+                    c.tf_vk_l0_dispatch_nb(vk, eng.p_gemv_m2, ls.s_z, &pc_z, @sizeOf(PcQ8M2), (eng.VW + 15) / 16, 1, 1);
+                    c.tf_vk_l0_barrier(vk);
+                    if (c.tf_vk_l0_submit_wait(vk) != 0) return error.VkSubmitFailed;
+                    for (0..2) |lane| {
+                        const dst = ck.b_hmx_gdn_in.asU16()[(row+lane)*eng.PW_STRIDE..];
+                        const alt = eng.lab_gdn_in.asU16()[lane*eng.PW_STRIDE..];
+                        if (mask & 1 != 0) @memcpy(dst[0..eng.CH],alt[0..eng.CH]);
+                        if (mask & 2 != 0) @memcpy(dst[eng.CH..][0..eng.VW],alt[eng.CH..][0..eng.VW]);
+                    }
+                }
                 // A3 (GPU): sequential Conv1D + GDN recurrence or QSA prep + attn -> b_hmx_attn_out
                 const tp2: u64 = if (do_prof) nowNs() else 0;
                 t_a2_ns += tp2 - tp1;
@@ -4519,6 +4601,20 @@ pub const VkQwen4Engine = struct {
                 // A4 (Hexagon v81 HMX Q4->FP16): batched out_proj -> b_hmx_branch[n_tok, D]
                 if (c.tf_hmx_gemm_q4_bf16(ck.b_hmx_attn_out.asU16().ptr, out_k, ls.hmx_wout, ck.b_hmx_branch.asU16().ptr, eng.D, 0, n_tok, out_k, eng.D) != 0) return error.HmxGemmFailed;
 
+                // Compare projection backends with exactly the same recurrent
+                // input. Replace only the last pair in this diagnostic arm.
+                if (hidden_mask != null and L == 0) {
+                    const row = n_tok - 2;
+                    const src = ck.b_hmx_attn_out.asU16()[row*eng.VW..][0..2*eng.VW];
+                    @memcpy(eng.lab_gdn_out.asU16()[0..src.len], src);
+                    if (c.tf_vk_l0_begin(vk) != 0) return error.VkBeginFailed;
+                    const pc: PcQ8M2 = .{ .n = eng.D, .k = eng.VW, .out_off = 0, .act = 0, .streams = eng.S, .y_stride = eng.D };
+                    c.tf_vk_l0_dispatch(vk, eng.p_gemv_m2, ls.s_wout, &pc, @sizeOf(PcQ8M2), (eng.D + 15) / 16, 1, 1);
+                    if (c.tf_vk_l0_submit_wait(vk) != 0) return error.VkSubmitFailed;
+                    const dst = ck.b_hmx_branch.asU16()[row*eng.D..][0..2*eng.D];
+                    std.debug.print("LAB_WOUT row={d} mask={d} original={x}\n", .{row,hidden_mask.?,std.hash.Wyhash.hash(0,std.mem.sliceAsBytes(dst))});
+                    if (hidden_mask.? & 4 != 0) @memcpy(dst,eng.lab_branch.asU16()[0..dst.len]);
+                }
                 // A5 (GPU): Attn writeback + MLP HC mix + Router -> snapshot
                 const tp4: u64 = if (do_prof) nowNs() else 0;
                 t_a4_ns += tp4 - tp3;
@@ -4582,7 +4678,7 @@ pub const VkQwen4Engine = struct {
                     eng.pos = @intCast(pos0 + u * ut);
                     if (ut == 2) {
                         eng.cur_bank = bank0 ^ @as(u32, @intCast(u & 1));
-                        eng.recordFrontM2(ls);
+                        eng.recordFrontM2(ls, hidden_suffix and L == 0 and u + 1 == n_units);
                     } else {
                         eng.recordFront(ls, false);
                     }

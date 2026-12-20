@@ -72,6 +72,8 @@ threadlocal var trial_io: u8 = 0;
 threadlocal var verify_route: bool = false;
 threadlocal var lab_unique: bool = false;
 threadlocal var lab_probe: bool = false;
+threadlocal var hidden_probe: u8 = 0;
+threadlocal var hidden_case: u8 = 0;
 threadlocal var lab_variant: u8 = 0;
 threadlocal var lab_threshold: usize = 0;
 threadlocal var lab_plain: bool = false;
@@ -120,6 +122,13 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
         verify_route = verify == .bool and verify.bool;
         const probe = obj.get("layerProbe") orelse std.json.Value{ .bool = false };
         lab_probe = probe == .bool and probe.bool;
+        const hidden = obj.get("hiddenProbe") orelse std.json.Value{ .integer = 0 };
+        if (hidden != .integer or hidden.integer < 0 or hidden.integer > 12) return 1;
+        hidden_probe = @intCast(hidden.integer);
+        const calibration = obj.get("hiddenCase") orelse std.json.Value{ .integer = 0 };
+        if (calibration != .integer or calibration.integer < 0 or calibration.integer > 3) return 1;
+        hidden_case = @intCast(calibration.integer);
+        if (hidden_case != 0 and hidden_probe == 0) return 1;
         const threshold = obj.get("threshold") orelse std.json.Value{ .integer = 0 };
         const plain = obj.get("plain") orelse std.json.Value{ .bool = false };
         if(hot!=.integer or hot.integer<0 or hot.integer>25 or ahead!=.integer or ahead.integer<0 or ahead.integer>8 or threshold!=.integer or threshold.integer<0 or threshold.integer>240) return 1;
@@ -299,6 +308,26 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         defer eng.lab_short = false;
         eng.lab_probe = lab_probe and ((suffix == 38 and lab_cut == 58) or ((suffix == 17 or suffix == 15) and lab_cut == 75));
         defer eng.lab_probe = false;
+        defer eng.lab_hidden = 0;
+        if (hidden_probe != 0) {
+            if (!eng.lab_probe or !eng.has_mtp or !eng.hmx_prefill or eng.ck == null or !eng.ck.?.hmx_on or
+                eng.D != 2048 or eng.S != 4 or !eng.layers[0].is_linear or eng.layers[0].has_ple or
+                (hidden_probe != 1 and lab_variant != 1) or (hidden_probe == 4 and suffix % 2 == 0) or
+                (force_gpu and hidden_probe != 1 and hidden_probe != 4)) return error.UnsupportedHiddenProbe;
+            const Capture = @import("labhidden.zig").Capture;
+            if (eng.lab_capture == null) {
+                eng.lab_capture = try eng.a.create(Capture);
+                eng.lab_capture.?.* = .{};
+            }
+            if (hidden_case != 0) {
+                // Calibration changes exactly the final real token, never
+                // the checkpoint or prompt length. Do not grade these labels.
+                const endings = [_]u32{32,16,10000};
+                ids[ids.len-1] = endings[hidden_case-1];
+            }
+            try eng.lab_capture.?.start(hidden_probe, ids);
+            eng.lab_hidden = hidden_probe;
+        }
         const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, &buf);
         const info = try std.fmt.bufPrint(buf[response.len..], " hot={d} protected={d} ahead={d} threshold={d} plain={d} variant={d} direct={d} pad={d} merged={d} overlap={d} asyncLoads={d} replay={d} uniqueCredit={d} ioMode={d} ioCap={d} vectored={d} retried={d} verification={d} questionKiB={d}", .{lab_hot,eng.ec.lab_count,lab_ahead,lab_threshold,@intFromBool(lab_plain),lab_variant,@intFromBool(eng.lab_direct),eng.lab_pad,eng.lab_saved,eng.lab_overlap,eng.lab_async_loads,@intFromBool(eng.lab_replay),@intFromBool(eng.ec.lab_unique),trial_io,limit,eng.ec.vectored.load(.acquire),eng.ec.retried.load(.acquire),@intFromBool(verify_route),(if (question) eng.lab_prefix.data.len else eng.lab_question.data.len) / 1024});
         callback(ctx, response.ptr, response.len+info.len);

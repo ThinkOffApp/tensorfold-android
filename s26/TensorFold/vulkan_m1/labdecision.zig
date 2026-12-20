@@ -29,7 +29,13 @@ fn feed(tail: ?*Tail, e: *Engine, ids: []const u32, begin: usize, end: usize, fi
             var batch: [@import("labstate.zig").limit]u32 = undefined;
             @memcpy(batch[0..n], ids[begin..end]);
             // The last causal lane is unused on odd requests. Never continue from it.
-            if (padded > n) batch[n] = batch[n - 1];
+            if (padded > n) {
+                batch[n] = batch[n - 1];
+                if (e.lab_hidden == 4) {
+                    batch[n] = if (batch[n-1] == 0) 1 else 0;
+                    std.debug.print("LAB_PAD changed=1 real={d} padded={d}\n", .{n,padded});
+                }
+            }
             try e.prefillChunk(batch[0..padded], 0);
             tail.?.* = .{ .start = ns(), .tokens = 0 };
             ATrace_beginSection("LF prefill head");
@@ -143,7 +149,7 @@ pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, 
             break :blk try row.readRow(e.b_logits.asU16(), e.VOCAB, stream);
         };
         const end = (eos != null and r.top == eos.?) or (eot != null and r.top == eot.?);
-        if (r.mass >= 0.10 or r.top_probability < 0.5 or depth >= 8 or end) {
+        if (e.lab_hidden != 0 or r.mass >= 0.10 or r.top_probability < 0.5 or depth >= 8 or end) {
             const t4 = ns();
             ATrace_beginSection("LF restore chat");
             chat.restore(e);

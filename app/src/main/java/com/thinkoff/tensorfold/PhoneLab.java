@@ -15,13 +15,15 @@ final class PhoneLab {
  final String path;
  final File file;
  final String runId;
+ HiddenLab hidden;
+ static String dirName(String id){return ("hidden".equals(id)?"lab16-":"lab15-")+id;}
  AlertDialog dialog;
  volatile boolean stop;
  int failures,hmx,loads;
  boolean installed,ready;
  String startupDetail="";
- PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
- static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab15-"+runId+".txt");}
+ PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
+ static File last(Activity a, String runId){return new File(a.getFilesDir(),dirName(runId)+".txt");}
  static void copy(Activity a, String runId){
   try{
    String report=new String(Files.readAllBytes(last(a,runId).toPath()),StandardCharsets.UTF_8);
@@ -44,7 +46,8 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   File copy=new File(dir,detailed?"LF-Lab15-"+runId+"-profile.zip":"LF-Lab15-"+runId+"-test.txt");
+   String base=(runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
+   File copy=new File(dir,base+(detailed?"-profile.zip":"-test.txt"));
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
    Intent i=new Intent(Intent.ACTION_SEND).setType(detailed?"application/zip":"text/plain").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -105,7 +108,7 @@ final class PhoneLab {
       new File(path,"experts_q2.bin").length()==10360983552L;
   LabMemory.Admission gate=new LabMemory.Admission(packed);
   long start=SystemClock.elapsedRealtime();
-  profile.phase("2/22 · Memory admission");
+  profile.phase(hidden==null?"2/22 · Memory admission":"1/9 · Memory admission");
   while(!stop){
    guard();
    ActivityManager.MemoryInfo m=memory();
@@ -126,7 +129,7 @@ final class PhoneLab {
     profile.sample("admission_timeout",true);
     return false;
    }
-   String progress="2/22 · Qwen4 files verified. Checking memory.\n\n"+startupDetail+
+   String progress=(hidden==null?"2/22":"1/9")+" · Qwen4 files verified. Checking memory.\n\n"+startupDetail+
        "\nStable samples "+gate.stable+"/"+LabMemory.Admission.SAMPLES+
        " · Retrying for up to "+(LabMemory.Admission.WAIT_SECONDS-elapsed/1000)+" s";
    a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(progress);});
@@ -138,14 +141,18 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   log("LF lab v15 pass="+runId+" build=15 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   int protocol=hidden==null?15:16;
+   log("LF lab v"+protocol+" pass="+runId+" build=16 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
-   log("Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.");
+   log(hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
+       "Fixed 2048 MiB. Layer 0 residuals. Calibration cases are synthetic. No remote tools.");
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
    profile.start();EngineBridge.reset();log("Engine reset before pass");
-   McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->{try{log("operations="+target.remote.list().size());}catch(Exception e){throw new IOException("Remote discovery failed");}});
-   check("1/22 · MCP discovery and lookup",()->McpLab.test(this,false));
-   check("2/22 · Qwen4 installation",()->{
+   if(hidden==null){
+    McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->{try{log("operations="+target.remote.list().size());}catch(Exception e){throw new IOException("Remote discovery failed");}});
+    check("1/22 · MCP discovery and lookup",()->McpLab.test(this,false));
+   }
+   check(hidden==null?"2/22 · Qwen4 installation":"1/9 · Qwen4 installation",()->{
     JSONArray files=new JSONObject(new String(read(a.getAssets().open("qwen4.manifest.json")),"UTF-8")).getJSONArray("files");
     for(int i=0;i<files.length();i++){
      JSONObject f=files.getJSONObject(i);
@@ -154,7 +161,10 @@ final class PhoneLab {
     installed=true;
    });
    if(installed && !stop)ready=awaitMemory();
-   if(ready && !stop){
+   if(ready && !stop && hidden!=null){
+    check("2/9 · Chat state",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
+    hidden.run();
+   }else if(ready && !stop){
     check("3/22 · Qwen4 MCP round trips",()->{
      for(int n=0;n<3;n++){
       guard();
@@ -165,7 +175,7 @@ final class PhoneLab {
     });
     check("4/22 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
     suite.run();
-   }else log("SKIP 3–22. "+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
+   }else log((hidden==null?"SKIP 3–22. ":"SKIP 2–9. ")+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
 
    if(profile.lastAllocation!=null) log(profile.lastAllocation);
    log(profile.summary());
@@ -175,7 +185,7 @@ final class PhoneLab {
         "\nInference did not start. No routing, Hexagon or trim results.";
    }else{
     summary=(stop?"Stopped":"Finished")+" pass="+runId+"\nStructural failures: "+failures+
-        "\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+suite.summary();
+        "\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+(hidden==null?suite.summary():hidden.summary());
    }
    log(summary);
   }catch(Exception | LinkageError e){summary=e.toString();log("FAIL "+summary);}
@@ -284,6 +294,10 @@ final class PhoneLab {
     BufferedReader r=new BufferedReader(new InputStreamReader(stream,StandardCharsets.UTF_8));
     String s;
     while((s=r.readLine())!=null){
+     if(hidden!=null && s.startsWith("LAB_")){
+      if(s.startsWith("LAB_HIDDEN ")||s.startsWith("LAB_FRONT ")||s.startsWith("LAB_PAD ")||s.startsWith("LAB_WOUT "))profile.nativeLine(s);
+      hidden.line(s);
+     }
      if(s.startsWith("LAB_BLOCK ")||s.startsWith("LAB_INPUT ")||s.startsWith("LAB_ROUTER "))profile.nativeLine(s);
      if(s.startsWith("LAB_DECODE "))decodeRow=s.substring(11);
      if(s.startsWith("LAB_LAYER ")){

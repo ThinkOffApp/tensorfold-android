@@ -61,7 +61,7 @@ final class FocusLab {
     }
 
     Row score(String tags,String input)throws Exception {
-        lab.tags=" pass=15 "+tags;
+        lab.tags=(lab.hidden==null?" pass=15 ":" pass=16 ")+tags;
         try {
             Row row=new Row(lab.infer(input));
             String raw=row.raw;
