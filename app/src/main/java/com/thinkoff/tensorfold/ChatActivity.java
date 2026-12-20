@@ -4123,6 +4123,18 @@ public final class ChatActivity extends Activity implements FaceStage {
             mcp.setText("MCP servers");
             mcp.setOnClickListener(v -> new McpSettings(this).show());
             root.addView(mcp);
+            LinearLayout streamTests = new LinearLayout(this);
+            android.widget.Button runStreams = new android.widget.Button(this);
+            runStreams.setText(R.string.lab_stream_test);
+            runStreams.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"streams").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
+            streamTests.addView(runStreams,new LinearLayout.LayoutParams(0,-2,1));
+            if (PhoneLab.last(this,"streams").isFile()) {
+                android.widget.Button shareStreams = new android.widget.Button(this);
+                shareStreams.setText(R.string.lab_stream_share);
+                shareStreams.setOnClickListener(v -> PhoneLab.share(this,"streams"));
+                streamTests.addView(shareStreams);
+            }
+            root.addView(streamTests);
             LinearLayout diagnostic = new LinearLayout(this);
             android.widget.Button hidden = new android.widget.Button(this);
             hidden.setText(R.string.lab_hidden_test);

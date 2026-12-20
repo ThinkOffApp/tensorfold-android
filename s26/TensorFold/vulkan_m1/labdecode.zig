@@ -10,6 +10,7 @@ pub const Stats = struct {
     pending: std.StaticBitSet(41*256) = .empty,
     layers: u64 = 0,
     limited: u64 = 0,
+    reordered: u64 = 0,
     issued: u64 = 0,
     consumed: u64 = 0,
     discarded: u64 = 0,

@@ -1701,7 +1701,7 @@ const ExpertCache = struct {
         for (pin_list) |s| ec.pinned[@intCast(s)] = false;
     }
 
-    fn prefetchNextM2(ec: *ExpertCache, r: *reader_mod.Reader, next_layer: usize, pf0: []const u32, pf1: []const u32, max_pf: usize) void {
+    fn prefetchNextM2(ec: *ExpertCache, r: *reader_mod.Reader, next_layer: usize, pf0: []const u32, pf1: []const u32, max_pf: usize, ranking: ?*const @import("lab17.zig").Rank) void {
         if (max_pf == 0) return;
         var pf_prot: [32]i32 = @splat(-1);
         var pcnt: usize = ec.last_protected_m2_cnt;
@@ -1753,11 +1753,14 @@ const ExpertCache = struct {
         }
         var n_jobs: usize = 0;
         var n_pf: usize = 0;
+        if (ranking) |ranks| {
+            if (ranks.order(cands[0..nc])) ec.decode_stats.?.reordered += 1;
+        }
         for (cands[0..nc]) |eid| {
             if (n_pf >= cap or eid >= 256) break;
             const key: usize = next_layer * 256 + eid;
             if (ec.key_to_slot[key] >= 0) continue;
-            if (ec.gate == 3 and !ec.decode_stats.?.admit(key)) continue;
+            if (ec.gate >= 3 and !ec.decode_stats.?.admit(key)) continue;
             const pslot = ec.evictVictim(pf_prot[0..pcnt]);
             const psu: usize = @intCast(pslot);
             if (ec.slot_key[psu] >= 0) {
@@ -2258,6 +2261,8 @@ pub const VkQwen4Engine = struct {
     lab_probe: bool = false,
 
     // Hidden lab only. These handles borrow the existing Vulkan buffers.
+    census: ?*@import("lab17.zig").Census = null,
+    skip_equal: bool = false,
     lab_hidden: u8 = 0,
     lab_capture: ?*@import("labhidden.zig").Capture = null,
     lab_gdn_in: VkBuf,
@@ -3377,7 +3382,7 @@ pub const VkQwen4Engine = struct {
         c.tf_vk_l0_barrier(eng.vk);
         const pc_cb: PcCombM2 = .{ .hidden = eng.D, .topk = eng.TK, .wt_stride = PICKS_STRIDE_B / 4 };
         c.tf_vk_l0_dispatch(eng.vk, c.VK_PIPE_MOE_COMBINE_M2, eng.s_combine_m2, &pc_cb, @sizeOf(PcCombM2), eng.D / 128, 2, 1);
-        const pc_wb: PcWbM2 = .{ .hidden = eng.D, .streams = eng.S, .round_hf = 1, .inj_stride = INJ_STRIDE_B / 2 };
+        const pc_wb: PcWbM2 = .{ .hidden = eng.D, .streams = eng.S, .round_hf = if (eng.skip_equal) 3 else 1, .inj_stride = INJ_STRIDE_B / 2 };
         c.tf_vk_l0_dispatch(eng.vk, c.VK_PIPE_WRITEBACK_M2, eng.s_wb_m2, &pc_wb, @sizeOf(PcWbM2), eng.D / 128, eng.S, 2);
     }
 
@@ -3514,6 +3519,14 @@ pub const VkQwen4Engine = struct {
         return am_out[0];
     }
 
+    // Decode only. The prefill scratch is idle. Save the post-PLE input,
+    // post-attention state and post-MoE state in three different pair slots.
+    fn saveStreamPair(eng: *VkQwen4Engine, slot: usize) void {
+        const ck = &eng.ck.?;
+        eng.copyBytes(ck.s_h_out, 0, slot*ck.h_bytes, ck.h_bytes);
+        c.tf_vk_l0_barrier(eng.vk);
+    }
+
     fn recordFrontM2(eng: *VkQwen4Engine, ls: LayerSets, capture: bool) void {
         const vk = eng.vk;
         if (ls.has_ple) {
@@ -3529,6 +3542,7 @@ pub const VkQwen4Engine = struct {
             const pc_pc: PcPleConvM2 = .{ .wide = eng.W, .taps = @intCast(eng.mc.ple_conv), .dil = @intCast(eng.mc.ngram), .cur_bank = eng.cur_bank };
             c.tf_vk_l0_dispatch(vk, c.VK_PIPE_PLE_CONV_M2, ls.s_ple_conv, &pc_pc, @sizeOf(PcPleConvM2), (eng.W + 255) / 256, 1, 1);
         }
+        if (eng.census != null) eng.saveStreamPair(0);
         const pc_an: PcWbNormM2 = .{ .hidden = eng.D, .streams = eng.S, .do_wb = 0, .round_hf = 1, .eps = eng.mc.eps, .inj_stride = INJ_STRIDE_B / 2 };
         c.tf_vk_l0_dispatch(vk, c.VK_PIPE_HC_WB_NORM_M2, ls.s_attn_norm, &pc_an, @sizeOf(PcWbNormM2), eng.S, 2, 1);
         const pc_ad: PcQ8M2 = .{ .n = eng.LR, .k = eng.W, .out_off = 0, .act = 1, .streams = eng.S, .y_stride = eng.LR };
@@ -3592,7 +3606,7 @@ pub const VkQwen4Engine = struct {
             eng.copyBytes(ck.s_hmx_mixed_out, 0, 0, ck.sz_mixed);
             c.tf_vk_l0_barrier(vk);
         }
-        const pc_mn: PcWbNormM2 = .{ .hidden = eng.D, .streams = eng.S, .do_wb = 1, .round_hf = 1, .eps = eng.mc.eps, .inj_stride = INJ_STRIDE_B / 2 };
+        const pc_mn: PcWbNormM2 = .{ .hidden = eng.D, .streams = eng.S, .do_wb = 1, .round_hf = if (eng.skip_equal) 3 else 1, .eps = eng.mc.eps, .inj_stride = INJ_STRIDE_B / 2 };
         c.tf_vk_l0_dispatch(vk, c.VK_PIPE_HC_WB_NORM_M2, ls.s_mlp_wbnorm, &pc_mn, @sizeOf(PcWbNormM2), eng.S, 2, 1);
         const pc_md: PcQ8M2 = .{ .n = eng.LR, .k = eng.W, .out_off = 0, .act = 1, .streams = eng.S, .y_stride = eng.LR };
         c.tf_vk_l0_dispatch_nb(vk, eng.p_gemv_sn_m2, ls.s_mlp_down, &pc_md, @sizeOf(PcQ8M2), (eng.LR + 3) / 4, 1, 1);
@@ -3768,6 +3782,14 @@ pub const VkQwen4Engine = struct {
         for (0..eng.mc.layers) |L| {
             const ls = eng.layers[L];
             const do_pf_l = (eng.pf_max > 0 and L + 1 < eng.mc.layers);
+            // Read scores before the next submit can overwrite them.
+            var rank: @import("lab17.zig").Rank = undefined;
+            if (do_pf_l and eng.ec.gate == 4) {
+                rank = .{};
+                const logs = eng.b_pf_logs.asF32();
+                rank.add(pf_picks_u32[0..eng.TK],logs[0..eng.NE]);
+                rank.add(pf_picks1_u32[0..eng.TK],logs[RLOG_STRIDE_B/4..][0..eng.NE]);
+            }
             if (do_pf_l) {
                 @memcpy(&saved_pf0, pf_picks_u32[0..eng.TK]);
                 @memcpy(&saved_pf1, pf_picks1_u32[0..eng.TK]);
@@ -3782,10 +3804,15 @@ pub const VkQwen4Engine = struct {
                 };
                 if (lanes != 0) eng.probePair(L, 0, lanes, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
             }
+            if (eng.census) |profile| {
+                profile.sample(L,0,eng.ck.?.b_h.asU16(),eng.b_h.asU16(),2);
+            }
             const n_uniq = try eng.ec.demandUnionM2(&eng.r, L, picks_u32[0..eng.TK], picks1_u32[0..eng.TK]);
 
             if (c.tf_vk_l0_begin(eng.vk) != 0) return error.VkBeginFailed;
+            if (eng.census != null) eng.saveStreamPair(1);
             eng.recordMoeM2(ls, n_uniq);
+            if (eng.census != null) eng.saveStreamPair(2);
 
             if (L + 1 < eng.mc.layers) {
                 eng.recordFrontM2(eng.layers[L + 1], false);
@@ -3801,11 +3828,16 @@ pub const VkQwen4Engine = struct {
             if (do_pf_l) {
                 if (c.tf_vk_l0_submit_async(eng.vk) != 0) return error.VkSubmitFailed;
                 const pf_start = if (eng.ec.lab_record) nowNs() else 0;
-                eng.ec.prefetchNextM2(&eng.r, L + 1, saved_pf0[0..eng.TK], saved_pf1[0..eng.TK], eng.pf_max);
+                eng.ec.prefetchNextM2(&eng.r, L + 1, saved_pf0[0..eng.TK], saved_pf1[0..eng.TK], eng.pf_max, if (eng.ec.gate == 4) &rank else null);
                 if (eng.ec.lab_record) eng.ec.lab_trace.?.pf_ns += nowNs()-pf_start;
                 if (c.tf_vk_l0_wait(eng.vk) != 0) return error.VkSubmitFailed;
             } else {
                 if (c.tf_vk_l0_submit_wait(eng.vk) != 0) return error.VkSubmitFailed;
+            }
+            if (eng.census) |profile| {
+                const scratch = eng.ck.?.b_h.asU16();
+                const stride = eng.ck.?.h_bytes / 2;
+                profile.sample(L,1,scratch[stride..],scratch[2*stride..],2);
             }
         }
 

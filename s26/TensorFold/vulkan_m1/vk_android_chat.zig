@@ -92,8 +92,13 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
     const marker = "[{\"lab_decode\":";
     defer decode_trial = null;
     if (std.mem.startsWith(u8, messages[0..len], marker)) {
-        if (len < marker.len + 2 or messages[marker.len+1] != ',' or messages[marker.len] < '0' or messages[marker.len] > '8') return 1;
-        decode_trial = messages[marker.len] - '0';
+        const tail = messages[marker.len..len];
+        const end = std.mem.indexOfScalar(u8,tail,',') orelse return 1;
+        if (end == 0 or end > 2) return 1;
+        for (tail[0..end]) |ch| if (ch < '0' or ch > '9') return 1;
+        const mode = std.fmt.parseInt(u8,tail[0..end],10) catch return 1;
+        if (mode > 13) return 1;
+        decode_trial = mode;
     }
     lab_tools = std.mem.indexOf(u8, messages[0..len], "\"lab_tools\"") != null;
     defer lab_tools = false;
@@ -523,12 +528,20 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const hits0 = eng.ec.hits;
     const misses0 = eng.ec.misses;
     const loads0 = eng.ec.loads;
+    var census: @import("lab17.zig").Census = undefined;
     if (decode_trial) |arm| {
-        const depths = [_]usize{2,0,1,4,2,2,4,4,4};
+        if (arm >= 12) {
+            if (eng.ck == null or eng.ck.?.max_units < 3 or eng.ck.?.unit_tok != 2 or
+                eng.D != 2048 or eng.S != 4 or eng.mc.layers != 40) return error.UnsupportedStreamCensus;
+            census = .{};
+            eng.census = &census;
+        }
+        eng.skip_equal = arm == 10 or arm == 11 or arm == 13;
+        const depths = [_]usize{2,0,1,4,2,2,4,4,4,4,4,4,4,4};
         eng.pf_max = depths[arm];
         eng.ec.evict_lfu = arm != 5;
-        eng.ec.gate = if (arm >= 6) arm-5 else 0;
-        stats.learning = arm == 8;
+        eng.ec.gate = if (arm == 9 or arm == 11) 4 else if (arm >= 8) 3 else if (arm >= 6) arm-5 else 0;
+        stats.learning = arm >= 8;
         eng.ec.decode_stats = &stats;
     }
     defer {
@@ -536,6 +549,8 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         eng.ec.evict_lfu = lfu0;
         eng.ec.gate = 0;
         eng.ec.decode_stats = null;
+        eng.census = null;
+        eng.skip_equal = false;
     }
     const io0 = if (decode_trial != null) lf_read_bytes() else -1;
     if (eng.has_mtp and draft) {
@@ -630,12 +645,13 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const t_rej = eng.mtp_rejected - rej0;
     if (decode_trial) |arm| {
         const io1 = lf_read_bytes();
+        if (eng.census) |profile| profile.report();
         const bytes: i64 = if (io0 >= 0 and io1 >= io0) io1-io0 else -1;
-        std.debug.print("LAB_DECODE arm={d} gate={d} layers={d} limited={d} skipped={d} probes={d} pf={d} draft={d} lru={d} hits={d} misses={d} loads={d} issued={d} used={d} evicted={d} pending={d} readBytes={d} accepted={d} rejected={d} outputHash={x}\n", .{
+        std.debug.print("LAB_DECODE arm={d} gate={d} layers={d} limited={d} skipped={d} probes={d} pf={d} draft={d} lru={d} hits={d} misses={d} loads={d} issued={d} used={d} evicted={d} pending={d} readBytes={d} accepted={d} rejected={d} outputHash={x} reordered={d} skipEqual={d}\n", .{
             arm,eng.ec.gate,stats.layers,stats.limited,stats.skipped,stats.probes,eng.pf_max,@intFromBool(draft),@intFromBool(!eng.ec.evict_lfu),
             eng.ec.hits-hits0,eng.ec.misses-misses0,eng.ec.loads-loads0,
             stats.issued,stats.consumed,stats.discarded,stats.pending.count(),bytes,t_acc,t_rej,
-            std.hash.Wyhash.hash(0,std.mem.sliceAsBytes(generated.items)),
+            std.hash.Wyhash.hash(0,std.mem.sliceAsBytes(generated.items)),stats.reordered,@intFromBool(eng.skip_equal),
         });
     }
     if (n_tok_ns >= 512) {
