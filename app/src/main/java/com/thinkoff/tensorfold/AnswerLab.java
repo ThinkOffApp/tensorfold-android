@@ -84,7 +84,7 @@ final class AnswerLab {
         int pos=0;
         for(int arm:policies(group,id)){
             lab.guard();
-            lab.progress("Beta 20 · "+(completed+1)+"/84 · "+new String[]{"Short answers","One-letter choices","HumanEval JS"}[group]);
+            lab.progress("Beta 21 · "+(completed+1)+"/84 · "+new String[]{"Short answers","One-letter choices","HumanEval JS"}[group]);
             CalloTurn turn=session();
             int startSeq=lab.profile.sequence+1;
             int thermal=lab.profile.thermal();
@@ -103,7 +103,7 @@ final class AnswerLab {
                 upstream++;
                 lab.log("UPSTREAM_SCORE seq="+startSeq+" scores="+turn.scores);
             }
-            lab.log("TURN20 group="+group+" id="+id+" task="+(group==2?task.getInt("id"):group==0?OPEN[id]:id)+
+            lab.log("TURN21 group="+group+" id="+id+" task="+(group==2?task.getInt("id"):group==0?OPEN[id]:id)+
                 " pos="+pos+" arm="+arm+" firstSeq="+startSeq+" lastSeq="+lab.profile.sequence+
                 " path="+turn.path+" status="+status+" cap="+lab.replyLimit+" tokens="+turn.tokens+
                 " shortTokens="+turn.shortTokens+" stop="+turn.stop+" calls="+turn.calls+" thermal="+thermal+
@@ -121,9 +121,61 @@ final class AnswerLab {
         }
     }
 
+    int pairs,fastCorrect,thinkCorrect;
+    long queuedMs=-1;
+    void reasoning()throws Exception{
+        lab.replyLimit=96;
+        for(int id=0;id<12;id++){
+            for(int pos=0;pos<2;pos++){
+                lab.guard();
+                CalloTurn t=session();
+                t.budget=((id+pos)%2)*16;
+                lab.progress("Callo reasoning · "+(id+1)+"/12 · budget "+t.budget);
+                String q=abc(id);
+                java.util.regex.Matcher m=CalloTurn.ABC.matcher(q);
+                require(m.matches(),"invalid choice");
+                int accepted=t.decide(q,m);
+                JSONObject row=t.scores;
+                int generated=row.getInt("generated");
+                require(row.getInt("slot")==0 && row.getInt("passes")==1 && row.getInt("budget")==t.budget &&
+                    (t.budget==0?generated==0:generated>0 && generated<=t.budget),"deliberation accounting");
+                boolean right=row.getString("choice").equals(ValueLab.CHOICE[id][4]);
+                if(right){if(t.budget==0)fastCorrect++;else thinkCorrect++;}
+                lab.log("THINK21 id="+id+" pos="+pos+" seq="+lab.profile.sequence+" ms="+t.decisionMs+
+                    " right="+(right?1:0)+" accepted="+accepted+" scores="+row);
+            }
+            pairs++;
+        }
+    }
+
+    void contention()throws Exception{
+        String input=new JSONArray().put(McpLab.msg("user","Reply with the number 42.")).toString();
+        CalloTurn pending=session();
+        java.util.concurrent.FutureTask<Integer> job=new java.util.concurrent.FutureTask<>(()->pending.decide(openQuestion(0),null));
+        int slot;
+        boolean started=false;
+        try{
+            try(CalloTurn.Agent agent=new CalloTurn.Agent(lab.a,input)){
+                slot=agent.slot;
+                new Thread(job,"callo-queued").start();
+                started=true;
+                long until=CalloTurn.now()+5000;
+                while(!job.isDone() && CalloTurn.now()<until && !lab.stop &&
+                      CalloTurn.module(lab.a).callAttr("queued").toInt()==0)Thread.sleep(10);
+                require(!job.isDone() && CalloTurn.module(lab.a).callAttr("queued").toInt()>0,"missing queued request");
+                infer(input,new CalloTurn.Capture(false,false,null));
+            }
+        }finally{
+            if(started)job.get();
+        }
+        queuedMs=pending.scores.getLong("wait_ms");
+        require(slot==1 && pending.scores.getInt("slot")==0 && queuedMs>0,"slot isolation");
+        lab.log("QUEUE21 agent="+slot+" wait_ms="+queuedMs+" total_ms="+pending.decisionMs+" scores="+pending.scores);
+    }
+
     void run(){
         try{
-            lab.check("2/36 · Start Python and verify upstream Callo",()->{
+            lab.check("2/38 · Start Python and verify upstream Callo",()->{
                 lab.infer(new JSONArray().put(McpLab.msg("user","Reply with the number 42.")).toString());
                 long start=CalloTurn.now();
                 String version=CalloTurn.module(lab.a).get("VERSION").toString();
@@ -135,10 +187,10 @@ final class AnswerLab {
                 require(warm.scores.getInt("passes")==1,"missing inference");
             });
             if(lab.failures!=0 || lab.stop){lab.log("SKIP after startup failure or cancellation");return;}
-            lab.check("3/36 · Upstream classification",this::routes);
+            lab.check("3/38 · Upstream classification",this::routes);
             for(int i=0;i<32 && !lab.stop;i++){
                 final int group=i/12,id=i%12;
-                lab.check((4+i)+"/36 · "+new String[]{"Direct or hand off","Closed choice","Code"}[group],()->{
+                lab.check((4+i)+"/38 · "+new String[]{"Direct or hand off","Closed choice","Code"}[group],()->{
                     if(group!=2){block(group,id,null,null);return;}
                     JSONArray tasks=new JSONArray(new String(PhoneLab.read(lab.a.getAssets().open("humaneval14.json")),StandardCharsets.UTF_8));
                     try(JavaScriptSandbox box=JavaScriptSandbox.isSupported()?
@@ -147,7 +199,10 @@ final class AnswerLab {
                     }
                 });
             }
-            lab.check("36/36 · Coverage",()->{
+            lab.check("36/38 · Thinking off versus 16 tokens",this::reasoning);
+            lab.check("37/38 · Queue a decision during agent work",this::contention);
+            lab.check("38/38 · Coverage",()->{
+                require(pairs==12 && queuedMs>0,"missing upstream tests");
                 require(scored==24 && completed==84 && upstream==24 && lab.profile.sequence==calls+1,"incomplete run");
                 require(lab.budgets==lab.profile.sequence && lab.loads==1 && lab.hmx>0 && lab.fallbacks==0,"cache or engine drift");
             });
@@ -155,7 +210,7 @@ final class AnswerLab {
     }
 
     String summary(){
-        StringBuilder s=new StringBuilder("Callo routes "+scored+"/24 · correct "+raw+" → "+guarded+" · false direct "+unsafe+
+        StringBuilder s=new StringBuilder("Choice accuracy off "+fastCorrect+"/12 · thinking "+thinkCorrect+"/12 · queue "+queuedMs+" ms\nCallo routes "+scored+"/24 · correct "+raw+" → "+guarded+" · false direct "+unsafe+
             "\nTurns "+completed+"/84 · direct "+direct+"/12 · one-pass choices "+choice+"/12 · code stops "+stopped);
         for(int g=0;g<3;g++){
             s.append("\n").append(new String[]{"Short","Choice","Code"}[g]);

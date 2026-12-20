@@ -1,4 +1,4 @@
-"""Audit Beta 20 without dropping failed answers or charging grading to inference."""
+"""Audit Beta 20 or 21 without dropping failed answers or charging grading to inference."""
 import argparse
 import csv
 import json
@@ -26,13 +26,14 @@ def parse(text, prefix):
 
 
 def audit(text):
-    if 'Finished pass=beta20' not in text or 'Structural failures: 0' not in text:
+    beta21='Finished pass=beta21' in text
+    if (not beta21 and 'Finished pass=beta20' not in text) or 'Structural failures: 0' not in text:
         raise ValueError('Incomplete run. Inspect lab.txt and UPSTREAM_START first.')
     if 'UPSTREAM_START version=0.3.2 ' not in text:
         raise ValueError('Missing pinned runtime')
     routes=list(parse(text,'UPSTREAM_ROUTE'))
     scores=list(parse(text,'UPSTREAM_SCORE'))
-    turns=list(parse(text,'TURN20'))
+    turns=list(parse(text,'TURN21' if beta21 else 'TURN20'))
     if len(routes)!=24 or {int(x['id']) for x in routes}!=set(range(24)):
         raise ValueError('incomplete routing')
     if any(x['scores']['passes']!=1 or x['scores']['version']!='0.3.2' or
@@ -53,6 +54,37 @@ def audit(text):
         previous=int(row['lastSeq'])
     if expected:
         raise ValueError('missing turn')
+    if beta21:
+        pairs=list(parse(text,'THINK21'))
+        queue=list(parse(text,'QUEUE21'))
+        if len(pairs)!=24 or len(queue)!=1:
+            raise ValueError('missing deliberate pairs or contention test')
+        by_budget={0:[],16:[]}
+        for index,row in enumerate(pairs):
+            i,pos=divmod(index,2)
+            budget=16*((i+pos)%2)
+            previous+=2 if budget else 1
+            score=row['scores']
+            if (int(row['id'])!=i or int(row['pos'])!=pos or int(row['seq'])!=previous
+                    or score['slot']!=0 or score['budget']!=budget or score['passes']!=1
+                    or score['version']!='0.3.2' or score['generated']>budget
+                    or (budget==0 and (score['generated']!=0 or score['close']!='off'))
+                    or (budget and (score['generated']<=0 or score['close'] not in ('natural','forced','eos')))
+                    or (score['close']=='forced' and score['generated']!=budget)):
+                raise ValueError('invalid deliberate readout')
+            by_budget[budget].append(row)
+        q=queue[0]
+        if q['agent']!='1' or q['scores']['slot']!=0 or not 0<int(q['wait_ms'])<=int(q['total_ms'])+1:
+            raise ValueError('invalid slot handoff')
+        print('Agent contention wait ms',q['wait_ms'],'decision including wait ms',q['total_ms'])
+        for budget,rows in by_budget.items():
+            print('Budget',budget,'raw correct',sum(int(x['right']) for x in rows),
+                  'accepted',sum(int(x['accepted'])>=0 for x in rows),
+                  'wrong accepted',sum(x['right']=='0' and int(x['accepted'])>=0 for x in rows),
+                  'generated',sum(x['scores']['generated'] for x in rows),
+                  'median ms',median(int(x['ms']) for x in rows))
+        print('Median paired extra ms',median(int(b['ms'])-int(a['ms'])
+              for a,b in zip(by_budget[0],by_budget[16])))
     return turns,routes
 
 

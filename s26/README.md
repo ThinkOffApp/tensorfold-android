@@ -1,5 +1,7 @@
 # S26 Inference Lab
 
+[Beta 21 · Callo scheduling, reasoning and phone tests](BETA21.md)
+
 This unofficial Android research fork is based on ThinkOffApp/tensorfold-android at fbfbb83. Its native sources under TensorFold/ are an overlay for the exact engine revision in engine-pin.json. The original Android and engine licenses, notices and trademark terms apply. The app uses a separate test package. Use your own signing identity for local testing. Changing signatures prevents in-place upgrades.
 
 ## Build from this fork

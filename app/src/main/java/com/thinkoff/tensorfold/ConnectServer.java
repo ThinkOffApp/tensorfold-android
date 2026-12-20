@@ -133,12 +133,59 @@ final class ConnectServer {
                     + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\"}]}"));
             return;
         }
+        if (req.path.equals("/v1/systemone")) {
+            if (!req.method.equals("POST")) { out.write(ConnectHttp.error(405,"invalid_request_error","POST required.")); return; }
+            systemOne(req,out);
+            return;
+        }
         if (req.path.equals("/v1/chat/completions")) {
             if (!req.method.equals("POST")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
             chat(req, out, pkg, created);
             return;
         }
         out.write(ConnectHttp.error(404, "invalid_request_error", "Not found. TensorFold Connect has GET /v1/models and POST /v1/chat/completions."));
+    }
+
+    private void systemOne(ConnectHttp.Request req,OutputStream out)throws IOException{
+        String model=EngineSetup.modelPath(app);
+        if(PhoneLab.active.get() || ModelSpec.current(app)!=ModelSpec.QWEN4 || model==null ||
+                !new java.io.File(model).isDirectory() || ServerMode.tooHot(app) || !EngineSetup.gpuChecked(app)){
+            out.write(ConnectHttp.error(503,"server_error","Qwen4 is unavailable or busy."));
+            return;
+        }
+        String state,instructions,criteria;
+        int budget;
+        try{
+            JSONObject body=new JSONObject(req.bodyText());
+            JSONObject questions=body.getJSONObject("questions"),q=questions.getJSONObject("decision");
+            JSONObject options=q.getJSONObject("criteria");
+            state=body.getString("state");
+            instructions=q.optString("instructions","");
+            budget=body.optInt("think_budget",0);
+            if(body.length()!=(body.has("think_budget")?3:2) || !(body.get("state") instanceof String)
+                    || body.has("think_budget") && !(body.get("think_budget") instanceof Integer)
+                    || budget<0 || budget>32 || questions.length()!=1 || !q.getString("type").equals("choice")
+                    || q.length()!=(q.has("instructions")?3:2) || q.has("instructions") && !(q.get("instructions") instanceof String)
+                    || options.length()!=3 || !(options.get("A") instanceof String) || !(options.get("B") instanceof String)
+                    || !(options.get("C") instanceof String) || body.toString().length()>2048)throw new IllegalArgumentException();
+            criteria=options.toString();
+        }catch(Exception invalid){
+            out.write(ConnectHttp.error(400,"invalid_request_error","Use state, one decision choice with A/B/C criteria and optional think_budget 0..32."));
+            return;
+        }
+        String response;
+        try{
+            CalloTurn turn=new CalloTurn(app,96,(request,capture)->{
+                if(!EngineBridge.tryGenerate(model,request,()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),96),capture))
+                    throw new IllegalStateException("busy");
+            },PhoneLab.active::get);
+            turn.budget=budget;
+            response=new JSONObject(turn.scorer.read(state,instructions,criteria)).getJSONObject("response").toString();
+        }catch(Exception | LinkageError unavailable){
+            out.write(ConnectHttp.error(503,"server_error","Decision unavailable. Check engine and prompt length."));
+            return;
+        }
+        out.write(ConnectHttp.response(200,response));
     }
 
     private void chat(ConnectHttp.Request req, OutputStream out, String pkg, long created) throws IOException {
@@ -207,7 +254,7 @@ final class ConnectServer {
         final int replyTokens = maxTokens;
         boolean ran = false;
         String failed = null;
-        try {
+        try(CalloTurn.Agent lease=ModelSpec.current(app)==ModelSpec.QWEN4?new CalloTurn.Agent(app,sent.toString()):null) {
             ran = EngineBridge.tryGenerate(model, sent.toString(),
                 () -> EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens), delta -> {
             if (gone.get()) return;
@@ -229,7 +276,7 @@ final class ConnectServer {
                 }
             }
         });
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
             Log.w(TAG, "engine: " + e.getMessage());
             failed = "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";

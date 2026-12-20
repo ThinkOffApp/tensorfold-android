@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 
 /** LocalFrontier policy around upstream Callo. Only the main agent can act. */
 public final class CalloTurn {
+    static final String REASON="callo_reason";
     static final String PREF="callo_turns";
     static final int MAIN=0, CALLO=1, SHORT=2, CODE_STOP=3, CODE_FIRST=4;
     static final String CODE_HINT="Begin directly with the JavaScript function definition. "+
@@ -92,7 +93,7 @@ public final class CalloTurn {
     final int cap;
     final BooleanSupplier cancelled;
     long decisionMs,shortMs,mainMs,firstVisible=-1,start;
-    int calls,tokens,shortTokens;
+    int calls,tokens,shortTokens,budget;
     String path="main",stop="eos",answer="";
     JSONObject scores;
     CalloTurn(Context context,int cap,Backend backend,BooleanSupplier cancelled){
@@ -106,15 +107,34 @@ public final class CalloTurn {
     void check(){
         if(cancelled.getAsBoolean())throw new java.util.concurrent.CancellationException();
     }
+    static final class Agent implements AutoCloseable {
+        final PyObject lease;
+        final int slot;
+        Agent(Context context,String input){
+            lease=module(context).callAttr("agent",input);
+            slot=lease.callAttr("__enter__").toInt();
+        }
+        public void close(){lease.callAttr("__exit__",null,null,null);}
+    }
     void invoke(String input,Capture capture)throws Exception{
-        check();calls++;backend.run(input,capture);check();
+        check();calls++;
+        if(context==null || input.startsWith("[{\"lab_choice\"") || path.equals("error_main")){
+            backend.run(input,capture);
+        }else{
+            try(Agent agent=new Agent(context,input)){check();backend.run(input,capture);}
+        }
+        check();
         if(capture.count==0)throw new IllegalStateException("empty engine response");
     }
     // Called synchronously from the embedded Python ForwardScorer on this worker.
     public String forward(String json)throws Exception{
+        return think(json,0);
+    }
+    public String think(String json,int limit)throws Exception{
+        if(limit < -1 || limit > 32)throw new IllegalArgumentException("budget");
         if(!json.startsWith("[{"))throw new IllegalArgumentException("missing Callo prompt");
         Capture capture=new Capture(false,false,null);
-        invoke("[{\"lab_choice\":true,\"calloForward\":true,\"variant\":1,\"threshold\":14,\"cut\":59,"+
+        invoke("[{\"lab_choice\":true,\"calloForward\":true,\"calloBudget\":"+limit+",\"variant\":"+(limit==0?1:0)+",\"threshold\":14,\"cut\":59,"+
                 json.substring(2),capture);
         if(!capture.text.startsWith("CALLO "))throw new IllegalStateException("missing native log probabilities");
         return capture.text;
@@ -127,7 +147,7 @@ public final class CalloTurn {
         return p.getDouble(i)>=.75 ? i : -1;
     }
     interface Scorer {String read(String state,String question,String criteria)throws Exception;}
-    Scorer scorer=(state,question,criteria)->moduleForTurn().callAttr("decide",this,state,question,criteria).toString();
+    Scorer scorer=(state,question,criteria)->moduleForTurn().callAttr("decide",this,state,question,criteria,budget).toString();
     private PyObject moduleForTurn(){return module(context);}
 
     int decide(String q,Matcher choice)throws Exception{

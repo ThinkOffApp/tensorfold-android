@@ -73,8 +73,11 @@ fn feed(tail: ?*Tail, e: *Engine, ids: []const u32, begin: usize, end: usize, fi
     return stream;
 }
 
-pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, eos: ?u32, eot: ?u32, stop: *Stop, raw_forward: bool, buf: []u8) ![]const u8 {
+pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, eos: ?u32, eot: ?u32, stop: *Stop, raw_forward: bool, budget: usize, buf: []u8) ![]const u8 {
     if (ids.len == 0 or ids.len > @import("labstate.zig").limit or ids.len + 10 >= e.MAX_CTX) return error.InvalidDecisionLength;
+    if (budget != 0 and (!raw_forward or budget > 32 or variant != 0 or
+        ids.len + budget + 1 > @import("labstate.zig").limit or ids.len + budget + 16 >= e.MAX_CTX))
+        return error.InvalidThinkBudget;
     const split: usize = if (cut < 0) ids.len -| @abs(cut) else @intCast(cut);
     if (split >= ids.len) return error.InvalidCut;
     if (e.ec.lab_trace == null) {
@@ -142,6 +145,42 @@ pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, 
     };
     if (raw_forward) {
         if (stop.load(.acquire)) return error.Cancelled;
+        if (budget > 0) {
+            // Only an exact, unpadded state can be continued. Return the actual
+            // scored prefix so Callo can verify its own readout_prefix against it.
+            var prefix: [@import("labstate.zig").limit]u32 = undefined;
+            @memcpy(prefix[0..ids.len], ids);
+            var sampled: [32]u32 = undefined;
+            var count: usize = 0;
+            var end = ids.len;
+            var reason: []const u8 = "limit";
+            while (count < budget) {
+                if (stop.load(.acquire)) return error.Cancelled;
+                const token = (try row.readRow(e.b_logits.asU16(), e.VOCAB, stream)).top;
+                sampled[count] = token;
+                count += 1;
+                if (token == 248069) {
+                    reason = "word";
+                    break;
+                }
+                if (token == eos or token == eot) {
+                    reason = "eos";
+                    break;
+                }
+                prefix[end] = token;
+                end += 1;
+                _ = try e.step(token, true);
+                stream = 0;
+            }
+            if (stop.load(.acquire)) return error.Cancelled;
+            prefix[end] = 248069;
+            _ = try e.step(248069, true);
+            const result = try row.forward(buf, prefix[0 .. end + 1], e.b_logits.asU16(), e.VOCAB, 0, if (hit) split else 0);
+            var out = std.Io.Writer.fixed(buf[result.len..]);
+            try out.print("|{s}", .{reason});
+            for (sampled[0..count]) |token| try out.print(" {d}", .{token});
+            return buf[0 .. result.len + out.buffered().len];
+        }
         return row.forward(buf, ids, e.b_logits.asU16(), e.VOCAB, stream, if (hit) split else 0);
     }
     const t3 = ns();

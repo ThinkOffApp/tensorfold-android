@@ -61,6 +61,7 @@ export fn tf_vk_chat_generate_messages(model: [*:0]const u8, messages: [*]const 
 
 extern fn lf_read_bytes() i64;
 threadlocal var decode_trial: ?u8 = null;
+threadlocal var think_budget: i32 = 0;
 threadlocal var raw_forward: bool = false;
 threadlocal var lab_choice: bool = false;
 threadlocal var lab_cut: i32 = 0;
@@ -91,6 +92,7 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
     lab_choice = std.mem.startsWith(u8, messages[0..len], "[{\"lab_choice\":true,");
     defer lab_choice = false;
     defer raw_forward = false;
+    defer think_budget = 0;
     const marker = "[{\"lab_decode\":";
     defer decode_trial = null;
     if (std.mem.startsWith(u8, messages[0..len], marker)) {
@@ -110,6 +112,9 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
         const obj = data.value.array.items[0].object;
         const forward = obj.get("calloForward") orelse std.json.Value{ .bool = false };
         raw_forward = forward == .bool and forward.bool;
+        const budget = obj.get("calloBudget") orelse std.json.Value{ .integer = 0 };
+        if (budget != .integer or budget.integer < -1 or budget.integer > 32) return 1;
+        if (raw_forward) think_budget = @intCast(budget.integer);
         const cut = obj.get("cut") orelse std.json.Value{ .integer = 0 };
         if (cut != .integer or cut.integer < -240 or cut.integer > 240) return 1;
         lab_cut = @intCast(cut.integer);
@@ -153,7 +158,7 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
         const short = obj.get("short_hmx") orelse std.json.Value{ .bool = false };
         lab_short = short == .bool and short.bool;
     }
-    var prompt = renderMessages(a, threaded.io(), std.mem.span(model), messages[0..len]) catch |err| {
+    var prompt = chat_prompt.renderMode(a, threaded.io(), std.mem.span(model), messages[0..len], think_budget != 0) catch |err| {
         const name = @errorName(err);
         std.debug.print("VK_CHAT_TEMPLATE_ERROR {s}\n", .{name});
         if (!silent_on_vk_fail) callback(ctx, name.ptr, name.len);
@@ -269,7 +274,19 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const ids = try tokenizer.encodeMasked(a, prompt, spans);
     defer a.free(ids);
     if (lab_choice) {
-        var buf: [8192]u8 = undefined;
+        var buf: [16384]u8 = undefined;
+        if (think_budget != 0) {
+            if ((tokenizer.specialTokenId("</think>") orelse return error.NoThinkTag) != 248069 or
+                ids.len == 0 or ids[ids.len - 1] != 248068) return error.InvalidThinkFrame;
+            if (think_budget == -1) {
+                var out = std.Io.Writer.fixed(&buf);
+                try out.writeAll("CALLO");
+                for (ids) |id| try out.print(" {d}", .{id});
+                try out.print("|{s}", .{prompt});
+                callback(ctx, buf[0..].ptr, out.buffered().len);
+                return;
+            }
+        }
         const previous = eng.ec.evict_lfu;
         const previous_pf = eng.pf_max;
         eng.ec.evict_lfu = true;
@@ -337,7 +354,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
             try eng.lab_capture.?.start(hidden_probe, ids);
             eng.lab_hidden = hidden_probe;
         }
-        const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, raw_forward, &buf);
+        const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, raw_forward, @intCast(think_budget), &buf);
         if (raw_forward) {
             callback(ctx, response.ptr, response.len);
             return;

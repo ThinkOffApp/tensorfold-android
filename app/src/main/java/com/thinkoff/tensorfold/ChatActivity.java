@@ -3460,12 +3460,20 @@ public final class ChatActivity extends Activity implements FaceStage {
                 });
                 Runnable setup = () -> applyEngineEnv(fastModeOn());
                 if (quickPolicy == CalloTurn.MAIN) {
-                    EngineBridge.generate(modelPath, formatted, setup, showAnswer);
+                    CalloTurn.Agent lease=null;
+                    if(ModelSpec.current(this)==ModelSpec.QWEN4 && getPreferences(0).getBoolean(CalloTurn.PREF,true)){
+                        try{lease=new CalloTurn.Agent(this,formatted);}
+                        catch(RuntimeException | LinkageError unavailable){android.util.Log.w("LocalFrontier","Using engine lock only");}
+                    }
+                    try(CalloTurn.Agent held=lease){
+                        if(!stoppedByUser && !destroyed && epoch==turn) EngineBridge.generate(modelPath, formatted, setup, showAnswer);
+                    }
                 } else {
                     CalloTurn session = new CalloTurn(this, replyTokens,
                             (request,capture) -> EngineBridge.generate(modelPath,request,setup,capture),
                             () -> stoppedByUser || destroyed || epoch != turn);
                     try {
+                        if(getPreferences(0).getBoolean(CalloTurn.REASON,false) && CalloTurn.ABC.matcher(originalQuestion).matches())session.budget=16;
                         session.execute(originalQuestion, formatted, quickPolicy, showAnswer, false);
                         if (session.path.equals("error_main")) onUi(() -> {
                             if (epoch==turn) Toast.makeText(this,"Callo unavailable. Used regular chat.",Toast.LENGTH_SHORT).show();
@@ -4176,6 +4184,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         final android.widget.Switch calloBox = addSettingsSwitchRow(modelCard, "Callo quick answers",
                 "Use on-device Callo for eligible new Qwen4 chats and stop after a requested JavaScript function. MCP chats use the full agent.",
                 getPreferences(0).getBoolean(CalloTurn.PREF,true), true);
+        final android.widget.Switch reasonBox = addSettingsSwitchRow(modelCard, "Callo reasoning",
+                "Allow up to 16 extra thinking tokens for eligible A/B/C questions. Requires Callo quick answers.",
+                getPreferences(0).getBoolean(CalloTurn.REASON,false), true);
         LinearLayout modelRow = addSettingsActionRow(modelCard, "Model", "Switch, download, or delete models",
                 ModelSpec.current(this).label, Color.WHITE, false);
         modelRow.setOnClickListener(v -> showModelSwitcher());
@@ -4635,15 +4646,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             EngineBridge.diagnostics(this, on);
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Measure on-device Callo, handoffs and generation stopping",
+        addSettingsActionRow(debug, "Do the test", "Test Callo scheduling, reasoning, handoffs and code",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            new PhoneLab(this, "beta20").start();
+            new PhoneLab(this, "beta21").start();
         });
-        for (String id : new String[]{"beta20","beta19","final","streams","hidden","cold","room"}) {
+        for (String id : new String[]{"beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
             if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
+                addSettingsActionRow(debug, "Share " + ("beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
                         "Copy report or share ZIP", null, Color.WHITE, true)
                         .setOnClickListener(v -> PhoneLab.share(this,id));
             }
@@ -4756,6 +4767,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             boolean cacheChanged = cacheMb != prev.getInt("expert_cache_mb", 0);
             getPreferences(0).edit()
                     .putBoolean(CalloTurn.PREF, calloBox.isChecked())
+                    .putBoolean(CalloTurn.REASON, reasonBox.isChecked())
                     .putString(EngineSetup.MODE_KEY, EngineSetup.MODE_VALUES[selectedMode[0]])
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
