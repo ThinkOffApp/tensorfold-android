@@ -1,5 +1,7 @@
 # S26 Inference Lab
 
+[Beta 23 · 512, 1024 and 2048 MiB comparison](BETA23.md)
+
 [Beta 22 · Expert cache sizing and adaptive decisions](BETA22.md)
 
 [Beta 21 · Callo scheduling, reasoning and phone tests](BETA21.md)

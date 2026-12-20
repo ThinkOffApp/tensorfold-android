@@ -20,13 +20,13 @@ final class PhoneLab {
  AnswerLab finals;
  CalloTurn.Capture activeCapture;
  String admission(){return finals!=null?"1/40":streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
- static String dirName(String id){return ("beta22".equals(id)?"lab22-":"beta21".equals(id)?"lab21-":"beta20".equals(id)?"lab20-":"beta19".equals(id)?"lab19-":"final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
+ static String dirName(String id){return ("beta23".equals(id)?"lab23-":"beta22".equals(id)?"lab22-":"beta21".equals(id)?"lab21-":"beta20".equals(id)?"lab20-":"beta19".equals(id)?"lab19-":"final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
  AlertDialog dialog;
  volatile boolean stop;
  int failures,hmx,loads;
  boolean installed,ready;
  String startupDetail="";
- PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("beta22".equals(runId))finals=new AnswerLab(this);if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
+ PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("beta23".equals(runId))finals=new AnswerLab(this);if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
  static File last(Activity a, String runId){return new File(a.getFilesDir(),dirName(runId)+".txt");}
  static void copy(Activity a, String runId){
   try{
@@ -50,7 +50,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   String base=(runId.equals("beta22") || runId.equals("beta21") || runId.equals("beta20")?"LF-":runId.equals("beta19")?"LF-":runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
+   String base=(runId.equals("beta23") || runId.equals("beta22") || runId.equals("beta21") || runId.equals("beta20")?"LF-":runId.equals("beta19")?"LF-":runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
    File copy=new File(dir,base+(detailed?"-profile.zip":"-test.txt"));
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
@@ -145,8 +145,8 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   int protocol=finals!=null?22:streams!=null?17:hidden==null?15:16;
-   log("LF lab v"+protocol+" pass="+runId+" build=22 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   int protocol=finals!=null?23:streams!=null?17:hidden==null?15:16;
+   log("LF lab v"+protocol+" pass="+runId+" build=23 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
    log(finals!=null?"2048 MiB core, then isolated cache comparison. Adaptive. Callo 0.3.2. Caps 96 answers, 192 JS. No remote tools.":streams!=null?"Fixed 2048 MiB. Decode only. Both MTP lanes. Four policies, 256 tokens.":hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
        "Fixed 2048 MiB. Layer 0 residuals. Calibration cases are synthetic. No remote tools.");

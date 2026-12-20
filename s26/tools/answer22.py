@@ -1,4 +1,4 @@
-"""Audit the Beta 22 phone ZIP. Print measured cache costs separately from loading."""
+"""Audit the Beta 22 or 23 phone ZIP. Print measured cache costs separately from loading."""
 from statistics import median
 from zipfile import ZipFile
 from answer20 import parse, report
@@ -9,9 +9,10 @@ def audit(text):
     def check(ok, message):
         if not ok:
             raise ValueError(message)
-    check('Finished pass=beta22' in text and 'Structural failures: 0' in text, 'Incomplete pass')
+    new='Finished pass=beta23' in text
+    check((new or 'Finished pass=beta22' in text) and 'Structural failures: 0' in text, 'Incomplete pass')
     def rows(key):
-        return list(parse(text,key))
+        return list(parse(text,key.replace('22','23') if new else key))
     turns=rows('TURN22')
     expected={(g,i,a) for g,arms in enumerate(((0,1,2),(0,1),(0,3)))
               for i in range(8 if g==2 else 12) for a in arms}
@@ -39,13 +40,25 @@ def audit(text):
     samples=rows('CACHE22')
     decisions=rows('CDEC22')
     check(len(samples)==36 and len(decisions)==24 and len(loads)==6,'incomplete cache test')
-    for b,size in enumerate([1024,2048,1536,1536,2048,1024]):
+    sizes=[2048,512,1024,1024,512,2048] if new else [1024,2048,1536,1536,2048,1024]
+    if new:
+        retry=rows('RETRY22')
+        check(len(retry)==2 and len(rows('LOG22'))==24,'missing regression or log tests')
+        print('Known questions (retry, correct)',[(x['retry'],x['right']) for x in retry])
+    for b,size in enumerate(sizes):
         r=[x for x in samples if int(x['block'])==b]
         d=[x for x in decisions if int(x['block'])==b]
         check([(int(x['round']),int(x['task'])) for x in r]==[(i//3,i%3) for i in range(6)]
               and [int(x['task']) for x in d]==list(range(4))
               and all(int(x['mib'])==size for x in r+d+[loads[b]])
               and int(loads[b]['slots'])==size*1048576//983052,'cache schedule drift')
+        if new:
+            logs=[x for x in rows('LOG22') if int(x['block'])==b]
+            check([int(x['probe']) for x in logs]==list(range(4)) and
+                  all(int(x['mib'])==size for x in logs),'missing log probe')
+            print('Log first ms before/repeat/return/repeat',[x['first'] for x in logs],
+                  'correct',sum(int(x['right']) for x in logs),
+                  'battery deciC',r[0]['batteryDeciC'],logs[-1]['batteryDeciC'])
         def total(k):
             return sum(int(x[k]) for x in r)
         print(size,'MiB block',b,'warmup ms',loads[b]['warm_ms'],'total ms',total('ms'),
