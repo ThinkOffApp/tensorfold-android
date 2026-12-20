@@ -1,6 +1,10 @@
 #include <stdint.h>
+extern int64_t lf_shrink_experts(void);
 #include <jni.h>
 #include <string.h>
+JNIEXPORT jlong JNICALL Java_com_thinkoff_tensorfold_LabProfile_shrinkExperts(JNIEnv *env,jclass cls) {
+    return lf_shrink_experts();
+}
 static _Thread_local int plain;
 static _Thread_local uint16_t payload[32768];
 static _Thread_local int length;

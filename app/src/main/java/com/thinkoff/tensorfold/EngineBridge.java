@@ -133,6 +133,14 @@ final class EngineBridge {
             }
         }, "cache-release").start();
     }
+    // Only the test harness can request a partial trim. Avoid changing the
+    // live chat pressure path until the phone verifies the post-trim state.
+    static long trimExpertsForLab() {
+        if (!PhoneLab.active.get() || !LOCK.tryLock()) return -8;
+        try { return LabProfile.shrinkExperts(); }
+        finally { LOCK.unlock(); }
+    }
+
     static void reset() {
         if (!loaded) return;
         LOCK.lock();

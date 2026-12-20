@@ -22,6 +22,12 @@ fn nowNs() u64 {
 const RenderedPrompt = chat_prompt.RenderedPrompt;
 const renderMessages = chat_prompt.renderMessages;
 
+// JNI calls this only between completed requests under EngineBridge.LOCK.
+export fn lf_shrink_experts() i64 {
+    const eng = cached_engine orelse return -1;
+    return eng.shrinkExperts();
+}
+
 export fn tf_chat_stop() void {
     stopped.store(true, .release);
 }
@@ -258,7 +264,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         eng.lab_short = if(adaptive) suffix>=lab_threshold else lab_short;
         const force_gpu = if(adaptive) suffix<lab_threshold else lab_gpu;
         defer eng.lab_short = false;
-        eng.lab_probe = lab_probe and suffix == 38;
+        eng.lab_probe = lab_probe and ((suffix == 38 and lab_cut == 58) or ((suffix == 17 or suffix == 15) and lab_cut == 75));
         defer eng.lab_probe = false;
         const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, &buf);
         const info = try std.fmt.bufPrint(buf[response.len..], " hot={d} protected={d} ahead={d} threshold={d} plain={d} variant={d} direct={d} pad={d} merged={d} overlap={d} asyncLoads={d} replay={d} uniqueCredit={d}", .{lab_hot,eng.ec.lab_count,lab_ahead,lab_threshold,@intFromBool(lab_plain),lab_variant,@intFromBool(eng.lab_direct),eng.lab_pad,eng.lab_saved,eng.lab_overlap,eng.lab_async_loads,@intFromBool(eng.lab_replay),@intFromBool(eng.ec.lab_unique)});

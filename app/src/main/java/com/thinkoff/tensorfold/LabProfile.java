@@ -36,11 +36,12 @@ final class LabProfile {
     LabProfile(Activity a, String runId) {
         activity = a;
         this.runId = runId;
-        dir = new File(a.getNoBackupFilesDir(),"lab10-" + runId);
+        dir = new File(a.getNoBackupFilesDir(),"lab11-" + runId);
         events = new File(dir,"counters.jsonl");
     }
 
     static native byte[] keys();
+    static native long shrinkExperts();
 
     void start() throws IOException {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("profile directory");
@@ -184,7 +185,7 @@ final class LabProfile {
         }catch(Exception ignored){}
     }
     static void zip(Activity a, File out, String runId)throws IOException {
-        File base=new File(a.getNoBackupFilesDir(),"lab10-" + runId);
+        File base=new File(a.getNoBackupFilesDir(),"lab11-" + runId);
         try(ZipOutputStream z=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(out)))){
             File trace=new File(base,"requests.jsonl");
             if(trace.isFile()){

@@ -1,6 +1,6 @@
 package com.thinkoff.tensorfold;
 
-import android.app.ActivityManager;
+
 import java.util.Arrays;
 import static com.thinkoff.tensorfold.ChoiceLab.*;
 import static com.thinkoff.tensorfold.PhoneLab.require;
@@ -8,6 +8,8 @@ import static com.thinkoff.tensorfold.PhoneLab.require;
 /** Randomized crossover with a fresh engine per allocation. */
 final class TrialLab {
  static final int BLOCKS=18;
+ // Qwen4 has 40 main layers. The MTP sidecar is not part of decision prefill.
+ static final int PROBE_ROWS=40*2;
  static final int[] LENGTH={16,14,14,10,9,9,18,38,9,17,13,23,21,21,15,17};
  static final int[] CREDIT=new int[BLOCKS],FLIP=new int[BLOCKS];
  static final int[][] ORDER=new int[BLOCKS][16];
@@ -54,7 +56,7 @@ final class TrialLab {
  static String adaptive(String input,int thermal){
   String prefix="[{\"lab_choice\":true,";
   if(!input.startsWith(prefix))return input;
-  return prefix+"\"threshold\":"+(input.contains("\"vkProbe\":true")?240:cutoff(thermal))+","+input.substring(prefix.length());
+  return prefix+"\"threshold\":"+(input.contains("\"vkProbe\":true")?240:input.contains("\"layerProbe\":true")?14:cutoff(thermal))+","+input.substring(prefix.length());
  }
  static int expectedSlots(int mb){return (int)(((long)mb<<20)/(983040L+12));}
  static void verify(Row row,int thermal,int mb,int id,int credit,boolean warm)throws Exception{
@@ -74,81 +76,6 @@ final class TrialLab {
   return field(s,"direct")==(v&1) && field(s,"pad")==((v&1)&field(s,"suffix"))
     && (field(s,"merged")>0)==((v&2)!=0) && (field(s,"overlap")>0)==((v&4)!=0)
     && field(s,"depth")==0 && field(s,"replay")==0;
- }
- static Row run(PhoneLab lab,int b,int id,int round,int pos,int arm,int probe)throws Exception{
-  boolean diag=probe>=0, gpu=diag && probe>=2, warm=round<0;
-  int v=diag?probe%2:mode(id,arm);
-  lab.tags=" pass=10 block="+b+" caseId="+id+" round="+round+" position="+pos+" arm="+arm+
-    " probe="+probe+" requestedVariant="+v+" requestedCredit="+CREDIT[b]+" warmup="+(warm?1:0);
-  int lines=lab.layers;
-  Row r=new Row(lab.infer(request(id,v,CREDIT[b],diag,gpu)));
-  verify(r,gpu?240:lab.dispatchStatus,lab.budget,id,CREDIT[b],warm);
-  require(field(r.raw,"suffix")==LENGTH[id] && field(r.raw,"variant")==v,"tokenization or variant mismatch");
-  if(diag)require(lab.layers-lines==82,"missing layer summaries");
-  return r;
- }
- static void sweep(PhoneLab lab,int b)throws Exception{
-  try {block(lab,b);}
-  catch(PhoneLab.Pressure e){
-   lab.skipped++;lab.log("ABORT block="+b+" pressure cap="+lab.cap);
-   if(lab.cap==0)lab.stop=true;
-  }finally{lab.tags="";lab.inSweep=false;}
- }
- static void block(PhoneLab lab,int b)throws Exception{
-  lab.guard();
-  EngineBridge.reset();
-  lab.profile.sample("reset",true);
-  ActivityManager.MemoryInfo mem=lab.memory();
-  int target=Math.min(lab.cap,b<16?LabMemory.DEFAULT:LabMemory.EXTRA);
-  int mb=LabMemory.choose(target,mem.availMem>>20,mem.threshold>>20,mem.lowMemory);
-  lab.log("CACHE block="+b+" target="+target+" budget="+mb+" credit="+CREDIT[b]+" flip="+FLIP[b]+" available_MiB="+(mem.availMem>>20));
-  if(mb==0 || (b>=16 && mb<LabMemory.EXTRA)){
-   lab.skipped++;lab.log("SKIP block="+b+" insufficient reserve");return;
-  }
-  lab.budget=mb;lab.inSweep=true;
-  int before=lab.loads;
-  lab.chat();
-  require(lab.loads==before+1,"fresh engine required");
-  Row[][] rows=new Row[16][2];
-  long[] times=new long[32];
-  int reliable=0,excluded=0,matched=0,hmx=0;
-  for(int group=0;group<16;group+=8){
-   run(lab,b,group,-1,-1,0,-1);
-   for(int round=0;round<2;round++)for(int k=group;k<group+8;k++){
-    int id=ORDER[b][k],a=arm(b,k,round);
-    Row r=run(lab,b,id,round,k,a,-1);
-    rows[id][a]=r;times[id*2+a]=lab.lastMs;
-    if(r.winner==label(id) && r.mass>=0.10)reliable++;
-    hmx+=field(r.raw,"hmx");
-   }
-  }
-  for(int id=0;id<16;id++){
-   Row base=rows[id][0],r=rows[id][1];
-   double dp=0,dm=Math.abs(r.mass-base.mass);
-   for(int k=0;k<3;k++)dp=Math.max(dp,Math.abs(r.p[k]-base.p[k]));
-   boolean route=field(r.raw,"hmx")==field(base.raw,"hmx");
-   boolean valid=base.winner==label(id) && r.winner==label(id) && Math.min(r.mass,base.mass)>=.10 &&
-     field(r.raw,"top")==field(base.raw,"top") && exercised(base,0) && exercised(r,mode(id,1)) && within(dp,dm);
-   if(!valid || !route){
-    times[id*2]=times[id*2+1]=-1;excluded++;
-    lab.log("EXCLUDED block="+b+" caseId="+id+" sameBackend="+route+" dp="+dp+" dm="+dm+
-      " expected="+label(id)+" baseline="+base.winner+" guarded="+r.winner);
-   }else matched++;
-  }
-  lab.rejected+=excluded;
-  lab.log("DECISIONS block="+b+" labelled="+reliable+"/32 matched="+matched+"/16 hmx="+hmx);
-  require(hmx>0 && hmx<32,"accelerator coverage");
-  lab.tags="";
-  require(lab.continued().equals(lab.baseline) && lab.lastPrefix==lab.controlReuse && lab.lastPrefix>0,"chat continuation changed");
-  require(lab.loads==before+1,"unexpected reload");
-  lab.completed++;lab.scores[b]=times;lab.sizes[b]=mb;
-  lab.log("VALIDATED block="+b);
-  // Separate diagnostics after the timed work and chat check, before reset.
-  if(lab.probes<2){
-   run(lab,b,7,-1,-1,0,-1);
-   for(int probe=0;probe<4;probe++)run(lab,b,7,2,probe,probe%2,probe);
-   lab.probes++;
-  }
  }
  static String summary(long[][] scores,int[] sizes){
   StringBuilder out=new StringBuilder("2 GiB · p50 / p95 ms");

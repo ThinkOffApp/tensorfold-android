@@ -17,4 +17,4 @@ sh scripts/build-native.sh
 
 Supply the upstream v81 Hexagon skeleton libhmx_prefill_skel.so in app/src/main/jniLibs/arm64-v8a before assembling. See the upstream build instructions for Hexagon tools. The stock Vulkan .so lacks the lab interfaces. Use the locally compiled library. Run `./gradlew testGithubDebugUnitTest assembleGithubDebug lintGithubDebug`. The included PGO data contains aggregate counters for the C code. Signing keys, weights, device reports and the Hexagon binary are excluded.
 
-See [Lab 10](LAB10.md) for the on-device protocol. Paths for tools and host checks are relative to s26/.
+See [Lab 11](LAB11.md) for the current on-device protocol and [Lab 10](LAB10.md) for the previous benchmark. Paths for tools and host checks are relative to s26/.

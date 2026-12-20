@@ -2218,6 +2218,7 @@ pub const VkQwen4Engine = struct {
     lab_gpu: bool = false,
     lab_variant: u8 = 0,
     lab_probe: bool = false,
+
     lab_mixed: VkBuf,
     lab_router: VkBuf,
     lab_direct: bool = false,
@@ -3392,6 +3393,8 @@ pub const VkQwen4Engine = struct {
 
         for (0..eng.mc.layers) |L| {
             const ls = eng.layers[L];
+            if (eng.lab_probe and want_logits and (eng.pos == 89 or eng.pos == 91))
+                eng.probePair(L, 0, 1, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
             try eng.ec.demand8(&eng.r, L, eng.b_picks.asU32()[0..eng.TK]);
 
             var spec_ids: [12]u32 = undefined;
@@ -3566,9 +3569,29 @@ pub const VkQwen4Engine = struct {
 
     // Read only after the existing phase-A fence. Log per-lane summaries for
     // the synthetic fixture, never the activation vectors or the input text.
-    fn probePair(eng: *VkQwen4Engine, layer: usize, idx: usize, h: VkBuf, mix: VkBuf, router: VkBuf, picks: VkBuf) void {
+    extern fn tf_lab_drop_upper(ctx: *anyopaque, lo: i32, hi: i32) i64;
+
+    pub fn shrinkExperts(eng: *VkQwen4Engine) i64 {
+        const ec = &eng.ec;
+        if (ec.slots == ec.half_slots) return 0;
+        if (eng.want_cache_mb != 2048 or ec.exp_bits != 2 or ec.slots != 2184 or
+            ec.half_slots != 1092 or ec.b_w1.len != 819 * 1024 * 1024 or
+            ec.lab_record or eng.decision_only or ec.lab_count != 0 or
+            ec.done_cnt.load(.acquire) != ec.n_jobs.load(.acquire) or
+            std.mem.indexOfScalar(bool, ec.pinned, true) != null) return -2;
+        const freed = tf_lab_drop_upper(eng.vk, ec.b_w0.id, ec.b_w1.id);
+        if (freed <= 0) return freed;
+        @import("labshrink.zig").retainLow(ec);
+        ec.stage_count = 0;
+        ec.last_protected_m2_cnt = 0;
+        ec.lab_n = 0;
+        ec.b_w1 = .{ .id = -1, .len = 0, .ptr = ec.b_w0.ptr };
+        return freed;
+    }
+
+    fn probePair(eng: *VkQwen4Engine, layer: usize, idx: usize, lanes: usize, h: VkBuf, mix: VkBuf, router: VkBuf, picks: VkBuf) void {
         if (eng.NE != 256 or eng.TK != 8) return;
-        for (0..2) |lane| {
+        for (0..lanes) |lane| {
             const n = 2 * idx + lane;
             const scores = router.asF32()[n * (RLOG_STRIDE_B / 4) ..][0..256];
             const chosen = picks.asU32()[n * (PICKS_STRIDE_B / 4) ..][0..8];
@@ -3579,10 +3602,12 @@ pub const VkQwen4Engine = struct {
                     inside = @min(inside,value);
                 } else outside = @max(outside,value);
             }
+            var sorted: [8]u32 = chosen[0..8].*;
+            std.mem.sort(u32, &sorted, {}, std.sort.asc(u32));
             const fp = std.hash.Wyhash.hash;
             const hs = h.ptr[n*eng.W*2..][0..eng.W*2];
             const ms = mix.ptr[n*eng.D*2..][0..eng.D*2];
-            std.debug.print("LAB_LAYER layer={d} lane={d} hidden={x} mixed={x} logits={x} picks={x} gap={d:.8} e97={d:.8} floor={d:.8}\n", .{layer,lane,fp(0,hs),fp(0,ms),fp(0,std.mem.sliceAsBytes(scores)),fp(0,std.mem.sliceAsBytes(chosen)),inside-outside,scores[97],inside});
+            std.debug.print("LAB_LAYER layer={d} lane={d} hidden={x} mixed={x} logits={x} picks={x} members={x} gap={d:.8} e97={d:.8} floor={d:.8}\n", .{layer,lane,fp(0,hs),fp(0,ms),fp(0,std.mem.sliceAsBytes(scores)),fp(0,std.mem.sliceAsBytes(chosen)),fp(0,std.mem.sliceAsBytes(&sorted)),inside-outside,scores[97],inside});
         }
     }
 
@@ -3632,7 +3657,7 @@ pub const VkQwen4Engine = struct {
                 @memcpy(&saved_pf1, pf_picks1_u32[0..eng.TK]);
             }
             if (eng.lab_probe and want_logits and eng.pos == 94)
-                eng.probePair(L, 0, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
+                eng.probePair(L, 0, 2, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
             const n_uniq = try eng.ec.demandUnionM2(&eng.r, L, picks_u32[0..eng.TK], picks1_u32[0..eng.TK]);
 
             if (c.tf_vk_l0_begin(eng.vk) != 0) return error.VkBeginFailed;
@@ -4499,12 +4524,15 @@ pub const VkQwen4Engine = struct {
             // Phase B: union of the chunk's routed experts for layer L, loaded once and pinned.
             const tpb0: u64 = if (do_prof) nowNs() else 0;
             const fast_a5 = use_hmx_chunk and !ls.has_ple and ck.hc_mb_on;
-            if (eng.lab_probe and ut == 2 and pos0 == 58 and toks.len == 38) {
+            if (eng.lab_probe and eng.lab_variant & 1 != 0 and ut == 2 and
+                ((pos0 == 58 and toks.len == 38) or (pos0 == 75 and (toks.len == 16 or toks.len == 18)))) {
+                // For odd suffixes only lane zero is real. Ignore the padding lane.
+                const lanes: usize = if (pos0 == 75) 1 else 2;
                 if (fast_a5) {
-                    eng.probePair(L, n_units-1, ck.b_h, ck.b_mlp_mixed_mb, ck.b_rlog_mb, ck.b_picks_mb);
+                    eng.probePair(L, n_units-1, lanes, ck.b_h, ck.b_mlp_mixed_mb, ck.b_rlog_mb, ck.b_picks_mb);
                 } else {
                     // The fallback records the last pair into the single-pair buffers.
-                    eng.probePair(L, 0, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
+                    eng.probePair(L, 0, lanes, eng.b_h, eng.lab_mixed, eng.lab_router, eng.b_picks);
                 }
             }
             var counts: [256]u16 = @splat(0);

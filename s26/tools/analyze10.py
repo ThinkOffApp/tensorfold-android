@@ -105,11 +105,18 @@ def parse(file):
                    and y['exercised'] and dp<=.01 and dm<=.01)
         r.update(probDelta=dp,massDelta=dm,pairValid=valid,
                  thermalMatch=bool(valid and x['stable'] and y['stable'] and x['thermalStart']==y['thermalStart']))
-    for b in sorted({k[0] for k in diag}):
+    # Decision prefill skips the optional MTP sidecar. Check both lanes and
+    # all four variants independently of the timed benchmark.
+    expected=set(itertools.product(range(40),range(2)))
+    groups=sorted({k[0] for k in diag})
+    complete=0
+    for b in groups:
+        missing=[pr for pr in range(4) if (b,pr) not in diag]
+        if missing:log('Incomplete probe group',b,'missing variants',missing)
+        elif all(set(diag[b,pr][1])==expected for pr in range(4)):complete+=1
         for a,c in ((0,1),(2,3),(0,2)):
             if (b,a) not in diag or (b,c) not in diag:continue
             m,x=diag[b,a];n,y=diag[b,c]
-            expected=set(itertools.product(range(41),range(2)))
             if set(x)!=expected or set(y)!=expected:
                 log('Incomplete probe',b,a,c);continue
             first={k:next((q for q in sorted(x) if x[q][k]!=y[q][k]),None) for k in ('hidden','mixed','logits','picks')}
@@ -117,6 +124,8 @@ def parse(file):
             if first['picks'] is not None:
                 where=first['picks']
                 log('router gaps',x[where]['gap'],y[where]['gap'])
+    log('Complete diagnostic groups',complete,'of',len(groups),'attempted, target 2')
+    if complete!=2 or len(groups)!=2:log('Layer diagnostics incomplete')
     return rows
 
 def report(rows):

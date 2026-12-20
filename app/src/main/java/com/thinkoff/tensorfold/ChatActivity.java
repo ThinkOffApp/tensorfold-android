@@ -4124,11 +4124,11 @@ public final class ChatActivity extends Activity implements FaceStage {
             mcp.setOnClickListener(v -> new McpSettings(this).show());
             root.addView(mcp);
             android.widget.Button cold = new android.widget.Button(this);
-            cold.setText("Cold · decision benchmark");
+            cold.setText("Cold · Lab 11 test");
             cold.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"cold").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
             root.addView(cold);
             android.widget.Button room = new android.widget.Button(this);
-            room.setText("Room · decision benchmark");
+            room.setText("Room · Lab 11 test");
             room.setOnClickListener(v -> { if (!busy) {dialog.dismiss(); new PhoneLab(this,"room").start();} else Toast.makeText(this,"Wait for chat to finish",Toast.LENGTH_SHORT).show(); });
             root.addView(room);
             if (PhoneLab.last(this,"cold").isFile() || PhoneLab.last(this,"room").isFile()) {

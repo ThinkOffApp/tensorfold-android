@@ -15,7 +15,7 @@ def fixture(fault=None):
             for rnd in (0,1):
                 for pos in range(g,g+8):
                     calls.append((order[pos],rnd,pos,(pos&1)^rnd^flip,-1))
-        if b<2:calls.extend((7,2,k,k%2,k) for k in range(4))
+        if b<2:calls.extend((7,2,k,k%2,k) for k in range(1 if fault=='firstonly' else 4))
         for i,r,pos,a,probe in calls:
             seq+=1
             length=LENGTH[i]
@@ -34,8 +34,9 @@ def fixture(fault=None):
             lines.append(line)
             native.append(f'seq={seq} LAB_ALLOC budgetMiB={mb} slots={slots}')
             if probe>=0:
-                for layer in range(41):
+                for layer in range(40):
                     for lane in (0,1):
+                        if fault=='lane' and b==0 and probe==1 and layer==39 and lane==1:continue
                         native.append(f'seq={seq} LAB_LAYER layer={layer} lane={lane} hidden=a mixed=2 logits=3 picks={probe} gap=0.03')
             for point in ('before','after'):
                 logs.append(json.dumps(dict(point=point,seq=seq,thermal=0,read_bytes=(100-credit)*int(point=='after'))))
@@ -60,6 +61,11 @@ if __name__=='__main__':
     assert exact([1]*8)==2/256 and exact([1,-1]*4)==1 and exact([1]*4)==.125
     r,s=run()
     assert len(r)==576 and 'improvement confirmed' in s and 'router gaps' in s
+    assert 'Complete diagnostic groups 2 of 2' in s and 'Layer diagnostics incomplete' not in s
+    for f,n in [('firstonly',0),('lane',1)]:
+        r,s=run(f)
+        assert 'Layer diagnostics incomplete' in s and 'improvement confirmed' in s
+        assert f'Complete diagnostic groups {n} of 2' in s
     for f in ('mass','partial'):
         r,s=run(f)
         assert 'not established' in s
