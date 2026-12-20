@@ -61,6 +61,7 @@ export fn tf_vk_chat_generate_messages(model: [*:0]const u8, messages: [*]const 
 
 extern fn lf_read_bytes() i64;
 threadlocal var decode_trial: ?u8 = null;
+threadlocal var raw_forward: bool = false;
 threadlocal var lab_choice: bool = false;
 threadlocal var lab_cut: i32 = 0;
 threadlocal var lab_gpu: bool = false;
@@ -89,6 +90,7 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
     defer threaded.deinit();
     lab_choice = std.mem.startsWith(u8, messages[0..len], "[{\"lab_choice\":true,");
     defer lab_choice = false;
+    defer raw_forward = false;
     const marker = "[{\"lab_decode\":";
     defer decode_trial = null;
     if (std.mem.startsWith(u8, messages[0..len], marker)) {
@@ -106,6 +108,8 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
         const data = std.json.parseFromSlice(std.json.Value, a, messages[0..len], .{}) catch return 1;
         defer data.deinit();
         const obj = data.value.array.items[0].object;
+        const forward = obj.get("calloForward") orelse std.json.Value{ .bool = false };
+        raw_forward = forward == .bool and forward.bool;
         const cut = obj.get("cut") orelse std.json.Value{ .integer = 0 };
         if (cut != .integer or cut.integer < -240 or cut.integer > 240) return 1;
         lab_cut = @intCast(cut.integer);
@@ -178,7 +182,7 @@ fn generateEntry(model: [*:0]const u8, prompt: []const u8, spans: []const templa
         dense_chat.drop();
         minicpm5_chat.drop();
         inkling2_chat.drop();
-        if (silent_on_vk_fail and (err == error.VkOpenFailed or err == error.VkAllocFailed)) return -2;
+        if (!lab_choice and silent_on_vk_fail and (err == error.VkOpenFailed or err == error.VkAllocFailed)) return -2;
         callback(ctx, name.ptr, name.len);
         return 1;
     };
@@ -265,7 +269,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const ids = try tokenizer.encodeMasked(a, prompt, spans);
     defer a.free(ids);
     if (lab_choice) {
-        var buf: [2048]u8 = undefined;
+        var buf: [8192]u8 = undefined;
         const previous = eng.ec.evict_lfu;
         const previous_pf = eng.pf_max;
         eng.ec.evict_lfu = true;
@@ -333,7 +337,11 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
             try eng.lab_capture.?.start(hidden_probe, ids);
             eng.lab_hidden = hidden_probe;
         }
-        const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, &buf);
+        const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, raw_forward, &buf);
+        if (raw_forward) {
+            callback(ctx, response.ptr, response.len);
+            return;
+        }
         const info = try std.fmt.bufPrint(buf[response.len..], " hot={d} protected={d} ahead={d} threshold={d} plain={d} variant={d} direct={d} pad={d} merged={d} overlap={d} asyncLoads={d} replay={d} uniqueCredit={d} ioMode={d} ioCap={d} vectored={d} retried={d} verification={d} questionKiB={d}", .{lab_hot,eng.ec.lab_count,lab_ahead,lab_threshold,@intFromBool(lab_plain),lab_variant,@intFromBool(eng.lab_direct),eng.lab_pad,eng.lab_saved,eng.lab_overlap,eng.lab_async_loads,@intFromBool(eng.lab_replay),@intFromBool(eng.ec.lab_unique),trial_io,limit,eng.ec.vectored.load(.acquire),eng.ec.retried.load(.acquire),@intFromBool(verify_route),(if (question) eng.lab_prefix.data.len else eng.lab_question.data.len) / 1024});
         callback(ctx, response.ptr, response.len+info.len);
         return;
@@ -577,6 +585,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
             defer a.free(text0);
             callback(ctx, text0.ptr, text0.len);
             t_last = nowNs();
+            if (stopped.load(.acquire)) { eng.stepped_len = 0; break; }
             if (t_first == 0) t_first = t_last;
             if (n_tok_ns < tok_ns.len) {
                 tok_ns[n_tok_ns] = t_last;
@@ -601,6 +610,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
                 defer a.free(text1);
                 callback(ctx, text1.ptr, text1.len);
                 t_last = nowNs();
+                if (stopped.load(.acquire)) { eng.stepped_len = 0; break; }
                 if (n_tok_ns < tok_ns.len) {
                     tok_ns[n_tok_ns] = t_last;
                     n_tok_ns += 1;
@@ -636,6 +646,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
             defer a.free(text);
             callback(ctx, text.ptr, text.len);
             t_last = nowNs();
+            if (stopped.load(.acquire)) { eng.stepped_len = 0; break; }
             if (t_first == 0) t_first = t_last;
             if (n_tok_ns < tok_ns.len) {
                 tok_ns[n_tok_ns] = t_last;

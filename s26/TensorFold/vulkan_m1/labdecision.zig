@@ -73,7 +73,7 @@ fn feed(tail: ?*Tail, e: *Engine, ids: []const u32, begin: usize, end: usize, fi
     return stream;
 }
 
-pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, eos: ?u32, eot: ?u32, stop: *Stop, buf: []u8) ![]const u8 {
+pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, eos: ?u32, eot: ?u32, stop: *Stop, raw_forward: bool, buf: []u8) ![]const u8 {
     if (ids.len == 0 or ids.len > @import("labstate.zig").limit or ids.len + 10 >= e.MAX_CTX) return error.InvalidDecisionLength;
     const split: usize = if (cut < 0) ids.len -| @abs(cut) else @intCast(cut);
     if (split >= ids.len) return error.InvalidCut;
@@ -86,7 +86,7 @@ pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, 
     trace.begin();
     const gpu_before = lab_gpu_ns();
     const rpc_before = lab_rpc_ns();
-    e.ec.lab_record = true;
+    e.ec.lab_record = !raw_forward;
     defer e.ec.lab_record = false;
     const t = ns();
     e.ec.protectHot();
@@ -140,6 +140,10 @@ pub fn evaluate(e: *Engine, ids: []const u32, cut: i32, variant: u8, gpu: bool, 
         defer ATrace_endSection();
         break :blk try feed(&tail, e, ids, split, ids.len, true, stop);
     };
+    if (raw_forward) {
+        if (stop.load(.acquire)) return error.Cancelled;
+        return row.forward(buf, ids, e.b_logits.asU16(), e.VOCAB, stream, if (hit) split else 0);
+    }
     const t3 = ns();
     var depth: usize = 0;
     while (!stop.load(.acquire)) {

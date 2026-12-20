@@ -1,0 +1,191 @@
+package com.thinkoff.tensorfold;
+
+import android.content.Context;
+import com.chaquo.python.PyObject;
+import com.chaquo.python.Python;
+import com.chaquo.python.android.AndroidPlatform;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.function.BooleanSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** LocalFrontier policy around upstream Callo. Only the main agent can act. */
+public final class CalloTurn {
+    static final String PREF="callo_turns";
+    static final int MAIN=0, CALLO=1, SHORT=2, CODE_STOP=3, CODE_FIRST=4;
+    static final String CODE_HINT="Begin directly with the JavaScript function definition. "+
+            "Return one complete function. Skip analysis and examples.\n";
+    static final Pattern ABC=Pattern.compile("([^\\n]+)\\nA\\. ([^\\n]+)\\nB\\. ([^\\n]+)\\nC\\. ([^\\n]+)\\n(?:Reply|Answer) with (?:one |the )?letter only[.]?",Pattern.CASE_INSENSITIVE);
+    static final Pattern CODE=Pattern.compile("(?is)^\\s*```(?:javascript|js)?[ \\t]*\\r?\\n(.*?)\\r?\\n[ \\t]*```");
+    static final Pattern ACTION=Pattern.compile("(?i)\\b(?:today|tomorrow|now|live|latest|current|time|weather|search|look up|open|call|send|set|alarm|timer|calendar|remind|schedule|location|phone|save|delete|create|run|execute|write|explain|compare|plan|price|stock|translate|medical|dose|money)\\b");
+
+    static boolean eligible(String q){
+        if(q==null || q.isEmpty() || q.length()>180 || q.contains("<") || q.contains(">"))return false;
+        if(ABC.matcher(q).matches())return true;
+        return q.length()<=120 && !q.contains("\n") && !ACTION.matcher(q).find()
+                && q.matches("(?i)^(?:what|which|who|where|how many|name|calculate|add|subtract|multiply|divide|is|does|[0-9]).*");
+    }
+
+    static boolean codeOnly(String q){
+        if(q==null)return false;
+        String l=q.toLowerCase(Locale.ROOT);
+        return l.contains("javascript") && l.contains("function") &&
+                (l.contains("only the complete function") || l.contains("only the function") || l.contains("code only"));
+    }
+
+    // Stop at the closing outer brace only for a simple, single declaration.
+    // Ambiguous syntax (regex, comments or templates) waits for a fence or EOS.
+    static String bareFunction(String s){
+        String t=s.trim();
+        if(!t.matches("(?s)^function\\s+[a-zA-Z_$][\\w$]*\\s*\\([\\w, $]*\\)\\s*\\{.*"))return null;
+        int depth=0;
+        char quote=0;
+        for(int i=t.indexOf('{');i<t.length();i++){
+            char c=t.charAt(i);
+            if(quote!=0){
+                if(c=='\\')i++;
+                else if(c==quote)quote=0;
+            }else if(c=='"' || c=='\'')quote=c;
+            else if(c=='`' || c=='/')return null;
+            else if(c=='{')depth++;
+            else if(c=='}' && --depth==0)return t.substring(0,i+1);
+        }
+        return null;
+    }
+
+    static String completeCode(String s){
+        if(s.trim().startsWith("function "))return bareFunction(s);
+        Matcher m=CODE.matcher(s);
+        if(!m.find())return null;
+        String body=m.group(1).trim();
+        if(!body.startsWith("function ") || !body.endsWith("}") || !body.contains("{"))return null;
+        return s.substring(0,m.end());
+    }
+
+    static final class Capture implements EngineBridge.Stream {
+        final boolean code, brief;
+        final EngineBridge.Stream display;
+        int count;
+        String text="",stop="eos";
+        Capture(boolean code,boolean brief,EngineBridge.Stream display){
+            this.code=code;this.brief=brief;this.display=display;
+        }
+        public void token(byte[] bytes){
+            if(!stop.equals("eos"))return;
+            count++;
+            text=new String(bytes,StandardCharsets.UTF_8);
+            String done=code && text.contains("}")?completeCode(text):null;
+            if(done!=null){text=done;stop=done.endsWith("}")?"brace":"fence";}
+            else if(brief && (DirectAnswer.handoff(text) && !text.trim().isEmpty() ||
+                    text.trim().contains("\n") || text.contains("```"))){stop="defer";}
+            if(!stop.equals("eos"))EngineBridge.stop();
+            if(display!=null)display.token(done==null?bytes:text.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    interface Backend {void run(String input,Capture capture)throws Exception;}
+    final Context context;
+    final Backend backend;
+    final int cap;
+    final BooleanSupplier cancelled;
+    long decisionMs,shortMs,mainMs,firstVisible=-1,start;
+    int calls,tokens,shortTokens;
+    String path="main",stop="eos",answer="";
+    JSONObject scores;
+    CalloTurn(Context context,int cap,Backend backend,BooleanSupplier cancelled){
+        this.context=context;this.cap=cap;this.backend=backend;this.cancelled=cancelled;
+    }
+    static long now(){return System.nanoTime()/1000000L;}
+    static synchronized PyObject module(Context c){
+        if(!Python.isStarted())Python.start(new AndroidPlatform(c.getApplicationContext()));
+        return Python.getInstance().getModule("phone_callo");
+    }
+    void check(){
+        if(cancelled.getAsBoolean())throw new java.util.concurrent.CancellationException();
+    }
+    void invoke(String input,Capture capture)throws Exception{
+        check();calls++;backend.run(input,capture);check();
+        if(capture.count==0)throw new IllegalStateException("empty engine response");
+    }
+    // Called synchronously from the embedded Python ForwardScorer on this worker.
+    public String forward(String json)throws Exception{
+        if(!json.startsWith("[{"))throw new IllegalArgumentException("missing Callo prompt");
+        Capture capture=new Capture(false,false,null);
+        invoke("[{\"lab_choice\":true,\"calloForward\":true,\"variant\":1,\"threshold\":14,\"cut\":59,"+
+                json.substring(2),capture);
+        if(!capture.text.startsWith("CALLO "))throw new IllegalStateException("missing native log probabilities");
+        return capture.text;
+    }
+    static int accepted(JSONObject row)throws Exception{
+        int i="ABC".indexOf(row.getString("choice"));
+        if(i<0 || i>2 || row.getString("choice").length()!=1 || row.getInt("passes")!=1 ||
+           row.getInt("top")!=32+i || row.getDouble("mass")<.5)return -1;
+        JSONArray p=row.getJSONArray("probs");
+        return p.getDouble(i)>=.75 ? i : -1;
+    }
+    interface Scorer {String read(String state,String question,String criteria)throws Exception;}
+    Scorer scorer=(state,question,criteria)->moduleForTurn().callAttr("decide",this,state,question,criteria).toString();
+    private PyObject moduleForTurn(){return module(context);}
+
+    int decide(String q,Matcher choice)throws Exception{
+        long t=now();
+        String[] labels=choice==null?DecisionRouter.OPTIONS:new String[]{choice.group(2),choice.group(3),choice.group(4)};
+        String criteria=new JSONObject().put("A",labels[0]).put("B",labels[1]).put("C",labels[2]).toString();
+        try{
+            String json=scorer.read(choice==null?q:choice.group(1),
+                    choice==null?DecisionRouter.QUESTION_TEXT:"",criteria);
+            scores=new JSONObject(json);
+            return accepted(scores);
+        }finally{decisionMs=now()-t;}
+    }
+    void execute(String q,String main,int policy,EngineBridge.Stream sink,boolean strict)throws Exception{
+        start=now();
+        EngineBridge.Stream visible=bytes->{if(firstVisible<0)firstVisible=now()-start;sink.token(bytes);};
+        boolean brief=policy==SHORT;
+        if(policy==CALLO){
+            Matcher choice=ABC.matcher(q);
+            boolean abc=choice.matches();
+            try{
+                int selected=decide(q,abc?choice:null);
+                if(abc && selected>=0){
+                    path="choice";answer="ABC".substring(selected,selected+1);
+                    check();visible.token(answer.getBytes(StandardCharsets.UTF_8));return;
+                }
+                brief=!abc && selected==0;
+                path=selected<0?"abstain":selected==2?"tool_main":"routed_main";
+            }catch(Exception | LinkageError e){
+                check();
+                if(strict)throw e;
+                path="error_main";
+                if(context!=null)android.util.Log.w("LocalFrontier","Callo unavailable, using main chat: "+e.getClass().getSimpleName());
+            }
+        }
+        if(brief){
+            long t=now();
+            Capture shortReply=new Capture(false,true,null);
+            invoke(DirectAnswer.shortRequest(q),shortReply);
+            shortMs=now()-t;shortTokens=shortReply.count;
+            String s=shortReply.text.trim();
+            if(shortReply.stop.equals("eos") && shortTokens<cap && !DirectAnswer.handoff(s)
+                    && !s.contains("\n") && !s.contains("\uFFFD") && !s.contains("function=")){
+                path="direct";answer=s;tokens=shortTokens;
+                visible.token(s.getBytes(StandardCharsets.UTF_8));return;
+            }
+            path="deferred_main";
+        }
+        if(policy==CODE_FIRST){
+            JSONArray messages=new JSONArray(main);
+            JSONObject user=messages.getJSONObject(messages.length()-1);
+            user.put("content",CODE_HINT+user.getString("content"));
+            main=messages.toString();
+        }
+        Capture full=new Capture(policy==CODE_FIRST || policy==CODE_STOP,false,visible);
+        long t=now();
+        invoke(main,full);
+        mainMs=now()-t;tokens=full.count+shortTokens;answer=full.text;
+        stop=full.count>=cap && full.stop.equals("eos")?"cap":full.stop;
+    }
+}

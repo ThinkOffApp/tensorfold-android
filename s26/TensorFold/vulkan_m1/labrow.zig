@@ -11,7 +11,14 @@ const Readout = struct {
     bounded: usize,
 };
 
-pub fn readRow(buffer: []const u16, vocab: usize, stream: usize) !Readout {
+const Distribution = struct {
+    best: [100]Entry,
+    count: usize,
+    peak: f64,
+    total: f64,
+};
+
+fn distribution(buffer: []const u16, vocab: usize, stream: usize) !Distribution {
     if (vocab == 0 or stream > 1 or buffer.len / vocab <= stream) return error.InvalidRow;
     const row = buffer[stream * vocab ..][0..vocab];
     var best: [100]Entry = undefined;
@@ -34,6 +41,29 @@ pub fn readRow(buffer: []const u16, vocab: usize, stream: usize) !Readout {
         const v: f64 = @as(f32, @bitCast(@as(u32, bits) << 16));
         total += @exp(v - peak);
     }
+    return .{ .best = best, .count = count, .peak = peak, .total = total };
+}
+
+// ForwardScorer transport. Only tokenizer IDs and model log probabilities cross
+// this boundary. Callo owns the label sets, marginalization and readout.
+pub fn forward(buf: []u8, ids: []const u32, buffer: []const u16, vocab: usize, stream: usize, reuse: usize) ![]const u8 {
+    const dist = try distribution(buffer, vocab, stream);
+    var writer = std.Io.Writer.fixed(buf);
+    try writer.print("CALLO {d}", .{reuse});
+    for (ids) |id| try writer.print(" {d}", .{id});
+    try writer.writeAll("|");
+    for (dist.best[0..dist.count]) |item| {
+        try writer.print(" {d}:{d:.12}", .{item.id, (item.value - dist.peak) - @log(dist.total)});
+    }
+    return writer.buffered();
+}
+
+pub fn readRow(buffer: []const u16, vocab: usize, stream: usize) !Readout {
+    const dist = try distribution(buffer, vocab, stream);
+    const best = dist.best;
+    const count = dist.count;
+    const peak = dist.peak;
+    const total = dist.total;
     var sums = [_]f64{ 0, 0, 0 };
     var n: usize = 0;
     var bounded: usize = 0;
@@ -97,4 +127,11 @@ test "shader BF16 raw bits, 16 versus 15" {
     row[33] = 0x4170;
     const r = try readRow(&row, 64, 0);
     try std.testing.expectApproxEqAbs(@as(f64, 0.73105857863), r.top_probability, 1e-9);
+}
+
+test "Callo transport preserves IDs, stream, reuse and full-vocabulary normalization" {
+    const logits = [_]u16{bitsOf(1),bitsOf(0),bitsOf(0),bitsOf(0),bitsOf(1),bitsOf(0)};
+    var buf: [256]u8 = undefined;
+    const s = try forward(&buf, &.{11,12}, &logits, 3, 1, 1);
+    try std.testing.expect(std.mem.startsWith(u8, s, "CALLO 1 11 12| 1:-0.551444"));
 }

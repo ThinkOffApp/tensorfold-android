@@ -662,7 +662,8 @@ public final class ChatActivity extends Activity implements FaceStage {
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private volatile boolean busy = false;
     private boolean scrollPending = false;
-    private int epoch = 0;
+    private volatile int epoch = 0;
+    private boolean plainFirstTurn;
     private long genStartNano = 0;
     private long firstTokenNano = 0;
     private JSONArray history = new JSONArray();
@@ -3268,11 +3269,13 @@ public final class ChatActivity extends Activity implements FaceStage {
                         : systemInstruction().trim();
                 // The first-run answers (name, what to help with): this chat only. Connected apps and Server mode
                 // send their own messages and never get this line.
+                boolean defaultPrompt = !canvasMode && system.equals(defaultSystemInstruction(ModelSpec.current(this).label).trim());
                 String personal = PersonalStartSheet.systemLine(this);
                 if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
                 // What the user's own model list tells its model, shown where the list is added.
                 String own = canvasMode ? "" : ModelList.instructions(this, ModelSpec.current(this));
                 if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
+                plainFirstTurn = defaultPrompt && own.isEmpty();
                 if (tools) {
                     system = (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date(),
                             WebSearch.key(this) != null, PhoneControl.ready(this) && ModelSpec.current(this).worksPhone() ? PhoneControl.toolLines() : "");
@@ -3380,6 +3383,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             } catch(JSONException ignored) {}
         }
         final String formatted = sent.toString();
+        final String originalQuestion = turnPrompt;
+        boolean quick = depth == 0 && turnHistoryMark == 0 && plainFirstTurn && !canvasMode
+                && !mcpActive && enabledMcp == null && turnNotes.isEmpty() && originalQuestion != null && ModelSpec.current(this)==ModelSpec.QWEN4
+                && getPreferences(0).getBoolean(CalloTurn.PREF,true)
+                && sent.length()>0 && sent.optJSONObject(sent.length()-1)!=null
+                && sent.optJSONObject(sent.length()-1).optString("content").equals(originalQuestion);
+        final int quickPolicy = !quick ? CalloTurn.MAIN : CalloTurn.codeOnly(originalQuestion) ?
+                CalloTurn.CODE_FIRST : CalloTurn.eligible(originalQuestion) ? CalloTurn.CALLO : CalloTurn.MAIN;
+
         final StringBuilder answer = new StringBuilder();
         final int[] count = {0};
         final boolean[] success = {false};
@@ -3419,7 +3431,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 final boolean firstLoad = !modelLoadedOnce;
                 if (firstLoad) markEngineStart("model load and first reply");
                 try {
-                EngineBridge.generate(modelPath, formatted, () -> applyEngineEnv(fastModeOn()), delta -> onUi(() -> {
+                EngineBridge.Stream showAnswer = delta -> onUi(() -> {
                     if (epoch != turn) return;
                     if (firstTokenNano == 0) {
                         firstTokenNano = System.nanoTime();
@@ -3445,7 +3457,23 @@ public final class ChatActivity extends Activity implements FaceStage {
                     double tps = secs > 0.05 ? Math.max(0, count[0] - 1) / secs : 0;
                     setStatus(String.format("Generating · %d tok · %.1f tok/s", count[0], tps), MAGENTA, true);
                     scrollToBottom(false);
-                }));
+                });
+                Runnable setup = () -> applyEngineEnv(fastModeOn());
+                if (quickPolicy == CalloTurn.MAIN) {
+                    EngineBridge.generate(modelPath, formatted, setup, showAnswer);
+                } else {
+                    CalloTurn session = new CalloTurn(this, replyTokens,
+                            (request,capture) -> EngineBridge.generate(modelPath,request,setup,capture),
+                            () -> stoppedByUser || destroyed || epoch != turn);
+                    try {
+                        session.execute(originalQuestion, formatted, quickPolicy, showAnswer, false);
+                        if (session.path.equals("error_main")) onUi(() -> {
+                            if (epoch==turn) Toast.makeText(this,"Callo unavailable. Used regular chat.",Toast.LENGTH_SHORT).show();
+                        });
+                    } catch (java.util.concurrent.CancellationException cancelled) {
+                        return;
+                    }
+                }
                 } finally {
                     if (firstLoad) clearEngineStart();
                 }
@@ -4145,6 +4173,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                     picker.dismiss();
                 }).setNegativeButton("Cancel", null).show());
 
+        final android.widget.Switch calloBox = addSettingsSwitchRow(modelCard, "Callo quick answers",
+                "Use on-device Callo for eligible new Qwen4 chats and stop after a requested JavaScript function. MCP chats use the full agent.",
+                getPreferences(0).getBoolean(CalloTurn.PREF,true), true);
         LinearLayout modelRow = addSettingsActionRow(modelCard, "Model", "Switch, download, or delete models",
                 ModelSpec.current(this).label, Color.WHITE, false);
         modelRow.setOnClickListener(v -> showModelSwitcher());
@@ -4604,15 +4635,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             EngineBridge.diagnostics(this, on);
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Compare three modes on articles, shell output and 8 coding tasks",
+        addSettingsActionRow(debug, "Do the test", "Measure on-device Callo, handoffs and generation stopping",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            new PhoneLab(this, "beta19").start();
+            new PhoneLab(this, "beta20").start();
         });
-        for (String id : new String[]{"beta19","final","streams","hidden","cold","room"}) {
+        for (String id : new String[]{"beta20","beta19","final","streams","hidden","cold","room"}) {
             if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
+                addSettingsActionRow(debug, "Share " + ("beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
                         "Copy report or share ZIP", null, Color.WHITE, true)
                         .setOnClickListener(v -> PhoneLab.share(this,id));
             }
@@ -4724,6 +4755,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             chatChanged |= hadWebKey != (WebSearch.key(this) != null) && toolsBox.isChecked();
             boolean cacheChanged = cacheMb != prev.getInt("expert_cache_mb", 0);
             getPreferences(0).edit()
+                    .putBoolean(CalloTurn.PREF, calloBox.isChecked())
                     .putString(EngineSetup.MODE_KEY, EngineSetup.MODE_VALUES[selectedMode[0]])
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
