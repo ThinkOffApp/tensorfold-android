@@ -1,8 +1,10 @@
 # Lab 11 on the S26+
 
-Install S26-Lab11.apk over Lab 10 with `adb install -r S26-Lab11.apk`. The test package is com.thinkoff.tensorfold.lab, version code 23. Keep the existing app and model files. The same signing key is required for an in-place update.
+Install S26-Lab11.1.apk over Lab 10 or 11 with `adb install -r S26-Lab11.1.apk`. The test package is com.thinkoff.tensorfold.lab, version code 24. Keep the existing app and model files. The same signing key is required for an in-place update.
 
-Choose **Settings → Room · Lab 11 test** and keep the test in the foreground. When it finishes, use **Share ZIP** to save LF-Lab11-room-profile.zip. The cold button uses the same tests and a separate output. A single room pass is sufficient for initial debugging. If a check fails, keep the ZIP. The first allocation requires at least 4,248 MiB available, with additional reserve if Android reports a high low-memory threshold. Real pressure stops the pass and resets the engine. There is no cache size sweep.
+Choose **Settings → Room · Lab 11 test** and keep the test in the foreground. When it finishes, use **Share ZIP** to save LF-Lab11-room-profile.zip. The cold button uses the same tests and a separate output. A single room pass is sufficient for initial debugging. If a check fails, keep the ZIP. Lab 11.1 checks memory separately after verifying model file sizes. It samples once per second for up to 45 seconds and requires three consecutive qualifying samples. A low-memory flag, pressure callback or insufficient available RAM restarts the count.
+
+On SM8850 phones with at least 10 GiB visible RAM and the expected 10,360,983,552-byte packed file, the experimental startup minimum is 2,048 MiB plus the larger of 1,536 MiB and Android’s low threshold plus 1,280 MiB. The minimum is normally 3,584 MiB. Other configurations retain the original 2,200 MiB reserve or the low threshold plus 1,536 MiB, whichever is higher. These estimates cannot guarantee that Android will complete the allocation. Startup samples are logged as ADMISSION. The runtime floor is unchanged at the larger of 896 MiB and the low threshold plus 384 MiB. Real pressure stops the pass and resets the engine. There is no cache size sweep.
 
 ## Decision quality
 

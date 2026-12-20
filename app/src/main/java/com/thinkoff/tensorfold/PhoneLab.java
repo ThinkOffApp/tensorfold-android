@@ -18,7 +18,8 @@ final class PhoneLab {
  AlertDialog dialog;
  volatile boolean stop;
  int failures,hmx,loads;
- boolean ready;
+ boolean installed,ready;
+ String startupDetail="";
  PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
  static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab11-"+runId+".txt");}
  static void copy(Activity a, String runId){
@@ -97,11 +98,47 @@ final class PhoneLab {
   }
   require(!stop,"stopped");
  }
+ boolean awaitMemory()throws IOException {
+  // The smaller startup reserve applies only to the known packed, 12 GB SM8850 path.
+  ActivityManager.MemoryInfo first=memory();
+  boolean packed=EngineSetup.npuChipKnown() && (first.totalMem>>20)>=10240 &&
+      new File(path,"experts_q2.bin").length()==10360983552L;
+  LabMemory.Admission gate=new LabMemory.Admission(packed);
+  long start=SystemClock.elapsedRealtime();
+  profile.phase("2/16 · Memory admission");
+  while(!stop){
+   guard();
+   ActivityManager.MemoryInfo m=memory();
+   long free=m.availMem>>20,threshold=m.threshold>>20;
+   boolean trimmed=trim.getAndSet(false);
+   boolean admit=gate.sample(free,threshold,m.lowMemory,trimmed);
+   long elapsed=SystemClock.elapsedRealtime()-start;
+   log("ADMISSION elapsed_ms="+elapsed+" available_MiB="+free+" threshold_MiB="+threshold+
+       " low="+m.lowMemory+" trim="+trimmed+" packedS26="+packed+" minimum_MiB="+gate.minimum+
+       " stable="+gate.stable+" admitted="+admit);
+   if(admit){
+    profile.sample("admission",true);
+    return true;
+   }
+   startupDetail=free+" MiB available, "+gate.minimum+" MiB needed for "+LabMemory.Admission.SAMPLES+" consecutive samples."+
+     (m.lowMemory || trimmed?" Android reported memory pressure.":"");
+   if(elapsed>=LabMemory.Admission.WAIT_SECONDS*1000L){
+    profile.sample("admission_timeout",true);
+    return false;
+   }
+   String progress="2/16 · Qwen4 files verified. Checking memory.\n\n"+startupDetail+
+       "\nStable samples "+gate.stable+"/"+LabMemory.Admission.SAMPLES+
+       " · Retrying for up to "+(LabMemory.Admission.WAIT_SECONDS-elapsed/1000)+" s";
+   a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(progress);});
+   SystemClock.sleep(1000);
+  }
+  return false;
+ }
  void run(){
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   log("LF lab v11 pass="+runId+" BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   log("LF lab v11 pass="+runId+" build=11.1 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
    log("Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.");
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
@@ -114,12 +151,10 @@ final class PhoneLab {
      JSONObject f=files.getJSONObject(i);
      if(new File(path,f.getString("path")).length()!=f.getLong("size"))throw new IOException("Install Qwen4 first. Missing or incomplete "+f.getString("path"));
     }
-    ActivityManager.MemoryInfo m=memory();
-    require(LabMemory.choose(budget,m.availMem>>20,m.threshold>>20,m.lowMemory)==budget,
-        "Need at least 4248 MiB available for this fixed test. Close other apps and retry.");
-    ready=true;
+    installed=true;
    });
-   if(ready){
+   if(installed && !stop)ready=awaitMemory();
+   if(ready && !stop){
     check("3/16 · Qwen4 MCP round trips",()->{
      for(int n=0;n<3;n++){
       guard();
@@ -130,11 +165,18 @@ final class PhoneLab {
     });
     check("4/16 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
     suite.run();
-   }else log("SKIP 3–16. Check installation and available RAM.");
+   }else log("SKIP 3–16. "+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
 
    if(profile.lastAllocation!=null) log(profile.lastAllocation);
    log(profile.summary());
-   summary=(stop?"Stopped":ready?"Finished":"Preflight failed, see report")+" pass="+runId+"\nStructural failures: "+failures+"\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+suite.summary();
+   if(!ready){
+    summary=(stop?"Stopped":installed?"Qwen4 files verified. Memory wait expired.\n"+startupDetail+
+        "\nClose unused apps and retry.":"Qwen4 file check failed. See report.")+
+        "\nInference did not start. No routing, Hexagon or trim results.";
+   }else{
+    summary=(stop?"Stopped":"Finished")+" pass="+runId+"\nStructural failures: "+failures+
+        "\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+suite.summary();
+   }
    log(summary);
   }catch(Exception | LinkageError e){summary=e.toString();log("FAIL "+summary);}
   finally{
@@ -147,7 +189,7 @@ final class PhoneLab {
  final FocusLab suite=new FocusLab(this);
  int budgets,layers,dispatchStatus,replyLimit=96;
  final java.util.BitSet layerKeys=new java.util.BitSet(80);
- final int budget=2048;
+ final int budget=LabMemory.DEFAULT;
  boolean shrunk;
  String baseline;
 
@@ -179,7 +221,10 @@ final class PhoneLab {
  }
  void pressureCheck()throws IOException{
   ActivityManager.MemoryInfo mem=memory();
-  if(trim.getAndSet(false) || LabMemory.pressured(mem.availMem>>20,mem.threshold>>20,mem.lowMemory)){
+  boolean trimmed=trim.getAndSet(false);
+  if(trimmed || LabMemory.pressured(mem.availMem>>20,mem.threshold>>20,mem.lowMemory)){
+   log("PRESSURE available_MiB="+(mem.availMem>>20)+" threshold_MiB="+(mem.threshold>>20)+
+       " low="+mem.lowMemory+" trim="+trimmed+" seq="+profile.sequence);
    stop=true;
    release("pressure");
    log("ABORT real pressure, fixed test stopped");

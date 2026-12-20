@@ -61,6 +61,9 @@ def analyze(path):
         lines=read('lab.txt').decode().splitlines()
         require(lines[0].startswith('LF lab v11 '),'Expected a Lab 11 profile')
         log(lines[0])
+        for line in lines:
+            if line.startswith(('ADMISSION ', 'PRESSURE ', 'SKIP ', 'FAIL ')):log(line)
+        require('experts.bin' in z.namelist(),'No decision traces. See startup or engine messages above.')
         data=frames(read('experts.bin'))
         native=read('prefill.txt').decode().splitlines()
         mem=[json.loads(line) for line in read('counters.jsonl').splitlines()]
@@ -84,7 +87,7 @@ def analyze(path):
             x=fields(line)
             require(x['seq'] not in reported,'duplicate routing result')
             reported[x['seq']]=x
-        if line.startswith(('LIVE ','TRIM ','RECOVERED ','FAIL ','ABORT ','CHECK ','PROBE_INCOMPLETE','MCP_LIVE ','Structural failures')):
+        if line.startswith(('LIVE ','TRIM ','RECOVERED ','ABORT ','CHECK ','PROBE_INCOMPLETE','MCP_LIVE ','Structural failures')):
             log(line)
     decisions,probes,shrink,accuracy,warm,demo={},{},{},{},set(),set()
     for line in lines:
