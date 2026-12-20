@@ -90,7 +90,7 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
     const marker = "[{\"lab_decode\":";
     defer decode_trial = null;
     if (std.mem.startsWith(u8, messages[0..len], marker)) {
-        if (len < marker.len + 2 or messages[marker.len+1] != ',' or messages[marker.len] < '0' or messages[marker.len] > '5') return 1;
+        if (len < marker.len + 2 or messages[marker.len+1] != ',' or messages[marker.len] < '0' or messages[marker.len] > '8') return 1;
         decode_trial = messages[marker.len] - '0';
     }
     lab_tools = std.mem.indexOf(u8, messages[0..len], "\"lab_tools\"") != null;
@@ -495,14 +495,17 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const misses0 = eng.ec.misses;
     const loads0 = eng.ec.loads;
     if (decode_trial) |arm| {
-        const depths = [_]usize{2,0,1,4,2,2};
+        const depths = [_]usize{2,0,1,4,2,2,4,4,4};
         eng.pf_max = depths[arm];
         eng.ec.evict_lfu = arm != 5;
+        eng.ec.gate = if (arm >= 6) arm-5 else 0;
+        stats.learning = arm == 8;
         eng.ec.decode_stats = &stats;
     }
     defer {
         eng.pf_max = pf0;
         eng.ec.evict_lfu = lfu0;
+        eng.ec.gate = 0;
         eng.ec.decode_stats = null;
     }
     const io0 = if (decode_trial != null) lf_read_bytes() else -1;
@@ -599,8 +602,8 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     if (decode_trial) |arm| {
         const io1 = lf_read_bytes();
         const bytes: i64 = if (io0 >= 0 and io1 >= io0) io1-io0 else -1;
-        std.debug.print("LAB_DECODE arm={d} pf={d} draft={d} lru={d} hits={d} misses={d} loads={d} issued={d} used={d} evicted={d} pending={d} readBytes={d} accepted={d} rejected={d} outputHash={x}\n", .{
-            arm,eng.pf_max,@intFromBool(draft),@intFromBool(!eng.ec.evict_lfu),
+        std.debug.print("LAB_DECODE arm={d} gate={d} layers={d} limited={d} skipped={d} probes={d} pf={d} draft={d} lru={d} hits={d} misses={d} loads={d} issued={d} used={d} evicted={d} pending={d} readBytes={d} accepted={d} rejected={d} outputHash={x}\n", .{
+            arm,eng.ec.gate,stats.layers,stats.limited,stats.skipped,stats.probes,eng.pf_max,@intFromBool(draft),@intFromBool(!eng.ec.evict_lfu),
             eng.ec.hits-hits0,eng.ec.misses-misses0,eng.ec.loads-loads0,
             stats.issued,stats.consumed,stats.discarded,stats.pending.count(),bytes,t_acc,t_rej,
             std.hash.Wyhash.hash(0,std.mem.sliceAsBytes(generated.items)),

@@ -24,7 +24,7 @@ if __name__=='__main__':
         ('lab.txt',b'generated=512',b'generated=0'),
         ('lab.txt',b'cap=512',b'cap=96'),
         ('lab.txt',b'policy=0 first=',b'policy=9 first='),
-        ('lab.txt',b'arm=4 pf=2',b'arm=4 pf=0'),
+        ('lab.txt',b'arm=0 pf=2',b'arm=0 pf=0'),
         ('experts.bin',b'\x01\x80',b'\x00\x80')
     ]:
         data=io.BytesIO()

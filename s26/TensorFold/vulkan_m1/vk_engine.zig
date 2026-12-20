@@ -575,6 +575,7 @@ const ExpertCache = struct {
     lab_trace: ?*@import("labcache.zig").Trace = null,
     lab_record: bool = false,
     decode_stats: ?*@import("labdecode.zig").Stats = null,
+    gate: u8 = 0,
     lab_agree: bool = false,
     lab_decay: u64 = 90,
     lab_unique: bool = false,
@@ -1722,7 +1723,12 @@ const ExpertCache = struct {
                 }
             }
         }
-        const mlen = if (ec.lab_agree) 0 else @max(pf0.len, pf1.len);
+        const cap = @import("labdecode.zig").budget(ec.gate, nc, max_pf);
+        if (ec.decode_stats) |stats| {
+            stats.layers += 1;
+            if (cap < max_pf) stats.limited += 1;
+        }
+        const mlen = if (ec.lab_agree or ec.gate == 1) 0 else @max(pf0.len, pf1.len);
         for (0..mlen) |i| {
             if (i < pf0.len and nc < 16) {
                 var dup = false;
@@ -1748,9 +1754,10 @@ const ExpertCache = struct {
         var n_jobs: usize = 0;
         var n_pf: usize = 0;
         for (cands[0..nc]) |eid| {
-            if (n_pf >= max_pf or eid >= 256) break;
+            if (n_pf >= cap or eid >= 256) break;
             const key: usize = next_layer * 256 + eid;
             if (ec.key_to_slot[key] >= 0) continue;
+            if (ec.gate == 3 and !ec.decode_stats.?.admit(key)) continue;
             const pslot = ec.evictVictim(pf_prot[0..pcnt]);
             const psu: usize = @intCast(pslot);
             if (ec.slot_key[psu] >= 0) {
@@ -3650,6 +3657,20 @@ pub const VkQwen4Engine = struct {
             }
             const hs = h.ptr[n*eng.W*2..][0..eng.W*2];
             const ms = mix.ptr[n*eng.D*2..][0..eng.D*2];
+            if (layer == 0) {
+                // Narrow the first divergence to 64-element blocks without dumping activations.
+                for ([_][]const u8{hs,ms},0..) |buf,stage| {
+                    var text: [3072]u8 = undefined;
+                    var used: usize = 0;
+                    var off: usize = 0;
+                    while (off < buf.len) : (off += 128) {
+                        const part = buf[off..@min(off+128,buf.len)];
+                        const str = std.fmt.bufPrint(text[used..], "{x},", .{fp(0,part)}) catch break;
+                        used += str.len;
+                    }
+                    std.debug.print("LAB_BLOCK lane={d} stage={d} bytes={d} parts={s}\n", .{lane,stage,buf.len,text[0..used]});
+                }
+            }
             std.debug.print("LAB_LAYER layer={d} lane={d} hidden={x} mixed={x} logits={x} picks={x} members={x} gap={d:.8} e97={d:.8} floor={d:.8}\n", .{layer,lane,fp(0,hs),fp(0,ms),fp(0,std.mem.sliceAsBytes(scores)),fp(0,std.mem.sliceAsBytes(chosen)),fp(0,std.mem.sliceAsBytes(&sorted)),inside-outside,scores[97],inside});
         }
     }

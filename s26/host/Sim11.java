@@ -9,7 +9,7 @@ import org.json.*;
 public class Sim11 {
     public static void main(String[] args)throws Exception {
         PhoneLab lab=new PhoneLab();
-        lab.log("LF lab v14 synthetic");
+        lab.log("LF lab v15 synthetic");
         new FocusLab(lab).run();
         lab.log("Structural failures: 0");
         lab.log("Engine initializations: 1");
@@ -53,9 +53,9 @@ class LoopMcp implements AutoCloseable {
 class CodeLab {
     static void run(ValueLab v)throws Exception{
         v.lab.replyLimit=192;
-        for(int i:new int[]{0,3,7}){
+        for(int i:new int[]{0,3,7,5,8,9}){
             v.begin(3,i,0);v.text("js");
-            v.lab.log("HUMANEVAL task="+i+" status=unscored tests="+(i==0?7:i==3?6:4));
+            v.lab.log("HUMANEVAL task="+i+" status=unscored tests="+(i==0?7:i==3?6:i==5?3:i==8?5:4));
             v.end(false);
         }
         v.lab.replyLimit=96;
@@ -109,8 +109,8 @@ class PhoneLab {
             if(input.contains("science article")){
                 int arm=new JSONArray(input).getJSONObject(0).getInt("lab_decode");
                 generated=512;lastMs=51000;lastPrefix=0;
-                decodeRow="arm="+arm+" pf="+new int[]{2,0,1,4,2,2}[arm]+" draft="+(arm==4?0:1)+
-                    " lru="+(arm==5?1:0)+" hits=10 misses=5 loads=5 issued=0 used=0 evicted=0 pending=0 readBytes=5000000 accepted=0 rejected=0 outputHash=af";
+                decodeRow="arm="+arm+" pf="+new int[]{2,0,1,4,2,2,4,4,4}[arm]+" draft="+(arm==4?0:1)+
+                    " gate="+Math.max(0,arm-5)+" layers=10 limited=0 skipped=0 probes=0 lru="+(arm==5?1:0)+" hits=10 misses=5 loads=5 issued=0 used=0 evicted=0 pending=0 readBytes=5000000 accepted=0 rejected=0 outputHash=af";
             }
             log("seq="+seq+" cap="+replyLimit+" first_callback_ms=1");
             if(input.contains("check"))return "C";

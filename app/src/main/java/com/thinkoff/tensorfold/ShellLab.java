@@ -36,44 +36,55 @@ final class ShellLab {
         }finally{p.destroy();}
     }
     static void run(ValueLab v)throws Exception{
-        for(int i=0;i<3;i++)for(int pos=0;pos<2;pos++){
+        for(int task=0;task<4;task++)for(int pos=0;pos<2;pos++){
             File root=Files.createTempDirectory(v.lab.a.getCacheDir().toPath(),"lf-project").toFile();
+            int[] stages=task==3?new int[]{2,0,1}:new int[]{task};
             try {
-                write(root,i,(CORRECT[i]+1)%3);
-                v.begin(2,i,(i+pos)%2);
-                String obs=runCheck(root,i);
-                require(obs.endsWith("FAIL"),"fixture already passing");
-                String[] c=CONTENT[i];
-                String context="Input:\nGoal: "+GOAL[i]+".\n$ cat "+FILE[i]+"; check\n"+obs+
-                    "\nChoose replacement for "+FILE[i]+".\nA. "+c[0]+"\nB. "+c[1]+"\nC. "+c[2];
-                JSONArray chat=new JSONArray().put(McpLab.msg("system",ChoiceLab.ORIGINAL));
-                boolean done=false;
-                for(int step=0;step<3;step++){
-                    String answer=null;
-                    chat.put(McpLab.msg("user",context+"\nLetter only."));
-                    if(v.arm==1){
-                        String request="[{\"lab_choice\":true,\"variant\":0,\"cut\":59,"+chat.toString().substring(2);
-                        answer=DirectAnswer.answer(v.decide(request));
-                    }
-                    boolean shortcut=answer!=null;
-                    if(answer==null)answer=ValueLab.clean(v.text(chat.toString()));
-                    v.lab.log("PROJECT task="+i+" policy="+v.arm+" step="+step+" output="+obs.replace('\n','|')+
-                        " action="+(answer.matches("[ABC]")?answer:"invalid")+" shortcut="+shortcut+" reuse="+v.lab.lastPrefix);
-                    if(!answer.matches("[ABC]"))break;
-                    chat.put(McpLab.msg("assistant",answer));
-                    int choice=answer.charAt(0)-'A';
-                    if(step==0)write(root,i,choice);
-                    else if(choice==0){done=true;break;}
-                    else if(choice==1)write(root,i,(CORRECT[i]+1)%3);
-                    obs=runCheck(root,i);
-                    context="$ check\n"+obs+"\nA. Finish B. Revert C. Recheck";
+                for(int i:stages)write(root,i,(CORRECT[i]+1)%3);
+                v.begin(2,task,(task+pos)%2);
+                boolean ok=true;
+                for(int i:stages){
+                    boolean pass=repair(v,root,i);
+                    v.lab.log("BUILD task="+task+" policy="+v.arm+" file="+FILE[i]+" passed="+pass);
+                    ok &= pass;
                 }
-                boolean pass=runCheck(root,i).endsWith("PASS");
-                v.end(done && pass);
+                for(int i:stages)ok &= runCheck(root,i).endsWith("PASS");
+                v.end(ok);
             }finally{
-                Files.deleteIfExists(new File(root,FILE[i]).toPath());
+                for(int i:stages)Files.deleteIfExists(new File(root,FILE[i]).toPath());
                 Files.deleteIfExists(root.toPath());
             }
         }
+    }
+    private static boolean repair(ValueLab v,File root,int i)throws Exception{
+        String obs=runCheck(root,i);
+        require(obs.endsWith("FAIL"),"fixture already passing");
+        String[] c=CONTENT[i];
+        String context="Input:\nGoal: "+GOAL[i]+".\n$ cat "+FILE[i]+"; check\n"+obs+
+            "\nChoose replacement for "+FILE[i]+".\nA. "+c[0]+"\nB. "+c[1]+"\nC. "+c[2];
+        JSONArray chat=new JSONArray().put(McpLab.msg("system",ChoiceLab.ORIGINAL));
+        boolean done=false;
+        for(int step=0;step<3;step++){
+            String answer=null;
+            chat.put(McpLab.msg("user",context+"\nLetter only."));
+            if(v.arm==1){
+                String request="[{\"lab_choice\":true,\"variant\":0,\"cut\":59,"+chat.toString().substring(2);
+                answer=DirectAnswer.answer(v.decide(request));
+            }
+            boolean shortcut=answer!=null;
+            if(answer==null)answer=ValueLab.clean(v.text(chat.toString()));
+            v.lab.log("PROJECT task="+i+" policy="+v.arm+" step="+step+" output="+obs.replace('\n','|')+
+                " action="+(answer.matches("[ABC]")?answer:"invalid")+" shortcut="+shortcut+" reuse="+v.lab.lastPrefix);
+            if(!answer.matches("[ABC]"))break;
+            chat.put(McpLab.msg("assistant",answer));
+            int choice=answer.charAt(0)-'A';
+            if(step==0)write(root,i,choice);
+            else if(choice==0){done=true;break;}
+            else if(choice==1)write(root,i,(CORRECT[i]+1)%3);
+            obs=runCheck(root,i);
+            context="$ check\n"+obs+"\nA. Finish B. Revert C. Recheck";
+        }
+        boolean pass=runCheck(root,i).endsWith("PASS");
+        return done && pass;
     }
 }

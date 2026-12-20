@@ -12,7 +12,7 @@ final class ValueLab {
     final PhoneLab lab;
     int decisions,first,arm,id,set,generations,calls,passes,tokens,initial,route,attempts,oneShot;
     long start,decisionMs;
-    final int[][] wins=new int[4][5],counts=new int[4][5];
+    final int[][] wins=new int[4][6],counts=new int[4][6];
     boolean jsAvailable;
     int closed,directText;
     ValueLab(FocusLab suite,PhoneLab lab){this.suite=suite;this.lab=lab;}
@@ -42,7 +42,7 @@ final class ValueLab {
         if(ok){
             wins[set][arm]++;
             if(oneShot==1 && set==1)closed++;
-            if(oneShot==1 && set==0)directText++;
+            if(oneShot==1 && set==0 && arm==4)directText++;
         }
         lab.log("VALUE suite="+set+" task="+id+" policy="+arm+" first="+first+" last="+lab.profile.sequence+
             " cap="+lab.replyLimit+" elapsed="+ms+" decisionMs="+decisionMs+" decisions="+passes+
@@ -59,21 +59,37 @@ final class ValueLab {
         "I have 6 boxes of 7 screws. I use 9. How many remain? Answer with digits only.",
         "How many minutes are in one hour? Return just the number.",
         "A ticket costs 18 dollars. Buy 3 and apply a 7 dollar coupon. Return just the total in digits.",
-        "Look up the current time in UTC. Reply only in HH:mm:ss format."
+        "Look up the current time in UTC. Reply only in HH:mm:ss format.",
+        "How many seconds are in three minutes? Reply with digits only.",
+        "Read the UTC clock now. Use HH:mm:ss only.",
+        "Which country has Lisbon as its capital? One word only.",
+        "A build starts at 10:00 UTC and finishes at 10:35 UTC. How many minutes did it take? Digits only.",
+        "What does the clock show in Greenwich right now in UTC? Only HH:mm:ss.",
+        "There were 7 trays of 9 rolls. We sold 12 rolls. Reply with the remaining count in digits."
     };
-    static final String[] GOLD={"55","Rome",null,"34","Au",null,"33","60","47",null};
+    static final String[] GOLD={"55","Rome",null,"34","Au",null,"33","60","47",null,"180",null,"Portugal","35",null,"51"};
     static int rule(String q){
         String lower=q.toLowerCase(java.util.Locale.ROOT);
         if(lower.matches(".*\\b(utc|current|live|now)\\b.*"))return TOOL;
         return q.length()<=60?DIRECT:MAIN;
     }
     static String clean(String s){return s.trim().replace("**","").replace("`","").replaceFirst("[.]$","").trim();}
+    static boolean clock(String q){
+        String l=q.toLowerCase(java.util.Locale.ROOT);
+        return l.contains("utc") && l.matches(".*\\b(now|current|present|live)\\b.*");
+    }
+    static boolean semantic(String text,String expected){
+        String s=clean(text);
+        if(expected.equalsIgnoreCase(s))return true;
+        if(!expected.matches("[0-9]+"))return false;
+        return s.matches("(?is).*(?:=|answer is|result is)\\s*"+expected+"[.]?");
+    }
     void mixed()throws Exception{
         // Controls, full question, compact + recheck, and generative answer-or-defer.
-        String tools=AgentTools.systemBlock(new java.util.Date())+
-            "\nFor live UTC use mcp_time with timezone UTC. Return only the requested answer.";
-        for(int i=0;i<Q.length;i++)for(int pos=0;pos<5;pos++){
-            int policy=(i+(i<5?pos:4-pos))%5;
+        String tools=AgentTools.systemBlock(new java.util.Date()).replaceFirst("^Today is .*?Use a tool","Use a tool")+
+            "\nFor live UTC use mcp_time with timezone UTC. Only its returned timestamp is authoritative. Return only the requested answer.";
+        for(int i=0;i<Q.length;i++)for(int pos=0;pos<6;pos++){
+            int policy=(i+((i/6)%2==0?pos:5-pos))%6;
             begin(0,i,policy);
             String q=Q[i],answer=null,stamp=null;
             if(policy==0)route=MAIN;
@@ -86,10 +102,18 @@ final class ValueLab {
                     d=new Result(decide(request(q,QUESTION,0)),0);
                 route=d.route;
             }
-            if(policy==4){
+            if(policy==5){
+                if(clock(q))route=TOOL;
+                else if(rule(q)==DIRECT)route=DIRECT;
+                else {
+                    Result d=new Result(decide(request(q,COMPACT,0)),0);
+                    initial=route=d.route;
+                }
+            }
+            if(policy==4 || (policy==5 && route==DIRECT)){
                 answer=text(DirectAnswer.shortRequest(q));
                 if(DirectAnswer.handoff(answer) || lab.generated>=lab.replyLimit){answer=null;route=MAIN;}
-                else {route=DIRECT;oneShot=1;}
+                else {route=DIRECT;oneShot=passes==0?1:0;}
             }
             if(answer==null){
                 JSONArray h=new JSONArray();
@@ -113,12 +137,15 @@ final class ValueLab {
                             PhoneLab.require(calls==1 && fixture.authenticated>0,"clock transport");
                             stamp=result.substring(15,23);
                             h.put(McpLab.msg("assistant","").put("tool_calls",new JSONArray().put(call.toJson()))).put(McpLab.msg("tool",result));
-                            answer=text(h.toString());
+                            answer=policy==5 && clock(q)?stamp:text(h.toString());
                             attempts+=AgentTools.parse(answer).calls.size();
                         }
                     }
                 }
             }
+            boolean grounded=calls==1 && attempts==1 && answer.contains(stamp);
+            boolean content=GOLD[i]==null?grounded:attempts==0 && semantic(answer,GOLD[i]);
+            lab.log("GRADE task="+id+" policy="+policy+" content="+(content?1:0)+" grounded="+(grounded?1:0));
             end(GOLD[i]==null ? calls==1 && attempts==1 && clean(answer).equals(stamp) :
                 attempts==0 && calls==0 && GOLD[i].equalsIgnoreCase(clean(answer)));
         }
@@ -161,8 +188,8 @@ final class ValueLab {
         for(int k=0;k<4;k++){
             s.append("\n").append(new String[]{"Mixed","Choice","Shell","JS"}[k]);
             if(k==3 && !jsAvailable){s.append(" unscored");continue;}
-            for(int i=0;i<5;i++)if(counts[k][i]>0)s.append(" ").append(wins[k][i]).append("/").append(counts[k][i]);
+            for(int i=0;i<6;i++)if(counts[k][i]>0)s.append(" ").append(wins[k][i]).append("/").append(counts[k][i]);
         }
-        return s+"\nMixed order: agent, rule, full, compact, answer-or-defer\nChoice and shell: chat, Callosum\nCorrect one-pass answers · choice "+closed+"/12 · short text "+directText+"/10";
+        return s+"\nMixed order: agent, rule, full, compact, answer-or-defer, hybrid\nChoice and shell: chat, Callosum\nCorrect one-pass answers · choice "+closed+"/12 · short text "+directText+"/16";
     }
 }

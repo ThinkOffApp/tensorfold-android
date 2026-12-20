@@ -18,6 +18,13 @@ public class ValueLabTest {
         JSONArray chat=new JSONArray("[{"+input.substring(input.indexOf("\"role\"")));
         assertEquals(new JSONArray(input).getJSONObject(0).getString("content"),chat.getJSONObject(0).getString("content"));
     }
+    @Test public void clockAndFormatting(){
+        assertTrue(ValueLab.clock("Read the UTC clock now."));
+        assertFalse(ValueLab.clock("At 10:00 UTC, add 35 minutes."));
+        assertTrue(ValueLab.semantic("54 - 7 = **47**","47"));
+        assertFalse(ValueLab.semantic("54 - 7 = 147","47"));
+        assertFalse(ValueLab.semantic("47 - 7 = 40","47"));
+    }
     @Test public void actualShellChecks()throws Exception{
         File dir=Files.createTempDirectory("testproject").toFile();
         for(int i=0;i<3;i++){

@@ -21,7 +21,7 @@ final class PhoneLab {
  boolean installed,ready;
  String startupDetail="";
  PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
- static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab14-"+runId+".txt");}
+ static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab15-"+runId+".txt");}
  static void copy(Activity a, String runId){
   try{
    String report=new String(Files.readAllBytes(last(a,runId).toPath()),StandardCharsets.UTF_8);
@@ -44,7 +44,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   File copy=new File(dir,detailed?"LF-Lab14-"+runId+"-profile.zip":"LF-Lab14-"+runId+"-test.txt");
+   File copy=new File(dir,detailed?"LF-Lab15-"+runId+"-profile.zip":"LF-Lab15-"+runId+"-test.txt");
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
    Intent i=new Intent(Intent.ACTION_SEND).setType(detailed?"application/zip":"text/plain").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -138,7 +138,7 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   log("LF lab v14 pass="+runId+" build=14 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   log("LF lab v15 pass="+runId+" build=15 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
    log("Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.");
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
@@ -284,7 +284,7 @@ final class PhoneLab {
     BufferedReader r=new BufferedReader(new InputStreamReader(stream,StandardCharsets.UTF_8));
     String s;
     while((s=r.readLine())!=null){
-     if(s.startsWith("LAB_INPUT ")||s.startsWith("LAB_ROUTER "))profile.nativeLine(s);
+     if(s.startsWith("LAB_BLOCK ")||s.startsWith("LAB_INPUT ")||s.startsWith("LAB_ROUTER "))profile.nativeLine(s);
      if(s.startsWith("LAB_DECODE "))decodeRow=s.substring(11);
      if(s.startsWith("LAB_LAYER ")){
       layers++;profile.nativeLine(s);

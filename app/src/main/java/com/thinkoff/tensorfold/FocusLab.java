@@ -9,7 +9,7 @@ import static com.thinkoff.tensorfold.ChoiceLab.*;
 import static com.thinkoff.tensorfold.DecisionRouter.*;
 import static com.thinkoff.tensorfold.PhoneLab.require;
 
-/** Lab 14. All phases share the same engine. Only the last phase discards weights. */
+/** Lab 15. All phases share the same engine. Only the last phase discards weights. */
 final class FocusLab {
     private final PhoneLab lab;
     private final int[] total=new int[3], rawHits=new int[3], accepted=new int[3], mainHits=new int[3];
@@ -55,13 +55,13 @@ final class FocusLab {
             require(lab.profile.valid==lab.profile.decisions && lab.profile.valid==294+checks+value.decisions && ioRows==80 && reused==4,"decision traces");
             require(lab.budgets==lab.profile.sequence && lab.loads==1,"allocations or engine reload");
             require(probes==24 && lab.hmx>0 && lab.fallbacks==0,"incomplete accelerator traces");
-            require(generations==18,"missing generation");
+            require(generations==20,"missing generation");
             require(recovered,"trim recovery missing");
         });
     }
 
     Row score(String tags,String input)throws Exception {
-        lab.tags=" pass=14 "+tags;
+        lab.tags=" pass=15 "+tags;
         try {
             Row row=new Row(lab.infer(input));
             String raw=row.raw;
@@ -213,14 +213,14 @@ final class FocusLab {
     private void generate()throws Exception {
         lab.replyLimit=512;
         try {
-            String[] topics={"ocean currents","volcanic islands","coral reefs"};
+            String[] topics={"ocean currents","volcanic islands","coral reefs","glacial valleys"};
             // Interleave each arm at the start, middle and end of a block.
-            int[][] orders={{0,1,2,3,4,5},{2,3,4,5,0,1},{4,5,0,1,2,3}};
-            for(int block=0;block<3;block++)for(int arm:orders[block]){
+            int[][] orders={{0,3,8,6,7},{7,6,8,3,0},{6,8,0,7,3},{3,7,0,8,6}};
+            for(int block=0;block<4;block++)for(int arm:orders[block]){
                 String prompt="Write a detailed 1200-word science article for students about "+topics[block]+
                     ". Begin directly with the article and include examples in each section.";
                 String input=new JSONArray().put(McpLab.msg("user",prompt)).toString();
-                lab.progress("Sustained generation · "+(generations+1)+"/18");
+                lab.progress("Sustained generation · "+(generations+1)+"/20");
                 lab.infer("[{\"lab_decode\":"+arm+","+input.substring(2));
                 int n=lab.generated,ms=lab.decodeMs;
                 lab.log("SUSTAINED index="+generations+" block="+block+" cap="+lab.replyLimit+
@@ -228,8 +228,8 @@ final class FocusLab {
                     " first_callback_ms="+lab.firstMs+" total_ms="+lab.lastMs+
                     " reuse="+lab.lastPrefix+" thermal="+lab.dispatchStatus+" "+lab.decodeRow);
                 require(n>1 && n<=512 && ms>0 && lab.firstMs>=0 && lab.lastPrefix==0,"missing generation timing");
-                require(field(lab.decodeRow,"arm")==arm && field(lab.decodeRow,"pf")==new int[]{2,0,1,4,2,2}[arm]
-                    && field(lab.decodeRow,"lru")== (arm==5?1:0) && field(lab.decodeRow,"draft")== (arm==4?0:1),"decode configuration");
+                require(field(lab.decodeRow,"arm")==arm && field(lab.decodeRow,"pf")==new int[]{2,0,1,4,2,2,4,4,4}[arm]
+                    && field(lab.decodeRow,"gate")==Math.max(0,arm-5) && field(lab.decodeRow,"lru")== (arm==5?1:0) && field(lab.decodeRow,"draft")== (arm==4?0:1),"decode configuration");
                 if(arm==0){intervals+=n-1;decodeTime+=ms;}
                 generations++;
             }
@@ -275,6 +275,6 @@ final class FocusLab {
         String[] names={"Original","Callosum","Compact"};
         for(int i=0;i<3;i++)s.append("\n").append(names[i]).append("  ").append(rawHits[i]).append(" / ")
             .append(accepted[i]).append(" / ").append(total[i]).append("  · main ").append(mainHits[i]).append("/").append(i==0?8:24);
-        return s+value.summary()+"\nDecode trials "+generations+"/18 · control "+(decodeTime>0?Math.round(10000.0*intervals/decodeTime)/10.0:0)+" tok/s"+"\nFull rechecks "+checks+" · prefix hits "+reused+"/4 · I/O "+ioRows+"/80\nLive routes and answers "+live+"/3\nProbes "+probes+"/24\n819 MiB trim "+(recovered?"verified":"unverified");
+        return s+value.summary()+"\nDecode trials "+generations+"/20 · control "+(decodeTime>0?Math.round(10000.0*intervals/decodeTime)/10.0:0)+" tok/s"+"\nFull rechecks "+checks+" · prefix hits "+reused+"/4 · I/O "+ioRows+"/80\nLive routes and answers "+live+"/3\nProbes "+probes+"/24\n819 MiB trim "+(recovered?"verified":"unverified");
     }
 }

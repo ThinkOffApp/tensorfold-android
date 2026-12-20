@@ -1,4 +1,4 @@
-"""Run on one Lab 11 through 14 archive. Write decision CSV on stdout and diagnostics on stderr."""
+"""Run on one Lab 11 through 15 archive. Write decision CSV on stdout and diagnostics on stderr."""
 import csv
 import itertools
 import json
@@ -59,8 +59,8 @@ def analyze(path):
             require(z.getinfo(name).file_size<=32*1024**2,name)
             return z.read(name)
         lines=read('lab.txt').decode().splitlines()
-        version=14 if lines[0].startswith("LF lab v14 ") else 13 if lines[0].startswith("LF lab v13 ") else 12 if lines[0].startswith('LF lab v12 ') else 11
-        require(lines[0].startswith(f'LF lab v{version} '),'Expected a Lab 11 through 14 profile')
+        version=15 if lines[0].startswith("LF lab v15 ") else 14 if lines[0].startswith("LF lab v14 ") else 13 if lines[0].startswith("LF lab v13 ") else 12 if lines[0].startswith('LF lab v12 ') else 11
+        require(lines[0].startswith(f'LF lab v{version} '),'Expected a Lab 11 through 15 profile')
         log(lines[0])
         for line in lines:
             if line.startswith(('ADMISSION ', 'PRESSURE ', 'SKIP ', 'FAIL ')):log(line)
@@ -162,7 +162,7 @@ def analyze(path):
                         x['direct']==x['variant']==v%2 and x['pad']==(v%2)*(x['suffix']%2)
                         and x['replay']==x['depth']==0,'probe activation')
                 probes[key]=x
-        elif k==9 and version==14:
+        elif k==9 and version>=14:
             require(x['variant']==0 and x['direct']==0,'task configuration')
         elif k==5:
             stage=x['stage']
@@ -220,7 +220,7 @@ def analyze(path):
             p=min(1,2*sum(math.comb(n,i) for i in range(min(w,n-w)+1))/2**n)
             log('Direct read savings per four prompts (ms)',wins,'wins',w,'non-ties',n,
                 'exploratory two-sided sign p assuming independent blocks',p)
-            if version==14:
+            if version>=14:
                 import lab14
                 lab14.tasks(lines,decisions)
                 lab14.decode(lines)
