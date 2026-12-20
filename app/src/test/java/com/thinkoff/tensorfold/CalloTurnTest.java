@@ -69,4 +69,21 @@ public class CalloTurnTest {
         t.execute("test","main",CalloTurn.MAIN,b->{},true);
         assertEquals("usual",t.answer);
     }
+    @Test public void adaptiveRetriesOnlyBelowThreshold()throws Exception{
+        for(String option:new String[]{"A","B"}){
+            CalloTurn turn=fixture(new String[0],option);
+            turn.adaptive=true;
+            CalloTurn.Scorer initial=turn.scorer;
+            turn.scorer=(q,i,c)->turn.budget==0?initial.read(q,i,c):fixture(new String[0],"A").scorer.read(q,i,c);
+            turn.execute(AnswerLab.abc(0),"main",CalloTurn.CALLO,b->{},true);
+            assertEquals("A",turn.answer);
+            assertEquals(option.equals("A")?0:16,turn.budget);
+            assertEquals(option.equals("B"),turn.fast!=null);
+        }
+    }
+    @Test public void freshQuestionsUseChatEligibility(){
+        for(String[] f:AnswerLab.FRESH)
+            assertTrue(CalloTurn.eligible(f[0]+"\nA. "+f[1]+"\nB. "+f[2]+"\nC. "+f[3]+"\nReply with one letter only."));
+        assertArrayEquals(new int[]{3,0},AnswerLab.policies(2,1));
+    }
 }

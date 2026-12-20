@@ -11,7 +11,6 @@ import static com.thinkoff.tensorfold.PhoneLab.require;
 /** Paired, end-to-end measurements. Scoring fixtures never enter the inference inputs. */
 final class AnswerLab {
     static final int[] OPEN={0,1,3,4,6,7,8,10,12,13,15,16};
-    static final int[] CODE={CalloTurn.MAIN,CalloTurn.CODE_STOP,CalloTurn.CODE_FIRST};
     final PhoneLab lab;
     final String system;
     final long[][] elapsed=new long[3][5];
@@ -68,9 +67,9 @@ final class AnswerLab {
         return c[0]+"\nA. "+c[1]+"\nB. "+c[2]+"\nC. "+c[3]+"\nReply with one letter only.";
     }
     static int[] policies(int group,int id){
+        if(group==2)return id%2==0?new int[]{0,3}:new int[]{3,0};
         if(group==1)return new int[]{id%2,1-id%2};
         int[] order=FinalLab.ORDER[id%6].clone();
-        if(group==2)for(int i=0;i<3;i++)order[i]=CODE[order[i]];
         return order;
     }
 
@@ -84,7 +83,7 @@ final class AnswerLab {
         int pos=0;
         for(int arm:policies(group,id)){
             lab.guard();
-            lab.progress("Beta 21 · "+(completed+1)+"/84 · "+new String[]{"Short answers","One-letter choices","HumanEval JS"}[group]);
+            lab.progress("Beta 22 · "+(completed+1)+"/76 · "+new String[]{"Short answers","One-letter choices","HumanEval JS"}[group]);
             CalloTurn turn=session();
             int startSeq=lab.profile.sequence+1;
             int thermal=lab.profile.thermal();
@@ -103,7 +102,7 @@ final class AnswerLab {
                 upstream++;
                 lab.log("UPSTREAM_SCORE seq="+startSeq+" scores="+turn.scores);
             }
-            lab.log("TURN21 group="+group+" id="+id+" task="+(group==2?task.getInt("id"):group==0?OPEN[id]:id)+
+            lab.log("TURN22 group="+group+" id="+id+" task="+(group==2?task.getInt("id"):group==0?OPEN[id]:id)+
                 " pos="+pos+" arm="+arm+" firstSeq="+startSeq+" lastSeq="+lab.profile.sequence+
                 " path="+turn.path+" status="+status+" cap="+lab.replyLimit+" tokens="+turn.tokens+
                 " shortTokens="+turn.shortTokens+" stop="+turn.stop+" calls="+turn.calls+" thermal="+thermal+
@@ -139,17 +138,18 @@ final class AnswerLab {
                 int generated=row.getInt("generated");
                 require(row.getInt("slot")==0 && row.getInt("passes")==1 && row.getInt("budget")==t.budget &&
                     (t.budget==0?generated==0:generated>0 && generated<=t.budget),"deliberation accounting");
+                if(id>0)require(row.getInt("reuse")==59,"prefix evicted");
                 boolean right=row.getString("choice").equals(ValueLab.CHOICE[id][4]);
                 if(right){if(t.budget==0)fastCorrect++;else thinkCorrect++;}
-                lab.log("THINK21 id="+id+" pos="+pos+" seq="+lab.profile.sequence+" ms="+t.decisionMs+
+                lab.log("THINK22 id="+id+" pos="+pos+" seq="+lab.profile.sequence+" ms="+t.decisionMs+
                     " right="+(right?1:0)+" accepted="+accepted+" scores="+row);
             }
             pairs++;
         }
     }
 
-    void contention()throws Exception{
-        String input=new JSONArray().put(McpLab.msg("user","Reply with the number 42.")).toString();
+    void contention(boolean longer)throws Exception{
+        String input=new JSONArray().put(McpLab.msg("user",longer?"List the first ten primes separated by commas.":"Reply with the number 42.")).toString();
         CalloTurn pending=session();
         java.util.concurrent.FutureTask<Integer> job=new java.util.concurrent.FutureTask<>(()->pending.decide(openQuestion(0),null));
         int slot;
@@ -170,12 +170,88 @@ final class AnswerLab {
         }
         queuedMs=pending.scores.getLong("wait_ms");
         require(slot==1 && pending.scores.getInt("slot")==0 && queuedMs>0,"slot isolation");
-        lab.log("QUEUE21 agent="+slot+" wait_ms="+queuedMs+" total_ms="+pending.decisionMs+" scores="+pending.scores);
+        lab.log("QUEUE22 longer="+longer+" agent="+slot+" wait_ms="+queuedMs+" total_ms="+pending.decisionMs+" scores="+pending.scores);
+    }
+
+    static final String[][] FRESH={
+        {"What is 17 times 8?","126","136","146","B"},
+        {"Convert binary 1101 to decimal.","13","11","15","A"},
+        {"Which integer is prime?","39","51","53","C"},
+        {"What is 156 divided by 12?","12","13","14","B"},
+        {"How many seconds are in 7 minutes?","420","490","360","A"},
+        {"What is hexadecimal 1F in decimal?","16","30","31","C"},
+        {"Which is largest?","0.09","0.8","0.79","B"},
+        {"What is 15 percent of 80?","8","15","12","C"},
+        {"Which command lists processes?","ps","cd","mv","A"},
+        {"Which is a valid IPv4 address?","256.1.2.3","10.0.0.5","1.2.3.999","B"},
+        {"What is the next power of two after 512?","1024","513","2048","A"},
+        {"Which octal mode means rwxr-xr-x?","644","777","755","C"}
+    };
+    int retried,adaptiveCorrect,blocks;
+    void fresh()throws Exception{
+        for(int id=0;id<FRESH.length;id++){
+            String[] f=FRESH[id];
+            String q=f[0]+"\nA. "+f[1]+"\nB. "+f[2]+"\nC. "+f[3]+"\nReply with one letter only.";
+            CalloTurn t=session();
+            t.adaptive=true;
+            long start=CalloTurn.now();
+            t.execute(q,new JSONArray().put(McpLab.msg("user",q)).toString(),CalloTurn.CALLO,b->{},true);
+            boolean right=f[4].equals(ValueLab.clean(t.answer));
+            if(right)adaptiveCorrect++;
+            if(t.fast!=null)retried++;
+            lab.log("ADAPT22 id="+id+" ms="+(CalloTurn.now()-start)+" retry="+(t.fast!=null?1:0)+
+                    " right="+(right?1:0)+" path="+t.path+" gold="+f[4]+" scores="+(t.fast==null?t.scores:t.fast));
+        }
+    }
+
+    // Each allocation starts cold. Mirror the order to balance linear drift.
+    void caches()throws Exception{
+        int[] sizes={1024,2048,1536,1536,2048,1024};
+        for(int size:sizes){
+            lab.guard();
+            lab.release("cache_block");
+            lab.budget=size;
+            lab.replyLimit=96;
+            int loads=lab.loads,hmx=lab.hmx;
+            lab.progress("Expert cache "+size+" MiB · "+(blocks+1)+"/6");
+            lab.slots=0;
+            lab.infer(new JSONArray().put(McpLab.msg("user","Reply only with 42.")).toString());
+            long slots=size*1048576L/983052L;
+            require(lab.loads==loads+1 && lab.slots==slots && lab.subset==slots*983052L/1024,"wrong allocation");
+            lab.log("LOAD22 block="+blocks+" mib="+size+" slots="+lab.slots+" warm_ms="+lab.lastMs);
+            String[] tasks={"List the first ten prime numbers separated by commas.",
+                    "Write a JavaScript function that returns the sum of an array. Code only.",
+                    "Explain in two sentences why a file may be readable but not writable."};
+            for(int round=0;round<2;round++){
+                for(int i=0;i<tasks.length;i++){
+                    long start=CalloTurn.now();
+                    int hits=lab.hits,misses=lab.misses;
+                    String answer=lab.infer(new JSONArray().put(McpLab.msg("user",tasks[i])).toString());
+                    lab.log("CACHE22 block="+blocks+" mib="+size+" round="+round+" task="+i+
+                        " ms="+lab.lastMs+" first="+lab.firstMs+" decode="+lab.decodeMs+
+                        " tokens="+lab.generated+" hash="+answer.hashCode()+" hits="+(lab.hits-hits)+
+                        " misses="+(lab.misses-misses)+" thermal="+lab.dispatchStatus+
+                        " pss="+android.os.Debug.getPss()+" free="+(lab.memory().availMem>>20)+
+                        " elapsed="+(CalloTurn.now()-start));
+                }
+            }
+            require(lab.loads==loads+1 && lab.hmx>hmx && lab.fallbacks==0,"cache block backend drift");
+            for(int i=0;i<4;i++){
+                CalloTurn t=session();
+                t.budget=(i%2)*16;
+                java.util.regex.Matcher m=CalloTurn.ABC.matcher(abc(i));
+                require(m.matches(),"cache choice");
+                t.decide(abc(i),m);
+                lab.log("CDEC22 block="+blocks+" mib="+size+" task="+i+" ms="+t.decisionMs+" scores="+t.scores);
+            }
+            require(lab.loads==loads+1 && lab.fallbacks==0,"decision backend drift");
+            blocks++;
+        }
     }
 
     void run(){
         try{
-            lab.check("2/38 · Start Python and verify upstream Callo",()->{
+            lab.check("2/40 · Start Python and verify upstream Callo",()->{
                 lab.infer(new JSONArray().put(McpLab.msg("user","Reply with the number 42.")).toString());
                 long start=CalloTurn.now();
                 String version=CalloTurn.module(lab.a).get("VERSION").toString();
@@ -187,10 +263,10 @@ final class AnswerLab {
                 require(warm.scores.getInt("passes")==1,"missing inference");
             });
             if(lab.failures!=0 || lab.stop){lab.log("SKIP after startup failure or cancellation");return;}
-            lab.check("3/38 · Upstream classification",this::routes);
+            lab.check("3/40 · Upstream classification",this::routes);
             for(int i=0;i<32 && !lab.stop;i++){
                 final int group=i/12,id=i%12;
-                lab.check((4+i)+"/38 · "+new String[]{"Direct or hand off","Closed choice","Code"}[group],()->{
+                lab.check((4+i)+"/40 · "+new String[]{"Direct or hand off","Closed choice","Code"}[group],()->{
                     if(group!=2){block(group,id,null,null);return;}
                     JSONArray tasks=new JSONArray(new String(PhoneLab.read(lab.a.getAssets().open("humaneval14.json")),StandardCharsets.UTF_8));
                     try(JavaScriptSandbox box=JavaScriptSandbox.isSupported()?
@@ -199,19 +275,21 @@ final class AnswerLab {
                     }
                 });
             }
-            lab.check("36/38 · Thinking off versus 16 tokens",this::reasoning);
-            lab.check("37/38 · Queue a decision during agent work",this::contention);
-            lab.check("38/38 · Coverage",()->{
+            lab.check("36/40 · Thinking off versus 16 tokens",this::reasoning);
+            lab.check("37/40 · Queue a decision during agent work",()->{contention(false);contention(true);});
+            lab.check("38/40 · Fresh adaptive questions",this::fresh);
+            lab.check("39/40 · Coverage",()->{
                 require(pairs==12 && queuedMs>0,"missing upstream tests");
-                require(scored==24 && completed==84 && upstream==24 && lab.profile.sequence==calls+1,"incomplete run");
+                require(scored==24 && completed==76 && upstream==24 && lab.profile.sequence==calls+1,"incomplete run");
                 require(lab.budgets==lab.profile.sequence && lab.loads==1 && lab.hmx>0 && lab.fallbacks==0,"cache or engine drift");
             });
-        }finally{lab.replyLimit=96;}
+            lab.check("40/40 · Expert cache comparison",this::caches);
+        }finally{lab.replyLimit=96;lab.budget=LabMemory.DEFAULT;}
     }
 
     String summary(){
-        StringBuilder s=new StringBuilder("Choice accuracy off "+fastCorrect+"/12 · thinking "+thinkCorrect+"/12 · queue "+queuedMs+" ms\nCallo routes "+scored+"/24 · correct "+raw+" → "+guarded+" · false direct "+unsafe+
-            "\nTurns "+completed+"/84 · direct "+direct+"/12 · one-pass choices "+choice+"/12 · code stops "+stopped);
+        StringBuilder s=new StringBuilder("Cache blocks "+blocks+"/6 · Adaptive "+adaptiveCorrect+"/12 · retries "+retried+"\nChoice accuracy off "+fastCorrect+"/12 · thinking "+thinkCorrect+"/12 · queue "+queuedMs+" ms\nCallo routes "+scored+"/24 · correct "+raw+" → "+guarded+" · false direct "+unsafe+
+            "\nTurns "+completed+"/76 · direct "+direct+"/12 · one-pass choices "+choice+"/12 · code stops "+stopped);
         for(int g=0;g<3;g++){
             s.append("\n").append(new String[]{"Short","Choice","Code"}[g]);
             for(int a=0;a<5;a++)if(elapsed[g][a]>0)s.append(String.format(Locale.US," · %s %d/%d %.1fs",

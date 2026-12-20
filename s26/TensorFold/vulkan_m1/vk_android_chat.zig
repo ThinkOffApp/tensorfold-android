@@ -297,7 +297,8 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         // Full questions and verification share a second exact-token cache.
         // Drop it on leaving the routing suite. Restore ownership on error too.
         if (lab_cut != 59 and lab_cut != 87) eng.lab_question.free();
-        const question = lab_cut == 59;
+        // Fast decisions use lab_question. Deliberate decisions use lab_prefix.
+        const question = lab_cut == 59 and think_budget == 0;
         const State = @import("labstate.zig").State;
         if (question) std.mem.swap(State, &eng.lab_question, &eng.lab_prefix);
         defer if (question) {

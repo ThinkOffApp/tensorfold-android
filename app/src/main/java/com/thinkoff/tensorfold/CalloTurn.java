@@ -16,9 +16,7 @@ import java.util.regex.Pattern;
 public final class CalloTurn {
     static final String REASON="callo_reason";
     static final String PREF="callo_turns";
-    static final int MAIN=0, CALLO=1, SHORT=2, CODE_STOP=3, CODE_FIRST=4;
-    static final String CODE_HINT="Begin directly with the JavaScript function definition. "+
-            "Return one complete function. Skip analysis and examples.\n";
+    static final int MAIN=0, CALLO=1, SHORT=2, CODE_STOP=3;
     static final Pattern ABC=Pattern.compile("([^\\n]+)\\nA\\. ([^\\n]+)\\nB\\. ([^\\n]+)\\nC\\. ([^\\n]+)\\n(?:Reply|Answer) with (?:one |the )?letter only[.]?",Pattern.CASE_INSENSITIVE);
     static final Pattern CODE=Pattern.compile("(?is)^\\s*```(?:javascript|js)?[ \\t]*\\r?\\n(.*?)\\r?\\n[ \\t]*```");
     static final Pattern ACTION=Pattern.compile("(?i)\\b(?:today|tomorrow|now|live|latest|current|time|weather|search|look up|open|call|send|set|alarm|timer|calendar|remind|schedule|location|phone|save|delete|create|run|execute|write|explain|compare|plan|price|stock|translate|medical|dose|money)\\b");
@@ -93,6 +91,8 @@ public final class CalloTurn {
     final int cap;
     final BooleanSupplier cancelled;
     long decisionMs,shortMs,mainMs,firstVisible=-1,start;
+    boolean adaptive;
+    JSONObject fast;
     int calls,tokens,shortTokens,budget;
     String path="main",stop="eos",answer="";
     JSONObject scores;
@@ -170,6 +170,13 @@ public final class CalloTurn {
             boolean abc=choice.matches();
             try{
                 int selected=decide(q,abc?choice:null);
+                if(abc && adaptive && (selected<0 || scores.getJSONArray("probs").getDouble(selected)<0.90)){
+                    fast=scores;
+                    long first=decisionMs;
+                    budget=16;
+                    selected=decide(q,choice);
+                    decisionMs+=first;
+                }
                 if(abc && selected>=0){
                     path="choice";answer="ABC".substring(selected,selected+1);
                     check();visible.token(answer.getBytes(StandardCharsets.UTF_8));return;
@@ -196,13 +203,7 @@ public final class CalloTurn {
             }
             path="deferred_main";
         }
-        if(policy==CODE_FIRST){
-            JSONArray messages=new JSONArray(main);
-            JSONObject user=messages.getJSONObject(messages.length()-1);
-            user.put("content",CODE_HINT+user.getString("content"));
-            main=messages.toString();
-        }
-        Capture full=new Capture(policy==CODE_FIRST || policy==CODE_STOP,false,visible);
+        Capture full=new Capture(policy==CODE_STOP,false,visible);
         long t=now();
         invoke(main,full);
         mainMs=now()-t;tokens=full.count+shortTokens;answer=full.text;
