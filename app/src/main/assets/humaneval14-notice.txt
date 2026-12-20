@@ -1,4 +1,4 @@
-MultiPL-E humaneval-js examples 0, 3, 5, 7, 8 and 9. Prompts and test vectors from https://huggingface.co/datasets/nuprl/MultiPL-E at 28441b6024e71d4a1c1c0f6bf171c935cd5a43f2. Adapted to structured test vectors.
+MultiPL-E humaneval-js examples 0, 3, 5, 7, 8, 9, 10 and 18. Prompts and test vectors from https://huggingface.co/datasets/nuprl/MultiPL-E at 28441b6024e71d4a1c1c0f6bf171c935cd5a43f2. Adapted to structured test vectors.
 
 The MIT License
 

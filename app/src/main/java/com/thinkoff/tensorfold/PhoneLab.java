@@ -18,14 +18,14 @@ final class PhoneLab {
  HiddenLab hidden;
  StreamLab streams;
  FinalLab finals;
- String admission(){return finals!=null?"1/22":streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
- static String dirName(String id){return ("final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
+ String admission(){return finals!=null?"1/24":streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
+ static String dirName(String id){return ("beta19".equals(id)?"lab19-":"final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
  AlertDialog dialog;
  volatile boolean stop;
  int failures,hmx,loads;
  boolean installed,ready;
  String startupDetail="";
- PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("final".equals(runId))finals=new FinalLab(this);if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
+ PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("beta19".equals(runId))finals=new FinalLab(this);if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
  static File last(Activity a, String runId){return new File(a.getFilesDir(),dirName(runId)+".txt");}
  static void copy(Activity a, String runId){
   try{
@@ -49,7 +49,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   String base=(runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
+   String base=(runId.equals("beta19")?"LF-":runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
    File copy=new File(dir,base+(detailed?"-profile.zip":"-test.txt"));
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
@@ -144,8 +144,8 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   int protocol=finals!=null?18:streams!=null?17:hidden==null?15:16;
-   log("LF lab v"+protocol+" pass="+runId+" build=18 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   int protocol=finals!=null?19:streams!=null?17:hidden==null?15:16;
+   log("LF lab v"+protocol+" pass="+runId+" build=19 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
    log(finals!=null?"Fixed 2048 MiB. Caps 256 article, 96 JSON, 192 JS. No remote tools.":streams!=null?"Fixed 2048 MiB. Decode only. Both MTP lanes. Four policies, 256 tokens.":hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
        "Fixed 2048 MiB. Layer 0 residuals. Calibration cases are synthetic. No remote tools.");
@@ -182,7 +182,7 @@ final class PhoneLab {
     });
     check("4/22 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
     suite.run();
-   }else log((finals!=null?"SKIP 2–22. ":streams!=null?"SKIP 2–14. ":hidden==null?"SKIP 3–22. ":"SKIP 2–9. ")+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
+   }else log((finals!=null?"SKIP 2–24. ":streams!=null?"SKIP 2–14. ":hidden==null?"SKIP 3–22. ":"SKIP 2–9. ")+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
 
    if(profile.lastAllocation!=null) log(profile.lastAllocation);
    log(profile.summary());

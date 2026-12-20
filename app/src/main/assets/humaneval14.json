@@ -381,5 +381,63 @@
         100
       ]
     ]
+  },
+  {
+    "id": 10,
+    "name": "make_palindrome",
+    "prompt": "//Find the shortest palindrome that begins with a supplied string.\n// Algorithm idea is simple:\n// - Find the longest postfix of supplied string that is a palindrome.\n// - Append to the end of the string reverse of a string prefix that comes before the palindromic suffix.\n// >>> make_palindrome(\"\")\n// \"\"\n// >>> make_palindrome(\"cat\")\n// \"catac\"\n// >>> make_palindrome(\"cata\")\n// \"catac\"\nfunction make_palindrome(string){\n",
+    "inputs": [
+      [
+        ""
+      ],
+      [
+        "x"
+      ],
+      [
+        "xyz"
+      ],
+      [
+        "xyx"
+      ],
+      [
+        "jerry"
+      ]
+    ],
+    "expected": [
+      "",
+      "x",
+      "xyzyx",
+      "xyx",
+      "jerryrrej"
+    ]
+  },
+  {
+    "id": 18,
+    "name": "how_many_times",
+    "prompt": "//Find how many times a given substring can be found in the original string. Count overlaping cases.\n// >>> how_many_times(\"\", \"a\")\n// 0\n// >>> how_many_times(\"aaa\", \"a\")\n// 3\n// >>> how_many_times(\"aaaa\", \"aa\")\n// 3\nfunction how_many_times(string, substring){\n",
+    "inputs": [
+      [
+        "",
+        "x"
+      ],
+      [
+        "xyxyxyx",
+        "x"
+      ],
+      [
+        "cacacacac",
+        "cac"
+      ],
+      [
+        "john doe",
+        "john"
+      ]
+    ],
+    "expected": [
+      0,
+      4,
+      4,
+      1
+    ]
   }
 ]

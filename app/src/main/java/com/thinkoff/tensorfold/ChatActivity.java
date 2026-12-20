@@ -4128,12 +4128,22 @@ public final class ChatActivity extends Activity implements FaceStage {
         // ── SECTION 1: MODEL & PERFORMANCE ───────────────────────────────────
         fields.addView(settingsSectionHeader("Model & Performance", true));
         LinearLayout modelCard = settingsCard();
-        android.widget.Switch beta = addSettingsSwitchRow(modelCard, "Beta optimizations",
-                "Accelerate Qwen4 decoding. Answers may change. Start a new chat after switching.",
-                EngineSetup.prefs(this).getBoolean("beta_optimizations", true), false);
-        beta.setOnCheckedChangeListener((button, on) ->
-                EngineSetup.prefs(this).edit().putBoolean("beta_optimizations", on).apply());
-
+        final int initialMode = EngineSetup.mode(this);
+        final int[] selectedMode = {initialMode};
+        LinearLayout modeRow = addSettingsActionRow(modelCard, "Qwen4 decoding",
+                "Select how many experts to use per token. Changing modes starts a new chat.",
+                EngineSetup.MODE_NAMES[initialMode], Color.WHITE, false);
+        modeRow.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle("Qwen4 decoding")
+                .setSingleChoiceItems(new String[]{
+                        "Adaptive · 4–8 experts (default)",
+                        "Performance · 4 experts, may reduce accuracy",
+                        "Maximum fidelity · all 8 experts"
+                }, selectedMode[0], (picker, i) -> {
+                    selectedMode[0] = i;
+                    ((TextView) modeRow.getChildAt(1)).setText(EngineSetup.MODE_NAMES[i]);
+                    picker.dismiss();
+                }).setNegativeButton("Cancel", null).show());
 
         LinearLayout modelRow = addSettingsActionRow(modelCard, "Model", "Switch, download, or delete models",
                 ModelSpec.current(this).label, Color.WHITE, false);
@@ -4594,15 +4604,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             EngineBridge.diagnostics(this, on);
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Run the full Beta 18 benchmark with fixed token caps",
+        addSettingsActionRow(debug, "Do the test", "Compare three modes on articles, shell output and 8 coding tasks",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            new PhoneLab(this, "final").start();
+            new PhoneLab(this, "beta19").start();
         });
-        for (String id : new String[]{"final","streams","hidden","cold","room"}) {
+        for (String id : new String[]{"beta19","final","streams","hidden","cold","room"}) {
             if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("final".equals(id) ? "Beta 18" : id) + " results",
+                addSettingsActionRow(debug, "Share " + ("beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
                         "Copy report or share ZIP", null, Color.WHITE, true)
                         .setOnClickListener(v -> PhoneLab.share(this,id));
             }
@@ -4702,7 +4712,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             // Only a change the model sees (instructions, mode, tools) starts a new chat; saving the dialog
             // unchanged or with only a new silence time keeps the conversation and its Canvas page.
             android.content.SharedPreferences prev = getPreferences(0);
-            boolean chatChanged = !system.getText().toString().equals(systemInstruction())
+            boolean chatChanged = selectedMode[0] != initialMode || !system.getText().toString().equals(systemInstruction())
                     || fastMode != prev.getBoolean("fast_mode_q2", true)
                     || toolsBox.isChecked() != prev.getBoolean(AgentTools.PREF, true)
                     || (phoneBox != null && phoneBox.isChecked() != PhoneControl.enabled(this));
@@ -4714,6 +4724,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             chatChanged |= hadWebKey != (WebSearch.key(this) != null) && toolsBox.isChecked();
             boolean cacheChanged = cacheMb != prev.getInt("expert_cache_mb", 0);
             getPreferences(0).edit()
+                    .putString(EngineSetup.MODE_KEY, EngineSetup.MODE_VALUES[selectedMode[0]])
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
                     .putBoolean("fast_mode_q2", fastMode)

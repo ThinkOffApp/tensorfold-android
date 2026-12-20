@@ -11,6 +11,20 @@ import android.system.Os;
 final class EngineSetup {
     private EngineSetup() {}
 
+    static final String MODE_KEY = "qwen4_decode_mode";
+    static final String[] MODE_NAMES = {"Adaptive", "Performance", "Maximum fidelity"};
+    static final String[] MODE_VALUES = {"adaptive", "performance", "fidelity"};
+
+    static int modeIndex(String value, boolean previousBeta) {
+        for (int i=0; i<MODE_VALUES.length; i++) if (MODE_VALUES[i].equals(value)) return i;
+        return previousBeta ? 0 : 2;
+    }
+
+    static int mode(Context c) {
+        SharedPreferences settings = prefs(c);
+        return modeIndex(settings.getString(MODE_KEY,null), settings.getBoolean("beta_optimizations",true));
+    }
+
     private static final String CHAT_PREFS = "ChatActivity", MERGED = "merged_chat_prefs";
 
     /**
@@ -148,7 +162,7 @@ final class EngineSetup {
         boolean npu = fastMode && npuChipKnown();
         try {
             EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
-            Os.setenv("TF_LF_BETA", prefs(c).getBoolean("beta_optimizations", true) ? "1" : "0", true);
+            Os.setenv("TF_LF_BETA", MODE_VALUES[mode(c)], true);
             Os.setenv("TF_VK_MAX_CTX", String.valueOf(MAX_CTX), true);
             Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens), true);
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);

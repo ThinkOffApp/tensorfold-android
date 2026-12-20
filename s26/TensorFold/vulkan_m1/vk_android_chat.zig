@@ -529,16 +529,18 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const misses0 = eng.ec.misses;
     const loads0 = eng.ec.loads;
     var census: @import("lab17.zig").Census = undefined;
-    const beta_default = if (std.c.getenv("TF_LF_BETA")) |v| v[0] == '1' else false;
     const compatible = eng.has_mtp and eng.D == 2048 and eng.TK == 8 and eng.S == 4 and eng.NE == 256 and eng.mc.layers == 40;
     var policy = decode_trial;
-    if (policy == null and beta_default and compatible) policy = 14;
+    if (policy == null and compatible) {
+        if (std.c.getenv("TF_LF_BETA")) |v| policy = @import("lab18.zig").chatPolicy(std.mem.span(v));
+    }
     var beta_stats: @import("lab18.zig").Stats = .{};
     if (policy) |arm| {
         if (arm >= 14) {
             if (!compatible) return error.UnsupportedBeta;
             eng.beta_arm = arm;
-            if (decode_trial != null) eng.beta_stats = &beta_stats;
+            beta_stats.measure = decode_trial != null;
+            if (beta_stats.measure or arm == 16 or arm == 18) eng.beta_stats = &beta_stats;
         }
         if (arm == 12 or arm == 13) {
             if (eng.ck == null or eng.ck.?.max_units < 3 or eng.ck.?.unit_tok != 2 or

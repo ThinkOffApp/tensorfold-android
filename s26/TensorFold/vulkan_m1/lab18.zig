@@ -10,7 +10,20 @@ pub fn mask(layer: usize) u32 {
         else => 0,
     };
 }
+pub fn chatPolicy(mode: []const u8) ?u8 {
+    if (std.mem.eql(u8, mode, "adaptive")) return 18;
+    if (std.mem.eql(u8, mode, "performance")) return 16;
+    if (std.mem.eql(u8, mode, "fidelity")) return 19;
+    return null;
+}
+test "chat modes never select residual suppression" {
+    try std.testing.expect(chatPolicy("adaptive") == 18);
+    try std.testing.expect(chatPolicy("performance") == 16);
+    try std.testing.expect(chatPolicy("fidelity") == 19);
+    try std.testing.expect(chatPolicy("0") == null and chatPolicy("1") == null);
+}
 pub const Stats = struct {
+    measure: bool = true,
     lanes: usize = 0,
     kept: usize = 0,
     swaps: usize = 0,
@@ -55,6 +68,7 @@ pub const Stats = struct {
             for (w[0..n]) |*x| x.* /= sum;
             @memset(w[n..8], 0);
         }
+        if (!self.measure) return n;
         self.lanes += 1;
         self.kept += n;
         self.route = std.hash.Wyhash.hash(self.route, std.mem.sliceAsBytes(ids[0..n]));
