@@ -13,10 +13,12 @@ final class LabMemory {
   final boolean packedS26;
   int stable;
   long minimum;
-  Admission(boolean packedS26){this.packedS26=packedS26;}
+  final int budget;
+  Admission(boolean packedS26){this(packedS26,DEFAULT);}
+  Admission(boolean packedS26,int budget){this.packedS26=packedS26;this.budget=budget;}
   boolean sample(long available,long threshold,boolean low,boolean trim){
    long reserve=packedS26?Math.max(1536,threshold+1280):Math.max(2200,threshold+1536);
-   minimum=DEFAULT+reserve;
+   minimum=budget+reserve;
    if(trim || pressured(available,threshold,low) || available<minimum)stable=0;
    else stable++;
    return stable>=SAMPLES;

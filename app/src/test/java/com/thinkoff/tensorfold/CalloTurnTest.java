@@ -86,4 +86,17 @@ public class CalloTurnTest {
             assertTrue(CalloTurn.eligible(f[0]+"\nA. "+f[1]+"\nB. "+f[2]+"\nC. "+f[3]+"\nReply with one letter only."));
         assertArrayEquals(new int[]{3,0},AnswerLab.policies(2,1));
     }
+    @Test public void sharedFixturesChangeEarlyAndKeepTail(){
+        for(int i=0;i<2;i++){
+            String a=AnswerLab.document(i,false),b=AnswerLab.document(i,true);
+            assertFalse(a.equals(b));
+            assertEquals(a.substring(a.indexOf('\n',a.indexOf('\n')+1)),
+                    b.substring(b.indexOf('\n',b.indexOf('\n')+1)));
+            assertFalse(AnswerLab.query(i,10).equals(AnswerLab.query(i,15)));
+        }
+        LabMemory.Admission gate=new LabMemory.Admission(true,1024);
+        assertFalse(gate.sample(2800,216,false,false));
+        assertFalse(gate.sample(2800,216,false,false));
+        assertTrue(gate.sample(2800,216,false,false));
+    }
 }

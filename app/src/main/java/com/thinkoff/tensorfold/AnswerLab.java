@@ -83,7 +83,7 @@ final class AnswerLab {
         int pos=0;
         for(int arm:policies(group,id)){
             lab.guard();
-            lab.progress("Beta 23 · "+(completed+1)+"/76 · "+new String[]{"Short answers","One-letter choices","HumanEval JS"}[group]);
+            lab.progress("Beta 24 · "+(completed+1)+"/76 · "+new String[]{"Short answers","One-letter choices","HumanEval JS"}[group]);
             CalloTurn turn=session();
             int startSeq=lab.profile.sequence+1;
             int thermal=lab.profile.thermal();
@@ -102,7 +102,7 @@ final class AnswerLab {
                 upstream++;
                 lab.log("UPSTREAM_SCORE seq="+startSeq+" scores="+turn.scores);
             }
-            lab.log("TURN23 group="+group+" id="+id+" task="+(group==2?task.getInt("id"):group==0?OPEN[id]:id)+
+            lab.log("TURN24 group="+group+" id="+id+" task="+(group==2?task.getInt("id"):group==0?OPEN[id]:id)+
                 " pos="+pos+" arm="+arm+" firstSeq="+startSeq+" lastSeq="+lab.profile.sequence+
                 " path="+turn.path+" status="+status+" cap="+lab.replyLimit+" tokens="+turn.tokens+
                 " shortTokens="+turn.shortTokens+" stop="+turn.stop+" calls="+turn.calls+" thermal="+thermal+
@@ -141,7 +141,7 @@ final class AnswerLab {
                 if(id>0)require(row.getInt("reuse")==59,"prefix evicted");
                 boolean right=row.getString("choice").equals(ValueLab.CHOICE[id][4]);
                 if(right){if(t.budget==0)fastCorrect++;else thinkCorrect++;}
-                lab.log("THINK23 id="+id+" pos="+pos+" seq="+lab.profile.sequence+" ms="+t.decisionMs+
+                lab.log("THINK24 id="+id+" pos="+pos+" seq="+lab.profile.sequence+" ms="+t.decisionMs+
                     " right="+(right?1:0)+" accepted="+accepted+" scores="+row);
             }
             pairs++;
@@ -170,7 +170,7 @@ final class AnswerLab {
         }
         queuedMs=pending.scores.getLong("wait_ms");
         require(slot==1 && pending.scores.getInt("slot")==0 && queuedMs>0,"slot isolation");
-        lab.log("QUEUE23 longer="+longer+" agent="+slot+" wait_ms="+queuedMs+" total_ms="+pending.decisionMs+" scores="+pending.scores);
+        lab.log("QUEUE24 longer="+longer+" agent="+slot+" wait_ms="+queuedMs+" total_ms="+pending.decisionMs+" scores="+pending.scores);
     }
 
     static final String[][] FRESH={
@@ -187,7 +187,7 @@ final class AnswerLab {
         {"What is the next power of two after 512?","1024","513","2048","A"},
         {"Which octal mode means rwxr-xr-x?","644","777","755","C"}
     };
-    int retried,adaptiveCorrect,blocks;
+    int retried,adaptiveCorrect;
     void fresh()throws Exception{
         for(int id=0;id<FRESH.length+2;id++){
             boolean known=id>=FRESH.length;
@@ -200,75 +200,76 @@ final class AnswerLab {
             boolean right=f[4].equals(ValueLab.clean(t.answer));
             if(!known && right)adaptiveCorrect++;
             if(!known && t.fast!=null)retried++;
-            lab.log((known?"RETRY23":"ADAPT23")+" id="+id+" ms="+(CalloTurn.now()-start)+" retry="+(t.fast!=null?1:0)+
+            lab.log((known?"RETRY24":"ADAPT24")+" id="+id+" ms="+(CalloTurn.now()-start)+" retry="+(t.fast!=null?1:0)+
                     " right="+(right?1:0)+" path="+t.path+" gold="+f[4]+" scores="+(t.fast==null?t.scores:t.fast));
         }
     }
 
-    // Comparable log-reading tasks with one long common prefix and distinct queries.
-    void logs(int size,int probe)throws Exception{
-        StringBuilder prompt=new StringBuilder("Read this service log. Return only the numeric HTTP status for the requested job.\n");
-        for(int i=0;i<24;i++)prompt.append("worker[42] job=").append(100+i)
-            .append(" GET /health status=").append(i%5==0?503:200).append(" elapsed_ms=").append(i+2).append('\n');
-        int id=new int[]{110,117,115,112}[probe];
-        prompt.append("Requested job=").append(id);
-        int hits=lab.hits,misses=lab.misses;
-        String output=lab.infer(new JSONArray().put(McpLab.msg("user",prompt.toString())).toString());
-        lab.log("LOG23 block="+blocks+" mib="+size+" probe="+probe+" ms="+lab.lastMs+
-            " first="+lab.firstMs+" decode="+lab.decodeMs+" tokens="+lab.generated+
-            " hits="+(lab.hits-hits)+" misses="+(lab.misses-misses)+" thermal="+lab.dispatchStatus+
-            " batteryDeciC="+lab.profile.batteryTemperature()+" pss="+android.os.Debug.getPss()+" free="+(lab.memory().availMem>>20)+
-            " right="+(ValueLab.clean(output).equals(id%5==0?"503":"200")?1:0));
-    }
-
-    // Each allocation starts cold. Mirror the order to balance linear drift.
-    void caches()throws Exception{
-        int[] sizes={2048,512,1024,1024,512,2048};
-        for(int size:sizes){
-            lab.guard();
-            lab.release("cache_block");
-            lab.budget=size;
-            lab.replyLimit=96;
-            int loads=lab.loads,hmx=lab.hmx;
-            lab.progress("Expert cache "+size+" MiB · "+(blocks+1)+"/6");
-            lab.slots=0;
-            lab.infer(new JSONArray().put(McpLab.msg("user","Reply only with 42.")).toString());
-            long slots=size*1048576L/983052L;
-            require(lab.loads==loads+1 && lab.slots==slots && lab.subset==slots*983052L/1024,"wrong allocation");
-            lab.log("LOAD23 block="+blocks+" mib="+size+" slots="+lab.slots+" warm_ms="+lab.lastMs);
-            String[] tasks={"List the first ten prime numbers separated by commas.",
-                    "Write a JavaScript function that returns the sum of an array. Code only.",
-                    "Explain in two sentences why a file may be readable but not writable."};
-            for(int round=0;round<2;round++){
-                for(int i=0;i<tasks.length;i++){
-                    long start=CalloTurn.now();
-                    int hits=lab.hits,misses=lab.misses;
-                    String answer=lab.infer(new JSONArray().put(McpLab.msg("user",tasks[i])).toString());
-                    lab.log("CACHE23 block="+blocks+" mib="+size+" round="+round+" task="+i+
-                        " ms="+lab.lastMs+" first="+lab.firstMs+" decode="+lab.decodeMs+
-                        " tokens="+lab.generated+" hash="+answer.hashCode()+" hits="+(lab.hits-hits)+
-                        " misses="+(lab.misses-misses)+" thermal="+lab.dispatchStatus+
-                        " batteryDeciC="+lab.profile.batteryTemperature()+" pss="+android.os.Debug.getPss()+" free="+(lab.memory().availMem>>20)+
-                        " elapsed="+(CalloTurn.now()-start));
-                }
-            }
-            require(lab.loads==loads+1 && lab.hmx>hmx && lab.fallbacks==0,"cache block backend drift");
-            logs(size,0);
-            logs(size,1);
-            for(int i=0;i<4;i++){
-                CalloTurn t=session();
-                t.budget=(i%2)*16;
-                java.util.regex.Matcher m=CalloTurn.ABC.matcher(abc(i));
-                require(m.matches(),"cache choice");
-                t.decide(abc(i),m);
-                lab.log("CDEC23 block="+blocks+" mib="+size+" task="+i+" ms="+t.decisionMs+" scores="+t.scores);
-            }
-            require(lab.loads==loads+1 && lab.fallbacks==0,"decision backend drift");
-            logs(size,2);
-            logs(size,3);
-            require(lab.loads==loads+1 && lab.fallbacks==0,"log backend drift");
-            blocks++;
+    int reused,matched,correctPrefix;
+    static String document(int group,boolean edit){
+        StringBuilder s=new StringBuilder(group==0?"Read the service log. Return only the requested HTTP status as digits.\n":
+                "Read these JavaScript definitions and evaluate the requested expression. Return only the integer.\n");
+        for(int i=0;i<24;i++){
+            int n=edit && i==0?7:i;
+            if(group==0)s.append("worker[42] job=").append(100+i)
+                    .append(" GET /health status=").append(n%5==0?503:200).append(" elapsed_ms=").append(i+2).append('\n');
+            else s.append("function item").append(i).append("(x) { return x + ").append(n).append("; }\n");
         }
+        return s.toString();
+    }
+    static String query(int group,int id){
+        return group==0?"Requested job="+(100+id):"Evaluate item"+id+"(10).";
+    }
+    String probe(int group,int id,String mode,String kind,JSONArray messages,String gold)throws Exception{
+        lab.shared=mode;
+        long start=CalloTurn.now();
+        String result=lab.infer(messages.toString());
+        boolean ok=gold.equals(ValueLab.clean(result));
+        if(ok)correctPrefix++;
+        lab.log("PREFIX24 group="+group+" id="+id+" mode="+mode+" kind="+kind+" seq="+lab.profile.sequence+
+            " ms="+lab.lastMs+" wall="+(CalloTurn.now()-start)+" first="+lab.firstMs+" decode="+lab.decodeMs+
+            " tokens="+lab.generated+" reused="+lab.lastPrefix+" right="+(ok?1:0)+" hash="+result.hashCode()+
+            " thermal="+lab.dispatchStatus+" batteryDeciC="+lab.profile.batteryTemperature()+
+            " pss="+android.os.Debug.getPss()+" free="+(lab.memory().availMem>>20));
+        return result;
+    }
+    void checkpoints()throws Exception{
+        lab.replyLimit=96;
+        for(int g=0;g<2;g++){
+            String doc=document(g,false);
+            JSONArray seed=new JSONArray().put(McpLab.msg("user",doc+query(g,1)));
+            probe(g,1,"seed","create",seed,g==0?"200":"11");
+            int pos=0;
+            for(int id:new int[]{10,17,15,12}){
+                lab.progress("Shared prefix · "+(g==0?"Service logs":"JavaScript")+" · "+(pos+1)+"/4");
+                if(pos==2){
+                    CalloTurn t=session();
+                    t.budget=16;
+                    t.decide(openQuestion(0),null);
+                    lab.log("INTERLEAVE24 group="+g+" ms="+t.decisionMs+" scores="+t.scores);
+                }
+                JSONArray input=new JSONArray().put(McpLab.msg("user",doc+query(g,id)));
+                String gold=g==0?(id%5==0?"503":"200"):Integer.toString(id+10);
+                String previous=null;
+                for(String mode:((pos+g)%2==0?new String[]{"on","off"}:new String[]{"off","on"})){
+                    String result=probe(g,id,mode,"pair",input,gold);
+                    if(mode.equals("on") && lab.lastPrefix>0)reused++;
+                    if(previous!=null && result.equals(previous))matched++;
+                    previous=result;
+                }
+                pos++;
+            }
+            JSONArray edited=new JSONArray().put(McpLab.msg("user",document(g,true)+query(g,0)));
+            String reply=probe(g,0,"on","edit",edited,g==0?"200":"17");
+            require(lab.lastPrefix==0,"stale checkpoint accepted");
+            String full=probe(g,0,"off","edit",edited,g==0?"200":"17");
+            lab.log("EDIT24 group="+g+" equal="+reply.equals(full));
+            edited.put(McpLab.msg("assistant",reply)).put(McpLab.msg("user",query(g,5)));
+            String follow=probe(g,5,"on","follow",edited,g==0?"503":"15");
+            String reference=probe(g,5,"off","follow",edited,g==0?"503":"15");
+            lab.log("FOLLOW24 group="+g+" equal="+follow.equals(reference));
+        }
+        require(reused==8 && lab.loads==1 && lab.fallbacks==0 && lab.budgets==lab.profile.sequence,"prefix coverage or backend drift");
     }
 
     void run(){
@@ -305,12 +306,12 @@ final class AnswerLab {
                 require(scored==24 && completed==76 && upstream==24 && lab.profile.sequence==calls+1,"incomplete run");
                 require(lab.budgets==lab.profile.sequence && lab.loads==1 && lab.hmx>0 && lab.fallbacks==0,"cache or engine drift");
             });
-            lab.check("40/40 · Expert cache comparison",this::caches);
-        }finally{lab.replyLimit=96;lab.budget=LabMemory.DEFAULT;}
+            lab.check("40/40 · Shared prompt comparison",this::checkpoints);
+        }finally{lab.replyLimit=96;lab.shared="on";}
     }
 
     String summary(){
-        StringBuilder s=new StringBuilder("Cache blocks "+blocks+"/6 · Adaptive "+adaptiveCorrect+"/12 · retries "+retried+"\nChoice accuracy off "+fastCorrect+"/12 · thinking "+thinkCorrect+"/12 · queue "+queuedMs+" ms\nCallo routes "+scored+"/24 · correct "+raw+" → "+guarded+" · false direct "+unsafe+
+        StringBuilder s=new StringBuilder("Prefix hits "+reused+"/8 · identical "+matched+"/8 · graded "+correctPrefix+"/26 · Adaptive "+adaptiveCorrect+"/12 · retries "+retried+"\nChoice accuracy off "+fastCorrect+"/12 · thinking "+thinkCorrect+"/12 · queue "+queuedMs+" ms\nCallo routes "+scored+"/24 · correct "+raw+" → "+guarded+" · false direct "+unsafe+
             "\nTurns "+completed+"/76 · direct "+direct+"/12 · one-pass choices "+choice+"/12 · code stops "+stopped);
         for(int g=0;g<3;g++){
             s.append("\n").append(new String[]{"Short","Choice","Code"}[g]);

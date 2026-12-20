@@ -4,6 +4,7 @@ const std = @import("std");
 pub const limit = 240;
 pub const State = struct {
     data: []u8 = &.{},
+    full: bool = false,
     used: usize = 0,
     pos: u32 = 0,
     bank: u32 = 0,
@@ -35,7 +36,7 @@ pub const State = struct {
         const banks: usize = if (e.has_mtp) 2 else 1;
         // Decisions can overwrite at most limit prompt tokens, eight prefix
         // advances and one speculative sibling. Later chat KV stays in place.
-        const kv_bytes: usize = @as(usize, @min(self.pos, limit + 9)) * e.NKV * e.HD * 2;
+        const kv_bytes: usize = @as(usize, if (self.full) self.pos else @min(self.pos, limit + 9)) * e.NKV * e.HD * 2;
         for (&e.layers) |*l| {
             if (l.b_state) |b| {
                 const size = b.len / banks;
@@ -47,6 +48,12 @@ pub const State = struct {
             }
             if (l.lab_k) |b| self.part(mode, b.ptr[0..kv_bytes]);
             if (l.lab_v) |b| self.part(mode, b.ptr[0..kv_bytes]);
+        }
+        if (self.full) {
+            const m = e.mtp.?;
+            self.part(mode, m.kc.ptr[0..kv_bytes]);
+            self.part(mode, m.vc.ptr[0..kv_bytes]);
+            self.part(mode, m.b_saved_h.ptr[0..m.b_saved_h.len]);
         }
         const n = e.b_ple_tail.len / banks;
         self.part(mode, e.b_ple_tail.ptr[n * self.bank ..][0..n]);

@@ -149,7 +149,7 @@ final class EngineSetup {
             ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
             automaticCache = mem.totalMem >= 13_500L << 20 ? 0
                     : (int) Math.max(512, Math.min(3072, (mem.availMem >> 20) - 2200));
-            if (npuChipKnown() && automaticCache > 0) automaticCache = Math.min(LabMemory.DEFAULT, automaticCache);
+            if (npuChipKnown() && automaticCache > 0) automaticCache = Math.min(1024, automaticCache);
             android.util.Log.i("LF-F2F", "expert cache " + automaticCache + " MB, free " + (mem.availMem >> 20) + " MB");
         }
         return automaticCache;
@@ -189,6 +189,7 @@ final class EngineSetup {
             else Os.unsetenv("TF_VK_Q2_PACK");
             // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
             // on the next turn. From olekslev's PR #1.
+            Os.setenv("TF_LF_SHARED", "on", true);
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
             // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android
             // closed the app in the middle of a talk (16 Dec 2026, LOW_MEMORY).

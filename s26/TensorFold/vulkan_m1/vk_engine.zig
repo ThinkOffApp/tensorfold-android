@@ -1954,6 +1954,8 @@ const LayerSets = struct {
 };
 
 const MtpSets = struct {
+    kc: VkBuf,
+    vc: VkBuf,
     b_emb: VkBuf,
     b_saved_h: VkBuf,
     s_pre_norm0: i32,
@@ -2252,6 +2254,8 @@ fn pickSafeCacheMb(_: std.Io, _: std.mem.Allocator, q4_mode: bool, hmx_prefill: 
 }
 
 pub const VkQwen4Engine = struct {
+    shared_chat: @import("labstate.zig").State = .{ .full = true },
+    shared_next: u32 = 0,
     lab_question: @import("labstate.zig").State = .{},
     lab_prefix: @import("labstate.zig").State = .{},
     lab_tokenizer: ?@import("tokenizer").Tokenizer = null,
@@ -2876,6 +2880,7 @@ pub const VkQwen4Engine = struct {
                 fc_hid_sets[s_idx] = c.tf_vk_l0_make_set_ranged(vk, c.VK_PIPE_Q8_GEMV_SN, &[_]i32{ b_mtp_hnorm.id, fc_hid.w.id, fc_hid.s.id, fc_hid.b.id, b_mtp_h.id }, &o_fh, &r_fh, 5);
             }
             mtp_sets = .{
+                .kc = b_mtp_kc, .vc = b_mtp_vc,
                 .b_emb = b_mtp_emb,
                 .b_saved_h = b_mtp_saved_h,
                 .s_pre_norm0 = c.tf_vk_l0_make_set(vk, c.VK_PIPE_MTP_PRE_NORM, &[_]i32{ b_mtp_emb.id, b_h.id, ne_w.id, nh_w.id, b_mtp_enorm.id, b_mtp_hnorm.id }, 6),
@@ -3229,6 +3234,7 @@ pub const VkQwen4Engine = struct {
     }
 
     pub fn deinit(eng: *VkQwen4Engine) void {
+        eng.shared_chat.free();
         eng.lab_prefix.free();
         eng.lab_question.free();
         if(eng.ec.lab_trace)|t| eng.a.destroy(t);

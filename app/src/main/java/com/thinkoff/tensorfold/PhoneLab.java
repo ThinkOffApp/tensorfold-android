@@ -20,13 +20,13 @@ final class PhoneLab {
  AnswerLab finals;
  CalloTurn.Capture activeCapture;
  String admission(){return finals!=null?"1/40":streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
- static String dirName(String id){return ("beta23".equals(id)?"lab23-":"beta22".equals(id)?"lab22-":"beta21".equals(id)?"lab21-":"beta20".equals(id)?"lab20-":"beta19".equals(id)?"lab19-":"final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
+ static String dirName(String id){return ("beta24".equals(id)?"lab24-":"beta23".equals(id)?"lab23-":"beta22".equals(id)?"lab22-":"beta21".equals(id)?"lab21-":"beta20".equals(id)?"lab20-":"beta19".equals(id)?"lab19-":"final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
  AlertDialog dialog;
  volatile boolean stop;
  int failures,hmx,loads;
  boolean installed,ready;
  String startupDetail="";
- PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("beta23".equals(runId))finals=new AnswerLab(this);if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
+ PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("beta24".equals(runId)){budget=1024;finals=new AnswerLab(this);}if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
  static File last(Activity a, String runId){return new File(a.getFilesDir(),dirName(runId)+".txt");}
  static void copy(Activity a, String runId){
   try{
@@ -50,7 +50,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   String base=(runId.equals("beta23") || runId.equals("beta22") || runId.equals("beta21") || runId.equals("beta20")?"LF-":runId.equals("beta19")?"LF-":runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
+   String base=(runId.equals("beta24") || runId.equals("beta23") || runId.equals("beta22") || runId.equals("beta21") || runId.equals("beta20")?"LF-":runId.equals("beta19")?"LF-":runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
    File copy=new File(dir,base+(detailed?"-profile.zip":"-test.txt"));
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
@@ -110,7 +110,7 @@ final class PhoneLab {
   ActivityManager.MemoryInfo first=memory();
   boolean packed=EngineSetup.npuChipKnown() && (first.totalMem>>20)>=10240 &&
       new File(path,"experts_q2.bin").length()==10360983552L;
-  LabMemory.Admission gate=new LabMemory.Admission(packed);
+  LabMemory.Admission gate=new LabMemory.Admission(packed,budget);
   long start=SystemClock.elapsedRealtime();
   profile.phase(admission()+" · Memory admission");
   while(!stop){
@@ -145,10 +145,10 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   int protocol=finals!=null?23:streams!=null?17:hidden==null?15:16;
-   log("LF lab v"+protocol+" pass="+runId+" build=23 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   int protocol=finals!=null?24:streams!=null?17:hidden==null?15:16;
+   log("LF lab v"+protocol+" pass="+runId+" build=24 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
-   log(finals!=null?"2048 MiB core, then isolated cache comparison. Adaptive. Callo 0.3.2. Caps 96 answers, 192 JS. No remote tools.":streams!=null?"Fixed 2048 MiB. Decode only. Both MTP lanes. Four policies, 256 tokens.":hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
+   log(finals!=null?"1024 MiB shared prefix comparison. Adaptive. Callo 0.3.2. Caps 96 answers, 192 JS. No remote tools.":streams!=null?"Fixed 2048 MiB. Decode only. Both MTP lanes. Four policies, 256 tokens.":hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
        "Fixed 2048 MiB. Layer 0 residuals. Calibration cases are synthetic. No remote tools.");
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
    profile.start();EngineBridge.reset();log("Engine reset before pass");
@@ -255,6 +255,7 @@ final class PhoneLab {
  void progress(String message){
   a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(message+"\n\nKeep this screen open.");});
  }
+ String shared="on";
  String decodeRow="";
  String infer(String input)throws Exception{
   guard();
@@ -278,7 +279,7 @@ final class PhoneLab {
   long start=SystemClock.elapsedRealtimeNanos();
   try{
    require(EngineBridge.tryGenerate(path,request,()->{EngineSetup.apply(a,true,replyLimit);
-    try{android.system.Os.setenv("TF_LF_BETA",finals==null?"0":"adaptive",true);android.system.Os.setenv("TF_VK_CACHE_MB",Integer.toString(budget),true);}
+    try{android.system.Os.setenv("TF_LF_SHARED",shared,true);android.system.Os.setenv("TF_LF_BETA",finals==null?"0":"adaptive",true);android.system.Os.setenv("TF_VK_CACHE_MB",Integer.toString(budget),true);}
     catch(android.system.ErrnoException e){throw new IllegalStateException(e);}
     LabProfile.enableTiming(true);},bytes->{
     if(ttft[0]<0)ttft[0]=(SystemClock.elapsedRealtimeNanos()-start)/1000000;
@@ -320,7 +321,7 @@ final class PhoneLab {
      if(s.startsWith("VK_PREFILL_PROF ")||s.startsWith("LAB_ALLOC ")||s.startsWith("LAB_CHUNK "))profile.nativeLine(s);
      if(s.startsWith("LAB_ALLOC ")){
       slots=ChoiceLab.field(s,"slots"); subset=ChoiceLab.field(s,"expertSubsetKiB");
-      if(FocusLab.validAllocation(s,shrunk))budgets++;
+      if(finals!=null ? slots==1092 && subset==1092L*983052L/1024 : FocusLab.validAllocation(s,shrunk))budgets++;
      }
      if(s.startsWith("LAB_CHUNK hmx=1"))hmx++;
      if(s.startsWith("VK_CHAT_WINDOW "))log(s);

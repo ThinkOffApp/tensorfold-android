@@ -392,6 +392,13 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     // Multi-turn KV/GDN prefix reuse: if the new prompt extends the exact stepped token history,
     // skip reset() and only prefill the new suffix tokens!
     var prefill_start: usize = 0;
+    // MTP absorbs the first token beyond a chunk. Include it in the key.
+    const shared_policy = if (std.c.getenv("TF_LF_SHARED")) |z| std.mem.span(z) else "on";
+    const split = decode_trial == null and eng.has_mtp and eng.mtp != null and
+        eng.prefillChunkTokens() > 0 and ids.len >= 272 and !std.mem.eql(u8, shared_policy, "off");
+    const cut_chat: usize = if (split) @min(1024, (ids.len - 16) / 64 * 64) else 0;
+    const snapshot = &eng.shared_chat;
+    const cached: usize = snapshot.len;
     const prev_len: usize = eng.stepped_len;
     const disable_reuse = blk: {
         if (std.c.getenv("TF_VK_DISABLE_PREFIX_REUSE")) |v| break :blk std.mem.span(v).len > 0 and std.mem.span(v)[0] == '1';
@@ -402,6 +409,10 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         if (eng.has_mtp) {
             try eng.mtpAbsorbSaved(ids[prefill_start]);
         }
+    } else if (split and !disable_reuse and !std.mem.eql(u8, shared_policy, "seed") and
+        cached > 0 and cached < ids.len and eng.shared_next == ids[cached] and snapshot.matches(ids[0..cached])) {
+        snapshot.restore(eng);
+        prefill_start = cached;
     } else {
         eng.reset();
     }
@@ -478,9 +489,14 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         const body_end = prefill_start + body;
         while (ck_i < body_end) {
             if (stopped.load(.acquire)) return;
-            const n = @min(chunk_max, body_end - ck_i);
+            const seed = prefill_start == 0 and cut_chat > ck_i and !disable_reuse;
+            const n = @min(chunk_max, (if (seed) cut_chat else body_end) - ck_i);
             try eng.prefillChunk(ids[ck_i .. ck_i + n], ids[ck_i + n]);
             ck_i += n;
+            if (seed and ck_i == cut_chat and eng.pos == ck_i and eng.mtp_pos == ck_i and eng.stepped_len == ck_i) {
+                snapshot.save(eng) catch { snapshot.len = 0; };
+                eng.shared_next = ids[ck_i];
+            }
         }
         chunked_tokens = body;
     }
