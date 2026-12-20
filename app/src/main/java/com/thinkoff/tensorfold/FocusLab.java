@@ -9,7 +9,7 @@ import static com.thinkoff.tensorfold.ChoiceLab.*;
 import static com.thinkoff.tensorfold.DecisionRouter.*;
 import static com.thinkoff.tensorfold.PhoneLab.require;
 
-/** Lab 13. All phases share the same engine. Only the last phase discards weights. */
+/** Lab 14. All phases share the same engine. Only the last phase discards weights. */
 final class FocusLab {
     private final PhoneLab lab;
     private final int[] total=new int[3], rawHits=new int[3], accepted=new int[3], mainHits=new int[3];
@@ -19,7 +19,8 @@ final class FocusLab {
     static final long BANK=819L<<20;
     static final int[] LENGTH={9,17,13,23,21,21,15,17,15,15,15,10,16,20,20,21,16,34,18,19,15,16,17,19};
 
-    FocusLab(PhoneLab lab){this.lab=lab;}
+    final ValueLab value;
+    FocusLab(PhoneLab lab){this.lab=lab;value=new ValueLab(this,lab);}
 
     static boolean validAllocation(String s,boolean shrunk) {
         long bytes=2184*983052L-(shrunk?BANK:0);
@@ -34,29 +35,33 @@ final class FocusLab {
             for(int format=(r==0?0:1);format<3;format++){
                 final int f=r==1?3-format:format;
                 String name=new String[]{"Original","Callosum question","Compact question"}[f];
-                lab.check(step+++"/18 · "+name+" · order "+(r+1),()->routes(f,r));
+                lab.check(step+++"/22 · "+name+" · order "+(r+1),()->routes(f,r));
             }
         }
-        lab.check("12/18 · Live routing",this::demo);
-        lab.check("13/18 · Expert input experiments",this::storage);
-        lab.check("14/18 · Hexagon and Vulkan traces",()->diagnose(0));
-        lab.check("15/18 · Reverse probe order",()->diagnose(1));
-        lab.check("16/18 · Sustained generation",this::generate);
-        lab.check("17/18 · Release upper expert weights",this::trim);
-        lab.check("18/18 · Validate",()->{
+        lab.check("12/22 · Live routing",this::demo);
+        lab.check("13/22 · Mixed requests",value::mixed);
+        lab.check("14/22 · Direct answers",value::choices);
+        lab.check("15/22 · Project repairs",value::shell);
+        lab.check("16/22 · HumanEval JS",value::coding);
+        lab.check("17/22 · Expert input experiments",this::storage);
+        lab.check("18/22 · Hexagon and Vulkan traces",()->diagnose(0));
+        lab.check("19/22 · Reverse probe order",()->diagnose(1));
+        lab.check("20/22 · Sustained generation",this::generate);
+        lab.check("21/22 · Release upper expert weights",this::trim);
+        lab.check("22/22 · Validate",()->{
             lab.log("CHECK routes="+Arrays.toString(total)+" probes="+probes+" live="+live+
                 " recovered="+recovered+" allocations="+lab.budgets+"/"+lab.profile.sequence);
             require(Arrays.equals(total,new int[]{24,72,72}),"routing coverage");
-            require(lab.profile.valid==lab.profile.decisions && lab.profile.valid==294+checks && ioRows==80 && reused==4,"decision traces");
+            require(lab.profile.valid==lab.profile.decisions && lab.profile.valid==294+checks+value.decisions && ioRows==80 && reused==4,"decision traces");
             require(lab.budgets==lab.profile.sequence && lab.loads==1,"allocations or engine reload");
             require(probes==24 && lab.hmx>0 && lab.fallbacks==0,"incomplete accelerator traces");
-            require(generations==3,"missing generation");
+            require(generations==18,"missing generation");
             require(recovered,"trim recovery missing");
         });
     }
 
-    private Row score(String tags,String input)throws Exception {
-        lab.tags=" pass=13 "+tags;
+    Row score(String tags,String input)throws Exception {
+        lab.tags=" pass=14 "+tags;
         try {
             Row row=new Row(lab.infer(input));
             String raw=row.raw;
@@ -137,7 +142,7 @@ final class FocusLab {
             if(d.route==TOOL){
                 if(id==23){McpLab.test(lab,true);ok=true;}
             }else if(id!=23){
-                lab.replyLimit=d.route==DIRECT?12:96;
+                lab.replyLimit=96;
                 try{
                     String answer=lab.infer(new JSONArray().put(McpLab.msg("user",RouteSuite.input(id))).toString());
                     ok=correctNumber(id,answer);
@@ -208,17 +213,24 @@ final class FocusLab {
     private void generate()throws Exception {
         lab.replyLimit=512;
         try {
-            for(String topic:new String[]{"ocean currents","volcanic islands","coral reefs"}){
-                String prompt="Write a detailed 1200-word science article for students about "+topic+
+            String[] topics={"ocean currents","volcanic islands","coral reefs"};
+            // Interleave each arm at the start, middle and end of a block.
+            int[][] orders={{0,1,2,3,4,5},{2,3,4,5,0,1},{4,5,0,1,2,3}};
+            for(int block=0;block<3;block++)for(int arm:orders[block]){
+                String prompt="Write a detailed 1200-word science article for students about "+topics[block]+
                     ". Begin directly with the article and include examples in each section.";
-                lab.infer(new JSONArray().put(McpLab.msg("user",prompt)).toString());
+                String input=new JSONArray().put(McpLab.msg("user",prompt)).toString();
+                lab.progress("Sustained generation · "+(generations+1)+"/18");
+                lab.infer("[{\"lab_decode\":"+arm+","+input.substring(2));
                 int n=lab.generated,ms=lab.decodeMs;
-                lab.log("SUSTAINED index="+generations+" seq="+lab.profile.sequence+" generated="+n+
-                    " decode_ms="+ms+" first_callback_ms="+lab.firstMs+" total_ms="+lab.lastMs+
-                    " reuse="+lab.lastPrefix+" thermal="+lab.dispatchStatus);
-                require(n>1 && n<=512 && ms>0 && lab.firstMs>=0,"missing generation timing");
-                intervals+=n-1;
-                decodeTime+=ms;
+                lab.log("SUSTAINED index="+generations+" block="+block+" cap="+lab.replyLimit+
+                    " seq="+lab.profile.sequence+" generated="+n+" decode_ms="+ms+
+                    " first_callback_ms="+lab.firstMs+" total_ms="+lab.lastMs+
+                    " reuse="+lab.lastPrefix+" thermal="+lab.dispatchStatus+" "+lab.decodeRow);
+                require(n>1 && n<=512 && ms>0 && lab.firstMs>=0 && lab.lastPrefix==0,"missing generation timing");
+                require(field(lab.decodeRow,"arm")==arm && field(lab.decodeRow,"pf")==new int[]{2,0,1,4,2,2}[arm]
+                    && field(lab.decodeRow,"lru")== (arm==5?1:0) && field(lab.decodeRow,"draft")== (arm==4?0:1),"decode configuration");
+                if(arm==0){intervals+=n-1;decodeTime+=ms;}
                 generations++;
             }
         } finally {lab.replyLimit=96;}
@@ -263,6 +275,6 @@ final class FocusLab {
         String[] names={"Original","Callosum","Compact"};
         for(int i=0;i<3;i++)s.append("\n").append(names[i]).append("  ").append(rawHits[i]).append(" / ")
             .append(accepted[i]).append(" / ").append(total[i]).append("  · main ").append(mainHits[i]).append("/").append(i==0?8:24);
-        return s+"\nGeneration "+generations+"/3 · "+(decodeTime>0?Math.round(10000.0*intervals/decodeTime)/10.0:0)+" tok/s"+"\nFull rechecks "+checks+" · prefix hits "+reused+"/4 · I/O "+ioRows+"/80\nLive routes and answers "+live+"/3\nProbes "+probes+"/24\n819 MiB trim "+(recovered?"verified":"unverified");
+        return s+value.summary()+"\nDecode trials "+generations+"/18 · control "+(decodeTime>0?Math.round(10000.0*intervals/decodeTime)/10.0:0)+" tok/s"+"\nFull rechecks "+checks+" · prefix hits "+reused+"/4 · I/O "+ioRows+"/80\nLive routes and answers "+live+"/3\nProbes "+probes+"/24\n819 MiB trim "+(recovered?"verified":"unverified");
     }
 }

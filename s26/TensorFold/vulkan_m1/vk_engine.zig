@@ -551,6 +551,9 @@ fn preadAlignedIntoScratch(fd: std.c.fd_t, len: usize, off: u64, scratch: []alig
 
 const ExpertCache = struct {
     fn trace(ec:*ExpertCache,layer:usize,ids:[]const u32)void{
+        if (ec.decode_stats) |stats| {
+            for (ids) |id| stats.retire(layer*256+id, true);
+        }
         if (!ec.lab_record) return;
         const t = ec.lab_trace orelse return;
         const start = t.refs;
@@ -571,6 +574,7 @@ const ExpertCache = struct {
 
     lab_trace: ?*@import("labcache.zig").Trace = null,
     lab_record: bool = false,
+    decode_stats: ?*@import("labdecode.zig").Stats = null,
     lab_agree: bool = false,
     lab_decay: u64 = 90,
     lab_unique: bool = false,
@@ -1535,7 +1539,8 @@ const ExpertCache = struct {
                 pslot = ec.evictVictim(&protected);
                 const psu: usize = @intCast(pslot);
                 if (ec.slot_key[psu] >= 0) {
-                    ec.key_to_slot[@intCast(ec.slot_key[psu])] = -1;
+                    if (ec.decode_stats) |stats| stats.retire(@intCast(ec.slot_key[psu]), false);
+                ec.key_to_slot[@intCast(ec.slot_key[psu])] = -1;
                 }
                 ec.slot_key[psu] = @intCast(key);
                 ec.key_to_slot[key] = pslot;
@@ -1610,7 +1615,8 @@ const ExpertCache = struct {
                 pslot = ec.evictVictim(protected[0..n_uniq]);
                 const psu: usize = @intCast(pslot);
                 if (ec.slot_key[psu] >= 0) {
-                    ec.key_to_slot[@intCast(ec.slot_key[psu])] = -1;
+                    if (ec.decode_stats) |stats| stats.retire(@intCast(ec.slot_key[psu]), false);
+                ec.key_to_slot[@intCast(ec.slot_key[psu])] = -1;
                 }
                 ec.slot_key[psu] = @intCast(key);
                 ec.key_to_slot[key] = pslot;
@@ -1668,6 +1674,7 @@ const ExpertCache = struct {
             const psu: usize = @intCast(pslot);
             if (ec.pinned[psu]) return error.ExpertCacheTooSmall;
             if (ec.slot_key[psu] >= 0) {
+                if (ec.decode_stats) |stats| stats.retire(@intCast(ec.slot_key[psu]), false);
                 ec.key_to_slot[@intCast(ec.slot_key[psu])] = -1;
             }
             ec.slot_key[psu] = @intCast(key);
@@ -1747,6 +1754,7 @@ const ExpertCache = struct {
             const pslot = ec.evictVictim(pf_prot[0..pcnt]);
             const psu: usize = @intCast(pslot);
             if (ec.slot_key[psu] >= 0) {
+                if (ec.decode_stats) |stats| stats.retire(@intCast(ec.slot_key[psu]), false);
                 ec.key_to_slot[@intCast(ec.slot_key[psu])] = -1;
             }
             ec.slot_key[psu] = @intCast(key);
@@ -1759,6 +1767,7 @@ const ExpertCache = struct {
             }
             ec.enqueueExpert(next_layer, eid, psu, false, &n_jobs);
             if (ec.lab_record) ec.lab_trace.?.predict(key);
+            if (ec.decode_stats) |stats| stats.issue(key);
             n_pf += 1;
             ec.loads += 1;
         }
@@ -3612,6 +3621,13 @@ pub const VkQwen4Engine = struct {
         return freed;
     }
 
+    fn probeInput(eng: *VkQwen4Engine, data: []const u8, lanes: usize) void {
+        for (0..lanes) |lane| {
+            const off = lane*eng.W*2;
+            std.debug.print("LAB_INPUT lane={d} emb={x}\n", .{lane,std.hash.Wyhash.hash(0,data[off..][0..eng.W*2])});
+        }
+    }
+
     fn probePair(eng: *VkQwen4Engine, layer: usize, idx: usize, lanes: usize, h: VkBuf, mix: VkBuf, router: VkBuf, picks: VkBuf) void {
         if (eng.NE != 256 or eng.TK != 8) return;
         for (0..lanes) |lane| {
@@ -3628,6 +3644,10 @@ pub const VkQwen4Engine = struct {
             var sorted: [8]u32 = chosen[0..8].*;
             std.mem.sort(u32, &sorted, {}, std.sort.asc(u32));
             const fp = std.hash.Wyhash.hash;
+            if (layer == 0) {
+                const hex = std.fmt.bytesToHex(std.mem.sliceAsBytes(scores)[0..1024].*, .lower);
+                std.debug.print("LAB_ROUTER lane={d} scores={s}\n", .{lane,&hex});
+            }
             const hs = h.ptr[n*eng.W*2..][0..eng.W*2];
             const ms = mix.ptr[n*eng.D*2..][0..eng.D*2];
             std.debug.print("LAB_LAYER layer={d} lane={d} hidden={x} mixed={x} logits={x} picks={x} members={x} gap={d:.8} e97={d:.8} floor={d:.8}\n", .{layer,lane,fp(0,hs),fp(0,ms),fp(0,std.mem.sliceAsBytes(scores)),fp(0,std.mem.sliceAsBytes(chosen)),fp(0,std.mem.sliceAsBytes(&sorted)),inside-outside,scores[97],inside});
@@ -3663,6 +3683,8 @@ pub const VkQwen4Engine = struct {
         }
 
         if (c.tf_vk_l0_begin(eng.vk) != 0) return error.VkBeginFailed;
+        if (eng.lab_probe and want_logits and (eng.pos == 89 or eng.pos == 91 or eng.pos == 94))
+            eng.probeInput(eng.b_h.ptr[0..4*eng.W], if (eng.pos == 94) 2 else 1);
         eng.recordFrontM2(eng.layers[0]);
         if (c.tf_vk_l0_submit_wait(eng.vk) != 0) return error.VkSubmitFailed;
 
@@ -4102,6 +4124,9 @@ pub const VkQwen4Engine = struct {
         }
         const t_ple_ns: u64 = if (do_prof) nowNs() - t_ple0 else 0;
 
+        if (eng.lab_probe and eng.lab_variant & 1 != 0 and ut == 2 and
+            ((pos0 == 58 and toks.len == 38) or (pos0 == 75 and (toks.len == 16 or toks.len == 18))))
+            eng.probeInput(ck.b_h.ptr[(n_units-1)*ck.h_bytes..][0..4*eng.W], if (pos0 == 75) 1 else 2);
         const saved_pf = eng.pf_max;
         eng.pf_max = 0; // no next-layer prefetch inside a chunk (it only warms the cache)
         defer eng.pf_max = saved_pf;

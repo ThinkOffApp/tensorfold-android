@@ -60,3 +60,16 @@ int tf_vk_l0_submit_async(void *ctx) { return plain ? plain_tf_vk_l0_submit_asyn
 int plain_tf_vk_l0_wait(void *ctx);
 int trained_tf_vk_l0_wait(void *ctx);
 int tf_vk_l0_wait(void *ctx) { return plain ? plain_tf_vk_l0_wait(ctx) : trained_tf_vk_l0_wait(ctx); }
+
+#include <stdio.h>
+#include <inttypes.h>
+int64_t lf_read_bytes(void) {
+    FILE *f = fopen("/proc/self/io", "r");
+    if (!f) return -1;
+    char line[128];
+    int64_t bytes = -1;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "read_bytes: %" SCNd64, &bytes) == 1) break;
+    fclose(f);
+    return bytes;
+}

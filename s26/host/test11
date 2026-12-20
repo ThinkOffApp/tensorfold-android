@@ -7,6 +7,6 @@ trap 'rm -rf "$tmp"' EXIT
 echo 'package android.os; public class Debug { public static long getPss(){return 0;} }' > "$tmp/Debug.java"
 echo 'package android.os; public class SystemClock { public static long elapsedRealtime(){return 0;} public static long elapsedRealtimeNanos(){return 0;} public static void sleep(long t){} }' > "$tmp/SystemClock.java"
 javac -cp app/libs/json.jar -d "$tmp" "$tmp/Debug.java" "$tmp/SystemClock.java" s26/host/Sim11.java \
-    "$j"/ChoiceLab.java "$j"/TrialLab.java "$j"/RouteCases.java "$j"/RouteSuite.java "$j"/DecisionRouter.java "$j"/FocusLab.java
+    "$j"/ChoiceLab.java "$j"/TrialLab.java "$j"/RouteCases.java "$j"/RouteSuite.java "$j"/DecisionRouter.java "$j"/FocusLab.java "$j"/ValueLab.java "$j"/DirectAnswer.java "$j"/ShellLab.java
 java -cp "$tmp:app/libs/json.jar" com.thinkoff.tensorfold.Sim11 "$tmp/sim.zip"
 python3 -B s26/tools/test11.py "$tmp/sim.zip"

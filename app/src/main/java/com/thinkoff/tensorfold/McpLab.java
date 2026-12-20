@@ -1,6 +1,7 @@
 package com.thinkoff.tensorfold;
 import org.json.*;
 final class McpLab {
+ static final String TIME_SCHEMA="[{\"type\": \"function\", \"function\": {\"name\": \"mcp_time\", \"description\": \"Get current time in UTC\", \"parameters\": {\"type\": \"object\", \"properties\": {\"timezone\": {\"type\": \"string\"}}, \"required\": [\"timezone\"]}}}]";
  static final String sample="<tool_call>\n<function=mcp_time>\n<parameter=timezone>\nUTC\n</parameter>\n</function>\n</tool_call>";
  static JSONObject msg(String role,String text)throws Exception{return new JSONObject().put("role",role).put("content",text);}
  static void test(PhoneLab lab,boolean live)throws Exception{

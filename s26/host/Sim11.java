@@ -9,7 +9,7 @@ import org.json.*;
 public class Sim11 {
     public static void main(String[] args)throws Exception {
         PhoneLab lab=new PhoneLab();
-        lab.log("LF lab v13 synthetic");
+        lab.log("LF lab v14 synthetic");
         new FocusLab(lab).run();
         lab.log("Structural failures: 0");
         lab.log("Engine initializations: 1");
@@ -34,7 +34,35 @@ class EngineBridge {
         return 819L<<20;
     }
 }
+class AgentTools {
+    static String systemBlock(Date d){return "tools";}
+    static class Parsed {List<Call> calls=new ArrayList<>();}
+    static class Call { String name; Map<String,String> args;
+        JSONObject toJson(){return new JSONObject();} }
+    static Parsed parse(String answer){return new Parsed();}
+}
+class Remote {
+    Remote(String a,String b){}
+    List<String> list(){return List.of("time");}
+    String invoke(String a,String b){return "";}
+}
+class LoopMcp implements AutoCloseable {
+    String url=""; int calls,authenticated;
+    public void close(){}
+}
+class CodeLab {
+    static void run(ValueLab v)throws Exception{
+        v.lab.replyLimit=192;
+        for(int i:new int[]{0,3,7}){
+            v.begin(3,i,0);v.text("js");
+            v.lab.log("HUMANEVAL task="+i+" status=unscored tests="+(i==0?7:i==3?6:4));
+            v.end(false);
+        }
+        v.lab.replyLimit=96;
+    }
+}
 class McpLab {
+    static String TIME_SCHEMA="[]";
     static void test(PhoneLab lab,boolean live){}
     static JSONObject msg(String role,String text)throws Exception {
         return new JSONObject().put("role",role).put("content",text);
@@ -43,6 +71,10 @@ class McpLab {
 class PhoneLab {
     int layers,loads=1,hmx,budgets,fallbacks,replyLimit=96,lastPrefix=40,controlReuse=40;
     long lastMs=1;
+    String decodeRow="";
+    PhoneLab a=this;
+    File getCacheDir(){return new File(System.getProperty("java.io.tmpdir"));}
+    static byte[] read(InputStream in)throws IOException{return in.readAllBytes();}
     String baseline="43",tags="";
     BitSet layerKeys=new BitSet();
     boolean shrunk;
@@ -62,14 +94,29 @@ class PhoneLab {
     }
     static void require(boolean b,String message)throws IOException{if(!b)throw new IOException(message);}
     void log(String line){log.append(line).append('\n');}
+    void progress(String s){}
     void guard(){}
     void pressureCheck(){}
     String chat(){return "42";}
-    String continued(){return baseline;}
+    String continued(){lastPrefix=40;return baseline;}
     int generated=512,decodeMs=50000,firstMs=1000,dispatchStatus=0;
     String infer(String input)throws Exception {
-        if(tags.isEmpty() && input.contains("science article")){profile.sequence++;budgets++;lastMs=51000;return "article";}
-        if(tags.isEmpty())return input.contains("multiply")?"100":"42";
+        if(tags.isEmpty()){
+            int seq=++profile.sequence;
+            budgets++;
+            generated=1;
+            lastMs=1;
+            if(input.contains("science article")){
+                int arm=new JSONArray(input).getJSONObject(0).getInt("lab_decode");
+                generated=512;lastMs=51000;lastPrefix=0;
+                decodeRow="arm="+arm+" pf="+new int[]{2,0,1,4,2,2}[arm]+" draft="+(arm==4?0:1)+
+                    " lru="+(arm==5?1:0)+" hits=10 misses=5 loads=5 issued=0 used=0 evicted=0 pending=0 readBytes=5000000 accepted=0 rejected=0 outputHash=af";
+            }
+            log("seq="+seq+" cap="+replyLimit+" first_callback_ms=1");
+            if(input.contains("check"))return "C";
+            return input.contains("multiply")?"100":input.contains("17 plus")?"42":"A";
+        }
+        if(tags.contains("kind=9") && System.getenv("LF_PROMPTS")!=null)System.out.println(input);
         int n=++profile.sequence;
         profile.sample("before",false);
         profile.sample("after",false);
@@ -96,6 +143,10 @@ class PhoneLab {
         nativeLog.append(prefix+profile.lastAllocation+"\n");
         layerKeys.clear();
         if(k==4){
+            for(int lane=0;lane<(i==7?2:1);lane++){
+                nativeLog.append(prefix+"LAB_INPUT lane="+lane+" emb=fa\n");
+                nativeLog.append(prefix+"LAB_ROUTER lane="+lane+" scores="+"0".repeat(2048)+"\n");
+            }
             for(int l=0;l<40;l++)for(int lane=0;lane<(i==7?2:1);lane++){
                 layers++;
                 layerKeys.set(40*lane+l);
@@ -113,7 +164,7 @@ class PhoneLab {
             " pad="+(length%2*v)+" top="+(32+label)+" savedChat=40 refs=1 hits=0 misses=1 depth=0 replay=0"+
             " ioMode="+mode+" ioCap="+((mode&4)==0?8:6)+" vectored="+(mode&1)+" retried=0 questionKiB=64000 verification="+(verify?1:0)+
             " uniqueCredit=0 fallback=0 merged=0 overlap=0";
-        log(prefix+"wall_ms=1"+tags+" requestedMiB=2048 thermalStart=0 "+result);
+        log(prefix+"cap="+replyLimit+" wall_ms=1"+tags+" requestedMiB=2048 thermalStart=0 "+result);
         DataOutputStream bin=new DataOutputStream(trace);
         byte[] data={1,(byte)128};
         CRC32 crc=new CRC32();crc.update(data);

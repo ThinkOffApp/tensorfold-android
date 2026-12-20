@@ -59,6 +59,8 @@ export fn tf_vk_chat_generate_messages(model: [*:0]const u8, messages: [*]const 
     return generateMessagesEntry(model, messages, len, callback, ctx, true);
 }
 
+extern fn lf_read_bytes() i64;
+threadlocal var decode_trial: ?u8 = null;
 threadlocal var lab_choice: bool = false;
 threadlocal var lab_cut: i32 = 0;
 threadlocal var lab_gpu: bool = false;
@@ -85,6 +87,12 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
     defer threaded.deinit();
     lab_choice = std.mem.startsWith(u8, messages[0..len], "[{\"lab_choice\":true,");
     defer lab_choice = false;
+    const marker = "[{\"lab_decode\":";
+    defer decode_trial = null;
+    if (std.mem.startsWith(u8, messages[0..len], marker)) {
+        if (len < marker.len + 2 or messages[marker.len+1] != ',' or messages[marker.len] < '0' or messages[marker.len] > '5') return 1;
+        decode_trial = messages[marker.len] - '0';
+    }
     lab_tools = std.mem.indexOf(u8, messages[0..len], "\"lab_tools\"") != null;
     defer lab_tools = false;
     if (lab_choice) {
@@ -314,6 +322,11 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         256;
     if (max_tokens_req == 0 or max_tokens_req > 2048) return error.InvalidSteps;
     const ctx_room: usize = if (@as(usize, want_max_ctx) > ids.len + 2) @as(usize, want_max_ctx) - ids.len - 2 else 1;
+    // Keep prefill and MTP allocation identical. Arm 4 suppresses only drafting
+    // and uses the engine's existing single-token step on the paired pipeline.
+    const draft = decode_trial != 4;
+    if (decode_trial != null and !eng.has_mtp) return error.MissingMtp;
+    defer if (!draft) { eng.reset(); };
     const max_tokens: usize = @min(max_tokens_req, ctx_room);
 
     // Multi-turn KV/GDN prefix reuse: if the new prompt extends the exact stepped token history,
@@ -324,7 +337,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         if (std.c.getenv("TF_VK_DISABLE_PREFIX_REUSE")) |v| break :blk std.mem.span(v).len > 0 and std.mem.span(v)[0] == '1';
         break :blk false;
     };
-    if (!disable_reuse and prev_len > 0 and ids.len > prev_len and std.mem.eql(u32, ids[0..prev_len], eng.stepped_ids[0..prev_len]) and (!eng.has_mtp or eng.mtp_pos + 1 == prev_len)) {
+    if (decode_trial == null and !disable_reuse and prev_len > 0 and ids.len > prev_len and std.mem.eql(u32, ids[0..prev_len], eng.stepped_ids[0..prev_len]) and (!eng.has_mtp or eng.mtp_pos + 1 == prev_len)) {
         prefill_start = prev_len;
         if (eng.has_mtp) {
             try eng.mtpAbsorbSaved(ids[prefill_start]);
@@ -436,7 +449,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
                 i += 1;
             }
         }
-        if (!isEos(next_tok, eos_im_end, eos_eot) and max_tokens > 1) {
+        if (draft and !isEos(next_tok, eos_im_end, eos_eot) and max_tokens > 1) {
             draft_tok = try eng.mtpDraft(last_stream_idx, next_tok);
             has_draft = true;
         } else {
@@ -475,7 +488,25 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const acc0 = eng.mtp_accepted;
     const rej0 = eng.mtp_rejected;
 
-    if (eng.has_mtp) {
+    var stats: @import("labdecode.zig").Stats = .{};
+    const pf0 = eng.pf_max;
+    const lfu0 = eng.ec.evict_lfu;
+    const hits0 = eng.ec.hits;
+    const misses0 = eng.ec.misses;
+    const loads0 = eng.ec.loads;
+    if (decode_trial) |arm| {
+        const depths = [_]usize{2,0,1,4,2,2};
+        eng.pf_max = depths[arm];
+        eng.ec.evict_lfu = arm != 5;
+        eng.ec.decode_stats = &stats;
+    }
+    defer {
+        eng.pf_max = pf0;
+        eng.ec.evict_lfu = lfu0;
+        eng.ec.decode_stats = null;
+    }
+    const io0 = if (decode_trial != null) lf_read_bytes() else -1;
+    if (eng.has_mtp and draft) {
         while (generated.items.len < max_tokens) {
             if (stopped.load(.acquire)) break;
             if (isEos(next_tok, eos_im_end, eos_eot)) break;
@@ -565,6 +596,16 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const dec_tps: f64 = if (gen_n > 1 and dec_ms > 0) @as(f64, @floatFromInt(gen_n - 1)) * 1000.0 / @as(f64, @floatFromInt(dec_ms)) else 0.0;
     const t_acc = eng.mtp_accepted - acc0;
     const t_rej = eng.mtp_rejected - rej0;
+    if (decode_trial) |arm| {
+        const io1 = lf_read_bytes();
+        const bytes: i64 = if (io0 >= 0 and io1 >= io0) io1-io0 else -1;
+        std.debug.print("LAB_DECODE arm={d} pf={d} draft={d} lru={d} hits={d} misses={d} loads={d} issued={d} used={d} evicted={d} pending={d} readBytes={d} accepted={d} rejected={d} outputHash={x}\n", .{
+            arm,eng.pf_max,@intFromBool(draft),@intFromBool(!eng.ec.evict_lfu),
+            eng.ec.hits-hits0,eng.ec.misses-misses0,eng.ec.loads-loads0,
+            stats.issued,stats.consumed,stats.discarded,stats.pending.count(),bytes,t_acc,t_rej,
+            std.hash.Wyhash.hash(0,std.mem.sliceAsBytes(generated.items)),
+        });
+    }
     if (n_tok_ns >= 512) {
         const dt_first = @as(f64, @floatFromInt(tok_ns[255] -| tok_ns[0])) / 1e9;
         const dt_last = @as(f64, @floatFromInt(tok_ns[n_tok_ns - 1] -| tok_ns[n_tok_ns - 256])) / 1e9;

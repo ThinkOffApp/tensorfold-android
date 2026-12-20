@@ -21,7 +21,7 @@ final class PhoneLab {
  boolean installed,ready;
  String startupDetail="";
  PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
- static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab13-"+runId+".txt");}
+ static File last(Activity a, String runId){return new File(a.getFilesDir(),"lab14-"+runId+".txt");}
  static void copy(Activity a, String runId){
   try{
    String report=new String(Files.readAllBytes(last(a,runId).toPath()),StandardCharsets.UTF_8);
@@ -44,7 +44,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   File copy=new File(dir,detailed?"LF-Lab13-"+runId+"-profile.zip":"LF-Lab13-"+runId+"-test.txt");
+   File copy=new File(dir,detailed?"LF-Lab14-"+runId+"-profile.zip":"LF-Lab14-"+runId+"-test.txt");
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
    Intent i=new Intent(Intent.ACTION_SEND).setType(detailed?"application/zip":"text/plain").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -105,7 +105,7 @@ final class PhoneLab {
       new File(path,"experts_q2.bin").length()==10360983552L;
   LabMemory.Admission gate=new LabMemory.Admission(packed);
   long start=SystemClock.elapsedRealtime();
-  profile.phase("2/18 · Memory admission");
+  profile.phase("2/22 · Memory admission");
   while(!stop){
    guard();
    ActivityManager.MemoryInfo m=memory();
@@ -126,7 +126,7 @@ final class PhoneLab {
     profile.sample("admission_timeout",true);
     return false;
    }
-   String progress="2/18 · Qwen4 files verified. Checking memory.\n\n"+startupDetail+
+   String progress="2/22 · Qwen4 files verified. Checking memory.\n\n"+startupDetail+
        "\nStable samples "+gate.stable+"/"+LabMemory.Admission.SAMPLES+
        " · Retrying for up to "+(LabMemory.Admission.WAIT_SECONDS-elapsed/1000)+" s";
    a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(progress);});
@@ -138,14 +138,14 @@ final class PhoneLab {
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   log("LF lab v13 pass="+runId+" build=13 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   log("LF lab v14 pass="+runId+" build=14 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
    log("Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.");
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
    profile.start();EngineBridge.reset();log("Engine reset before pass");
    McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->{try{log("operations="+target.remote.list().size());}catch(Exception e){throw new IOException("Remote discovery failed");}});
-   check("1/18 · MCP discovery and lookup",()->McpLab.test(this,false));
-   check("2/18 · Qwen4 installation",()->{
+   check("1/22 · MCP discovery and lookup",()->McpLab.test(this,false));
+   check("2/22 · Qwen4 installation",()->{
     JSONArray files=new JSONObject(new String(read(a.getAssets().open("qwen4.manifest.json")),"UTF-8")).getJSONArray("files");
     for(int i=0;i<files.length();i++){
      JSONObject f=files.getJSONObject(i);
@@ -155,7 +155,7 @@ final class PhoneLab {
    });
    if(installed && !stop)ready=awaitMemory();
    if(ready && !stop){
-    check("3/18 · Qwen4 MCP round trips",()->{
+    check("3/22 · Qwen4 MCP round trips",()->{
      for(int n=0;n<3;n++){
       guard();
       long start=SystemClock.elapsedRealtime();
@@ -163,9 +163,9 @@ final class PhoneLab {
       log("MCP_LIVE index="+n+" elapsed_ms="+(SystemClock.elapsedRealtime()-start));
      }
     });
-    check("4/18 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
+    check("4/22 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
     suite.run();
-   }else log("SKIP 3–18. "+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
+   }else log("SKIP 3–22. "+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
 
    if(profile.lastAllocation!=null) log(profile.lastAllocation);
    log(profile.summary());
@@ -233,16 +233,20 @@ final class PhoneLab {
  }
  long firstMs;
  int generated,decodeMs;
+ void progress(String message){
+  a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(message+"\n\nKeep this screen open.");});
+ }
+ String decodeRow="";
  String infer(String input)throws Exception{
   guard();
   pressureCheck();
   dispatchStatus=profile.thermal();
   layerKeys.clear();
   String request=TrialLab.adaptive(input,dispatchStatus);
-  String meta=tags+" requestedMiB="+budget+" thermalStart="+dispatchStatus;
+  String meta=tags+" requestedMiB="+budget+" cap="+replyLimit+" thermalStart="+dispatchStatus;
   byte[][] traceData={null};
   File stderr=new File(a.getCacheDir(),"engine-stderr.log");
-  long pos=stderr.length();lastPrefix=0;generated=decodeMs=-1;
+  long pos=stderr.length();lastPrefix=0;decodeRow="";generated=decodeMs=-1;
   String[] result={""};long[] ttft={-1};
   if(!input.startsWith("[{\"lab_choice\""))log("request "+input);
   profile.sequence++;
@@ -280,6 +284,8 @@ final class PhoneLab {
     BufferedReader r=new BufferedReader(new InputStreamReader(stream,StandardCharsets.UTF_8));
     String s;
     while((s=r.readLine())!=null){
+     if(s.startsWith("LAB_INPUT ")||s.startsWith("LAB_ROUTER "))profile.nativeLine(s);
+     if(s.startsWith("LAB_DECODE "))decodeRow=s.substring(11);
      if(s.startsWith("LAB_LAYER ")){
       layers++;profile.nativeLine(s);
       int layer=ChoiceLab.field(s,"layer"),lane=ChoiceLab.field(s,"lane");

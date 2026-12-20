@@ -1,4 +1,4 @@
-"""Run on one Lab 11, 12 or 13 archive. Write decision CSV on stdout and diagnostics on stderr."""
+"""Run on one Lab 11 through 14 archive. Write decision CSV on stdout and diagnostics on stderr."""
 import csv
 import itertools
 import json
@@ -59,8 +59,8 @@ def analyze(path):
             require(z.getinfo(name).file_size<=32*1024**2,name)
             return z.read(name)
         lines=read('lab.txt').decode().splitlines()
-        version=13 if lines[0].startswith("LF lab v13 ") else 12 if lines[0].startswith('LF lab v12 ') else 11
-        require(lines[0].startswith(f'LF lab v{version} '),'Expected a Lab 11, 12 or 13 profile')
+        version=14 if lines[0].startswith("LF lab v14 ") else 13 if lines[0].startswith("LF lab v13 ") else 12 if lines[0].startswith('LF lab v12 ') else 11
+        require(lines[0].startswith(f'LF lab v{version} '),'Expected a Lab 11 through 14 profile')
         log(lines[0])
         for line in lines:
             if line.startswith(('ADMISSION ', 'PRESSURE ', 'SKIP ', 'FAIL ')):log(line)
@@ -114,7 +114,7 @@ def analyze(path):
         require(min(p)>=0 and abs(sum(p)-1)<1e-5 and 0<=mass<=1.00001,'invalid scores')
         x.update(p0=p[0],p1=p[1],p2=p[2],mass=mass)
         if version>=12:
-            require(x['ioMode']==(x['mode'] if k==7 else 0) and x['verification' if version==13 else 'transient']==int(k==8),'leaked experimental mode')
+            require(x['ioMode']==(x['mode'] if k==7 else 0) and x['verification' if version>=13 else 'transient']==int(k==8),'leaked experimental mode')
         if k in (0,1,2):
             f,r,i=x['format'],x['rotation'],x['id']
             result=classify(x,p,mass)
@@ -143,7 +143,7 @@ def analyze(path):
             first=decisions[parent]
             v=checks.pop(parent)
             require(first.get('needs_check') and x['id']==first['id'] and x['rotation']==first['rotation']
-                    and v['seq']==n==parent+1 and x['reuse']==(59 if version==13 else 0) and x['suffix']==LENGTH[x['id']]+64,'check context')
+                    and v['seq']==n==parent+1 and x['reuse']==(59 if version>=13 else 0) and x['suffix']==LENGTH[x['id']]+64,'check context')
             x['format']=1
             x.update(classify(x,p,mass))
             require(v['route']==x['route'] and v['total_ms']==first['wall_ms']+x['wall_ms'],'verification outcome')
@@ -162,6 +162,8 @@ def analyze(path):
                         x['direct']==x['variant']==v%2 and x['pad']==(v%2)*(x['suffix']%2)
                         and x['replay']==x['depth']==0,'probe activation')
                 probes[key]=x
+        elif k==9 and version==14:
+            require(x['variant']==0 and x['direct']==0,'task configuration')
         elif k==5:
             stage=x['stage']
             require(stage not in shrink and x['suffix']==38 and x['hmx']>0 and (stage==0 or x['reuse']==58),'trim state')
@@ -195,9 +197,9 @@ def analyze(path):
         snapshots=[x for x in decisions.values() if x['kind']==6]
         def signature(x):return tuple(x[k] for k in ('p0','p1','p2','mass','top'))
         require([x['stage'] for x in snapshots]==[0,1] and signature(snapshots[0])==signature(snapshots[1]),'live prefix replay')
-        modes=(0,1) if version==13 else (0,1,2,4,7)
+        modes=(0,1) if version>=13 else (0,1,2,4,7)
         io=[x for x in decisions.values() if x['kind']==7]
-        require([(x['rep'],x['mode'],x['id']) for x in io]==[(r,m,i) for r in range(10 if version==13 else 2)
+        require([(x['rep'],x['mode'],x['id']) for x in io]==[(r,m,i) for r in range(10 if version>=13 else 2)
             for m in (modes if r%2==0 else modes[::-1]) for i in (0,9,14,17)],'I/O schedule')
         for i in (0,9,14,17):
             require(len({signature(x) for x in io if x['id']==i})==1,'I/O score drift')
@@ -206,7 +208,7 @@ def analyze(path):
             done=sum(x['vectored'] for x in g)
             log('I/O mode',mode,'median ms',statistics.median(x['wall_ms'] for x in g),'vector reads',done,
                 'retries',sum(x['retried'] for x in g),'unexercised' if mode&1 and not done else '')
-        if version==13:
+        if version>=13:
             verify=[x for x in decisions.values() if x['kind']==8]
             require(all(x['questionKiB']>0 for x in verify),'missing question cache')
             log('Full prefix hits',len(verify),'verification ms',[x['wall_ms'] for x in verify])
@@ -218,19 +220,25 @@ def analyze(path):
             p=min(1,2*sum(math.comb(n,i) for i in range(min(w,n-w)+1))/2**n)
             log('Direct read savings per four prompts (ms)',wins,'wins',w,'non-ties',n,
                 'exploratory two-sided sign p assuming independent blocks',p)
-            runs=[fields(l) for l in lines if l.startswith('SUSTAINED ')]
-            require([r['index'] for r in runs]==[0,1,2] and len({r['seq'] for r in runs})==3,'generation coverage')
-            for r in runs:
-                require(1<r['generated']<=512 and 0<r['decode_ms']<=r['total_ms']
-                        and 0<=r['first_callback_ms']<=r['total_ms'],'generation timing')
-                log('Generation',r,'tok/s',1000*(r['generated']-1)/r['decode_ms'])
-            log('Weighted decode tok/s',1000*sum(r['generated']-1 for r in runs)/sum(r['decode_ms'] for r in runs))
-            for line in lines:
-                if line.startswith('VK_CHAT_WINDOW '):log(line)
+            if version==14:
+                import lab14
+                lab14.tasks(lines,decisions)
+                lab14.decode(lines)
+                lab14.layer_zero(native,probes)
+            else:
+                runs=[fields(l) for l in lines if l.startswith('SUSTAINED ')]
+                require([r['index'] for r in runs]==[0,1,2] and len({r['seq'] for r in runs})==3,'generation coverage')
+                for r in runs:
+                    require(1<r['generated']<=512 and 0<r['decode_ms']<=r['total_ms']
+                            and 0<=r['first_callback_ms']<=r['total_ms'],'generation timing')
+                    log('Generation',r,'tok/s',1000*(r['generated']-1)/r['decode_ms'])
+                log('Weighted decode tok/s',1000*sum(r['generated']-1 for r in runs)/sum(r['decode_ms'] for r in runs))
+                for line in lines:
+                    if line.startswith('VK_CHAT_WINDOW '):log(line)
         g=[x for x in accuracy.values() if x['format']==2]
         log('Compact incl verification, checks',sum(x.get('needs_check',0) for x in g),
             'mean ms',statistics.mean(x['route_ms'] for x in g),'p95 ms',sorted(x['route_ms'] for x in g)[math.ceil(.95*len(g))-1])
-        target=(294 if version==13 else 254)+sum(x['kind']==8 for x in decisions.values())
+        target=(294 if version>=13 else 254)+sum(x['kind'] in (8,9) for x in decisions.values())
     require(len(decisions)==target and len(accuracy)==168 and len(warm)==7 and demo=={1,17,23},'incomplete decision matrix')
     require(len(probes)==len(layers)==24,'incomplete probe matrix')
     compare(probes,layers)
