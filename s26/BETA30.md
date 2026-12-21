@@ -1,5 +1,7 @@
 ## LocalFrontier S26+ Beta 30
 
+[Download the signed APK](https://raw.githubusercontent.com/brianreborn/tensorfold-android/downloads-beta30/S26-Beta30.apk) · [ZIP download](https://github.com/brianreborn/tensorfold-android/archive/refs/heads/downloads-beta30.zip) · [SHA256SUMS](https://github.com/brianreborn/tensorfold-android/blob/downloads-beta30/SHA256SUMS)
+
 Install S26-Beta30.apk over Beta 29 using Android or `adb install -r S26-Beta30.apk`. The ZIP contains the same APK. This signed debug build uses the separate lab package and existing Qwen4 model files. Weights are not bundled. The Hexagon and Vulkan libraries are unchanged.
 
 ### Live changes
