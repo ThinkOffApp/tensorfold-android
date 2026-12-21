@@ -285,6 +285,8 @@ final class ModelList {
     private static boolean addedKnown;
 
     private static final String PREF_ADDED = "added_list_address";
+    /** Set when the user removed a list: the build's default list is then not added again. */
+    private static final String PREF_ADDED_REMOVED = "added_list_removed";
 
     private static File addedFile(Context c) {
         return new File(folder(c), "added.json");
@@ -374,7 +376,7 @@ final class ModelList {
 
     /** Forgets the list. Its model stays while any of it is on the phone. */
     static void remove(Context c) {
-        c.getSharedPreferences("tf.model", Context.MODE_PRIVATE).edit().remove(PREF_ADDED).apply();
+        c.getSharedPreferences("tf.model", Context.MODE_PRIVATE).edit().remove(PREF_ADDED).putBoolean(PREF_ADDED_REMOVED, true).apply();
         addedFile(c).delete();
         applyAdded(c);
     }
@@ -527,9 +529,15 @@ final class ModelList {
             if (fetched) return changed;
             fetched = true;
         }
-        if (addedAddress(c) != null) {
+        String added = addedAddress(c);
+        // GitHub builds start with the abliterated Qwen4 list unless the user removed it; a failure stays quiet.
+        if (added == null && DefaultList.ADDRESS != null
+                && !c.getSharedPreferences("tf.model", Context.MODE_PRIVATE).getBoolean(PREF_ADDED_REMOVED, false)) {
+            added = DefaultList.ADDRESS;
+        }
+        if (added != null) {
             try {
-                add(c, addedAddress(c));
+                add(c, added);
             } catch (IOException e) {
                 android.util.Log.i("TensorFold", "Added model list not read: " + e.getMessage());
             }

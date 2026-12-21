@@ -11,14 +11,17 @@ final class EngineBridge {
 
     private static final boolean loaded;
     /** Debug builds send the engine's stderr (its error lines) to the app cache, readable with run-as. */
-    private static void redirectStderrForDebug() {
-        try {
-            java.io.File f = new java.io.File("/data/data/com.thinkoff.tensorfold/cache/engine-stderr.log");
-            java.io.FileDescriptor fd = android.system.Os.open(f.getPath(),
-                    android.system.OsConstants.O_WRONLY | android.system.OsConstants.O_CREAT
-                            | android.system.OsConstants.O_APPEND, 0600);
-            android.system.Os.dup2(fd, 2);
-        } catch (Throwable ignored) {
+    private static boolean redirected;
+
+    static synchronized void redirectStderrForDebug(android.content.Context context) {
+        if (redirected || (context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        java.io.File file = new java.io.File(context.getCacheDir(), "engine-stderr.log");
+        // Keep only this debug session. dup2 owns descriptor 2 after the source stream closes.
+        try (java.io.FileOutputStream log = new java.io.FileOutputStream(file)) {
+            android.system.Os.dup2(log.getFD(), 2);
+            redirected = true;
+        } catch (java.io.IOException | android.system.ErrnoException | SecurityException ignored) {
+            // Diagnostics must not prevent startup.
         }
     }
 
@@ -27,7 +30,6 @@ final class EngineBridge {
         try {
             System.loadLibrary("tensorfold_chat");
             ok = true;
-            redirectStderrForDebug();
         } catch (UnsatisfiedLinkError e) {
             ok = false;
         }
@@ -47,8 +49,12 @@ final class EngineBridge {
      */
     static void generate(String model, String prompt, Runnable setup, Stream stream) {
         if (!loaded) throw new IllegalStateException("Native engine unavailable");
+        // Stop pressed while this run waited for the lock: the engine clears its stop flag when a run begins, so that
+        // Stop would be lost and the run would go ahead (codexmb, 18 Dec 2026, a tester: "stop button does not work").
+        int asked = stops.get();
         LOCK.lock();
         try {
+            if (stops.get() != asked) return;
             if (setup != null) setup.run();
             run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
         } finally {
@@ -93,7 +99,7 @@ final class EngineBridge {
         return out.toString();
     }
 
-    private static volatile int stops;
+    private static final java.util.concurrent.atomic.AtomicInteger stops = new java.util.concurrent.atomic.AtomicInteger();
 
     /**
      * Android can cut the engine's link to the phone's AI chip or GPU while the app is in the background
@@ -101,19 +107,19 @@ final class EngineBridge {
      * the next run, so a run that lost the link before writing anything is run once more instead of shown as an error.
      */
     private static void run(String model, byte[] messages, Stream stream) {
-        int before = stops;
+        int before = stops.get();
         LostLink lost = new LostLink();
         try {
             generateNative(model, messages, text -> { if (!lost.holds(text)) stream.token(text); });
         } catch (IllegalStateException e) {
-            if (!lost.again() || stops != before) throw e;
+            if (!lost.again() || stops.get() != before) throw e;
             android.util.Log.w("TensorFold", "engine link lost (" + lost.name() + "), running once more");
             generateNative(model, messages, stream);
         }
     }
 
     static void stop() {
-        stops++;
+        stops.incrementAndGet();
         if (loaded) stopNative();
     }
     static void reset() { if (loaded) resetNative(); }

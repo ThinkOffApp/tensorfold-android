@@ -7,14 +7,18 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
     namespace 'com.thinkoff.tensorfold'
     compileSdk 36
+    buildFeatures { buildConfig = true }
+    def slackId = (project.findProperty('SLACK_CLIENT_ID') ?: System.getenv('SLACK_CLIENT_ID') ?: '').trim()
+    if (slackId && !(slackId ==~ /[0-9]+\.[0-9]+/)) throw new GradleException('Invalid Slack client ID')
 
     defaultConfig {
         // Each install channel has its own id: see productFlavors below.
         applicationId 'com.thinkoff.tensorfold'
         minSdk 28
+        buildConfigField 'String', 'SLACK_CLIENT_ID', '"' + slackId + '"'
         targetSdk 36
-        versionCode 13
-        versionName '0.6'
+        versionCode 16
+        versionName '0.7'
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -77,4 +81,6 @@ dependencies {
     implementation "androidx.window:window-java:1.5.1"
     // Google Play In-App Updates: the play build only. The GitHub build carries no Google libraries.
     playImplementation 'com.google.android.play:app-update:2.1.0'
+    // Gmail (read-only) sign-in through Google Play services: the play build only.
+    playImplementation 'com.google.android.gms:play-services-auth:21.3.0'
 }

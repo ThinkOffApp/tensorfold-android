@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -43,6 +44,13 @@ final class SpeechLoop {
     private int silenceMillis = 1500;
     private SpeechText.Stream stream = new SpeechText.Stream();
     private int recognitionEpoch, speechEpoch, pending, silenceRetries;
+    /** Voice pauses after this much quiet in a row, not after a number of tries: once Android honoured our 1.5 s
+     *  silence setting (f63b5bf) a quiet try lasted 1.5 to 3.5 s, and three of them paused voice after about 8 s
+     *  (Fold8, 19 Dec 2026). The try cap stops a recognizer that fails at once from spinning for 20 s. */
+    static final long QUIET_PAUSE_MS = 20_000;
+    static final int QUIET_MAX_TRIES = 30;
+    /** When the current run of quiet tries began (elapsedRealtime), or -1 when nothing quiet has happened yet. */
+    private long quietSince = -1;
 
     SpeechLoop(Activity activity, Host host) { this.activity = activity; this.host = host; }
     boolean active() { return active; }
@@ -55,7 +63,7 @@ final class SpeechLoop {
             return;
         }
         active = true;
-        silenceRetries = 0;
+        silenceRetries = 0; busyRetries = 0; quietSince = -1;   // a fresh Mic tap starts its own count (codexmb)
         host.voiceActive(true);
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permissionPending = true;
@@ -125,23 +133,45 @@ final class SpeechLoop {
         if (l.isEmpty() || !active || !foreground || recognizer == null) return;
         disposeRecognizer();
         silenceRetries = 0;
+        quietSince = -1;
         host.transcript(l);
     }
-    private void listenLater() {
+    private int busyRetries = 0;
+    private void listenLater() { listenLater(650); }
+
+    /** 650 ms after our own voice, so its last sound is not heard as the user. After a quiet try nothing of ours is
+     *  playing, and words said in that wait were lost: the Duo's "Draw a cat" fell between two tries twice (Fold8,
+     *  19 Dec 2026). */
+    private void listenLater(long ms) {
         main.removeCallbacks(listenTask);
         if (active && foreground && ready && !generating && pending == 0)
-            main.postDelayed(listenTask, 650);
+            main.postDelayed(listenTask, ms);
     }
+    /** Why voice stopped, in words: "recognition error 7" told nobody that it had only heard nothing (Fold8,
+     *  19 Dec 2026). About 20 s of quiet in a row ends it, so the microphone is not left open. */
+    static String pausedLine(int error) {
+        switch (error) {
+            case SpeechRecognizer.ERROR_NO_MATCH:
+            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT: return "Voice paused: I heard nothing for 20 seconds. Tap Mic to talk.";
+            case SpeechRecognizer.ERROR_AUDIO: return "Voice paused: the microphone gave no sound. Tap Mic to try again.";
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: return "Voice paused: LocalFrontier may not use the microphone. Allow it in Settings.";
+            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY: return "Voice paused: another app is listening. Tap Mic to try again.";
+            case 13: return "Voice paused: on-device speech for this language is not installed.";
+            default: return "Voice paused (speech error " + error + "). Tap Mic to try again.";
+        }
+    }
+
     private void listen() {
         if (Build.VERSION.SDK_INT < 31) { fail("On-device voice requires Android 12 or later."); return; }
         if (!active || !foreground || generating || pending != 0 || destroyed) return;
         disposeRecognizer();
+        if (quietSince < 0) quietSince = SystemClock.elapsedRealtime();
         final int epoch = recognitionEpoch;
         try {
             recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(activity);
             recognizer.setRecognitionListener(new RecognitionListener() {
                 private boolean valid() { return epoch == recognitionEpoch && active && foreground && !destroyed; }
-                public void onReadyForSpeech(Bundle b) { if (valid()) { host.stageState("listening"); host.voiceStatus("Listening… tap Voice off to pause"); } }
+                public void onReadyForSpeech(Bundle b) { if (valid()) { busyRetries = 0; host.stageState("listening"); host.voiceStatus("Listening… tap Voice off to pause"); } }
                 public void onBeginningOfSpeech() { }
                 public void onRmsChanged(float rms) { }
                 public void onBufferReceived(byte[] bytes) { }
@@ -160,16 +190,25 @@ final class SpeechLoop {
                 public void onError(int error) {
                     if (!valid()) return;
                     disposeRecognizer();
-                    if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && ++silenceRetries < 3) {
-                        listenLater();
-                    } else fail("Voice paused (recognition error " + error + "). Tap Voice to retry.");
+                    boolean quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+                    if (quiet && ++silenceRetries < QUIET_MAX_TRIES && SystemClock.elapsedRealtime() - quietSince < QUIET_PAUSE_MS) {
+                        listenLater(150);
+                    } else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && ++busyRetries < 4) {
+                        // The last recognizer may not have let go yet when the next one starts this soon (codexmb).
+                        listenLater(350);
+                    } else fail(pausedLine(error));
                 }
                 public void onResults(Bundle b) {
                     if (!valid()) return;
-                    ArrayList<String> results = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    ArrayList<String> results = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (results == null || results.isEmpty() || results.get(0) == null || results.get(0).trim().isEmpty()) {
+                        onError(SpeechRecognizer.ERROR_NO_MATCH);
+                        return;
+                    }
                     disposeRecognizer();
-                    if (results == null || results.isEmpty() || results.get(0).trim().isEmpty()) { listenLater(); return; }
                     silenceRetries = 0;
+                    busyRetries = 0;
+                    quietSince = -1;
                     host.transcript(PhoneControl.pick(activity, results));
                 }
             });
@@ -180,8 +219,10 @@ final class SpeechLoop {
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
             PhoneControl.expect(activity, intent);
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, (long) silenceMillis);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, (long) silenceMillis);
+            // No silence-length extras. Sent as an int (f63b5bf) the on-device service honoured them, but it counts the quiet
+            // BEFORE speech too: each try closed 1.3-1.9 s after the mic opened and then stayed deaf for about 1.8 s
+            // while it finished, so words that started a second late were never heard, by a tester or by the Duo (Fold8,
+            // 19 Dec 2026). The service's own end-of-speech default is what worked all along (our long was ignored).
             recognizer.startListening(intent);
         } catch (RuntimeException e) { fail("On-device recognition could not start: " + e.getMessage()); }
     }
@@ -201,8 +242,10 @@ final class SpeechLoop {
     }
     void generationFinished(String answer, boolean success) {
         generating = false;
-        if (!active || !foreground || destroyed) return;
-        if (!success || answer.trim().isEmpty()) { fail("Voice paused: generation stopped or failed."); return; }
+        if (!active || !foreground || !ready || destroyed) return;
+        if (!success) { fail("Voice paused: generation stopped or failed."); return; }
+        // Nothing to say (a reply that was only the model's thoughts, which are never read out): listen again.
+        if (answer.trim().isEmpty()) { if (pending == 0) listenLater(); return; }
         try { enqueue(stream.update(answer, true)); }
         catch (IllegalArgumentException e) { fail("Voice paused: streamed reply was revised."); return; }
         if (pending == 0) listenLater();
@@ -241,6 +284,11 @@ final class SpeechLoop {
         if (recognizer != null) { recognizer.destroy(); recognizer = null; }
     }
     private void fail(String message) { stop(); host.voiceStatus(message); }
+    /** Says one short line (the app's own, not the model's), then listens again. */
+    void say(String line) {
+        generationStarted();
+        generationFinished(line, true);
+    }
     void stop() {
         active = false;
         permissionPending = false;

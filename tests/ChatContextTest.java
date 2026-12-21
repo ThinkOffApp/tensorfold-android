@@ -34,6 +34,27 @@ public final class ChatContextTest {
         check(ChatContext.fit(huge, 1000).length() == 2, "last turn dropped");
         check(ChatContext.tokens("日本語のテキスト") == 8, "CJK counts one each");
         check(ChatContext.tokens("hello world!") == 4, "Latin a third each");
+        // A trimmed chat keeps its start while the next turns still fit, so the engine reuses what it read.
+        int from = ChatContext.keepFrom(h, 1000, 0);
+        check(from > 1 && "user".equals(h.getJSONObject(from).getString("role")), "trimmed start at a user turn");
+        int tok = 0;
+        JSONArray kept = ChatContext.from(h, from);
+        for (int i = 0; i < kept.length(); i++) tok += ChatContext.estimate(kept.getJSONObject(i));
+        check(tok <= 600 + 120, "new start leaves room: " + tok);
+        JSONArray grown = new JSONArray(h.toString());
+        grown.put(m("assistant", "short answer"));
+        grown.put(m("user", "next question"));
+        check(ChatContext.keepFrom(grown, 1000, from) == from, "start moved while the chat still fits");
+        JSONArray grownMore = new JSONArray(grown.toString());
+        for (int i = 0; i < 6; i++) { grownMore.put(m("assistant", "a".repeat(300))); grownMore.put(m("user", "q".repeat(300))); }
+        int later = ChatContext.keepFrom(grownMore, 1000, from);
+        check(later > from, "start stays although the chat no longer fits");
+        tok = 0;
+        kept = ChatContext.from(grownMore, later);
+        for (int i = 0; i < kept.length(); i++) tok += ChatContext.estimate(kept.getJSONObject(i));
+        check(tok <= 1000, "over budget after a move " + tok);
+        check(ChatContext.keepFrom(small, 1000, 0) == 1 && ChatContext.from(small, 1) == small, "short chat untrimmed");
+        check(ChatContext.keepFrom(huge, 1000, 0) == 1, "a huge last turn is still sent");
         System.out.println("ChatContextTest ok");
     }
 }

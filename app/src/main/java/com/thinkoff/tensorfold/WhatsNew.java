@@ -13,7 +13,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * "What's new": the release notes, the same words as the release post (petrus, 16 Dec 2026), on the first three
+ * "What's new": the release notes, the same words as the release post (16 Dec 2026), on the first three
  * opens of each new version, with "Don't show again". Read from assets/whats-new.json and shown only when its
  * version is the app's versionName. The iPhone app's WhatsNewGate, the same rule.
  */

@@ -7,4 +7,6 @@ final class PairingSheet {
     private PairingSheet() {}
 
     static void open(Activity activity, FaceToFaceClient group, Runnable onClosed) {}
+
+    static void onPermissionResult(int requestCode, int[] grantResults) {}
 }

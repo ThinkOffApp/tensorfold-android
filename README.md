@@ -31,7 +31,7 @@
 ---
 
 > [!NOTE]
-> **Version 0.6, the models release (preview).** Tested on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra**.
+> **Version 0.7, Bridges (preview).** Tested on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra**.
 > The app runs the models on the phone's GPU through Vulkan. Before the first reply it asks the model one question with
 > a known answer, and says so if the phone's GPU gets it wrong. Some phones fail that check: Galaxy S26+
 > ([#6](https://github.com/ThinkOffApp/tensorfold-android/issues/6)), OnePlus Ace 2 Pro
@@ -39,7 +39,7 @@
 > ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
 > and paste the result into an issue. It contains no chat text.
 
-**Get it:** download `LocalFrontier-0.6.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.6), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
+**Get it:** download `LocalFrontier-0.7.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
 
 ## Models
 
@@ -65,6 +65,15 @@ work with Qwen4 only.
 3. **Choose a model** in the app and download it (Wi-Fi only by default; it resumes after a pause).
 4. **Optional, for Qwen4:** turn on **Fast mode** in Settings. On Snapdragon phones with the newest Hexagon NPU (v81) it reads
    prompts on the NPU; elsewhere it reads them on the GPU.
+
+### New in 0.7
+
+- **Bridges** (in the Google Play version): connect Google and Slack in Settings, and the model on your phone can use your
+  own accounts. Gmail: "search Gmail for my flight" finds the emails, and the model reads them on the phone. Calendar:
+  "add it to my calendar" adds the event. Drive: find and read your documents. Slack: search and read channels; a message
+  is sent only after you tap Send. The GitHub APK has no Google libraries, so it does not offer them.
+- Faster follow-ups: a follow-up question no longer makes the model read the whole chat again.
+- The voice no longer reads out code or web pages that the model writes into a reply.
 
 ### New in 0.6
 

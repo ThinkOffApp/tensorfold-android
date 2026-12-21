@@ -8,6 +8,10 @@ final class FaceToFaceClient {
         void onFaceToFaceStatus(String status);
 
         void onFaceToFaceLine(String who, String text);
+
+        default void onFaceToFacePage(String html) {}
+
+        default void onFaceToFaceNote(String text) {}
     }
 
     static final long FLOOR_MS = 15_000L;
@@ -37,4 +41,6 @@ final class FaceToFaceClient {
     boolean someoneIsBusy() { return false; }
 
     void newTalk() {}
+
+    void setCoWorkOverlay(CoWorkOverlay overlay) {}
 }

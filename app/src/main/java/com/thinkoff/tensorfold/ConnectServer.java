@@ -14,6 +14,10 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * TensorFold Connect's API: OpenAI-compatible, on 127.0.0.1 only (other apps on this phone, never the network).
@@ -45,7 +49,28 @@ final class ConnectServer {
     /** Called after each answer (Server mode updates its notification). */
     volatile Runnable onServed;
 
-    ConnectServer(Context c) { app = c.getApplicationContext(); }
+    // Service lifecycle calls are serialized on the main thread. Both services share one port.
+    private static ConnectServer instance;
+    private static int owners;
+
+    static ConnectServer acquire(Context c) {
+        if (instance == null) instance = new ConnectServer(c);
+        owners++;
+        return instance;
+    }
+
+    static void release() {
+        if (--owners == 0) {
+            instance.stop();
+            instance = null;
+        }
+    }
+
+    private ConnectServer(Context c) { app = c.getApplicationContext(); }
+
+    // One generation plus capacity for health checks and short requests. Never queue open sockets.
+    private static final ThreadPoolExecutor CALLS = new ThreadPoolExecutor(
+            0, 8, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> new Thread(r, "tf-connect-call"));
 
     synchronized boolean running() { return socket != null && !socket.isClosed(); }
 
@@ -55,14 +80,25 @@ final class ConnectServer {
         stop();
         onNetwork = network;
         ServerSocket s = new ServerSocket();
-        s.setReuseAddress(true);
-        s.bind(new java.net.InetSocketAddress(network ? InetAddress.getByName("0.0.0.0") : InetAddress.getByName("127.0.0.1"), PORT), 8);
+        try {
+            s.setReuseAddress(true);
+            s.bind(new java.net.InetSocketAddress(network ? InetAddress.getByName("0.0.0.0") : InetAddress.getByName("127.0.0.1"), PORT), 8);
+        } catch (IOException e) {
+            s.close();
+            throw e;
+        }
         socket = s;
         acceptor = new Thread(() -> {
             while (!s.isClosed()) {
                 try {
                     Socket client = s.accept();
-                    new Thread(() -> serve(client), "tf-connect-call").start();
+                    try {
+                        CALLS.execute(() -> serve(client));
+                    } catch (RejectedExecutionException full) {
+                        try (Socket rejected = client) {
+                            rejected.getOutputStream().write(ConnectHttp.error(503, "server_error", "Too many connections."));
+                        }
+                    }
                 } catch (IOException e) {
                     if (!s.isClosed()) Log.w(TAG, "accept: " + e.getMessage());
                 }
@@ -83,12 +119,14 @@ final class ConnectServer {
         try (Socket c = client) {
             c.setSoTimeout(15000);
             boolean remote = !c.getInetAddress().isLoopbackAddress();
-            // Another device: only while Server mode is on, only from this phone's own Wi-Fi or Ethernet network,
-            // never from mobile data or the internet.
-            if (remote && !(onNetwork && ServerMode.on(app) && ConnectHttp.isLocalNetwork(c.getInetAddress())
-                    && ServerMode.arrivedOnLocalNetwork(app, c.getLocalAddress()))) {
+            // Another device: only while Server mode is on, only from this phone's own Wi-Fi or Ethernet network or,
+            // with Allow Tailscale on, the user's Tailscale network; never from mobile data or the internet.
+            boolean lan = ConnectHttp.isLocalNetwork(c.getInetAddress())
+                    && ServerMode.arrivedOnLocalNetwork(app, c.getLocalAddress());
+            boolean tailnet = ServerMode.arrivedOnTailscale(app, c.getInetAddress(), c.getLocalAddress());
+            if (remote && !(onNetwork && ServerMode.on(app) && (lan || tailnet))) {
                 Log.i(TAG, "refused " + c.getInetAddress().getHostAddress() + " on " + c.getLocalAddress().getHostAddress()
-                        + ": not from this phone's Wi-Fi network, or Server mode is off");
+                        + ": not from this phone's Wi-Fi or Tailscale network, or Server mode is off");
                 return;
             }
             OutputStream out = c.getOutputStream();
@@ -202,7 +240,7 @@ final class ConnectServer {
         int[] pieces = {0};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
-        if (stream) out.write(ConnectHttp.STREAM_HEAD);
+        ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
         Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
         final int replyTokens = maxTokens;
         boolean ran = false;
@@ -220,6 +258,7 @@ final class ConnectServer {
             if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
             if (stream && !piece.isEmpty()) {
                 try {
+                    events.start();
                     out.write(ConnectHttp.event(chunk(id, created, piece, null)));
                     out.flush();
                 } catch (IOException e) {
@@ -234,24 +273,20 @@ final class ConnectServer {
             Log.w(TAG, "engine: " + e.getMessage());
             failed = "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
         }
-        if (gone.get() && failed != null) return;
+        if (gone.get()) return;
         if (!ran) {
             String message = failed != null ? failed : "The model is answering another question. Try again in a moment.";
-            if (stream) {
-                out.write(ConnectHttp.event("{\"error\":{\"message\":" + ConnectHttp.quote(message) + ",\"type\":\"server_error\"}}"));
-                out.write(ConnectHttp.DONE);
-            } else {
-                out.write(ConnectHttp.error(503, "server_error", message));
-            }
+            if (stream) events.fail(message);
+            else out.write(ConnectHttp.error(503, "server_error", message));
             return;
         }
         if (pieces[0] > 1) lastTokensPerSecond = (pieces[0] - 1) / ((System.nanoTime() - firstPieceNs[0]) / 1e9);
         served++;
         Runnable r = onServed;
         if (r != null) r.run();
-        if (gone.get()) return;
         String finish = pieces[0] >= maxTokens ? "length" : "stop";
         if (stream) {
+            events.start();
             out.write(ConnectHttp.event(chunk(id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {

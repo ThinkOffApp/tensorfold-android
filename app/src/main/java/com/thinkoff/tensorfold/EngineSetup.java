@@ -83,7 +83,7 @@ final class EngineSetup {
 
     /**
      * Whether Fast Mode uses packed experts (the engine's experts_q2.bin, 10.4 GB next to the model). On unless
-     * Settings says otherwise (petrus, 13 Dec 2026): when the file is already there, or when the phone has room to
+     * Settings says otherwise (13 Dec 2026): when the file is already there, or when the phone has room to
      * build it. A phone without the room keeps reading the model files, and is asked again on the next start.
      */
     static boolean packOn(Context c) {
