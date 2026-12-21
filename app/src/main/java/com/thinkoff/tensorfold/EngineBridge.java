@@ -39,6 +39,7 @@ final class EngineBridge {
         boolean ok = false;
         try {
             System.loadLibrary("tensorfold_chat");
+            System.loadLibrary("tensorfold_vulkan");
             ok = true;
         } catch (UnsatisfiedLinkError e) {
             ok = false;
@@ -46,6 +47,43 @@ final class EngineBridge {
         loaded = ok;
     }
     private static final ReentrantLock LOCK = new ReentrantLock();
+
+    // Cancellation belongs to a request, even while Callo or the Java lock is waiting.
+    private static final Object dispatch = new Object();
+    private static final ThreadLocal<CalloTurn.Signal> scope = new ThreadLocal<>();
+    private static CalloTurn.Signal owner;
+    private static String activeModel;
+    static long offer(String model,byte[] wire){
+        synchronized(dispatch){
+            return model!=null && model.equals(activeModel)?LabProfile.offer(wire):0;
+        }
+    }
+    static CalloTurn.Signal current(){ return scope.get(); }
+    static void bind(CalloTurn.Signal signal){
+        if(signal==null)scope.remove();else scope.set(signal);
+    }
+    static void cancel(CalloTurn.Signal signal){
+        if(signal==null)return;
+        synchronized(dispatch){
+            signal.cancelled=true;
+            if(owner==signal)stop();
+        }
+    }
+    private static void check(){
+        if(current()!=null && current().is_set())throw new java.util.concurrent.CancellationException();
+    }
+    private static void enter(){
+        if(current()==null){ LOCK.lock();return; }
+        try{
+            while(true){
+                check();
+                if(LOCK.tryLock(50,java.util.concurrent.TimeUnit.MILLISECONDS))return;
+            }
+        }catch(InterruptedException ex){
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException();
+        }
+    }
 
     static boolean ready() { return loaded; }
 
@@ -59,8 +97,9 @@ final class EngineBridge {
      */
     static void generate(String model, String prompt, Runnable setup, Stream stream) {
         if (!loaded) throw new IllegalStateException("Native engine unavailable");
-        LOCK.lock();
+        enter();
         try {
+            check();
             if (setup != null) setup.run();
             run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
         } finally {
@@ -73,6 +112,7 @@ final class EngineBridge {
         if (!loaded) throw new IllegalStateException("Native engine unavailable");
         if (!LOCK.tryLock()) return false;
         try {
+            check();
             if (setup != null) setup.run();
             run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
             return true;
@@ -116,12 +156,30 @@ final class EngineBridge {
         int before = stops;
         LostLink lost = new LostLink();
         try {
-            generateNative(model, messages, text -> { if (!lost.holds(text)) stream.token(text); });
+            dispatchNative(model, messages, text -> { if (!lost.holds(text)) stream.token(text); });
         } catch (IllegalStateException e) {
             if (!lost.again() || stops != before) throw e;
             android.util.Log.w("TensorFold", "engine link lost (" + lost.name() + "), running once more");
-            generateNative(model, messages, stream);
+            dispatchNative(model, messages, stream);
         }
+    }
+
+    private static void dispatchNative(String model,byte[] messages,Stream stream){
+        CalloTurn.Signal active=current();
+        synchronized(dispatch){
+            check();
+            LabProfile.arm();
+            owner=active;
+            activeModel=model;
+        }
+        try{
+            generateNative(model,messages,bytes->{
+                if(active==null || !active.is_set())stream.token(bytes);
+            });
+        }finally{
+            synchronized(dispatch){owner=null;activeModel=null;}
+        }
+        check();
     }
 
     static void stop() {

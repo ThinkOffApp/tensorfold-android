@@ -8,7 +8,14 @@ const minicpm5_chat = @import("vk_minicpm5_chat.zig");
 const inkling2_chat = @import("vk_inkling2_chat.zig");
 
 threadlocal var tls_anchor: u8 align(64) = 0;
-var stopped = std.atomic.Value(bool).init(false);
+const handoff = @import("handoff.zig");
+const stopped = &handoff.parent;
+threadlocal var armed = false;
+export fn lf_arm() void {
+    handoff.layer.store(0, .release);
+    stopped.store(false,.release);
+    armed = true;
+}
 var cached_engine: ?*engine_mod.VkQwen4Engine = null;
 
 const Callback = *const fn (?*anyopaque, [*]const u8, usize) callconv(.c) void;
@@ -173,9 +180,18 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
 fn generateEntry(model: [*:0]const u8, prompt: []const u8, spans: []const template.Span, callback: Callback, ctx: ?*anyopaque, silent_on_vk_fail: bool) c_int {
     const tls: *volatile u8 = &tls_anchor;
     tls.* = 1;
-    stopped.store(false, .release);
+    if (!armed) stopped.store(false, .release);
+    armed = false;
+    defer handoff.layer.store(0, .release);
+    if (stopped.load(.acquire)) return 0;
     run(std.mem.span(model), prompt, spans, callback, ctx) catch |err| {
         const name = @errorName(err);
+        if (err == error.Cancelled) {
+            if (!lab_choice) if (cached_engine) |eng| {
+                eng.reset();
+            };
+            return 0;
+        }
         std.debug.print("VK_CHAT_ERROR {s}\n", .{name});
         if (cached_engine) |existing| {
             if (err == error.HmxGemmFailed or err == error.VkSubmitFailed or err == error.VkBeginFailed) {
@@ -196,6 +212,60 @@ fn generateEntry(model: [*:0]const u8, prompt: []const u8, spans: []const templa
     return 0;
 }
 
+// The owning thread services one fast readout after a whole prefill chunk or
+// verified MTP step. The draft, next token and output cursor stay on this stack.
+fn serveDecision(eng: *engine_mod.VkQwen4Engine, io: std.Io, model: []const u8, phase: u8) !bool {
+    if (stopped.load(.acquire)) return false;
+    const wire = handoff.take() orelse return false;
+    handoff.window(false); // No second preemption can starve this owner.
+    const start = nowNs();
+    var buf: [16384]u8 = undefined;
+    const result = inlineScore(eng, io, model, wire, buf[1..]) catch |err| {
+        handoff.complete("");
+        if (std.c.getenv("TF_VK_PROFILE") != null) std.debug.print("LAB_YIELD error={s}\n", .{@errorName(err)});
+        if (err == error.VkSubmitFailed or err == error.HmxGemmFailed or err == error.VkBeginFailed) return err;
+        return true;
+    };
+    buf[0] = phase;
+    handoff.complete(buf[0 .. result.len + 1]);
+    if (std.c.getenv("TF_VK_PROFILE") != null)
+        std.debug.print("LAB_YIELD phase={c} pos={d} mtp={d} bytes={d} ns={d}\n", .{phase,eng.pos,eng.mtp_pos,eng.temp_checkpoint,nowNs()-start});
+    return true;
+}
+fn inlineScore(eng: *engine_mod.VkQwen4Engine, io: std.Io, model: []const u8, wire: []const u8, buf: []u8) ![]const u8 {
+    const a = std.heap.c_allocator;
+    var prompt = try chat_prompt.renderMode(a, io, model, wire, false);
+    defer prompt.deinit(a);
+    const tokenizer = eng.lab_tokenizer.?;
+    const ids = try tokenizer.encodeMasked(a, prompt.s, prompt.spans);
+    defer a.free(ids);
+    if (ids.len <= 59 or ids.len > 240) return error.InvalidDecisionLength;
+    const saved = .{eng.beta_arm,eng.beta_stats,eng.ec.decode_stats,eng.ec.gate,eng.ec.evict_lfu,eng.pf_max,eng.lab_short,eng.lab_direct};
+    eng.beta_arm = 0;
+    eng.beta_stats = null;
+    eng.ec.decode_stats = null;
+    eng.ec.gate = 0;
+    eng.ec.evict_lfu = true;
+    eng.pf_max = 2;
+    eng.lab_short = ids.len-59 >= 14;
+    eng.interrupting = true;
+    const State = @import("labstate.zig").State;
+    std.mem.swap(State, &eng.lab_question, &eng.lab_prefix);
+    defer {
+        std.mem.swap(State, &eng.lab_question, &eng.lab_prefix);
+        eng.interrupting = false;
+        eng.beta_arm = saved[0];
+        eng.beta_stats = saved[1];
+        eng.ec.decode_stats = saved[2];
+        eng.ec.gate = saved[3];
+        eng.ec.evict_lfu = saved[4];
+        eng.pf_max = saved[5];
+        eng.lab_short = saved[6];
+        eng.lab_direct = saved[7];
+    }
+    return @import("labdecision.zig").evaluate(eng, ids, 59, 1, !eng.lab_short, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &handoff.child, true, 0, buf);
+}
+
 fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, callback: Callback, ctx: ?*anyopaque) !void {
     const a = std.heap.c_allocator;
     var threaded = std.Io.Threaded.init(a, .{});
@@ -211,7 +281,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         }
         minicpm5_chat.drop();
         inkling2_chat.drop();
-        return dense_chat.run(a, io, model, prompt, spans, callback, ctx, &stopped);
+        return dense_chat.run(a, io, model, prompt, spans, callback, ctx, stopped);
     }
     dense_chat.drop();
 
@@ -221,7 +291,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
             cached_engine = null;
         }
         inkling2_chat.drop();
-        return minicpm5_chat.run(a, io, model, prompt, spans, callback, ctx, &stopped);
+        return minicpm5_chat.run(a, io, model, prompt, spans, callback, ctx, stopped);
     }
     minicpm5_chat.drop();
 
@@ -230,7 +300,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
             existing.deinit();
             cached_engine = null;
         }
-        return inkling2_chat.run(a, io, model, prompt, spans, callback, ctx, &stopped);
+        return inkling2_chat.run(a, io, model, prompt, spans, callback, ctx, stopped);
     }
     inkling2_chat.drop();
 
@@ -367,7 +437,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
             try eng.lab_capture.?.start(hidden_probe, ids);
             eng.lab_hidden = hidden_probe;
         }
-        const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), &stopped, raw_forward, @intCast(think_budget), &buf);
+        const response = try @import("labdecision.zig").evaluate(eng, ids, lab_cut, lab_variant, force_gpu, tokenizer.specialTokenId("<|im_end|>"), tokenizer.specialTokenId("<|endoftext|>"), stopped, raw_forward, @intCast(think_budget), &buf);
         if (raw_forward) {
             callback(ctx, response.ptr, response.len);
             return;
@@ -494,20 +564,29 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
 
     // Layer-major chunks (TF_VK_PREFILL_CHUNK) cover every prompt token except the final step, which
     // still goes through stepPair/step below for its logits; the chunk leaves the same state behind.
+    const allow_yield = decode_trial == null and eng.has_mtp and eng.mtp != null and eng.hmx_prefill;
+    var served = false;
+    handoff.window(allow_yield);
+    defer handoff.window(false);
     const loads_pre = eng.ec.loads;
     var chunked_tokens: usize = 0;
-    const chunk_max: usize = eng.prefillChunkTokens();
+    // Bound latency when another client can arrive. Keep allocation and engine
+    // identity unchanged and use identical slices for both interruption arms.
+    const interactive = if (std.c.getenv("TF_LF_SLICE")) |v| v[0] == '1' else false;
+    const chunk_max: usize = if (interactive and allow_yield) @min(128,eng.prefillChunkTokens()) else eng.prefillChunkTokens();
     var ck_i: usize = prefill_start;
     if (chunk_max > 0 and ids.len > prefill_start) {
         const n_new = ids.len - prefill_start;
         const body = if (eng.has_mtp) 2 * ((n_new - 1) / 2) else n_new - 1;
         const body_end = prefill_start + body;
         while (ck_i < body_end) {
-            if (stopped.load(.acquire)) return;
+            if (stopped.load(.acquire)) return error.Cancelled;
             const seed = prefill_start == 0 and cut_chat > ck_i and !disable_reuse;
             const n = @min(chunk_max, (if (seed) cut_chat else body_end) - ck_i);
             try eng.prefillChunk(ids[ck_i .. ck_i + n], ids[ck_i + n]);
             ck_i += n;
+            if (stopped.load(.acquire)) return error.Cancelled;
+            if (allow_yield and !served) served = try serveDecision(eng,io,model,'P');
             if (seed and ck_i == cut_chat and eng.pos == ck_i and eng.mtp_pos == ck_i and eng.stepped_len == ck_i) {
                 const started = nowNs();
                 source = if (pool.insert(eng, ids) catch false) "saved" else "skipped";
@@ -520,7 +599,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     if (eng.has_mtp) {
         var i: usize = ck_i;
         while (i < ids.len) {
-            if (stopped.load(.acquire)) return;
+            if (stopped.load(.acquire)) return error.Cancelled;
             if (i + 1 < ids.len) {
                 const is_last = (i + 2 == ids.len);
                 const pr = try eng.stepPair(ids[i], ids[i + 1], true, is_last);
@@ -549,7 +628,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         }
     } else {
         for (ids[ck_i..], ck_i..) |pid, i| {
-            if (stopped.load(.acquire)) return;
+            if (stopped.load(.acquire)) return error.Cancelled;
             const is_last = (i + 1 == ids.len);
             next_tok = try eng.step(pid, is_last);
         }
@@ -627,6 +706,8 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const io0 = if (decode_trial != null) lf_read_bytes() else -1;
     if (eng.has_mtp and draft) {
         while (generated.items.len < max_tokens) {
+            handoff.layer.store(100,.release);
+            if (allow_yield and !served) served = try serveDecision(eng,io,model,'D');
             if (stopped.load(.acquire)) break;
             if (isEos(next_tok, eos_im_end, eos_eot)) break;
 

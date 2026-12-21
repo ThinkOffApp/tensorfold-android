@@ -40,6 +40,11 @@ final class LabProfile {
         events = new File(dir,"counters.jsonl");
     }
 
+    static native void arm();
+    static native int layer();
+    static native long offer(byte[] request);
+    static native byte[] poll(long ticket);
+    static native void withdraw(long ticket);
     static native byte[] keys();
     static native long shrinkExperts();
 

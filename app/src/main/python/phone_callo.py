@@ -1,6 +1,6 @@
 """On-device Callo adapter. Two logical slots share one physical TensorFold engine."""
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from callo.slots import SlotRouter, Section
 from callo.think import ThinkFrame
 from callo.scorer import GenResult, MMResult
@@ -27,21 +27,30 @@ DEVICE = Section()
 FRAME = ThinkFrame('</think>', '</think>', '', '', (248069,), (), (248069,))
 
 
+def check(cancel):
+    if cancel is not None and cancel.is_set():
+        raise InterruptedError('request cancelled')
+
+
 @contextmanager
-def hold(section, exclusive=True):
-    if not section.acquire(exclusive=exclusive, timeout=45):
+def hold(section, exclusive=True, cancel=None):
+    check(cancel)
+    if not section.acquire(exclusive=exclusive, timeout=45, cancel=cancel):
+        check(cancel)
         raise TimeoutError('TensorFold queue full')
     try:
+        check(cancel)
         yield
     finally:
         section.release(exclusive=exclusive)
 
 
 @contextmanager
-def agent(text):
+def agent(text, cancel=None):
+    check(cancel)
     decision = ROUTER.route_agent(text)
     try:
-        with hold(DEVICE):
+        with hold(DEVICE, cancel=cancel):
             yield decision.slot
     finally:
         if decision.slot is not None:
@@ -49,7 +58,11 @@ def agent(text):
 
 
 class TensorFold:
-    def __init__(self, bridge, slot):
+    def __init__(self, bridge, slot, priority=False, cancel=None):
+        self.priority = priority
+        self.cancel = cancel
+        self.wait_ms = 0
+        self.preempted = False
         self.bridge = bridge
         self.slot = slot
         self.gen = None
@@ -83,7 +96,23 @@ class TensorFold:
             if prompt != self.prompt:
                 raise ValueError('unexpected frame')
             return self.ids
-        self.unpack(str(self.bridge.forward(prompt)))
+        check(self.cancel)
+        # Only a fast readout can run on the current owner's thread. Keep
+        # Callo's slot reservation and fall back to the normal device FIFO.
+        if self.priority:
+            packet = str(self.bridge.urgent(prompt))
+            check(self.cancel)
+            if packet:
+                self.preempted = True
+            else:
+                start = time.monotonic()
+                with hold(DEVICE, cancel=self.cancel):
+                    self.wait_ms = (time.monotonic() - start) * 1000
+                    packet = str(self.bridge.forward(prompt))
+        else:
+            packet = str(self.bridge.forward(prompt))
+        check(self.cancel)
+        self.unpack(packet)
         return self.prefix
 
     def generate(self, prefix, *, n_predict, stop, sampling, id_slot, **kwargs):
@@ -114,16 +143,19 @@ class TensorFold:
         return MMResult(self.next_logprobs(prefix, **kwargs), len(prefix), None, None, None)
 
 
-def decide(bridge, text, instructions, criteria, budget=0):
+def decide(bridge, text, instructions, criteria, budget=0, cancel=None, priority=False):
+    check(cancel)
+    priority = priority and budget == 0
     if not 0 <= budget <= 32:
         raise ValueError('unsupported budget')
     start = time.monotonic()
     deliberate = budget > 0
     slot, _ = ROUTER.route_s1(deliberate=deliberate)
     try:
-        with hold(ROUTER.section(slot), deliberate), hold(DEVICE):
+        physical = nullcontext() if priority else hold(DEVICE, cancel=cancel)
+        with hold(ROUTER.section(slot), deliberate, cancel), physical:
             wait = round(1000 * (time.monotonic() - start), 3)
-            scorer = TensorFold(bridge, slot)
+            scorer = TensorFold(bridge, slot, priority, cancel)
             engine = Engine(scorer, scorer, QwenLabels(), max_depth=0, top_k=100, model_name='TensorFold-Qwen4')
             engine.think = FRAME
             engine.think_sampling = {'temperature': 0.0}
@@ -131,11 +163,12 @@ def decide(bridge, text, instructions, criteria, budget=0):
             result = engine.answer_request({'state': text, 'think_budget': budget, 'questions': {'decision': {
                 'type': 'choice', 'instructions': instructions, 'criteria': json.loads(criteria)}}},
                 id_slot=slot, readouts=readouts)
+            check(cancel)
             row = readouts[0].readout
             return json.dumps(dict(version=VERSION, choice=result['answers']['decision']['choice'],
                                    probs=row.probs, mass=row.option_mass, top=row.top_tokens[0][0],
                                    passes=row.passes, tokens=row.prompt_tokens, reuse=scorer.reuse,
-                                   slot=slot, wait_ms=wait, budget=budget, response=result,
+                                   slot=slot, wait_ms=round(wait+scorer.wait_ms,3), preempted=scorer.preempted, budget=budget, response=result,
                                    generated=len(scorer.gen.tokens) if deliberate else 0,
                                    close=scorer.gen.close if deliberate else 'off'))
     finally:

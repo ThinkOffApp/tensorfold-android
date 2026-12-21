@@ -6,18 +6,20 @@ import sys
 from answer20 import parse, report
 
 
-def audit(text,trace):
+def audit(text,trace,version=25,checks=42):
     def check(valid, reason):
         if not valid:
             raise ValueError(reason)
     def rows(key):
+        if key.endswith("25"):
+            key=key[:-2]+str(version)
         return list(parse(text,key))
-    check('Finished pass=beta25' in text and 'Structural failures: 0' in text,
+    check(f'Finished pass=beta{version}' in text and 'Structural failures: 0' in text,
           'Incomplete pass. Inspect lab.txt for FAIL or pressure.')
     turns=rows('TURN25')
     routes=rows('UPSTREAM_ROUTE')
     check(len(turns)==76 and len(routes)==24,'missing baseline')
-    check(text.count('BEGIN ') == 42 and 'Engine initializations: 1' in text,'coverage or reload')
+    check(text.count('BEGIN ') == checks and 'Engine initializations: 1' in text,'coverage or reload')
     for label,count in [('THINK25',24),('QUEUE25',2),('ADAPT25',12),('RETRY25',2),('UPSTREAM_SCORE',24)]:
         check(len(rows(label))==count,label)
     for label in ('EDIT25','FOLLOW25'):

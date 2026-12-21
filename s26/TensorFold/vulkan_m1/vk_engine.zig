@@ -2256,6 +2256,7 @@ fn pickSafeCacheMb(_: std.Io, _: std.mem.Allocator, q4_mode: bool, hmx_prefill: 
 pub const VkQwen4Engine = struct {
     shared_chat: @import("chat_pool.zig").Pool = .{},
     temp_checkpoint: usize = 0,
+    interrupting: bool = false,
     lab_question: @import("labstate.zig").State = .{},
     lab_prefix: @import("labstate.zig").State = .{},
     lab_tokenizer: ?@import("tokenizer").Tokenizer = null,
@@ -4275,6 +4276,15 @@ pub const VkQwen4Engine = struct {
             return error.UnsupportedHiddenBatch;
         const hidden_mask = if (hidden_suffix) @import("labhidden.zig").mask(eng.lab_hidden) else null;
         layer_loop: while (L < eng.mc.layers) {
+            // Prior layer joins its workers, waits for Vulkan and releases pins.
+            // A partial layer stack is discarded, never admitted to the pool.
+            const handoff = @import("handoff.zig");
+            if (!eng.interrupting and !eng.decision_only) handoff.layer.store(@intCast(L + 1),.release);
+            const cancel = if (eng.interrupting) &handoff.child else &handoff.parent;
+            if (cancel.load(.acquire)) {
+                if (do_prof) std.debug.print("LAB_ABORT after_layers={d} tokens={d}\n", .{L,toks.len});
+                return error.Cancelled;
+            }
             // Isolate the effect of running the entire first suffix layer
             // on Vulkan. Resume the original HMX schedule from layer one.
             const gpu_zero = hidden_suffix and eng.lab_hidden == 3 and L == 0;

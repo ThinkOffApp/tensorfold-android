@@ -73,3 +73,28 @@ int64_t lf_read_bytes(void) {
     fclose(f);
     return bytes;
 }
+
+// The waiting thread never enters Vulkan. Its ticket contains no model pointers.
+extern void lf_arm(void);
+extern int32_t lf_layer(void);
+extern int64_t lf_offer(const uint8_t *,size_t);
+extern int32_t lf_poll(int64_t,uint8_t *);
+extern void lf_withdraw(int64_t);
+JNIEXPORT void JNICALL Java_com_thinkoff_tensorfold_LabProfile_arm(JNIEnv *e,jclass c){lf_arm();}
+JNIEXPORT jint JNICALL Java_com_thinkoff_tensorfold_LabProfile_layer(JNIEnv *e,jclass c){return lf_layer();}
+JNIEXPORT jlong JNICALL Java_com_thinkoff_tensorfold_LabProfile_offer(JNIEnv *e,jclass c,jbyteArray data){
+    jsize n=(*e)->GetArrayLength(e,data);
+    if(n<=0||n>8192)return 0;
+    uint8_t buf[8192];
+    (*e)->GetByteArrayRegion(e,data,0,n,(jbyte*)buf);
+    return (*e)->ExceptionCheck(e)?0:lf_offer(buf,n);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_thinkoff_tensorfold_LabProfile_poll(JNIEnv *e,jclass c,jlong id){
+    uint8_t buf[16384];
+    int n=lf_poll(id,buf);
+    if(!n)return NULL;
+    jbyteArray data=(*e)->NewByteArray(e,n<0?0:n);
+    if(data&&n>0)(*e)->SetByteArrayRegion(e,data,0,n,(jbyte*)buf);
+    return data;
+}
+JNIEXPORT void JNICALL Java_com_thinkoff_tensorfold_LabProfile_withdraw(JNIEnv *e,jclass c,jlong id){lf_withdraw(id);}

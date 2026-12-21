@@ -19,14 +19,17 @@ final class PhoneLab {
  StreamLab streams;
  AnswerLab finals;
  CalloTurn.Capture activeCapture;
- String admission(){return finals!=null?"1/42":streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
- static String dirName(String id){return ("beta25".equals(id)?"lab25-":"beta24".equals(id)?"lab24-":"beta23".equals(id)?"lab23-":"beta22".equals(id)?"lab22-":"beta21".equals(id)?"lab21-":"beta20".equals(id)?"lab20-":"beta19".equals(id)?"lab19-":"final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
+ String admission(){return finals!=null?"1/46":streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
+ static String dirName(String id){return ("beta26".equals(id)?"lab26-":"beta25".equals(id)?"lab25-":"beta24".equals(id)?"lab24-":"beta23".equals(id)?"lab23-":"beta22".equals(id)?"lab22-":"beta21".equals(id)?"lab21-":"beta20".equals(id)?"lab20-":"beta19".equals(id)?"lab19-":"final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
  AlertDialog dialog;
  volatile boolean stop;
+ volatile CalloTurn.Signal signal=new CalloTurn.Signal();
+ int abortLayer=-1;
+ boolean sliced;
  int failures,hmx,loads;
  boolean installed,ready;
  String startupDetail="";
- PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("beta25".equals(runId)){budget=EngineSetup.HOT_MIB;finals=new AnswerLab(this);}if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
+ PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("beta26".equals(runId)){budget=EngineSetup.HOT_MIB;finals=new AnswerLab(this);}if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
  static File last(Activity a, String runId){return new File(a.getFilesDir(),dirName(runId)+".txt");}
  static void copy(Activity a, String runId){
   try{
@@ -50,7 +53,7 @@ final class PhoneLab {
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   String base=(runId.equals("beta25") || runId.equals("beta24") || runId.equals("beta23") || runId.equals("beta22") || runId.equals("beta21") || runId.equals("beta20")?"LF-":runId.equals("beta19")?"LF-":runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
+   String base=(runId.equals("beta26") || runId.equals("beta25") || runId.equals("beta24") || runId.equals("beta23") || runId.equals("beta22") || runId.equals("beta21") || runId.equals("beta20")?"LF-":runId.equals("beta19")?"LF-":runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
    File copy=new File(dir,base+(detailed?"-profile.zip":"-test.txt"));
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
@@ -63,7 +66,7 @@ final class PhoneLab {
   if(!active.compareAndSet(false,true))return;
   dialog=new AlertDialog.Builder(a).setTitle("LocalFrontier tests").setMessage("Preparing…").setCancelable(false).setNegativeButton("Stop",null).show();
   dialog.getWindow().addFlags(128);
-  dialog.getButton(-2).setOnClickListener(v->{stop=true;dialog.setMessage("Stopping…");EngineBridge.stop();});
+  dialog.getButton(-2).setOnClickListener(v->{stop=true;dialog.setMessage("Stopping…");signal.cancel();});
   new Thread(this::run,"phone-lab").start();
  }
  void log(String line){
@@ -80,7 +83,7 @@ final class PhoneLab {
   Trace.beginSection("LF "+title);
   long start=SystemClock.elapsedRealtime();
   try{test.run();log(stop?"STOPPED":"PASS");}
-  catch(Exception e){failures++;log("FAIL "+android.util.Log.getStackTraceString(e));}
+  catch(Exception e){if(stop)log("STOPPED");else{failures++;log("FAIL "+android.util.Log.getStackTraceString(e));}}
   finally{ Trace.endSection(); }
   long end=SystemClock.elapsedRealtime();
   profile.sample("end",true);
@@ -142,11 +145,12 @@ final class PhoneLab {
   return false;
  }
  void run(){
+  EngineBridge.bind(signal);
   String summary="Interrupted";
   try{
    Files.write(file.toPath(),new byte[0]);
-   int protocol=finals!=null?25:streams!=null?17:hidden==null?15:16;
-   log("LF lab v"+protocol+" pass="+runId+" build=25 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   int protocol=finals!=null?26:streams!=null?17:hidden==null?15:16;
+   log("LF lab v"+protocol+" pass="+runId+" build=26 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
    log(finals!=null?"512 MiB experts and 512 MiB shared checkpoint limit. Adaptive. Callo 0.3.2. Caps 96 answers, 192 JS. No remote tools.":streams!=null?"Fixed 2048 MiB. Decode only. Both MTP lanes. Four policies, 256 tokens.":hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
        "Fixed 2048 MiB. Layer 0 residuals. Calibration cases are synthetic. No remote tools.");
@@ -183,7 +187,7 @@ final class PhoneLab {
     });
     check("4/22 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
     suite.run();
-   }else log((finals!=null?"SKIP 2–42. ":streams!=null?"SKIP 2–14. ":hidden==null?"SKIP 3–22. ":"SKIP 2–9. ")+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
+   }else log((finals!=null?"SKIP 2–46. ":streams!=null?"SKIP 2–14. ":hidden==null?"SKIP 3–22. ":"SKIP 2–9. ")+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
 
    if(profile.lastAllocation!=null) log(profile.lastAllocation);
    log(profile.summary());
@@ -198,6 +202,7 @@ final class PhoneLab {
    log(summary);
   }catch(Exception | LinkageError e){summary=e.toString();log("FAIL "+summary);}
   finally{
+   EngineBridge.bind(null);
    try{EngineBridge.reset();}finally{active.set(false);}
    final String message=summary;
    a.runOnUiThread(()->{if(!a.isDestroyed()){dialog.dismiss();new AlertDialog.Builder(a).setTitle("Test report").setMessage(message).setPositiveButton("Copy report",(d,w)->copy(a,runId)).setNeutralButton("Share ZIP",(d,w)->send(a,true,runId)).setNegativeButton("Close",null).show();}});
@@ -281,7 +286,7 @@ final class PhoneLab {
   long start=SystemClock.elapsedRealtimeNanos();
   try{
    require(EngineBridge.tryGenerate(path,request,()->{EngineSetup.apply(a,true,replyLimit);
-    try{android.system.Os.setenv("TF_LF_SHARED",shared,true);android.system.Os.setenv("TF_LF_BETA",finals==null?"0":"adaptive",true);android.system.Os.setenv("TF_VK_CACHE_MB",Integer.toString(budget),true);}
+    try{android.system.Os.setenv("TF_LF_SLICE",sliced?"1":"0",true);android.system.Os.setenv("TF_LF_SHARED",shared,true);android.system.Os.setenv("TF_LF_BETA",finals==null?"0":"adaptive",true);android.system.Os.setenv("TF_VK_CACHE_MB",Integer.toString(budget),true);}
     catch(android.system.ErrnoException e){throw new IllegalStateException(e);}
     LabProfile.enableTiming(true);},bytes->{
     if(ttft[0]<0)ttft[0]=(SystemClock.elapsedRealtimeNanos()-start)/1000000;
@@ -321,6 +326,10 @@ final class PhoneLab {
       if(layer>=0 && layer<40 && (lane==0 || lane==1))layerKeys.set(40*lane+layer);
      }
      if(s.startsWith("VK_PREFILL_PROF ")||s.startsWith("LAB_ALLOC ")||s.startsWith("LAB_CHUNK "))profile.nativeLine(s);
+     if(s.startsWith("LAB_ABORT ")||s.startsWith("LAB_YIELD ")){
+      if(s.startsWith("LAB_ABORT "))abortLayer=ChoiceLab.field(s,"after_layers");
+      profile.nativeLine(s);log("seq="+profile.sequence+" "+s);
+     }
      if(s.startsWith("LAB_POOL ")){
       profile.nativeLine(s);
       poolSource=s.split(" ")[1].substring("source=".length());

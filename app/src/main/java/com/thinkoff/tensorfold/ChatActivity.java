@@ -115,6 +115,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private TextView updateText, updateAction, updateNotNow;
     private static final int NOTIFICATION_REQUEST = 7341;
     private volatile boolean stoppedByUser;
+    private volatile CalloTurn.Signal chatSignal;
     private boolean canvasMode = false;
     private boolean modelLoadedOnce = false;
     private String lastCanvasHtml = null;
@@ -1421,7 +1422,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                 Thread pending=mcpWorker;if(pending!=null)pending.interrupt();
                 PhoneControl.stop();
                 voice.stop();
-                EngineBridge.stop();
+                CalloTurn.Signal running=chatSignal;
+                if(running!=null)running.cancel();
                 setStatus("Stopping generation…", HOTPINK, true);
             } else if (groupStop) {
                 faceToFace.letPersonSpeak(true);
@@ -3412,6 +3414,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         updateNewChatButton();
 
         final int turn = epoch;
+        final CalloTurn.Signal signal=new CalloTurn.Signal();
+        chatSignal=signal;
         setStatus(modelLoadedOnce ? "Thinking on device…" : "Loading model & prefill…", MAGENTA, true);
         uiHandler.removeCallbacks(elapsedTicker);
         uiHandler.postDelayed(elapsedTicker, 300);
@@ -3419,7 +3423,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         final String modelPath = ModelSpec.current(this).path(this);
 
         worker.execute(() -> {
+            EngineBridge.bind(signal);
             try {
+                if(signal.is_set())return;
                 if (depth == 0) {
                     Boolean gpuOk = gpuSelfCheck(modelPath);
                     if (gpuOk == null) return;
@@ -3433,7 +3439,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 if (firstLoad) markEngineStart("model load and first reply");
                 try {
                 EngineBridge.Stream showAnswer = delta -> onUi(() -> {
-                    if (epoch != turn) return;
+                    if (epoch != turn || signal.is_set()) return;
                     if (firstTokenNano == 0) {
                         firstTokenNano = System.nanoTime();
                         modelLoadedOnce = true;
@@ -3472,7 +3478,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                 } else {
                     CalloTurn session = new CalloTurn(this, replyTokens,
                             (request,capture) -> EngineBridge.generate(modelPath,request,setup,capture),
-                            () -> stoppedByUser || destroyed || epoch != turn);
+                            () -> signal.is_set() || stoppedByUser || destroyed || epoch != turn);
+                    session.allowInterrupt=ModelSpec.current(this)==ModelSpec.QWEN4 && fastModeOn();
                     try {
                         if(getPreferences(0).getBoolean(CalloTurn.REASON,true) && CalloTurn.ABC.matcher(originalQuestion).matches())session.adaptive=true;
                         session.execute(originalQuestion, formatted, quickPolicy, showAnswer, false);
@@ -3488,6 +3495,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 }
 
                 onUi(() -> {
+                    if(signal.is_set())return;
                     success[0] = true;
                     double secs = firstTokenNano == 0 ? 0 : (System.nanoTime() - firstTokenNano) / 1e9;
                     double tps = secs > 0 ? Math.max(0, count[0] - 1) / secs : 0;
@@ -3497,7 +3505,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                             count[0], tps, Debug.getPss() / 1024), DOT_READY, false);
                 });
             } catch (Throwable e) {
+                if(signal.is_set())return;
                 onUi(() -> {
+                    if(signal.is_set())return;
                     settleText();
                     reply.body.setTextColor(DOT_ERROR);
                     reply.body.setTypeface(null, Typeface.NORMAL);
@@ -3505,7 +3515,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                     setStatus("Engine error: " + e.getMessage(), DOT_ERROR, false);
                 });
             } finally {
+                EngineBridge.bind(null);
                 onUi(() -> {
+                    if(chatSignal==signal)chatSignal=null;
                     uiHandler.removeCallbacks(elapsedTicker);
                     reply.spinner.setVisibility(View.GONE);
                     pacedDone = true;
@@ -3515,7 +3527,17 @@ public final class ChatActivity extends Activity implements FaceStage {
                     final java.util.List<AgentTools.Call> webCalls = new java.util.ArrayList<>();
                     final java.util.List<AgentTools.Call> phoneCalls = new java.util.ArrayList<>();
                     final String webKey = WebSearch.key(this);
-                    if (success[0]) {
+                    if(signal.is_set()){
+                        success[0]=false;
+                        settleText();
+                        reply.body.setText(answer.length()==0?"Stopped":answer.toString()+"\n\nStopped");
+                        if(depth==0 && epoch==turn){
+                            truncate(history,turnHistoryMark);
+                            truncate(bubbles,turnBubbleMark);
+                            if(input.length()==0 && turnPrompt!=null)input.setText(turnPrompt);
+                        }
+                        setStatus("Stopped",DOT_READY,false);
+                    } else if (success[0]) {
                         String fullReply = answer.toString();
                         boolean remoteCall = mcpActive && fullReply.contains("function=mcp_remote");
                         AgentTools.Parsed parsed = (tools || remoteCall) && !stoppedByUser ? AgentTools.parse(fullReply) : null;
@@ -4649,15 +4671,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             EngineBridge.diagnostics(this, on);
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Test 512 MiB of experts, switching between prompts and memory release",
+        addSettingsActionRow(debug, "Do the test", "Beta 26 · Stop, priority decisions, resume and checkpoint tests",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            new PhoneLab(this, "beta25").start();
+            new PhoneLab(this, "beta26").start();
         });
-        for (String id : new String[]{"beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
+        for (String id : new String[]{"beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
             if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
+                addSettingsActionRow(debug, "Share " + ("beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
                         "Copy report or share ZIP", null, Color.WHITE, true)
                         .setOnClickListener(v -> PhoneLab.share(this,id));
             }
@@ -4914,7 +4936,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (faceToFace != null) faceToFace.destroy();
         if (roomTalk != null) roomTalk.destroy();
         voice.destroy();
-        EngineBridge.stop();
+        EngineBridge.cancel(chatSignal);
         worker.shutdown();
         super.onDestroy();
     }

@@ -141,3 +141,38 @@ test "two switching blocks start cold and the multi-entry arm reuses all six rep
     try std.testing.expectEqual(96 * pool_mod.mib, pool.budget);
     try std.testing.expect(pool.lookup(&eng.stepped_ids) == null);
 }
+
+test "fast readout rolls back only the overwritten window and leaves MTP in place" {
+    var storage: [8][1200]u8 = undefined;
+    var buffers: [8]Buf = undefined;
+    for (&storage, 0..) |*b, i| {
+        @memset(b, @intCast(i + 1));
+        buffers[i] = .{ .ptr = b, .len = b.len };
+    }
+    var engine = Engine{
+        .layers = .{.{ .b_state = buffers[0], .b_conv = buffers[1], .lab_k = buffers[2], .lab_v = buffers[3] }},
+        .b_ple_tail = buffers[4],
+        .mtp = .{ .kc = buffers[5], .vc = buffers[6], .b_saved_h = buffers[7] },
+    };
+    for ([_]u32{ 128, 576 }) |pos| {
+        engine.pos = pos;
+        engine.stepped_len = pos;
+        engine.mtp_pos = pos;
+        var chat = State{};
+        defer chat.free();
+        try chat.save(&engine);
+        const touched: usize = 2 * @as(usize, @min(pos, 249));
+        try std.testing.expectEqual(3 * 600 + 2 * touched, chat.used);
+        for ([_]usize{ 0, 1, 4 }) |i| @memset(storage[i][600..], 0);
+        for ([_]usize{ 2, 3 }) |i| @memset(storage[i][0..touched], 0);
+        engine.cur_bank = 0;
+        engine.stepped_ids[0] = 1234;
+        engine.pos = 59;
+        engine.mtp_pos = 0;
+        engine.stepped_len = 59;
+        chat.restore(&engine);
+        try std.testing.expect(engine.pos == pos and engine.mtp_pos == pos and engine.stepped_len == pos);
+        try std.testing.expect(engine.cur_bank == 1 and engine.stepped_ids[0] == 11);
+        for (&storage, 0..) |*b, i| for (b) |x| try std.testing.expectEqual(i + 1, x);
+    }
+}

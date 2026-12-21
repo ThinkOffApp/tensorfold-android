@@ -180,6 +180,7 @@ final class ConnectServer {
                     throw new IllegalStateException("busy");
             },PhoneLab.active::get);
             turn.budget=budget;
+            turn.allowInterrupt=ModelSpec.current(app)==ModelSpec.QWEN4 && EngineSetup.fastModeOn(app);
             response=new JSONObject(turn.scorer.read(state,instructions,criteria)).getJSONObject("response").toString();
         }catch(Exception | LinkageError unavailable){
             out.write(ConnectHttp.error(503,"server_error","Decision unavailable. Check engine and prompt length."));

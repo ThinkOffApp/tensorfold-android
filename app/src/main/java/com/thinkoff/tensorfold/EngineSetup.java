@@ -196,6 +196,9 @@ final class EngineSetup {
             // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
             // on the next turn. From olekslev's PR #1.
             boolean sharedModel = npu && ModelSpec.current(c) == ModelSpec.QWEN4;
+            boolean competing = sharedModel && !PhoneLab.active.get() &&
+                    (ServerMode.on(c) || !ConnectGrants.packages(c).isEmpty());
+            Os.setenv("TF_LF_SLICE", competing ? "1" : "0", true);
             Os.setenv("TF_LF_SHARED", sharedModel ? "on" : "single", true);
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
             // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android

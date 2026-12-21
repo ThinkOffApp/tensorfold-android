@@ -104,6 +104,37 @@ public final class CalloTurn {
         if(!Python.isStarted())Python.start(new AndroidPlatform(c.getApplicationContext()));
         return Python.getInstance().getModule("phone_callo");
     }
+    public static final class Signal {
+        volatile boolean cancelled;
+        public boolean is_set(){return cancelled;}
+        void cancel(){EngineBridge.cancel(this);}
+    }
+    public boolean is_set(){return cancelled.getAsBoolean();}
+    boolean allowInterrupt;
+    String interruptedAt="";
+    long interruptMs;
+    public String urgent(String json)throws Exception{
+        check();
+        if(!allowInterrupt || budget!=0)return "";
+        long start=now();
+        long id=EngineBridge.offer(ModelSpec.QWEN4.path(context),json.getBytes(StandardCharsets.UTF_8));
+        if(id==0)return "";
+        try{
+            while(true){
+                check();
+                byte[] response=LabProfile.poll(id);
+                if(response!=null){
+                    check();
+                    if(response.length==0)return "";
+                    interruptedAt=Character.toString((char)response[0]);
+                    interruptMs=now()-start;
+                    return new String(response,1,response.length-1,StandardCharsets.UTF_8);
+                }
+                if(now()-start>=45000)throw new java.util.concurrent.TimeoutException("priority decision");
+                Thread.sleep(5);
+            }
+        }finally{LabProfile.withdraw(id);}
+    }
     void check(){
         if(cancelled.getAsBoolean())throw new java.util.concurrent.CancellationException();
     }
@@ -111,7 +142,7 @@ public final class CalloTurn {
         final PyObject lease;
         final int slot;
         Agent(Context context,String input){
-            lease=module(context).callAttr("agent",input);
+            lease=module(context).callAttr("agent",input,EngineBridge.current());
             slot=lease.callAttr("__enter__").toInt();
         }
         public void close(){lease.callAttr("__exit__",null,null,null);}
@@ -147,7 +178,7 @@ public final class CalloTurn {
         return p.getDouble(i)>=.75 ? i : -1;
     }
     interface Scorer {String read(String state,String question,String criteria)throws Exception;}
-    Scorer scorer=(state,question,criteria)->moduleForTurn().callAttr("decide",this,state,question,criteria,budget).toString();
+    Scorer scorer=(state,question,criteria)->moduleForTurn().callAttr("decide",this,state,question,criteria,budget,this,allowInterrupt).toString();
     private PyObject moduleForTurn(){return module(context);}
 
     int decide(String q,Matcher choice)throws Exception{
