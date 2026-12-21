@@ -3391,8 +3391,20 @@ public final class ChatActivity extends Activity implements FaceStage {
                 && getPreferences(0).getBoolean(CalloTurn.PREF,true)
                 && sent.length()>0 && sent.optJSONObject(sent.length()-1)!=null
                 && sent.optJSONObject(sent.length()-1).optString("content").equals(originalQuestion);
-        final int quickPolicy = !quick ? CalloTurn.MAIN : CalloTurn.codeOnly(originalQuestion) ?
-                CalloTurn.CODE_STOP : QuickAnswer.policy(originalQuestion);
+        // A completed MCP call can satisfy a narrow read-only extraction request.
+        // Keep the full original result in history for every later turn.
+        boolean liveEnabled=plainFirstTurn && !canvasMode && turnNotes.isEmpty()
+                && ModelSpec.current(this)==ModelSpec.QWEN4 && getPreferences(0).getBoolean(CalloTurn.PREF,true);
+        JSONObject latestMessage=sent.optJSONObject(sent.length()-1);
+        String extracted=liveEnabled && depth==1 && enabledMcp!=null && enabledMcp==McpSettings.selected
+                && mcpHistory==history && !tools && latestMessage!=null && "tool".equals(latestMessage.optString("role"))
+                ? LiveAnswer.afterTool(originalQuestion,latestMessage.optString("content")):"";
+        boolean pasted=liveEnabled && depth==0 && originalQuestion!=null && originalQuestion.contains("\n")
+                && latestMessage!=null && originalQuestion.equals(latestMessage.optString("content"));
+        int candidate=quick || pasted?LiveAnswer.policy(originalQuestion):CalloTurn.MAIN;
+        final int quickPolicy=!extracted.isEmpty()?LiveAnswer.RESULT:
+                quick || candidate==LiveAnswer.LOCAL || candidate==LiveAnswer.PATCH?candidate:CalloTurn.MAIN;
+        final boolean literal=quickPolicy==LiveAnswer.LOCAL || quickPolicy==LiveAnswer.RESULT;
 
         final StringBuilder answer = new StringBuilder();
         final int[] count = {0};
@@ -3425,7 +3437,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             EngineBridge.bind(signal);
             try {
                 if(signal.is_set())return;
-                if (depth == 0) {
+                if (!literal && depth == 0) {
                     Boolean gpuOk = gpuSelfCheck(modelPath);
                     if (gpuOk == null) return;
                     if (!gpuOk) {
@@ -3434,14 +3446,14 @@ public final class ChatActivity extends Activity implements FaceStage {
                     }
                 }
                 // The first load of this process also starts the engine on the GPU: marked like the self-check.
-                final boolean firstLoad = !modelLoadedOnce;
+                final boolean firstLoad = !literal && !modelLoadedOnce;
                 if (firstLoad) markEngineStart("model load and first reply");
                 try {
                 EngineBridge.Stream showAnswer = delta -> onUi(() -> {
                     if (epoch != turn || signal.is_set()) return;
                     if (firstTokenNano == 0) {
                         firstTokenNano = System.nanoTime();
-                        modelLoadedOnce = true;
+                        if(!literal)modelLoadedOnce = true;
                         uiHandler.removeCallbacks(elapsedTicker);
                         reply.body.setTextColor(TEXT_SOFT);
                         reply.body.setTypeface(null, Typeface.NORMAL);
@@ -3480,8 +3492,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                             () -> signal.is_set() || stoppedByUser || destroyed || epoch != turn);
                     session.allowInterrupt=ModelSpec.current(this)==ModelSpec.QWEN4 && fastModeOn();
                     try {
-                        if(getPreferences(0).getBoolean(CalloTurn.REASON,true) && (quickPolicy==CalloTurn.CALLO || quickPolicy==QuickAnswer.YESNO))session.adaptive=true;
-                        session.execute(originalQuestion, formatted, quickPolicy, showAnswer, false);
+                        session.adaptive=getPreferences(0).getBoolean(CalloTurn.REASON,true);
+                        session.execute(quickPolicy==LiveAnswer.RESULT?extracted:originalQuestion, formatted, quickPolicy, showAnswer, false);
                         if (session.path.equals("error_main")) onUi(() -> {
                             if (epoch==turn) Toast.makeText(this,"Callo unavailable. Used regular chat.",Toast.LENGTH_SHORT).show();
                         });
@@ -4204,10 +4216,10 @@ public final class ChatActivity extends Activity implements FaceStage {
                 }).setNegativeButton("Cancel", null).show());
 
         final android.widget.Switch calloBox = addSettingsSwitchRow(modelCard, "Callo quick answers",
-                "Use Callo for yes/no and A/B/C, and compact answers for simple questions. MCP chats use the full agent.",
+                "Use Callo for choices, counts and patch selection. Read fields and test summaries locally, including after approved MCP calls. Shorten JavaScript replies.",
                 getPreferences(0).getBoolean(CalloTurn.PREF,true), true);
         final android.widget.Switch reasonBox = addSettingsSwitchRow(modelCard, "Callo reasoning",
-                "Retry uncertain yes/no and A/B/C decisions with up to 16 thinking tokens. Requires Callo quick answers.",
+                "Retry uncertain arithmetic and patch decisions with 8 thinking tokens and other choices with 16. Requires Callo quick answers.",
                 getPreferences(0).getBoolean(CalloTurn.REASON,true), true);
         LinearLayout modelRow = addSettingsActionRow(modelCard, "Model", "Switch, download, or delete models",
                 ModelSpec.current(this).label, Color.WHITE, false);
@@ -4670,15 +4682,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             EngineBridge.diagnostics(this, on);
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Beta 28 · Shell repairs, HumanEval JS and short answers",
+        addSettingsActionRow(debug, "Do the test", "Beta 29 · Shell repairs, HumanEval JS and short answers",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            new PhoneLab(this, "beta28").start();
+            new PhoneLab(this, "beta29").start();
         });
-        for (String id : new String[]{"beta28","beta27","beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
+        for (String id : new String[]{"beta29","beta28","beta27","beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
             if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("beta28".equals(id) ? "Beta 28" : "beta27".equals(id) ? "Beta 27" : "beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
+                addSettingsActionRow(debug, "Share " + ("beta29".equals(id) ? "Beta 29" : "beta28".equals(id) ? "Beta 28" : "beta27".equals(id) ? "Beta 27" : "beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
                         "Copy report or share ZIP", null, Color.WHITE, true)
                         .setOnClickListener(v -> PhoneLab.share(this,id));
             }

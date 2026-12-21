@@ -1,4 +1,4 @@
-"""Read one Beta 28 lab archive. All elapsed totals include failed tasks."""
+"""Read one Beta 28 or 29 lab archive. All elapsed totals include failed tasks."""
 from answer27 import audit, check
 from collections import Counter
 import json
@@ -16,7 +16,7 @@ def report(text, trace):
             check(row['ms']>0 and row['arm'] in range(3), 'bad measurement')
             check(row['cap']==(192 if row.get('group')=='code' else 96), 'cap drift')
             (work if line.startswith('WORK') else ops).append(row)
-    audit(text,trace,28,16,last)
+    audit(text,trace,29 if "Finished pass=beta29" in text else 28,16,last)
     shell=[r for r in work if r['group']=='shell']
     code=[r for r in work if r['group']=='code']
     check(len(work)==60, 'incomplete workload')

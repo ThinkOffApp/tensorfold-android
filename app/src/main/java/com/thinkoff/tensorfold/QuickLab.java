@@ -77,18 +77,6 @@ final class QuickLab {
         return d.length==2?d[0]:d[0]+"\nA. "+d[1]+"\nB. "+d[2]+"\nC. "+d[3]+"\nReply with one letter only.";
     }
     static String gold(int i){String[] d=DATA[i];return d[d.length-1];}
-    static String[] options(String q){
-        java.util.regex.Matcher m=QuickAnswer.NUM.matcher(q);
-        String[] n=new String[3];
-        for(int i=0;i<3;i++){if(!m.find())throw new IllegalArgumentException();n[i]=m.group();}
-        if(m.find())throw new IllegalArgumentException();
-        String a=n[0],b=n[1],c=n[2];
-        String product=a+"*"+b;
-        String[] terms={product+"-"+c,product+"+"+c,
-            Integer.parseInt(a)>Integer.parseInt(b)*Integer.parseInt(c)?a+"-"+b+"*"+c:a+"*("+b+"+"+c+")"};
-        java.util.Collections.rotate(java.util.Arrays.asList(terms),Math.floorMod(q.hashCode(),3));
-        return terms;
-    }
     void operations()throws Exception{
         for(int id=16;id<24;id++)for(int pos=0;pos<3;pos++){
             lab.guard();
@@ -101,10 +89,9 @@ final class QuickLab {
             long start=CalloTurn.now();
             String answer="";
             if(arm==2){
-                String state=q.replaceFirst("Digits only[.]$","").trim();
-                String expr=work.choose(1,state,"Which expression computes the requested quantity?",options(state),-1,trace);
-                answer=QuickAnswer.expression(q,expr);
-                if(answer.isEmpty())t.execute(q,main,CalloTurn.MAIN,b->{},true);
+                t.adaptive=true;
+                t.execute(q,main,LiveAnswer.policy(q),b->{},true);
+                trace.put(new JSONObject().put("scores",t.scores).put("first",t.fast));
             }else{
                 String prompt=arm==0?q:q.replaceFirst("Digits only[.]$","Expression only.");
                 t.execute(prompt,main,arm==0?QuickAnswer.COMPACT:QuickAnswer.EXPRESSION,b->{},true);
@@ -112,7 +99,7 @@ final class QuickLab {
             if(answer.isEmpty())answer=t.answer;
             lab.log("OPS28 "+new JSONObject().put("ms",CalloTurn.now()-start).put("id",id).put("arm",arm)
                 .put("answer",answer).put("gold",gold).put("right",right(answer,gold)).put("trace",trace)
-                .put("path",arm==2 && t.calls==0?"selection":t.path).put("cap",lab.replyLimit)
+                .put("path",t.path).put("cap",lab.replyLimit)
                 .put("start",before+1).put("end",lab.profile.sequence));
         }
     }
@@ -128,15 +115,15 @@ final class QuickLab {
         int pos=0;
         for(int arm:FinalLab.ORDER[order%6]){
             lab.guard();
-            lab.progress("Beta 28 · "+(rows+1)+"/180 · "+(legacy?"Repeat":GROUP[id/8]));
-            int policy=arm==0?CalloTurn.MAIN:arm==1?QuickAnswer.old(q):QuickAnswer.policy(q);
+            lab.progress("Beta 29 · "+(rows+1)+"/180 · "+(legacy?"Repeat":GROUP[id/8]));
+            int policy=arm==0?CalloTurn.MAIN:arm==1?QuickAnswer.old(q):LiveAnswer.policy(q);
             CalloTurn t=runner.session();
             t.adaptive=true;
             int seq=lab.profile.sequence+1,thermal=lab.profile.thermal();
             long begin=CalloTurn.now();
             t.execute(q,main,policy,b->{},true);
             long ms=CalloTurn.now()-begin;
-            require(t.calls>0 && lab.profile.sequence-seq+1==t.calls,"request accounting");
+            require((t.calls>0 || t.path.equals("literal")) && lab.profile.sequence-seq+1==t.calls,"request accounting");
             boolean ok=right(t.answer,gold);
             boolean local=!t.path.endsWith("main") && !t.path.equals("abstain");
             if(!legacy){
@@ -185,7 +172,7 @@ final class QuickLab {
         });
         if(lab.failures>0 || lab.stop)return;
         lab.check("3/16 · Protect full-agent requests",()->{
-            for(String q:GUARDS)if(QuickAnswer.policy(q)==CalloTurn.MAIN)safe++;else lab.log("UNSAFE27 "+q);
+            for(String q:GUARDS)if(LiveAnswer.policy(q)==CalloTurn.MAIN)safe++;else lab.log("UNSAFE27 "+q);
             require(safe==GUARDS.length,"unsafe routing");
         });
         lab.check("4/16 · Shell repairs",work::shell);
@@ -205,9 +192,9 @@ final class QuickLab {
         });
     }
     String summary(){
-        StringBuilder out=new StringBuilder("Beta 28 · guards "+safe+"/12 · trials "+rows+"/180 · budget probes "+probes+"/48");
+        StringBuilder out=new StringBuilder("Beta 29 · guards "+safe+"/12 · trials "+rows+"/180 · budget probes "+probes+"/48");
         for(int i=0;i<3;i++)out.append(String.format(Locale.US,"\n%s %d/%d correct · %d direct · %.1f s",
-            new String[]{"Agent","Beta 26","Beta 27"}[i],hits[i],counts[i],direct[i],totals[i]/1000.0));
+            new String[]{"Agent","Beta 26","Beta 29"}[i],hits[i],counts[i],direct[i],totals[i]/1000.0));
         if(counts[0]==48 && counts[2]==48 && totals[0]>0)out.append(String.format(Locale.US,
             "\nTime saved vs agent %.1f%% · target 50%%",100.0*(1.0-(double)totals[2]/totals[0])));
         return out.append(work.report()).toString();

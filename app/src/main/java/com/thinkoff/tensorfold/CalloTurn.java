@@ -194,9 +194,62 @@ public final class CalloTurn {
             return accepted(scores);
         }finally{decisionMs=now()-t;}
     }
+    int select(String state,String ask,String[] labels)throws Exception{
+        check();
+        String input=LiveAnswer.condense(state);
+        int selected=score(input,ask,labels);
+        if(adaptive && (selected<0 || scores.getJSONArray("probs").getDouble(selected)<.90)
+                && scores.optInt("tokens",0)<=224){
+            check();
+            fast=scores;
+            long first=decisionMs;
+            budget=8;
+            selected=score(input,ask,labels);
+            decisionMs+=first;
+        }
+        check();
+        return selected;
+    }
     void execute(String q,String main,int policy,EngineBridge.Stream sink,boolean strict)throws Exception{
         start=now();
         EngineBridge.Stream visible=bytes->{if(firstVisible<0)firstVisible=now()-start;sink.token(bytes);};
+        check();
+        if(policy==LiveAnswer.LOCAL || policy==LiveAnswer.RESULT){
+            answer=policy==LiveAnswer.RESULT?q:LiveAnswer.local(q);
+            if(!answer.isEmpty()){path="literal";visible.token(answer.getBytes(StandardCharsets.UTF_8));return;}
+            policy=MAIN;
+        }
+        if(policy==LiveAnswer.CODE){
+            main=LiveAnswer.code(q);
+            policy=CODE_STOP;
+        }
+        boolean recover=policy==LiveAnswer.COUNT;
+        if(recover || policy==LiveAnswer.PATCH){
+            try{
+                if(recover){
+                    String state=LiveAnswer.state(q);
+                    String[] labels=LiveAnswer.options(state);
+                    int i=select(state,"Which expression computes the requested quantity?",labels);
+                    if(i>=0)answer=QuickAnswer.expression(q,labels[i]);
+                    path="selection";
+                }else{
+                    Matcher m=LiveAnswer.PATCHES.matcher(LiveAnswer.condense(q));
+                    if(m.matches()){
+                        int i=select(m.group(1),m.group(2),new String[]{m.group(3),m.group(4),m.group(5)});
+                        if(i>=0)answer="ABC".substring(i,i+1);
+                        path="patch";
+                    }
+                }
+            }catch(Exception | LinkageError e){
+                check();
+                if(strict)throw e;
+                answer="";
+            }
+            check();
+            if(!answer.isEmpty()){visible.token(answer.getBytes(StandardCharsets.UTF_8));return;}
+            path="abstain";
+            policy=recover?QuickAnswer.EXPRESSION:MAIN;
+        }
         boolean compact=policy==QuickAnswer.COMPACT || policy==QuickAnswer.EXPRESSION;
         boolean binary=policy==QuickAnswer.YESNO;
         boolean brief=policy==SHORT || compact;
@@ -229,9 +282,10 @@ public final class CalloTurn {
         if(brief){
             long t=now();
             Capture shortReply=new Capture(false,true,null);
-            invoke(compact?QuickAnswer.request(q,policy):DirectAnswer.shortRequest(q),shortReply);
+            invoke(compact?QuickAnswer.request(recover?LiveAnswer.state(q):q,policy):DirectAnswer.shortRequest(q),shortReply);
             shortMs=now()-t;shortTokens=shortReply.count;
             String s=shortReply.text.trim();
+            if(recover)s=s.replaceFirst(" *= *-?[0-9]+[.]?$","");
             if(compact)s=QuickAnswer.validate(q,policy,s);
             if(shortReply.stop.equals("eos") && shortTokens<cap && !DirectAnswer.handoff(s)
                     && !s.contains("\n") && !s.contains("\uFFFD") && !s.contains("function=")){

@@ -41,42 +41,27 @@ final class WorkLab {
         try{
             require(p.waitFor(3,TimeUnit.SECONDS),"shell timed out");
             String out=new String(PhoneLab.read(p.getInputStream()),StandardCharsets.UTF_8).trim();
-            require(condense(out).split("\n").length==4 && out.endsWith("failed="+p.exitValue()),"invalid test output "+out);
+            require(LiveAnswer.condense(out).split("\n").length==4 && out.endsWith("failed="+p.exitValue()),"invalid test output "+out);
             return out;
         }finally{p.destroy();}
-    }
-    static String condense(String state){
-        return state.replaceAll("(?m)^TRACE .*\\n","");
-    }
-    static String first(String s){
-        Matcher m=Pattern.compile("(?m)^FAIL case=([1-3]) ").matcher(s);
-        return m.find()?m.group(1):"";
-    }
-    static int summary(String s){
-        Matcher m=Pattern.compile("(?m)^tests=3 failed=([0-3])$").matcher(s);
-        if(!m.find())return -1;
-        int n=Integer.parseInt(m.group(1));
-        return m.find()?-1:n;
     }
     String chat(String q,String system)throws Exception{
         return new JSONArray().put(McpLab.msg("system",system)).put(McpLab.msg("user",q)).toString();
     }
     // Select from the same three labels as the agent. Rejected decisions pay full fallback cost.
-    String choose(int arm,String state,String ask,String[] opts,int local,JSONArray trace)throws Exception{
+    String choose(int arm,String state,String ask,String[] opts,JSONArray trace)throws Exception{
         long start=now();
         CalloTurn t=runner.session();
         int pick=-1;
         String path="agent";
-        if(arm==2 && local>=0){pick=local;path="parser";}
+        if(arm==2 && !ask.startsWith("Which replacement")){
+            pick=java.util.Arrays.asList(opts).indexOf(LiveAnswer.read(state,ask));
+            path="parser";
+        }
         else if(arm!=0){
-            path="callo";
-            pick=t.score(condense(state),ask,opts);
-            if((pick<0 || t.scores.getJSONArray("probs").getDouble(pick)<.90) && t.scores.getInt("tokens")<=224){
-                t.fast=t.scores;
-                t.budget=8;
-                pick=t.score(condense(state),ask,opts);
-                path="retry";
-            }
+            t.adaptive=true;
+            pick=t.select(state,ask,opts);
+            path=t.fast==null?"callo":"retry";
         }
         if(pick<0){
             if(arm!=0)path="fallback";
@@ -107,21 +92,21 @@ final class WorkLab {
             JSONArray steps=new JSONArray();
             long start=now();
             String log=run(i,0);
-            require(summary(log)>0,"fixture already passes");
+            require(LiveAnswer.summary(log)>0,"fixture already passes");
             String first=choose(arm,log,"Which case failed first?",new String[]{"1","2","3"},
-                arm==2 && !first(log).isEmpty()?"123".indexOf(first(log)):-1,steps);
+                steps);
             String patch=choose(arm,"Goal: "+f[0]+"\nCurrent: "+f[1]+"\n"+log,
-                "Which replacement expression fixes the function?",opts,-1,steps);
+                "Which replacement expression fixes the function?",opts,steps);
             int index=java.util.Arrays.asList(opts).indexOf(patch)+1;
             String result=run(i,index);
-            int n=summary(result);
+            int n=LiveAnswer.summary(result);
             require(n>=0,"missing summary");
             String verdict=choose(arm,result,"What is the test outcome?",new String[]{"all pass","some fail","all fail"},
-                arm==2?(n==0?0:n==3?2:1):-1,steps);
+                steps);
             boolean fixed=index>0 && n==0;
-            boolean ok=fixed && first.equals(first(log)) && verdict.equals("all pass");
+            boolean ok=fixed && first.equals(LiveAnswer.first(log)) && verdict.equals("all pass");
             record(0,i,arm,pos,start,thermal,before,ok?"pass":"wrong",new JSONObject().put("steps",steps)
-                .put("fixed",fixed).put("first",first(log)).put("failed",n).put("patch",index));
+                .put("fixed",fixed).put("first",LiveAnswer.first(log)).put("failed",n).put("patch",index));
         }
     }
     void code()throws Exception{
@@ -137,8 +122,8 @@ final class WorkLab {
                 int arm=FinalLab.armIndex(i,pos),thermal=lab.profile.thermal(),before=lab.profile.sequence;
                 long start=now();
                 CalloTurn t=runner.session();
-                t.execute(q,chat(q,arm==2?"Return only the requested JavaScript function.":runner.system),
-                    arm==0?CalloTurn.MAIN:CalloTurn.CODE_STOP,b->{},true);
+                t.execute(q,chat(q,runner.system),
+                    arm==0?CalloTurn.MAIN:arm==1?CalloTurn.CODE_STOP:LiveAnswer.policy(q),b->{},true);
                 long infer=now()-start;
                 String status=FinalLab.grade(box,task,t.answer);
                 record(1,task.getInt("id"),arm,pos,start,thermal,before,status,new JSONObject().put("infer",infer)

@@ -31,7 +31,9 @@ def audit(text, trace, version=27, checks=13, last=2):
     groups=defaultdict(dict)
     for x in rows:
         k=(x['group'],x['id'])
-        check(x['cap']==96 and x['calls']>0 and x['ms']>0 and x['start']==last+1 and
+        literal = version>=29 and x['arm']==2 and x['path']=='literal' and x['direct']
+        check(x['cap']==96 and (x['calls']==0 and x['ms']>=0 if literal else x['calls']>0 and x['ms']>0)
+              and x['start']==last+1 and
               x['end']-last==x['calls'],'request accounting')
         last=x['end']
         check(x['arm'] not in groups[k] and x['pos']==len(groups[k]),'duplicate or out of order')
