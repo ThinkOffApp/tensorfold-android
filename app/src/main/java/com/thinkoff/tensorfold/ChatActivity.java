@@ -4670,15 +4670,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             EngineBridge.diagnostics(this, on);
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Beta 27 · Short answers, accuracy, reasoning and total time",
+        addSettingsActionRow(debug, "Do the test", "Beta 28 · Shell repairs, HumanEval JS and short answers",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            new PhoneLab(this, "beta27").start();
+            new PhoneLab(this, "beta28").start();
         });
-        for (String id : new String[]{"beta27","beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
+        for (String id : new String[]{"beta28","beta27","beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
             if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("beta27".equals(id) ? "Beta 27" : "beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
+                addSettingsActionRow(debug, "Share " + ("beta28".equals(id) ? "Beta 28" : "beta27".equals(id) ? "Beta 27" : "beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
                         "Copy report or share ZIP", null, Color.WHITE, true)
                         .setOnClickListener(v -> PhoneLab.share(this,id));
             }

@@ -182,12 +182,14 @@ public final class CalloTurn {
     private PyObject moduleForTurn(){return module(context);}
 
     int decide(String q,Matcher choice)throws Exception{
-        long t=now();
         String[] labels=choice==null?DecisionRouter.OPTIONS:new String[]{choice.group(2),choice.group(3),choice.group(4)};
+        return score(choice==null?q:choice.group(1),choice==null?DecisionRouter.QUESTION_TEXT:"",labels);
+    }
+    int score(String state,String question,String[] labels)throws Exception{
+        long t=now();
         String criteria=new JSONObject().put("A",labels[0]).put("B",labels[1]).put("C",labels[2]).toString();
         try{
-            String json=scorer.read(choice==null?q:choice.group(1),
-                    choice==null?DecisionRouter.QUESTION_TEXT:"",criteria);
+            String json=scorer.read(state,question,criteria);
             scores=new JSONObject(json);
             return accepted(scores);
         }finally{decisionMs=now()-t;}

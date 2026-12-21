@@ -1,0 +1,52 @@
+"""Read one Beta 28 lab archive. All elapsed totals include failed tasks."""
+from answer27 import audit, check
+from collections import Counter
+import json
+import sys
+from zipfile import ZipFile
+
+def report(text, trace):
+    work, ops = [], []
+    last = 2
+    for line in text.splitlines():
+        if line.startswith(('WORK28 ', 'OPS28 ')):
+            row = json.loads(line.split(' ', 1)[1])
+            check(row['start']==last+1 and row['end']>=row['start'], 'missing request')
+            last = row['end']
+            check(row['ms']>0 and row['arm'] in range(3), 'bad measurement')
+            check(row['cap']==(192 if row.get('group')=='code' else 96), 'cap drift')
+            (work if line.startswith('WORK') else ops).append(row)
+    audit(text,trace,28,16,last)
+    shell=[r for r in work if r['group']=='shell']
+    code=[r for r in work if r['group']=='code']
+    check(len(work)==60, 'incomplete workload')
+    for rows, ids in [(shell,range(12)),(code,[0,3,7,5,8,9,10,18]),(ops,range(16,24))]:
+        check(Counter((r['id'],r['arm']) for r in rows)==Counter((i,a) for i in ids for a in range(3)), 'missing pairs')
+    for r in shell:
+        steps=r['steps']
+        check(len(steps)==3 and sum(s['calls'] for s in steps)==r['end']-r['start']+1,'shell accounting')
+        check((steps[0]['pick']==int(r['first'])-1 and steps[2]['pick']==0 and r['fixed'])==(r['status']=='pass'),'grade')
+    for name, rows in [('plain', [x for x in shell if x['id']<6]),('verbose',[x for x in shell if x['id']>=6]),
+                       ('shell',shell),('HumanEval',code),('combined',work),('operations',ops)]:
+        base=sum(x['ms'] for x in rows if x['arm']==0)
+        for a in range(3):
+            data=[x for x in rows if x['arm']==a]
+            ms=sum(x['ms'] for x in data)
+            passed=sum(x.get('right',x.get('status')=='pass') for x in data)
+            print(name,a,passed,'/',len(data),'%.2fs %.1f%% saved'%(ms/1000,100-100*ms/base),
+                  '%.2fs per success'%(ms/1000/passed) if passed else 'no successes')
+            if name=='shell':
+                print('  fixed',sum(x['fixed'] for x in data),'read/patch/verify ms',
+                      [sum(x['steps'][k]['ms'] for x in data) for k in range(3)],
+                      Counter(s['path'] for x in data for s in x['steps']))
+    for arm in (1,2):
+        for group in (shell,code,work):
+            paired={(r['group'],r['id']) for r in group if r['arm']==0 and r['status']=='pass'} & {
+                (r['group'],r['id']) for r in group if r['arm']==arm and r['status']=='pass'}
+            times=[sum(r['ms'] for r in group if r['arm']==a and (r['group'],r['id']) in paired) for a in (0,arm)]
+            print('Both passed', 'shell' if group is shell else 'code' if group is code else 'combined',
+                  arm,len(paired),times,'ms')
+
+if __name__=='__main__':
+    with ZipFile(sys.argv[1]) as z:
+        report(z.read('lab.txt').decode(),z.read('prefill.txt').decode())

@@ -15,11 +15,11 @@ def check(ok, reason):
         raise ValueError(reason)
 
 
-def audit(text, trace):
+def audit(text, trace, version=27, checks=13, last=2):
     def records(tag):
         return [json.loads(line[len(tag)+1:]) for line in text.splitlines() if line.startswith(tag+' ')]
-    check('Finished pass=beta27' in text and 'Structural failures: 0' in text and
-          'guards 12/12' in text and text.splitlines().count('PASS')==13,'incomplete or failed run')
+    check(f'Finished pass=beta{version}' in text and 'Structural failures: 0' in text and
+          'guards 12/12' in text and text.splitlines().count('PASS')==checks,'incomplete or failed run')
     check('Engine initializations: 1\n' in text and 'VK_HMX_FALLBACK_GPU' not in text,'engine drift')
     rows=records('QUICK27')
     probes=records('BUDGET27')
@@ -29,7 +29,6 @@ def audit(text, trace):
     for i,a in enumerate(alloc,1):
         check(int(a['seq'])==i and a['slots']=='546' and a['budgetMiB']=='512','allocation drift')
     groups=defaultdict(dict)
-    last=2
     for x in rows:
         k=(x['group'],x['id'])
         check(x['cap']==96 and x['calls']>0 and x['ms']>0 and x['start']==last+1 and

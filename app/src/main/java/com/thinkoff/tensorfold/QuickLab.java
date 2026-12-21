@@ -12,7 +12,8 @@ final class QuickLab {
     final int[] hits=new int[3],direct=new int[3],counts=new int[3];
     final long[] totals=new long[3];
     int safe,rows,probes;
-    QuickLab(PhoneLab lab){this.lab=lab;runner=new AnswerLab(lab);}
+    final WorkLab work;
+    QuickLab(PhoneLab lab){this.lab=lab;runner=new AnswerLab(lab);work=new WorkLab(lab,runner);}
     static final String[] GROUP={"fact","number","steps","extract","binary","choice"};
     static final String[][] DATA={
         {"What is the capital of Peru? One word only.","Lima"},
@@ -76,6 +77,45 @@ final class QuickLab {
         return d.length==2?d[0]:d[0]+"\nA. "+d[1]+"\nB. "+d[2]+"\nC. "+d[3]+"\nReply with one letter only.";
     }
     static String gold(int i){String[] d=DATA[i];return d[d.length-1];}
+    static String[] options(String q){
+        java.util.regex.Matcher m=QuickAnswer.NUM.matcher(q);
+        String[] n=new String[3];
+        for(int i=0;i<3;i++){if(!m.find())throw new IllegalArgumentException();n[i]=m.group();}
+        if(m.find())throw new IllegalArgumentException();
+        String a=n[0],b=n[1],c=n[2];
+        String product=a+"*"+b;
+        String[] terms={product+"-"+c,product+"+"+c,
+            Integer.parseInt(a)>Integer.parseInt(b)*Integer.parseInt(c)?a+"-"+b+"*"+c:a+"*("+b+"+"+c+")"};
+        java.util.Collections.rotate(java.util.Arrays.asList(terms),Math.floorMod(q.hashCode(),3));
+        return terms;
+    }
+    void operations()throws Exception{
+        for(int id=16;id<24;id++)for(int pos=0;pos<3;pos++){
+            lab.guard();
+            int arm=FinalLab.armIndex(id-16,pos);
+            String q=question(id),gold=gold(id);
+            String main=work.chat(q,runner.system);
+            JSONArray trace=new JSONArray();
+            CalloTurn t=runner.session();
+            int before=lab.profile.sequence;
+            long start=CalloTurn.now();
+            String answer="";
+            if(arm==2){
+                String state=q.replaceFirst("Digits only[.]$","").trim();
+                String expr=work.choose(1,state,"Which expression computes the requested quantity?",options(state),-1,trace);
+                answer=QuickAnswer.expression(q,expr);
+                if(answer.isEmpty())t.execute(q,main,CalloTurn.MAIN,b->{},true);
+            }else{
+                String prompt=arm==0?q:q.replaceFirst("Digits only[.]$","Expression only.");
+                t.execute(prompt,main,arm==0?QuickAnswer.COMPACT:QuickAnswer.EXPRESSION,b->{},true);
+            }
+            if(answer.isEmpty())answer=t.answer;
+            lab.log("OPS28 "+new JSONObject().put("ms",CalloTurn.now()-start).put("id",id).put("arm",arm)
+                .put("answer",answer).put("gold",gold).put("right",right(answer,gold)).put("trace",trace)
+                .put("path",arm==2 && t.calls==0?"selection":t.path).put("cap",lab.replyLimit)
+                .put("start",before+1).put("end",lab.profile.sequence));
+        }
+    }
     static boolean right(String result,String gold){
         String value=ValueLab.clean(result);
         return gold.startsWith("/") || gold.equals("CO2")?value.equals(gold):value.equalsIgnoreCase(gold);
@@ -88,7 +128,7 @@ final class QuickLab {
         int pos=0;
         for(int arm:FinalLab.ORDER[order%6]){
             lab.guard();
-            lab.progress("Beta 27 · "+(rows+1)+"/180 · "+(legacy?"Repeat":GROUP[id/8]));
+            lab.progress("Beta 28 · "+(rows+1)+"/180 · "+(legacy?"Repeat":GROUP[id/8]));
             int policy=arm==0?CalloTurn.MAIN:arm==1?QuickAnswer.old(q):QuickAnswer.policy(q);
             CalloTurn t=runner.session();
             t.adaptive=true;
@@ -137,36 +177,39 @@ final class QuickLab {
     }
     void run(){
         lab.replyLimit=96;
-        lab.check("2/13 · Qwen4 and upstream Callo",()->{
+        lab.check("2/16 · Qwen4 and upstream Callo",()->{
             lab.infer(new JSONArray().put(McpLab.msg("user","Reply with only 42.")).toString());
             CalloTurn warm=runner.session();
             warm.decide("What is two plus two?",null);
             require("0.3.2".equals(warm.scores.getString("version")),"Callo unavailable");
         });
         if(lab.failures>0 || lab.stop)return;
-        lab.check("3/13 · Protect full-agent requests",()->{
+        lab.check("3/16 · Protect full-agent requests",()->{
             for(String q:GUARDS)if(QuickAnswer.policy(q)==CalloTurn.MAIN)safe++;else lab.log("UNSAFE27 "+q);
             require(safe==GUARDS.length,"unsafe routing");
         });
+        lab.check("4/16 · Shell repairs",work::shell);
+        lab.check("5/16 · HumanEval JS",work::code);
+        lab.check("6/16 · Operation selection",this::operations);
         for(int r=0;r<8;r++){
             final int round=r;
-            lab.check((4+r)+"/13 · Fresh questions "+(r+1)+"/8",()->{
+            lab.check((7+r)+"/16 · Fresh questions "+(r+1)+"/8",()->{
                 for(int k=0;k<6;k++)block(8*((k+round)%6)+round,false);
             });
         }
-        lab.check("12/13 · Earlier questions",()->{for(int i=0;i<12;i++)block(i,true);});
-        lab.check("13/13 · Callo reasoning budgets",()->{
+        lab.check("15/16 · Earlier questions",()->{for(int i=0;i<12;i++)block(i,true);});
+        lab.check("16/16 · Callo reasoning budgets",()->{
             sweep();
             require(probes==48 && rows==180 && lab.loads==1 && lab.hmx>0 && lab.fallbacks==0 &&
                 lab.budgets==lab.profile.sequence && lab.poolRows==lab.profile.sequence,"coverage or backend drift");
         });
     }
     String summary(){
-        StringBuilder out=new StringBuilder("Beta 27 · guards "+safe+"/12 · trials "+rows+"/180 · budget probes "+probes+"/48");
+        StringBuilder out=new StringBuilder("Beta 28 · guards "+safe+"/12 · trials "+rows+"/180 · budget probes "+probes+"/48");
         for(int i=0;i<3;i++)out.append(String.format(Locale.US,"\n%s %d/%d correct · %d direct · %.1f s",
             new String[]{"Agent","Beta 26","Beta 27"}[i],hits[i],counts[i],direct[i],totals[i]/1000.0));
         if(counts[0]==48 && counts[2]==48 && totals[0]>0)out.append(String.format(Locale.US,
             "\nTime saved vs agent %.1f%% · target 50%%",100.0*(1.0-(double)totals[2]/totals[0])));
-        return out.toString();
+        return out.append(work.report()).toString();
     }
 }
