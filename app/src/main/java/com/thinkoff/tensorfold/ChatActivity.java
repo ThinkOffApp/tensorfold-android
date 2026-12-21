@@ -696,7 +696,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             String label = modelLoadedOnce
                     ? String.format("Thinking on device… %.1fs", secs)
                     : String.format("Loading model & prefill… %.1fs", secs);
-            statusText.setText(label);
+            statusText.setText(diagnosticsOn() ? label : "Thinking…");
             uiHandler.postDelayed(this, 300);
         }
     };
@@ -1290,7 +1290,16 @@ public final class ChatActivity extends Activity implements FaceStage {
      * Shows "about N words a second" and the heat dot after a reply with a measured speed, never while a reply is being
      * written, and the technical line under it unless a tap hid it.
      */
+    private boolean diagnosticsOn() {
+        return EngineSetup.prefs(this).getBoolean("diagnostics", false);
+    }
+
     private void updateFriendlyStats() {
+        if (!diagnosticsOn() && friendlyRow != null) {
+            friendlyRow.setVisibility(View.GONE);
+            statusText.setVisibility(View.VISIBLE);
+            return;
+        }
         if (friendlyRow == null) return;
         String words = busy ? null : FriendlyStats.wordsLine(lastDecodeTokPerSec);
         if (words == null) {
@@ -3427,7 +3436,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         final int turn = epoch;
         final CalloTurn.Signal signal=new CalloTurn.Signal();
         chatSignal=signal;
-        setStatus(modelLoadedOnce ? "Thinking on device…" : "Loading model & prefill…", MAGENTA, true);
+        setStatus(!diagnosticsOn() ? "Thinking…" : modelLoadedOnce ? "Thinking on device…" : "Loading model & prefill…", MAGENTA, true);
         uiHandler.removeCallbacks(elapsedTicker);
         uiHandler.postDelayed(elapsedTicker, 300);
 
@@ -3473,7 +3482,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
                     double secs = (System.nanoTime() - firstTokenNano) / 1e9;
                     double tps = secs > 0.05 ? Math.max(0, count[0] - 1) / secs : 0;
-                    setStatus(String.format("Generating · %d tok · %.1f tok/s", count[0], tps), MAGENTA, true);
+                    setStatus(!diagnosticsOn() ? "Writing…" : String.format("Generating · %d tok · %.1f tok/s", count[0], tps), MAGENTA, true);
                     scrollToBottom(false);
                 });
                 Runnable setup = () -> applyEngineEnv(fastModeOn());
@@ -3512,7 +3521,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     double tps = secs > 0 ? Math.max(0, count[0] - 1) / secs : 0;
                     // The plain-words line uses this same measurement, and none when fewer than two tokens came.
                     lastDecodeTokPerSec = count[0] >= 2 ? tps : 0;
-                    setStatus(String.format("%d tokens · %.2f tok/s decode · PSS %d MB",
+                    setStatus(!diagnosticsOn() ? "Ready" : String.format("%d tokens · %.2f tok/s decode · PSS %d MB",
                             count[0], tps, Debug.getPss() / 1024), DOT_READY, false);
                 });
             } catch (Throwable e) {
@@ -4198,9 +4207,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         // ── SECTION 1: MODEL & PERFORMANCE ───────────────────────────────────
         fields.addView(settingsSectionHeader("Model & Performance", true));
         LinearLayout modelCard = settingsCard();
+        LinearLayout tuning = settingsCard();
         final int initialMode = EngineSetup.mode(this);
         final int[] selectedMode = {initialMode};
-        LinearLayout modeRow = addSettingsActionRow(modelCard, "Qwen4 decoding",
+        LinearLayout modeRow = addSettingsActionRow(tuning, "Qwen4 decoding",
                 "Select how many experts to use per token. Changing modes starts a new chat.",
                 EngineSetup.MODE_NAMES[initialMode], Color.WHITE, false);
         modeRow.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
@@ -4216,10 +4226,10 @@ public final class ChatActivity extends Activity implements FaceStage {
                 }).setNegativeButton("Cancel", null).show());
 
         final android.widget.Switch calloBox = addSettingsSwitchRow(modelCard, "Callo quick answers",
-                "Use Callo for choices, counts and patch selection. Read fields and test summaries locally, including after approved MCP calls. Shorten JavaScript replies.",
+                "Answer simple questions and read test results faster.",
                 getPreferences(0).getBoolean(CalloTurn.PREF,true), true);
         final android.widget.Switch reasonBox = addSettingsSwitchRow(modelCard, "Callo reasoning",
-                "Retry uncertain arithmetic and patch decisions with 8 thinking tokens and other choices with 16. Requires Callo quick answers.",
+                "Give uncertain quick answers a second look.",
                 getPreferences(0).getBoolean(CalloTurn.REASON,true), true);
         LinearLayout modelRow = addSettingsActionRow(modelCard, "Model", "Switch, download, or delete models",
                 ModelSpec.current(this).label, Color.WHITE, false);
@@ -4231,16 +4241,16 @@ public final class ChatActivity extends Activity implements FaceStage {
 
         final android.widget.Switch fastBox = addSettingsSwitchRow(modelCard,
                 "Fast Mode",
-                "2-bit experts (+ NPU prefill on Snapdragon 8 Elite Gen 5) · faster, slightly less exact",
+                "Faster replies with a possible loss of accuracy.",
                 fastModeOn(), true);
 
-        final android.widget.Switch packBox = addSettingsSwitchRow(modelCard,
+        final android.widget.Switch packBox = addSettingsSwitchRow(tuning,
                 "Packed experts",
                 "10.4 GB contiguous file for faster Fast Mode (needs 12 GB free; off deletes it)",
                 EngineSetup.packOn(this), true);
 
         // Expert cache MB input inside the Model card
-        modelCard.addView(settingsDivider());
+        tuning.addView(settingsDivider());
         LinearLayout cacheRow = new LinearLayout(this);
         cacheRow.setOrientation(LinearLayout.HORIZONTAL);
         cacheRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -4271,7 +4281,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         cacheEdit.setLayoutParams(new LinearLayout.LayoutParams(dp(84), LinearLayout.LayoutParams.WRAP_CONTENT));
         cacheRow.addView(cacheText);
         cacheRow.addView(cacheEdit);
-        modelCard.addView(cacheRow);
+        tuning.addView(cacheRow);
         fields.addView(modelCard);
 
         // ── SECTION 2: CAPABILITIES & CONNECT ────────────────────────────────
@@ -4658,7 +4668,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         fields.addView(voiceCard);
 
         // ── SECTION 4: DIAGNOSTICS & ABOUT ───────────────────────────────────
-        fields.addView(settingsSectionHeader("Diagnostics & About", false));
+        fields.addView(settingsSectionHeader("About", false));
         LinearLayout diagCard = settingsCard();
 
         final android.widget.Switch updatesBox = addSettingsSwitchRow(diagCard,
@@ -4669,41 +4679,6 @@ public final class ChatActivity extends Activity implements FaceStage {
         LinearLayout modelCheckRow = addSettingsActionRow(diagCard, "Check installed model",
                 "Verify file sizes and SHA-256 hashes", null, Color.WHITE, true);
         modelCheckRow.setOnClickListener(v -> runModelCheck());
-
-        android.widget.Switch diagnostics = addSettingsSwitchRow(diagCard, "Diagnostics",
-                "Show benchmarks and save engine logs locally. Logs may contain private data.",
-                EngineSetup.prefs(this).getBoolean("diagnostics", false), true);
-        LinearLayout debug = new LinearLayout(this);
-        debug.setOrientation(LinearLayout.VERTICAL);
-        diagCard.addView(debug);
-        debug.setVisibility(diagnostics.isChecked() ? View.VISIBLE : View.GONE);
-        diagnostics.setOnCheckedChangeListener((button, on) -> {
-            EngineSetup.prefs(this).edit().putBoolean("diagnostics", on).apply();
-            EngineBridge.diagnostics(this, on);
-            debug.setVisibility(on ? View.VISIBLE : View.GONE);
-        });
-        addSettingsActionRow(debug, "Do the test", "Beta 30 · Shell repairs, HumanEval JS and short answers",
-                null, LAVENDER, true).setOnClickListener(v -> {
-            if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
-            dialog.dismiss();
-            new PhoneLab(this, "beta30").start();
-        });
-        for (String id : new String[]{"beta30","beta29","beta28","beta27","beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
-            if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("beta30".equals(id) ? "Beta 30" : "beta29".equals(id) ? "Beta 29" : "beta28".equals(id) ? "Beta 28" : "beta27".equals(id) ? "Beta 27" : "beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
-                        "Copy report or share ZIP", null, Color.WHITE, true)
-                        .setOnClickListener(v -> PhoneLab.share(this,id));
-            }
-        }
-        LinearLayout copyDiagRow = addSettingsActionRow(debug, "Copy diagnostics",
-                "Copy device, GPU, and engine info to clipboard", null, Color.WHITE, true);
-        copyDiagRow.setOnClickListener(v -> copyDiagnostics());
-
-        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            LinearLayout driverRow = addSettingsActionRow(debug, "Run GPU driver test",
-                    "Debug check for phones whose GPU check fails", null, LAVENDER, true);
-            driverRow.setOnClickListener(v -> runDriverTest());
-        }
 
         // Support link: GitHub builds only (no external payment links in Google Play builds).
         if (SUPPORT_PACKAGE.equals(getPackageName())) {
@@ -4728,6 +4703,51 @@ public final class ChatActivity extends Activity implements FaceStage {
             }
         });
         fields.addView(diagCard);
+
+        LinearLayout advanced = settingsCard();
+        advanced.setVisibility(View.GONE);
+        LinearLayout expand = addSettingsActionRow(diagCard,"Advanced settings",
+                "Model tuning and developer tools", null, Color.WHITE, true);
+        expand.setOnClickListener(v -> advanced.setVisibility(
+                advanced.getVisibility()==View.VISIBLE ? View.GONE : View.VISIBLE));
+        fields.addView(advanced);
+        advanced.addView(tuning);
+        android.widget.Switch diagnostics = addSettingsSwitchRow(advanced, "Diagnostics",
+                "Show benchmarks and save engine logs locally. Logs may contain private data.",
+                EngineSetup.prefs(this).getBoolean("diagnostics", false), true);
+        LinearLayout debug = new LinearLayout(this);
+        debug.setOrientation(LinearLayout.VERTICAL);
+        advanced.addView(debug);
+        debug.setVisibility(diagnostics.isChecked() ? View.VISIBLE : View.GONE);
+        diagnostics.setOnCheckedChangeListener((button, on) -> {
+            EngineSetup.prefs(this).edit().putBoolean("diagnostics", on).apply();
+            EngineBridge.diagnostics(this, on);
+            if (!busy) setStatus("Ready", DOT_READY, false);
+            updateFriendlyStats();
+            debug.setVisibility(on ? View.VISIBLE : View.GONE);
+        });
+        addSettingsActionRow(debug, "Do the test", "Beta 31 · Shell repairs, HumanEval JS and short answers",
+                null, LAVENDER, true).setOnClickListener(v -> {
+            if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
+            dialog.dismiss();
+            new PhoneLab(this, "beta31").start();
+        });
+        for (String id : new String[]{"beta31","beta30","beta29","beta28","beta27","beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
+            if (PhoneLab.last(this,id).isFile()) {
+                addSettingsActionRow(debug, "Share " + ("beta31".equals(id) ? "Beta 31" : "beta30".equals(id) ? "Beta 30" : "beta29".equals(id) ? "Beta 29" : "beta28".equals(id) ? "Beta 28" : "beta27".equals(id) ? "Beta 27" : "beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
+                        "Copy report or share ZIP", null, Color.WHITE, true)
+                        .setOnClickListener(v -> PhoneLab.share(this,id));
+            }
+        }
+        LinearLayout copyDiagRow = addSettingsActionRow(debug, "Copy diagnostics",
+                "Copy device, GPU, and engine info to clipboard", null, Color.WHITE, true);
+        copyDiagRow.setOnClickListener(v -> copyDiagnostics());
+
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            LinearLayout driverRow = addSettingsActionRow(debug, "Run GPU driver test",
+                    "Debug check for phones whose GPU check fails", null, LAVENDER, true);
+            driverRow.setOnClickListener(v -> runDriverTest());
+        }
 
         // Version footer
         TextView versionLine = new TextView(this);

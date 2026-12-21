@@ -190,39 +190,12 @@ final class ConnectServer {
     }
 
     private void chat(ConnectHttp.Request req, OutputStream out, String pkg, long created) throws IOException {
-        JSONArray messages = new JSONArray();
+        AgentRpc rpc;
         int maxTokens;
         boolean stream;
         try {
             JSONObject body = new JSONObject(req.bodyText());
-            JSONArray raw = body.getJSONArray("messages");
-            if (raw.length() == 0) throw new IllegalArgumentException("messages must be a non-empty array.");
-            for (int i = 0; i < raw.length(); i++) {
-                JSONObject m = raw.getJSONObject(i);
-                String role = m.getString("role");
-                if (role.equals("developer")) role = "system";
-                if (!role.equals("system") && !role.equals("user") && !role.equals("assistant")) continue;
-                Object content = m.opt("content");
-                String text;
-                if (content instanceof String) {
-                    text = (String) content;
-                } else if (content instanceof JSONArray) {
-                    StringBuilder b = new StringBuilder();
-                    JSONArray parts = (JSONArray) content;
-                    for (int k = 0; k < parts.length(); k++) {
-                        JSONObject p = parts.getJSONObject(k);
-                        if ("text".equals(p.optString("type"))) b.append(p.optString("text"));
-                        else if ("image_url".equals(p.optString("type")))
-                            throw new IllegalArgumentException("Images are not supported by TensorFold Connect yet.");
-                    }
-                    text = b.toString();
-                } else {
-                    text = "";
-                }
-                messages.put(new JSONObject().put("role", role).put("content", text));
-            }
-            if (messages.length() == 0 || !"user".equals(messages.getJSONObject(messages.length() - 1).getString("role")))
-                throw new IllegalArgumentException("The last message must be from the user.");
+            rpc=new AgentRpc(body);
             int asked = body.has("max_completion_tokens") ? body.getInt("max_completion_tokens") : body.optInt("max_tokens", DEFAULT_REPLY_TOKENS);
             maxTokens = Math.max(1, Math.min(asked, MAX_REPLY_TOKENS));
             stream = body.optBoolean("stream", false);
@@ -244,7 +217,18 @@ final class ConnectServer {
                     "Open LocalFrontier and ask one question first, so it can check this phone's GPU."));
             return;
         }
-        JSONArray sent = ChatContext.fit(messages, EngineSetup.promptBudget(maxTokens));
+        boolean qwen=ModelSpec.current(app)==ModelSpec.QWEN4;
+        boolean buffered=rpc.tools.length()>0;
+        int room=EngineSetup.promptBudget(maxTokens)-(buffered?ChatContext.tokens(rpc.tools.toString()):0);
+        if((buffered || rpc.history) && (!qwen || room<128)){
+            out.write(ConnectHttp.error(400,"invalid_request_error","Function tools require Qwen4 and a tool list that fits the context."));
+            return;
+        }
+        JSONArray sent = ChatContext.fit(rpc.messages,room);
+        if(buffered && sent.optJSONObject(0)!=rpc.messages.optJSONObject(0)){
+            try{sent.getJSONObject(0).put("lab_tools",rpc.tools);}
+            catch(Exception invalid){out.write(ConnectHttp.error(400,"invalid_request_error","No room for tools."));return;}
+        }
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         StringBuilder text = new StringBuilder();
         int[] pieces = {0};
@@ -255,9 +239,7 @@ final class ConnectServer {
         final int replyTokens = maxTokens;
         boolean ran = false;
         String failed = null;
-        try(CalloTurn.Agent lease=ModelSpec.current(app)==ModelSpec.QWEN4?new CalloTurn.Agent(app,sent.toString()):null) {
-            ran = EngineBridge.tryGenerate(model, sent.toString(),
-                () -> EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens), delta -> {
+        EngineBridge.Stream sink=delta -> {
             if (gone.get()) return;
             // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
             // only the part after what was already sent is new.
@@ -266,7 +248,7 @@ final class ConnectServer {
             text.setLength(0);
             text.append(full);
             if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
-            if (stream && !piece.isEmpty()) {
+            if (stream && !buffered && !piece.isEmpty()) {
                 try {
                     out.write(ConnectHttp.event(chunk(id, created, piece, null)));
                     out.flush();
@@ -276,8 +258,24 @@ final class ConnectServer {
                     return;
                 }
             }
-        });
-        } catch (RuntimeException | LinkageError e) {
+        };
+        try {
+            int policy=qwen && EngineSetup.prefs(app).getBoolean(CalloTurn.PREF,true)?rpc.policy():CalloTurn.MAIN;
+            Runnable setup=()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),replyTokens);
+            if(policy!=CalloTurn.MAIN){
+                CalloTurn t=new CalloTurn(app,replyTokens,(input,capture)->{
+                    if(!EngineBridge.tryGenerate(model,input,setup,capture))throw new IllegalStateException("busy");
+                },()->gone.get() || PhoneLab.active.get());
+                t.allowInterrupt=EngineSetup.fastModeOn(app);
+                t.adaptive=EngineSetup.prefs(app).getBoolean(CalloTurn.REASON,true);
+                t.execute(policy==LiveAnswer.RESULT?rpc.literal:rpc.prompt,sent.toString(),policy,sink,false);
+                ran=true;
+            }else{
+                try(CalloTurn.Agent lease=qwen?new CalloTurn.Agent(app,sent.toString()):null){
+                    ran=EngineBridge.tryGenerate(model,sent.toString(),setup,sink);
+                }
+            }
+        } catch (Exception | LinkageError e) {
             // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
             Log.w(TAG, "engine: " + e.getMessage());
             failed = "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
@@ -299,12 +297,19 @@ final class ConnectServer {
         if (r != null) r.run();
         if (gone.get()) return;
         String finish = pieces[0] >= maxTokens ? "length" : "stop";
+        JSONArray calls=buffered && finish.equals("stop")?rpc.calls(text.toString(),stream):null;
+        if(calls!=null)finish="tool_calls";
         if (stream) {
+            if(buffered){
+                String delta=calls==null?"{\"role\":\"assistant\",\"content\":"+ConnectHttp.quote(text.toString())+"}":
+                        "{\"role\":\"assistant\",\"tool_calls\":"+calls+"}";
+                out.write(ConnectHttp.event(chunk(id,created,null,null).replace("\"delta\":{}","\"delta\":"+delta)));
+            }
             out.write(ConnectHttp.event(chunk(id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {
             String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
-                    + "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(text.toString())
+                    + "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" + (calls==null?ConnectHttp.quote(text.toString()):"null,\"tool_calls\":"+calls)
                     + "},\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
         }

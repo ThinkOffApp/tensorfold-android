@@ -1,5 +1,7 @@
 # S26 Inference Lab
 
+[Beta 31 · Standard agent setup and maintenance](BETA31.md)
+
 [Beta 30 · Shell readers and MCP repair sessions](BETA30.md)
 
 [Beta 29 · Live quick answers](BETA29.md)

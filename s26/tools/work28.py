@@ -1,4 +1,4 @@
-"""Read one Beta 28 through 30 lab archive. All elapsed totals include failed tasks."""
+"""Read one Beta 28 through 31 lab archive. All elapsed totals include failed tasks."""
 from answer27 import audit, check
 from collections import Counter
 import json
@@ -16,9 +16,9 @@ def report(text, trace):
             check(row['ms']>0 and (row['threshold'] in (0,75,80,85,90) if line.startswith('SESSION30 ') else row['arm'] in range(3)), 'bad measurement')
             check(row['cap']==(192 if row.get('group')=='code' else 96), 'cap drift')
             (work if line.startswith('WORK') else sessions if line.startswith('SESSION') else ops).append(row)
-    version=30 if 'Finished pass=beta30' in text else 29 if 'Finished pass=beta29' in text else 28
-    audit(text,trace,version,17 if version==30 else 16,last)
-    if version==30:
+    version=31 if "Finished pass=beta31" in text else 30 if 'Finished pass=beta30' in text else 29 if 'Finished pass=beta29' in text else 28
+    audit(text,trace,version,17 if version>=30 else 16,last)
+    if version>=30:
         levels=[0,75,80,85,90]
         check(Counter((x['id'],x['threshold']) for x in sessions)==
               Counter((i,t) for i in range(4) for t in levels),'missing MCP trials')

@@ -206,7 +206,13 @@ public final class CalloTurn {
             fast=scores;
             long first=decisionMs;
             budget=8;
+            int initial=selected;
             selected=score(input,ask,labels);
+            // Keep a valid first choice only when confidence alone caused abstention.
+            if(initial>=0 && selected<0 && fast.getString("choice").equals(scores.getString("choice"))
+                    && scores.getInt("top")==32+initial && scores.getInt("passes")==1
+                    && scores.getDouble("mass")>=.5 && scores.getJSONArray("probs").getDouble(initial)<.75)
+                selected=initial;
             decisionMs+=first;
         }
         check();
