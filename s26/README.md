@@ -1,5 +1,7 @@
 # S26 Inference Lab
 
+[Beta 27 · Short-answer matrix](BETA27.md)
+
 [Beta 26 · Cancellation and priority decisions](BETA26.md)
 
 [Beta 25 · More room for prompt checkpoints](BETA25.md)

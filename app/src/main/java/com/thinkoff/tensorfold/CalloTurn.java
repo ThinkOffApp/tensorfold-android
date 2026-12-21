@@ -195,7 +195,10 @@ public final class CalloTurn {
     void execute(String q,String main,int policy,EngineBridge.Stream sink,boolean strict)throws Exception{
         start=now();
         EngineBridge.Stream visible=bytes->{if(firstVisible<0)firstVisible=now()-start;sink.token(bytes);};
-        boolean brief=policy==SHORT;
+        boolean compact=policy==QuickAnswer.COMPACT || policy==QuickAnswer.EXPRESSION;
+        boolean binary=policy==QuickAnswer.YESNO;
+        boolean brief=policy==SHORT || compact;
+        if(binary){q=QuickAnswer.binary(q);policy=CALLO;}
         if(policy==CALLO){
             Matcher choice=ABC.matcher(q);
             boolean abc=choice.matches();
@@ -208,12 +211,12 @@ public final class CalloTurn {
                     selected=decide(q,choice);
                     decisionMs+=first;
                 }
-                if(abc && selected>=0){
-                    path="choice";answer="ABC".substring(selected,selected+1);
+                if(abc && selected>=0 && !(binary && selected==2)){
+                    path=binary?"binary":"choice";answer=binary?(selected==0?"Yes":"No"):"ABC".substring(selected,selected+1);
                     check();visible.token(answer.getBytes(StandardCharsets.UTF_8));return;
                 }
                 brief=!abc && selected==0;
-                path=selected<0?"abstain":selected==2?"tool_main":"routed_main";
+                path=selected<0 || binary?"abstain":selected==2?"tool_main":"routed_main";
             }catch(Exception | LinkageError e){
                 check();
                 if(strict)throw e;
@@ -224,12 +227,13 @@ public final class CalloTurn {
         if(brief){
             long t=now();
             Capture shortReply=new Capture(false,true,null);
-            invoke(DirectAnswer.shortRequest(q),shortReply);
+            invoke(compact?QuickAnswer.request(q,policy):DirectAnswer.shortRequest(q),shortReply);
             shortMs=now()-t;shortTokens=shortReply.count;
             String s=shortReply.text.trim();
+            if(compact)s=QuickAnswer.validate(q,policy,s);
             if(shortReply.stop.equals("eos") && shortTokens<cap && !DirectAnswer.handoff(s)
                     && !s.contains("\n") && !s.contains("\uFFFD") && !s.contains("function=")){
-                path="direct";answer=s;tokens=shortTokens;
+                path=policy==QuickAnswer.EXPRESSION?"expression":compact?"compact":"direct";answer=s;tokens=shortTokens;
                 visible.token(s.getBytes(StandardCharsets.UTF_8));return;
             }
             path="deferred_main";

@@ -3392,8 +3392,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 && sent.length()>0 && sent.optJSONObject(sent.length()-1)!=null
                 && sent.optJSONObject(sent.length()-1).optString("content").equals(originalQuestion);
         final int quickPolicy = !quick ? CalloTurn.MAIN : CalloTurn.codeOnly(originalQuestion) ?
-                CalloTurn.CODE_STOP : !CalloTurn.eligible(originalQuestion) ? CalloTurn.MAIN :
-                CalloTurn.ABC.matcher(originalQuestion).matches() ? CalloTurn.CALLO : CalloTurn.SHORT;
+                CalloTurn.CODE_STOP : QuickAnswer.policy(originalQuestion);
 
         final StringBuilder answer = new StringBuilder();
         final int[] count = {0};
@@ -3481,7 +3480,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                             () -> signal.is_set() || stoppedByUser || destroyed || epoch != turn);
                     session.allowInterrupt=ModelSpec.current(this)==ModelSpec.QWEN4 && fastModeOn();
                     try {
-                        if(getPreferences(0).getBoolean(CalloTurn.REASON,true) && CalloTurn.ABC.matcher(originalQuestion).matches())session.adaptive=true;
+                        if(getPreferences(0).getBoolean(CalloTurn.REASON,true) && (quickPolicy==CalloTurn.CALLO || quickPolicy==QuickAnswer.YESNO))session.adaptive=true;
                         session.execute(originalQuestion, formatted, quickPolicy, showAnswer, false);
                         if (session.path.equals("error_main")) onUi(() -> {
                             if (epoch==turn) Toast.makeText(this,"Callo unavailable. Used regular chat.",Toast.LENGTH_SHORT).show();
@@ -4205,10 +4204,10 @@ public final class ChatActivity extends Activity implements FaceStage {
                 }).setNegativeButton("Cancel", null).show());
 
         final android.widget.Switch calloBox = addSettingsSwitchRow(modelCard, "Callo quick answers",
-                "Try brief answers first and use Callo for A/B/C questions and stop after a requested JavaScript function. MCP chats use the full agent.",
+                "Use Callo for yes/no and A/B/C, and compact answers for simple questions. MCP chats use the full agent.",
                 getPreferences(0).getBoolean(CalloTurn.PREF,true), true);
         final android.widget.Switch reasonBox = addSettingsSwitchRow(modelCard, "Callo reasoning",
-                "Retry uncertain A/B/C decisions with up to 16 thinking tokens. Requires Callo quick answers.",
+                "Retry uncertain yes/no and A/B/C decisions with up to 16 thinking tokens. Requires Callo quick answers.",
                 getPreferences(0).getBoolean(CalloTurn.REASON,true), true);
         LinearLayout modelRow = addSettingsActionRow(modelCard, "Model", "Switch, download, or delete models",
                 ModelSpec.current(this).label, Color.WHITE, false);
@@ -4671,15 +4670,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             EngineBridge.diagnostics(this, on);
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Beta 26 · Stop, priority decisions, resume and checkpoint tests",
+        addSettingsActionRow(debug, "Do the test", "Beta 27 · Short answers, accuracy, reasoning and total time",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
-            new PhoneLab(this, "beta26").start();
+            new PhoneLab(this, "beta27").start();
         });
-        for (String id : new String[]{"beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
+        for (String id : new String[]{"beta27","beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
             if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
+                addSettingsActionRow(debug, "Share " + ("beta27".equals(id) ? "Beta 27" : "beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
                         "Copy report or share ZIP", null, Color.WHITE, true)
                         .setOnClickListener(v -> PhoneLab.share(this,id));
             }
