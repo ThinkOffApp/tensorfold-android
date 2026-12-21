@@ -13,7 +13,7 @@ def report(text, trace):
             row = json.loads(line.split(' ', 1)[1])
             check(row['start']==last+1 and row['end']>=row['start'], 'missing request')
             last = row['end']
-            check(row['ms']>0 and row['arm'] in range(3), 'bad measurement')
+            check(row['ms']>0 and (row['threshold'] in (0,75,80,85,90) if line.startswith('SESSION30 ') else row['arm'] in range(3)), 'bad measurement')
             check(row['cap']==(192 if row.get('group')=='code' else 96), 'cap drift')
             (work if line.startswith('WORK') else sessions if line.startswith('SESSION') else ops).append(row)
     version=30 if 'Finished pass=beta30' in text else 29 if 'Finished pass=beta29' in text else 28
@@ -25,7 +25,7 @@ def report(text, trace):
         for t in levels:
             data=[x for x in sessions if x['threshold']==t]
             print('MCP',t or 'agent','passed',sum(x['passed'] for x in data),'/4',
-                  'ms',sum(x['ms'] for x in data),'retries',sum('fast' in x for x in data),
+                  'fixed',sum(x['result'].endswith('tests=2 failed=0') for x in data),'ms',sum(x['ms'] for x in data),'retries',sum('fast' in x for x in data),
                   'agent calls for patch',sum(x['fallback'] for x in data))
         for a in range(3):
             js=[x for x in work if x['group']=='code' and x['arm']==a]
