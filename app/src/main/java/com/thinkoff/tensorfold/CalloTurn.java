@@ -194,11 +194,13 @@ public final class CalloTurn {
             return accepted(scores);
         }finally{decisionMs=now()-t;}
     }
+    static final double PATCH_THRESHOLD=.80;
+    double threshold=.90;
     int select(String state,String ask,String[] labels)throws Exception{
         check();
         String input=LiveAnswer.condense(state);
         int selected=score(input,ask,labels);
-        if(adaptive && (selected<0 || scores.getJSONArray("probs").getDouble(selected)<.90)
+        if(adaptive && (selected<0 || scores.getJSONArray("probs").getDouble(selected)<threshold)
                 && scores.optInt("tokens",0)<=224){
             check();
             fast=scores;
@@ -235,6 +237,7 @@ public final class CalloTurn {
                 }else{
                     Matcher m=LiveAnswer.PATCHES.matcher(LiveAnswer.condense(q));
                     if(m.matches()){
+                        threshold=PATCH_THRESHOLD;
                         int i=select(m.group(1),m.group(2),new String[]{m.group(3),m.group(4),m.group(5)});
                         if(i>=0)answer="ABC".substring(i,i+1);
                         path="patch";

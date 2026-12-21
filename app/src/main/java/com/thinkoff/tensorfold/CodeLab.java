@@ -9,6 +9,11 @@ import org.json.JSONObject;
 
 /** MultiPL-E HumanEval JS subset. Candidate sees inputs only in an isolated JS process. */
 final class CodeLab {
+    static String normalize(String text){
+        String s=text.trim();
+        if(s.startsWith("`function ") && s.endsWith("}`"))return s.substring(1,s.length()-1);
+        return text;
+    }
     static String script(JSONObject task,String output)throws Exception{
         String code=output.trim();
         int fence=code.indexOf("```");

@@ -1,4 +1,4 @@
-"""Read one Beta 28 or 29 lab archive. All elapsed totals include failed tasks."""
+"""Read one Beta 28 through 30 lab archive. All elapsed totals include failed tasks."""
 from answer27 import audit, check
 from collections import Counter
 import json
@@ -6,17 +6,31 @@ import sys
 from zipfile import ZipFile
 
 def report(text, trace):
-    work, ops = [], []
+    work, ops, sessions = [], [], []
     last = 2
     for line in text.splitlines():
-        if line.startswith(('WORK28 ', 'OPS28 ')):
+        if line.startswith(('WORK28 ', 'OPS28 ', 'SESSION30 ')):
             row = json.loads(line.split(' ', 1)[1])
             check(row['start']==last+1 and row['end']>=row['start'], 'missing request')
             last = row['end']
             check(row['ms']>0 and row['arm'] in range(3), 'bad measurement')
             check(row['cap']==(192 if row.get('group')=='code' else 96), 'cap drift')
-            (work if line.startswith('WORK') else ops).append(row)
-    audit(text,trace,29 if "Finished pass=beta29" in text else 28,16,last)
+            (work if line.startswith('WORK') else sessions if line.startswith('SESSION') else ops).append(row)
+    version=30 if 'Finished pass=beta30' in text else 29 if 'Finished pass=beta29' in text else 28
+    audit(text,trace,version,17 if version==30 else 16,last)
+    if version==30:
+        levels=[0,75,80,85,90]
+        check(Counter((x['id'],x['threshold']) for x in sessions)==
+              Counter((i,t) for i in range(4) for t in levels),'missing MCP trials')
+        for t in levels:
+            data=[x for x in sessions if x['threshold']==t]
+            print('MCP',t or 'agent','passed',sum(x['passed'] for x in data),'/4',
+                  'ms',sum(x['ms'] for x in data),'retries',sum('fast' in x for x in data),
+                  'agent calls for patch',sum(x['fallback'] for x in data))
+        for a in range(3):
+            js=[x for x in work if x['group']=='code' and x['arm']==a]
+            print('JS',a,'raw/normalized',sum(x['raw']=='pass' for x in js),
+                  sum(x['status']=='pass' for x in js))
     shell=[r for r in work if r['group']=='shell']
     code=[r for r in work if r['group']=='code']
     check(len(work)==60, 'incomplete workload')

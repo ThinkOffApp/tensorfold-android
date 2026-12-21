@@ -60,6 +60,7 @@ final class WorkLab {
         }
         else if(arm!=0){
             t.adaptive=true;
+            if(ask.startsWith("Which replacement"))t.threshold=CalloTurn.PATCH_THRESHOLD;
             pick=t.select(state,ask,opts);
             path=t.fast==null?"callo":"retry";
         }
@@ -125,8 +126,10 @@ final class WorkLab {
                 t.execute(q,chat(q,runner.system),
                     arm==0?CalloTurn.MAIN:arm==1?CalloTurn.CODE_STOP:LiveAnswer.policy(q),b->{},true);
                 long infer=now()-start;
-                String status=FinalLab.grade(box,task,t.answer);
-                record(1,task.getInt("id"),arm,pos,start,thermal,before,status,new JSONObject().put("infer",infer)
+                String raw=FinalLab.grade(box,task,t.answer);
+                String normalized=CodeLab.normalize(t.answer);
+                String status=normalized.equals(t.answer)?raw:FinalLab.grade(box,task,normalized);
+                record(1,task.getInt("id"),arm,pos,start,thermal,before,status,new JSONObject().put("infer",infer).put("raw",raw)
                     .put("tokens",t.tokens).put("answer",t.answer).put("stop",t.stop).put("tests",task.getJSONArray("inputs").length()));
             }
             require(box!=null,"JS sandbox unavailable, code unscored");

@@ -1,5 +1,11 @@
 # S26 Inference Lab
 
+[Beta 30 · Shell readers and MCP repair sessions](BETA30.md)
+
+[Beta 29 · Live quick answers](BETA29.md)
+
+[Beta 28 · Coding matrix](BETA28.md)
+
 [Beta 27 · Short-answer matrix](BETA27.md)
 
 [Beta 26 · Cancellation and priority decisions](BETA26.md)

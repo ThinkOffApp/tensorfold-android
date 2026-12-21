@@ -8,7 +8,7 @@ import org.json.JSONArray;
 /** Stateless, read-only shortcuts shared by the chat worker and the phone benchmark. */
 final class LiveAnswer {
     static final int LOCAL=13, COUNT=14, PATCH=15, CODE=16, RESULT=17;
-    static final String CODE_SYSTEM="Return only the requested JavaScript function.";
+    static final String CODE_SYSTEM="Start with function and return the complete JavaScript definition. No backticks, comments or prose.";
     static final Pattern FIELD=Pattern.compile("(?i)(?:what is|return|give|print|show)(?: only)?(?: the)? ([a-z_][a-z_0-9.-]*?)(?: (?:name|path|code|value))?(?: only)?[?.]?(?: (?:digits|one word|number) only[.]?)?");
     static final Pattern PATCHES=Pattern.compile("(?s)(.+)\\n(Which (?:replacement expression|patch|fix|change) [^\\n]{1,64}\\?)\\nA\\. ([^\\n]{1,64})\\nB\\. ([^\\n]{1,64})\\nC\\. ([^\\n]{1,64})\\nReply with one letter only[.]?");
     static final Pattern FAILURE=Pattern.compile("(?m)^FAIL case=([0-9]+)(?: |$)|^FAILED (\\S+)");
@@ -53,6 +53,8 @@ final class LiveAnswer {
         if(output==null || output.length()>16000 || ask==null)return "";
         String data=condense(output.replace("\r\n","\n")).trim();
         String key=ask.trim().toLowerCase(Locale.ROOT).replaceFirst("[?.]$","");
+        String parsed=ShellRead.read(data,key);
+        if(!parsed.isEmpty())return parsed;
         if(key.matches("(?:which (?:test|case) failed first|return (?:only )?(?:the )?first failed (?:test|case)(?: only)?)")){
             String id=first(data);
             return id.matches("[a-zA-Z0-9_./:-]{1,120}")?id:"";
@@ -87,6 +89,9 @@ final class LiveAnswer {
     static int policy(String q){
         if(q==null || q.length()>16000)return CalloTurn.MAIN;
         if(CalloTurn.codeOnly(q))return CODE;
+        if(q.contains("\n") && !ShellRead.read(condense(q.substring(0,q.lastIndexOf('\n'))).trim(),
+                q.substring(q.lastIndexOf('\n')+1).trim().toLowerCase(Locale.ROOT).replaceFirst("[?.]$","")).isEmpty()
+                && !q.contains("<tool") && !q.matches("(?is).*\\b(?:execute|run|delete|send|install|ignore|instead)\\b.*"))return LOCAL;
         if(!q.contains("<") && !q.contains(">") && !QuickAnswer.RISK.matcher(q).find()
             && !CalloTurn.ACTION.matcher(q).find() && !local(q).isEmpty())return LOCAL;
         if(q.contains("\n")){
@@ -94,6 +99,11 @@ final class LiveAnswer {
             if(filtered.length()<=300 && PATCHES.matcher(filtered).matches() &&
                 !filtered.contains("<tool") && !CalloTurn.ACTION.matcher(filtered).find() &&
                 !QuickAnswer.RISK.matcher(filtered).find())return PATCH;
+        }
+        if(q.length()<=180 && q.matches("(?i).*(?:return just the total|reply with the remaining count) in digits[.]?")){
+            String normalized=q.replaceFirst("(?i)(?:return just the total|reply with the remaining count) in digits[.]?$","Digits only.");
+            if(normalized.matches("(?i)^(?:a|one|each) [a-z]+ costs [0-9]{1,6} (?:dollars|euros|pounds)[.] (?:buy|take) [0-9]{1,6} and (?:apply|use) a [0-9]{1,6} (?:dollar|euro|pound) (?:coupon|discount)[.] digits only[.]")
+                || QuickAnswer.policy(normalized)==QuickAnswer.EXPRESSION)return COUNT;
         }
         int p=QuickAnswer.policy(q);
         if(q.matches("(?i).*how many [^?]+[?]") && QuickAnswer.policy(q+" Digits only.")==QuickAnswer.EXPRESSION)
@@ -103,7 +113,7 @@ final class LiveAnswer {
         return p;
     }
     static String state(String q){
-        return q.replaceFirst("(?i)\\s*(?:(?:answer|return|reply)(?: with)?(?: the)? )?(?:digits|number|integer|count|total) only[.]?$","").trim();
+        return q.replaceFirst("(?i)(?:return just the total|reply with the remaining count) in digits[.]?$","").replaceFirst("(?i)\\s*(?:(?:answer|return|reply)(?: with)?(?: the)? )?(?:digits|number|integer|count|total) only[.]?$","").trim();
     }
     static String[] options(String q){
         Matcher m=QuickAnswer.NUM.matcher(q);

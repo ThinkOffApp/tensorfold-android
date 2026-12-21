@@ -8,6 +8,7 @@ import org.json.JSONObject;
 final class LoopMcp implements AutoCloseable {
  final ServerSocket server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
  final String url="http://127.0.0.1:"+server.getLocalPort()+"/mcp";
+ volatile String report;
  volatile int calls;
  volatile int authenticated;
  volatile String trace="";
@@ -38,9 +39,19 @@ final class LoopMcp implements AutoCloseable {
    String result;
    switch(method){
     case "initialize": result="{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"PhoneFixture\",\"version\":\"1\"}}";break;
-    case "tools/list":result="{\"tools\":[{\"name\":\"get_current_time\",\"description\":\"Current UTC time\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"timezone\":{\"type\":\"string\"}},\"required\":[\"timezone\"]}}]}";break;
+    case "tools/list":
+     if(report!=null){
+      result="{\"tools\":[{\"name\":\"read_report\",\"description\":\"Read fixture test output\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}";
+      break;
+     }
+     result="{\"tools\":[{\"name\":\"get_current_time\",\"description\":\"Current UTC time\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"timezone\":{\"type\":\"string\"}},\"required\":[\"timezone\"]}}]}";break;
     case "tools/call":
      JSONObject p=q.getJSONObject("params");
+     if(report!=null && "read_report".equals(p.getString("name"))){
+      calls++;
+      result="{\"content\":[{\"type\":\"text\",\"text\":"+JSONObject.quote(report)+"}]}";
+      break;
+     }
      if(!"get_current_time".equals(p.getString("name"))||!"UTC".equals(p.getJSONObject("arguments").getString("timezone")))throw new IOException("bad arguments");
      calls++;
      result="{\"content\":[{\"type\":\"text\",\"text\":\"UTC "+java.time.Instant.now()+"\"}]}";break;

@@ -1,3 +1,5 @@
+> **[S26 Beta 30 · Download APK](https://github.com/brianreborn/tensorfold-android/releases/download/s26-beta30/S26-Beta30.apk)** · [Release and checksums](https://github.com/brianreborn/tensorfold-android/releases/tag/s26-beta30) · [Test guide](s26/BETA30.md)
+
 > **Unofficial S26 Inference Lab fork** · [Build and test instructions](s26/README.md). The original upstream README follows.
 
 <p align="center">

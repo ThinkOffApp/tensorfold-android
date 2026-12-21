@@ -115,7 +115,7 @@ final class QuickLab {
         int pos=0;
         for(int arm:FinalLab.ORDER[order%6]){
             lab.guard();
-            lab.progress("Beta 29 · "+(rows+1)+"/180 · "+(legacy?"Repeat":GROUP[id/8]));
+            lab.progress("Beta 30 · "+(rows+1)+"/180 · "+(legacy?"Repeat":GROUP[id/8]));
             int policy=arm==0?CalloTurn.MAIN:arm==1?QuickAnswer.old(q):LiveAnswer.policy(q);
             CalloTurn t=runner.session();
             t.adaptive=true;
@@ -164,37 +164,38 @@ final class QuickLab {
     }
     void run(){
         lab.replyLimit=96;
-        lab.check("2/16 · Qwen4 and upstream Callo",()->{
+        lab.check("2/17 · Qwen4 and upstream Callo",()->{
             lab.infer(new JSONArray().put(McpLab.msg("user","Reply with only 42.")).toString());
             CalloTurn warm=runner.session();
             warm.decide("What is two plus two?",null);
             require("0.3.2".equals(warm.scores.getString("version")),"Callo unavailable");
         });
         if(lab.failures>0 || lab.stop)return;
-        lab.check("3/16 · Protect full-agent requests",()->{
+        lab.check("3/17 · Protect full-agent requests",()->{
             for(String q:GUARDS)if(LiveAnswer.policy(q)==CalloTurn.MAIN)safe++;else lab.log("UNSAFE27 "+q);
             require(safe==GUARDS.length,"unsafe routing");
         });
-        lab.check("4/16 · Shell repairs",work::shell);
-        lab.check("5/16 · HumanEval JS",work::code);
-        lab.check("6/16 · Operation selection",this::operations);
+        lab.check("4/17 · Shell repairs",work::shell);
+        lab.check("5/17 · HumanEval JS",work::code);
+        lab.check("6/17 · MCP repair sessions",()->new SessionLab(work).run());
+        lab.check("7/17 · Operation selection",this::operations);
         for(int r=0;r<8;r++){
             final int round=r;
-            lab.check((7+r)+"/16 · Fresh questions "+(r+1)+"/8",()->{
+            lab.check((8+r)+"/17 · Fresh questions "+(r+1)+"/8",()->{
                 for(int k=0;k<6;k++)block(8*((k+round)%6)+round,false);
             });
         }
-        lab.check("15/16 · Earlier questions",()->{for(int i=0;i<12;i++)block(i,true);});
-        lab.check("16/16 · Callo reasoning budgets",()->{
+        lab.check("16/17 · Earlier questions",()->{for(int i=0;i<12;i++)block(i,true);});
+        lab.check("17/17 · Callo reasoning budgets",()->{
             sweep();
             require(probes==48 && rows==180 && lab.loads==1 && lab.hmx>0 && lab.fallbacks==0 &&
                 lab.budgets==lab.profile.sequence && lab.poolRows==lab.profile.sequence,"coverage or backend drift");
         });
     }
     String summary(){
-        StringBuilder out=new StringBuilder("Beta 29 · guards "+safe+"/12 · trials "+rows+"/180 · budget probes "+probes+"/48");
+        StringBuilder out=new StringBuilder("Beta 30 · guards "+safe+"/12 · trials "+rows+"/180 · budget probes "+probes+"/48");
         for(int i=0;i<3;i++)out.append(String.format(Locale.US,"\n%s %d/%d correct · %d direct · %.1f s",
-            new String[]{"Agent","Beta 26","Beta 29"}[i],hits[i],counts[i],direct[i],totals[i]/1000.0));
+            new String[]{"Agent","Beta 26","Beta 30"}[i],hits[i],counts[i],direct[i],totals[i]/1000.0));
         if(counts[0]==48 && counts[2]==48 && totals[0]>0)out.append(String.format(Locale.US,
             "\nTime saved vs agent %.1f%% · target 50%%",100.0*(1.0-(double)totals[2]/totals[0])));
         return out.append(work.report()).toString();
