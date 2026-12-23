@@ -236,11 +236,15 @@ the generated call ID. Here is an example of the next request with a locally gen
   `{"type":"function","function":{"name":"get_test_code"}}` for a specific function. For the next
   turn omit `tools` for a text answer, or send the definitions again with `auto` to allow another call.
 - Use small object schemas with named properties. Names use letters, digits, underscores and hyphens
-  (1–64 characters). Basic parameter types and required names are checked. Strict schemas are unsupported.
-  Generation is unconstrained. A missing required call can produce a server error. Never execute reply text.
-- With `stream: true` and functions enabled, Connect buffers the reply to distinguish a complete function
-  block from text. Read `delta.tool_calls[0]` (index 0), then the finish reason and `[DONE]`.
-  Without functions, ordinary chat continues streaming incrementally.
+  (1–64 characters). Connect checks required names and basic types, including nullable types such as
+  `["integer", "null"]`. It preserves indentation and spaces in string values, removing only one framing
+  line break at each end. Strict schemas are unsupported.
+- A sentence before a call appears in `content` alongside `tool_calls`. Missing required calls, incomplete
+  function blocks and multiple calls in a single reply produce an error. Never execute reply text.
+- With `stream: true` and functions enabled, Connect buffers the reply until it can distinguish a complete
+  call from text. It sends an SSE comment (`: waiting`) about once a second while waiting, including before
+  the first token. Ignore comments. A failed write stops generation for that request. Read
+  `delta.tool_calls[0]` (index 0), then the finish reason and `[DONE]`. Ordinary chat still streams incrementally.
 - Tool definitions share the 4096-token context. Connect reserves space for the requested answer and
   fits recent whole turns. If the estimated system prompt, definitions and latest turn are too large,
   reduce the tool list, result size or requested reply length. A missing or unmatched result ID gets HTTP 400.

@@ -15,6 +15,11 @@ public final class ConnectToolsTest {
         return new JSONObject().put("role", role).put("content", "");
     }
 
+    private static JSONObject arguments(ConnectTools tools, String block) throws Exception {
+        JSONObject call = tools.parse(block, false).getJSONArray("tool_calls").getJSONObject(0);
+        return new JSONObject(call.getJSONObject("function").getString("arguments"));
+    }
+
     public static void main(String[] args) throws Exception {
         JSONObject body = new JSONObject("""
                 {"tools":[{"type":"function","function":{"name":"find-2","description":"Find a file",
@@ -28,24 +33,49 @@ public final class ConnectToolsTest {
         check(!tools.required && tools.enabled(), "auto");
         String block = "<function=find-2>\n<parameter=path>\na \"file\"\n</parameter>\n"
                 + "<parameter=limit>2</parameter>\n</function>";
-        JSONObject call = tools.parse("<tool_call>\n" + block + "\n</tool_call>");
-        check(call != null && tools.parse(block) != null, "with and without special tokens");
+        String wrapped = "<tool_call>\n" + block + "\n</tool_call>";
+        JSONObject wire = tools.parse(wrapped, false);
+        JSONObject call = wire.getJSONArray("tool_calls").getJSONObject(0);
         String id = call.getString("id");
-        JSONObject delta = new JSONObject(ConnectTools.assistantCall(tools.parse(block), true));
+        JSONObject delta = tools.parse(block, true);
         check(delta.isNull("content") && delta.getJSONArray("tool_calls").getJSONObject(0).getInt("index") == 0,
                 "streaming call index");
-        JSONObject wire = new JSONObject(ConnectTools.assistantCall(call, false));
-        check(wire.getString("role").equals("assistant") && wire.isNull("content")
-                && !wire.getJSONArray("tool_calls").getJSONObject(0).has("index"), "non-streamed call");
-        check(!id.equals(tools.parse(block).getString("id")), "fresh ids");
+        check(wire.getString("role").equals("assistant") && wire.isNull("content") && !call.has("index"), "non-streamed call");
+        check(!id.equals(delta.getJSONArray("tool_calls").getJSONObject(0).getString("id")), "fresh ids");
         JSONObject fn = call.getJSONObject("function");
         check(fn.get("arguments") instanceof String, "wire arguments");
         JSONObject parsed = new JSONObject(fn.getString("arguments"));
         check(parsed.get("limit") instanceof Number && parsed.getString("path").equals("a \"file\""), "types");
-        for (String invalid : new String[] {"Example: " + block, "```\n" + block + "\n```", block + block,
+        for (boolean stream : new boolean[]{true, false}) {
+            JSONObject prose = tools.parse("I will check.\n" + wrapped, stream);
+            check(prose.getString("content").equals("I will check.") && prose.getJSONArray("tool_calls").length() == 1,
+                    "prose before call");
+        }
+        check(arguments(tools, block.replace("\na \"file\"\n", "    return x  ")).getString("path").equals("    return x  "),
+                "inline indentation");
+        for (String value : new String[]{"    return x  ", "\n\tline 1\n  line 2\n", "  ", "", "null"}) {
+            for (String newline : new String[]{"\n", "\r\n"}) {
+                String indented = block.replace("\na \"file\"\n", newline + value + newline);
+                check(arguments(tools, indented).getString("path").equals(value), "preserve whitespace");
+            }
+        }
+        check(tools.parse(block.replace(">2<", ">null<"), false) == null, "non-nullable integer");
+        JSONObject nullableBody = new JSONObject(body.toString());
+        JSONObject props = nullableBody.getJSONArray("tools").getJSONObject(0).getJSONObject("function")
+                .getJSONObject("parameters").getJSONObject("properties");
+        props.getJSONObject("limit").put("type", new JSONArray().put("integer").put("null"));
+        props.getJSONObject("path").put("type", new JSONArray().put("null").put("string"));
+        ConnectTools nullable = new ConnectTools(nullableBody);
+        check(arguments(nullable, block).get("limit") instanceof Number, "nullable integer");
+        check(arguments(nullable, block.replace(">2<", ">null<")).get("limit") == JSONObject.NULL, "explicit null");
+        check(arguments(nullable, block.replace("a \"file\"", "null")).get("path") == JSONObject.NULL, "nullable string");
+        check(nullable.parse(block.replace(">2<", ">false<"), false) == null, "wrong union type");
+        check(!ConnectTools.hasMarkup("ordinary answer") && ConnectTools.hasMarkup("Checking. " + block), "markup detection");
+        for (String invalid : new String[] {"```\n" + block + "\n```", block + block, wrapped + wrapped,
+                "Checking. " + block + "\nand " + wrapped, wrapped + " trailing text", "<tool_call>" + block,
                 block.replace("find-2", "other"), block.replace("path", "unknown"), block.replace("limit", "path"),
                 block.replace(">2<", ">two<"), block.replace("</function>", ""), "<function=find-2></function>"})
-            check(tools.parse(invalid) == null, "not executable: " + invalid);
+            check(tools.parse(invalid, false) == null, "not executable: " + invalid);
 
         Set<String> pending = new HashSet<>();
         JSONObject assistant = message("assistant");

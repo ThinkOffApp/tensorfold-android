@@ -111,16 +111,29 @@ final class ConnectTools {
         return sent;
     }
 
-    // TensorFold can strip the special tool_call tokens. Require one complete standalone
-    // function block. Never promote a code fence, prose example or a truncated call.
+    // TensorFold can strip the special tool_call tokens. Accept a sentence before a single
+    // complete function, but never extract one from a code fence or a sequence of calls.
+    private static final Pattern MARKUP = Pattern.compile("<tool_call>|<function=");
     private static final Pattern BLOCK = Pattern.compile(
-            "(?:<tool_call>\\s*)?<function=(" + NAME + ")>(.*)</function>(?:\\s*</tool_call>)?", Pattern.DOTALL);
+            "<function=(" + NAME + ")>(.*?)</function>", Pattern.DOTALL);
     private static final Pattern PARAM = Pattern.compile(
             "\\s*<parameter=(" + NAME + ")>(.*?)</parameter>", Pattern.DOTALL);
 
-    JSONObject parse(String reply) {
-        Matcher block = BLOCK.matcher(reply.trim());
-        if (!block.matches()) return null;
+    static boolean hasMarkup(String reply) { return MARKUP.matcher(reply).find(); }
+
+    /** Build the assistant message or SSE delta, keeping any introduction outside the call. */
+    JSONObject parse(String reply, boolean stream) {
+        Matcher start = MARKUP.matcher(reply);
+        if (!start.find()) return null;
+        String prefix = reply.substring(0, start.start()).trim();
+        if (prefix.contains("```") || prefix.contains("</tool_call>") || prefix.contains("</function>")) return null;
+        String body = reply.substring(start.start()).trim();
+        if (body.startsWith("<tool_call>")) {
+            if (!body.endsWith("</tool_call>")) return null;
+            body = body.substring("<tool_call>".length(), body.length() - "</tool_call>".length()).trim();
+        }
+        Matcher block = BLOCK.matcher(body);
+        if (!block.matches() || hasMarkup(block.group(2))) return null;
         String name = block.group(1);
         JSONObject fn = functions.get(name);
         if (fn == null) return null;
@@ -133,15 +146,18 @@ final class ConnectTools {
             int pos = 0;
             while (pos < contents.length()) {
                 if (!param.region(pos, contents.length()).lookingAt()) return null;
-                String key = param.group(1), value = param.group(2).trim();
+                String key = param.group(1), value = param.group(2);
+                // Only the template's framing newlines are disposable, including CRLF.
+                value = value.replaceFirst("^\\r?\\n", "").replaceFirst("\\r?\\n\\z", "");
                 if (args.has(key) || props == null || !props.has(key) || value.contains("<parameter=")
-                        || value.contains("<function=") || value.contains("</function>")) return null;
-                String type = props.getJSONObject(key).optString("type", "string");
+                        || value.contains("</function>") || value.contains("</tool_call>")) return null;
+                Object declared = props.getJSONObject(key).opt("type");
+                if (declared == null) declared = "string";
                 Object arg = value;
-                if (!"string".equals(type)) {
+                if (!matches(declared, value) || ("null".equals(value) && matches(declared, JSONObject.NULL))) {
                     JSONTokener tokens = new JSONTokener(value);
                     arg = tokens.nextValue();
-                    if (tokens.nextClean() != 0 || !matches(type, arg)) return null;
+                    if (tokens.nextClean() != 0 || !matches(declared, arg)) return null;
                 }
                 args.put(key, arg);
                 pos = param.end();
@@ -150,25 +166,28 @@ final class ConnectTools {
             if (needed != null) for (int i = 0; i < needed.length(); i++)
                 if (!args.has(needed.getString(i))) return null;
             JSONObject result = new JSONObject().put("name", name).put("arguments", args.toString());
-            return new JSONObject().put("type", "function").put("id", "call_" + UUID.randomUUID().toString().replace("-", ""))
-                    .put("function", result);
+            JSONObject call = new JSONObject().put("type", "function")
+                    .put("id", "call_" + UUID.randomUUID().toString().replace("-", "")).put("function", result);
+            if (stream) call.put("index", 0);
+            return new JSONObject().put("role", "assistant").put("content", prefix.isEmpty() ? JSONObject.NULL : prefix)
+                    .put("tool_calls", new JSONArray().put(call));
         } catch (JSONException e) {
             return null;
         }
     }
 
-    static String assistantCall(JSONObject call, boolean stream) {
-        try {
-            if (stream) call.put("index", 0);
-            return new JSONObject().put("role", "assistant").put("content", JSONObject.NULL)
-                    .put("tool_calls", new JSONArray().put(call)).toString();
-        } catch (JSONException impossible) {
-            throw new AssertionError(impossible);
+    private static boolean matches(Object declared, Object value) {
+        if (declared instanceof JSONArray) {
+            JSONArray types = (JSONArray) declared;
+            for (int i = 0; i < types.length(); i++)
+                if (matches(types.optString(i), value)) return true;
+            return false;
         }
-    }
-
-    private static boolean matches(String type, Object value) {
+        if (!(declared instanceof String)) return false;
+        String type = (String) declared;
         switch (type) {
+            case "null": return value == JSONObject.NULL;
+            case "string": return value instanceof String;
             case "boolean": return value instanceof Boolean;
             case "integer": return value instanceof Integer || value instanceof Long;
             case "number": return value instanceof Number;

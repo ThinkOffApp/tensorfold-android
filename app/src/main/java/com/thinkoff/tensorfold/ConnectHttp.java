@@ -7,6 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * TensorFold Connect's HTTP/1.1, no Android parts (tests/ConnectHttpTest.java): one request per connection, a
@@ -123,6 +125,52 @@ final class ConnectHttp {
             }
             out.write(event("{\"error\":{\"message\":" + quote(message) + ",\"type\":\"server_error\"}}"));
             out.write(DONE);
+        }
+    }
+
+    /** Sole writer while a tool reply is buffered, even before the first token. */
+    static final class Heartbeat extends Thread {
+        private static final byte[] WAITING = ": waiting\n\n".getBytes(StandardCharsets.UTF_8);
+        private final CountDownLatch done = new CountDownLatch(1);
+        private final StreamReply reply;
+        private final Runnable disconnect;
+
+        Heartbeat(StreamReply reply, Runnable disconnect) {
+            super("tf-connect-heartbeat");
+            this.reply = reply;
+            this.disconnect = disconnect;
+            setDaemon(true);
+        }
+
+        @Override public void run() {
+            try {
+                while (!done.await(1, TimeUnit.SECONDS)) {
+                    reply.start();
+                    reply.out.write(WAITING);
+                    reply.out.flush();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (IOException e) {
+                synchronized (done) {
+                    if (done.getCount() != 0) disconnect.run();
+                }
+            }
+        }
+
+        // Never wait for socket I/O under the engine lock. A late failure must not stop the next run.
+        void finish() {
+            synchronized (done) { done.countDown(); }
+        }
+
+        void awaitWriter() throws IOException {
+            try {
+                join(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted waiting for the stream", e);
+            }
+            if (isAlive()) throw new IOException("Stream write stalled");
         }
     }
 
