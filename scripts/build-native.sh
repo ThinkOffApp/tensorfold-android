@@ -17,6 +17,7 @@ fi
 VK_OUT_DIR=${VK_OUT_DIR:-$ROOT/.native}
 export VK_OUT_DIR
 HOST=${NDK_HOST_TAG:-darwin-x86_64}
+export LD_LIBRARY_PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST/lib/x86_64-unknown-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 TOOL="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST"
 JNI="$ROOT/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$VK_OUT_DIR" "$JNI"

@@ -112,7 +112,8 @@ def stageCallo = tasks.register('stageCallo', Exec) {
     def target = layout.buildDirectory.dir("callo-src").get().asFile
     inputs.file(script)
     outputs.dir(target)
-    commandLine "python3", script, target
+    def py = System.getenv("PYTHON") ?: new File("/usr/local/bin/python3.12").canExecute() ? "/usr/local/bin/python3.12" : "python3"
+    commandLine py, script, target
 }
 tasks.configureEach {
     if (name.endsWith("PythonSources") || name.endsWith("PythonProxies")) dependsOn(stageCallo)
