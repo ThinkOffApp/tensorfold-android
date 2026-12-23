@@ -2,6 +2,7 @@ package com.thinkoff.tensorfold;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -43,7 +44,13 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public final class ChatActivity extends Activity {
+public final class ChatActivity extends Activity implements FaceStage {
+
+    /** The same file Connect and the engine read, in every edition of the app. */
+    @Override
+    public android.content.SharedPreferences getPreferences(int mode) {
+        return EngineSetup.prefs(this);
+    }
 
     // LocalFrontier / TensorFold dark theme (matching iPhone TFTheme)
     private static final int BG = 0xFF08080C;
@@ -63,7 +70,7 @@ public final class ChatActivity extends Activity {
     private static final int DOT_ERROR = 0xFFFF5252;
 
     private static final String CANVAS_SYSTEM =
-            "Reply with one self-contained HTML page inside a single ```html code block using plain HTML5 canvas (sized to window.innerWidth x window.innerHeight) and vanilla JavaScript, with no external libraries or network calls. Keep the page compact: at most 100 lines, no comments, no explanation after the code block.";
+            "Reply with one self-contained HTML page inside a single ```html code block using plain HTML5 canvas (sized to window.innerWidth x window.innerHeight) and vanilla JavaScript, with no external libraries or network calls, working with touch (a finger drag sends touch or pointer events, not mouse events). Keep the page compact: at most 100 lines, no comments, no explanation after the code block.";
 
     /** Shown in the empty Canvas pane: it is a web view, so only HTML and JavaScript run there. */
     private static final String CANVAS_HINT = "Live HTML / Canvas Preview\n\nAsk TensorFold to build an interactive "
@@ -75,9 +82,18 @@ public final class ChatActivity extends Activity {
      */
     private static final String CANVAS_TURN = "\n\n(Canvas is on: answer with one self-contained HTML page in a single "
             + "```html code block, using HTML5 canvas and vanilla JavaScript, not Python, with no external libraries. "
+            + "Size the canvas to window.innerWidth x window.innerHeight and make it work with touch. "
             + "Keep the page compact: at most 100 lines, no comments, no explanation after the code block.)";
 
-    private String defaultSystemInstruction() {
+    /** The user's own system instruction, or the default for the model in use (an older default may be saved as text). */
+    private String systemInstruction() {
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        for (ModelSpec m : ModelSpec.all()) labels.add(m.label);
+        return SystemText.resolve(getPreferences(0).getString("system_text", null), ModelSpec.current(this).label, labels,
+                this::defaultSystemInstruction);
+    }
+
+    private String defaultSystemInstruction(String model) {
         String name = null;
         try {
             name = android.provider.Settings.Global.getString(getContentResolver(), "device_name");
@@ -88,11 +104,14 @@ public final class ChatActivity extends Activity {
             name = mod.toLowerCase().startsWith(mfg.toLowerCase()) ? mod : (mfg + " " + mod).trim();
         }
         String dev = (name == null || name.trim().isEmpty()) ? "this phone" : ("this phone (" + name.trim() + ")");
-        return "You are Qwen4-35B-A3B running fully offline on " + dev
+        return "You are " + model + " running fully offline on " + dev
                 + " on its own GPU with the TensorFold engine. No internet and no cloud are used. Keep replies to one or two short sentences.";
     }
 
     private SpeechLoop voice;
+    private RoomTalkClient roomTalk;
+    private FaceToFaceClient faceToFace;
+    private CoWorkOverlay coWorkOverlay;
     private ModelDownloader downloader;
     /** The quiet update bar above the status line (see showUpdateBar); hidden unless an update is offered. */
     private LinearLayout updateBar;
@@ -112,7 +131,6 @@ public final class ChatActivity extends Activity {
     private static final String GPU_CHECK_MESSAGES =
             "[{\"role\":\"user\",\"content\":\"What is the capital of Finland? Answer in one short sentence.\"}]";
     private static final String GPU_CHECK_EXPECT = "Helsinki";
-    private static final String GPU_CHECK_OVERRIDE = "gpu_check_override";
     /** The GPU check's saved verdict when the app closed during it (see markEngineStart). */
     private static final String GPU_CHECK_CRASH = "crash";
     private static final String GPU_CHECK_ANSWER = "gpu_check_answer";
@@ -136,9 +154,10 @@ public final class ChatActivity extends Activity {
                 + "Android: " + android.os.Build.VERSION.RELEASE + " (SDK " + android.os.Build.VERSION.SDK_INT + ")\n"
                 + "Chip: " + socName() + "\n"
                 + "GPU: " + GpuInfo.describe() + "\n"
-                + "Mode: " + (fastModeOn() ? "Fast" : "Exact") + "\n"
+                + "Model: " + ModelSpec.current(this).label + "\n"
+                + "Mode: " + (ModelSpec.current(this).isQwen4() ? fastModeOn() ? "Fast" : "Exact" : "8-bit") + "\n"
                 + "GPU self-check: " + verdict
-                + (getPreferences(0).getBoolean(GPU_CHECK_OVERRIDE, false) ? " (Try anyway on)" : "") + "\n"
+                + (getPreferences(0).getBoolean(EngineSetup.gpuOverrideKey(this), false) ? " (Try anyway on)" : "") + "\n"
                 + "Self-check answer (expected to contain Helsinki): " + answer + "\n";
     }
 
@@ -151,10 +170,13 @@ public final class ChatActivity extends Activity {
                 + "-d '{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}'";
         String message = (ServerMode.on(this) ? "Server mode is on." : "Server mode is off: turn it on in Settings.")
                 + "\n\nBase URL: " + (url == null ? "join a Wi-Fi network first" : url)
-                + "\nModel: " + ConnectServer.MODEL_ID
+                + (ServerMode.tailscale(this) ? "\nOn Tailscale: " + (ServerMode.tailscaleUrl(this) == null
+                        ? "turn Tailscale on first" : ServerMode.tailscaleUrl(this)) : "")
+                + "\nModel: " + ConnectServer.modelId(this)
                 + "\nKey: " + key
                 + "\n\nOpenAI-compatible: GET /v1/models, POST /v1/chat/completions. One question at a time. "
-                + "Only devices on this Wi-Fi are answered, never the mobile network or the internet. "
+                + (ServerMode.tailscale(this) ? "Only devices on this Wi-Fi or your Tailscale network are answered, never the mobile network or the internet. "
+                        : "Only devices on this Wi-Fi are answered, never the mobile network or the internet. ")
                 + "If the phone gets too hot it says busy until it cools down.\n\nTry it:\n" + example;
         android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
@@ -211,12 +233,7 @@ public final class ChatActivity extends Activity {
     }
 
     private String gpuCheckKey() {
-        long installed = 0;
-        try {
-            installed = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
-        } catch (Exception ignored) {
-        }
-        return "gpu_check@" + installed;
+        return EngineSetup.gpuCheckKey(this);
     }
 
     /**
@@ -242,12 +259,18 @@ public final class ChatActivity extends Activity {
                 clearEngineStart();
             }
             if (stoppedByUser) return null;
+            // No answer at all is no wrong answer: the check was cut off (the Fold8 was unlocked while it ran and
+            // it ended empty after 1.3 s, 19 Dec 2026), so nothing is saved and it runs again next time.
+            if (out.toString().trim().isEmpty()) {
+                android.util.Log.i("TensorFold", "GPU self-check gave no answer; not judged, runs again next time");
+                return true;
+            }
             verdict = out.indexOf(GPU_CHECK_EXPECT) >= 0 ? "ok" : "fail";
             onUi(() -> setStatus("Thinking on device…", MAGENTA, true));
             getPreferences(0).edit().putString(key, verdict).putString(GPU_CHECK_ANSWER, out.toString()).apply();
             android.util.Log.i("TensorFold", "GPU self-check " + verdict + " on " + socName() + " (" + GpuInfo.describe() + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "): " + out);
         }
-        return "ok".equals(verdict) || getPreferences(0).getBoolean(GPU_CHECK_OVERRIDE, false);
+        return "ok".equals(verdict) || getPreferences(0).getBoolean(EngineSetup.gpuOverrideKey(this), false);
     }
 
     /**
@@ -289,7 +312,7 @@ public final class ChatActivity extends Activity {
         // Only the self-check marks the GPU: a first load on a phone that passed can also end when Android closes the
         // app for memory while it is in the background, which says nothing about the GPU.
         boolean inCheck = text.contains("Stage: GPU self-check");
-        if (inCheck) getPreferences(0).edit().putString(gpuCheckKey(), GPU_CHECK_CRASH).remove(GPU_CHECK_OVERRIDE).apply();
+        if (inCheck) getPreferences(0).edit().putString(gpuCheckKey(), GPU_CHECK_CRASH).remove(EngineSetup.gpuOverrideKey(this)).apply();
         final String details = text;
         new AlertDialog.Builder(this)
                 .setTitle(inCheck ? "The model crashed on this phone" : "The app closed while loading the model")
@@ -333,6 +356,10 @@ public final class ChatActivity extends Activity {
     private void runDriverTest() {
         if (busy) {
             Toast.makeText(this, "Wait for the current answer to finish first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!ModelSpec.current(this).isQwen4()) {
+            Toast.makeText(this, "The driver test is for Qwen4. Switch to it first.", Toast.LENGTH_LONG).show();
             return;
         }
         final String modelPath = ModelSpec.current(this).path(this);
@@ -399,6 +426,7 @@ public final class ChatActivity extends Activity {
                     applyEngineEnv(fastModeOn());
                     busy = false;
                     updateActionButton();
+                    updateVoiceButton(voice.active());
                     setStatus("Ready", TEXT_MUTED, false);
                     driverReportFile().delete();
                     showDriverReport("Driver test", report.toString());
@@ -519,6 +547,7 @@ public final class ChatActivity extends Activity {
                 running.dismiss();
                 busy = false;
                 updateActionButton();
+                updateVoiceButton(voice.active());
                 showModelCheckReport(r, err, dir);
             });
         }, "tf-model-check").start();
@@ -605,7 +634,7 @@ public final class ChatActivity extends Activity {
                 .setPositiveButton("OK", null)
                 .setNeutralButton("Copy details", (d, w) -> copyDiagnostics())
                 .setNegativeButton("Try anyway", (d, w) ->
-                        getPreferences(0).edit().putBoolean(GPU_CHECK_OVERRIDE, true).apply())
+                        getPreferences(0).edit().putBoolean(EngineSetup.gpuOverrideKey(this), true).apply())
                 .show();
     }
 
@@ -614,6 +643,15 @@ public final class ChatActivity extends Activity {
     private View splitDivider;
     private LinearLayout canvasPane;
     private WebView canvasWebView;
+    private CanvasStage stage;
+    private FrameLayout stageLayer, canvasFrame;
+    private TextView stageStop, stageMic, stageClose, stageFullBtn;
+    private LinearLayout stageColors;
+    private TextView stageTalk;
+    private LinearLayout rootColumn;
+    private View stageBody;
+    private boolean stageGenerating;
+    private String stageText = "", voiceState = "idle", faceState = "idle";
     private TextView canvasEmptyHint;
 
     private ScrollView scroll;
@@ -628,7 +666,15 @@ public final class ChatActivity extends Activity {
     private LinearLayout composerBox;
     private EditText input;
     private TextView newChatBtn;
+    // LocalFrontier Rooms in this chat screen (19 Dec 2026): the same bubbles and message box; what is typed
+    // goes to the room as the phone's owner, other people and agents show with their names.
+    private TextView topTitle;
+    private String roomSlug;
+    private String roomName;
+    private int roomEpoch;
+    private final java.util.LinkedHashSet<String> roomShown = new java.util.LinkedHashSet<>();
     private TextView canvasToggleBtn;
+    private TextView groupBtn;
     private TextView settingsBtn;
     private TextView voiceBtn;
     private TextView actionBtn;
@@ -646,9 +692,30 @@ public final class ChatActivity extends Activity {
     /** History and bubble counts before the current question, its text, and failed questions in a row. */
     private int turnHistoryMark = 0, turnBubbleMark = 0, turnViewMark = 0, failedTurns = 0;
     private String turnPrompt = null;
+    /** "draw a whale": what is being drawn this turn (null in other turns), and how many strokes the Canvas shows. */
+    private String sketchWhat = null;
+    private String turnDrawRaw = null;
+    /** The last drawing's strokes as the model wrote them, whole, for "draw it in my Instagram story". */
+    private String lastDrawRaw = null;
+    /** This drawing goes on into an Instagram story when it is done ("draw a cat in my Instagram story"). */
+    private boolean copyAfter = false;
+    private boolean drewThisTurn = false;
+    private int sketchShown = 0;
+    private boolean sketchLoopStopped;
+    /** What the last turn drew ("a whale"), for "make it blue"; null when the last turn was no drawing. */
+    private String lastSketch = null;
+    // What the chat last drew, kept for this turn: the name for strokes the model sends unasked.
+    private String turnSketchBefore = null;
+    /** Canvas was opened for a drawing, not by the user: the chat goes on as a chat, not as HTML pages (Fold8,
+     *  19 Dec 2026: "That's wonderful" after a whale got an HTML page read aloud). */
+    private boolean sketchCanvas = false;
     /** Notes from memory for this turn's question (empty: none), and the history index of that question. */
     private String turnNotes = "";
     private int turnNotesAt = -1;
+    /** The messages of the last run, as sent: where the next run first differs is where the engine reads again. */
+    private static final java.util.List<String> lastSentMessages = new java.util.ArrayList<>();
+    /** Where the trimmed chat began last run (ChatContext.keepFrom); 0 is untrimmed. */
+    private int keptFrom = 0;
     /** Most tokens of notes in front of one question (ChatContext.tokens' estimate). */
     private static final int NOTES_CAP_TOKENS = 256;
     /** The GitHub build's package, the only one that shows the support link. */
@@ -716,7 +783,7 @@ public final class ChatActivity extends Activity {
      * Fast mode: 2-bit experts, and the prompt is read in chunks of 128 tokens with the dense layers on the
      * Snapdragon NPU (Hexagon HMX); without that NPU the engine reads the prompt on the GPU.
      */
-    /** Fast Mode is the default since 12 Dec 2026 (petrus): an older install is switched to it once. */
+    /** Fast Mode is the default since 12 Dec 2026 (a tester): an older install is switched to it once. */
     private boolean fastModeOn() {
         return EngineSetup.fastModeOn(this);
     }
@@ -738,13 +805,14 @@ public final class ChatActivity extends Activity {
 
     private String welcomeSpecText() {
         ModelSpec m = ModelSpec.current(this);
-        if (m != ModelSpec.QWEN4) return m.summary + " · On-device Vulkan";
+        if (!m.isQwen4()) return m.summary + " · On-device Vulkan";
         return m.summary + " · On-device Vulkan\n" + (fastModeOn()
                 ? "Fast mode is on: 2-bit experts, faster and a little less exact. Exact mode is in Settings."
                 : "Exact mode is on. Fast mode (faster, a little less exact) is in Settings.");
     }
 
     private String modeLabel() {
+        if (!ModelSpec.current(this).isQwen4()) return "8-bit";
         return fastModeOn() ? "Fast mode" : "Exact mode";
     }
 
@@ -764,6 +832,7 @@ public final class ChatActivity extends Activity {
     @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
+        EngineBridge.redirectStderrForDebug(this);
 
         Window w = getWindow();
         w.setStatusBarColor(BG);
@@ -804,8 +873,82 @@ public final class ChatActivity extends Activity {
         // 2. Main Body: Horizontal split (vertical divider) — Chat on left, Live Canvas on right
         splitRow = new LinearLayout(this);
         splitRow.setOrientation(LinearLayout.HORIZONTAL);
-        root.addView(splitRow, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        FrameLayout body = new FrameLayout(this);
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1f));
+        body.addView(splitRow, new FrameLayout.LayoutParams(-1, -1));
+        stage = new CanvasStage(this);
+        stageLayer = new FrameLayout(this);
+        stageLayer.setVisibility(View.GONE);
+        body.addView(stageLayer, new FrameLayout.LayoutParams(-1, -1));
+        stageStop = new TextView(this);
+        stageStop.setText("Stop");
+        stageStop.setGravity(Gravity.CENTER);
+        stageStop.setTextColor(Color.WHITE);
+        stageStop.setBackground(rounded(SURFACE_RAISED, 19, BORDER_STRONG, 1));
+        stageStop.setOnClickListener(v -> {
+            if (stageGenerating) actionBtn.performClick();
+            else voice.stop();
+        });
+        FrameLayout.LayoutParams stopLp = new FrameLayout.LayoutParams(dp(72), dp(44), Gravity.BOTTOM | Gravity.END);
+        stopLp.setMargins(dp(10), dp(10), dp(10), dp(10));
+        stageLayer.addView(stageStop, stopLp);
+        stageTalk = new TextView(this);
+        stageTalk.setGravity(Gravity.CENTER);
+        stageTalk.setTextSize(15);
+        stageTalk.setTextColor(Color.WHITE);
+        stageTalk.setPadding(dp(22), 0, dp(22), 0);
+        stageTalk.setVisibility(View.GONE);
+        stageTalk.setOnClickListener(v -> {
+            faceToFace.letPersonSpeak(true);
+            updateVoiceButton(voice.active());
+            updateTalkButton();
+            uiHandler.postDelayed(this::updateTalkButton, FaceToFaceClient.FLOOR_MS + 200L);
+        });
+        FrameLayout.LayoutParams talkLp = new FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        talkLp.setMargins(dp(14), dp(14), dp(14), dp(14));
+        stageLayer.addView(stageTalk, talkLp);
+        stageMic = new TextView(this);
+        // It looked like a button and did nothing (16 Dec 2026: "there is no off button at all").
+        stageMic.setOnClickListener(v -> toggleFaceToFaceMic());
+        stageMic.setGravity(Gravity.CENTER);
+        stageMic.setBackground(rounded(SURFACE_RAISED, 16, BORDER_STRONG, 1));
+        FrameLayout.LayoutParams micLp = new FrameLayout.LayoutParams(dp(88), dp(34), Gravity.TOP | Gravity.START);
+        micLp.setMargins(dp(10), dp(10), dp(10), dp(10));
+        stageLayer.addView(stageMic, micLp);
+        stageClose = new TextView(this);
+        stageClose.setText("✕");
+        stageClose.setTextSize(17);
+        stageClose.setContentDescription("Close full screen");
+        stageClose.setTextColor(Color.WHITE);
+        stageClose.setGravity(Gravity.CENTER);
+        stageClose.setBackground(rounded(0x30FFFFFF, 22, 0x00000000, 0));
+        stageClose.setVisibility(View.GONE);
+        stageClose.setOnClickListener(v -> setStageFull(false));
+        FrameLayout.LayoutParams closeLp = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.END);
+        closeLp.setMargins(dp(20), dp(20), dp(20), dp(20));
+        stageLayer.addView(stageClose, closeLp);
+        // The face's colors, beside the close button (16 Dec 2026). They fade with it.
+        stageColors = new LinearLayout(this);
+        stageColors.setVisibility(View.GONE);
+        for (int i = 0; i < CanvasStage.COLORS.length; i++) {
+            final String value = CanvasStage.COLORS[i];
+            View dot = new View(this);
+            dot.setContentDescription(CanvasStage.LABELS[i]);
+            dot.setOnClickListener(v -> {
+                boolean lobster = "lobster".equals(getPreferences(0).getString(CanvasStage.AVATAR, "hal"));
+                getPreferences(0).edit().putString(lobster ? CanvasStage.LOBSTER_COLOR : CanvasStage.COLOR, value).apply();
+                markStageColor();
+                stage.refresh();
+            });
+            LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+            dotLp.setMarginEnd(dp(10));
+            stageColors.addView(dot, dotLp);
+        }
+        FrameLayout.LayoutParams colorsLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        colorsLp.setMargins(dp(24), dp(27), dp(20), dp(20));
+        stageLayer.addView(stageColors, colorsLp);
+        rootColumn = root;
+        stageBody = body;
 
         // Left pane: Chat (Scroll + Telemetry + Composer)
         chatPane = new LinearLayout(this);
@@ -862,8 +1005,10 @@ public final class ChatActivity extends Activity {
         layoutSplit();
 
         // Setup voice loop
+        PhoneControl.attach(this::takePhoneLine);
         voice = new SpeechLoop(this, new SpeechLoop.Host() {
             public void transcript(String text) {
+                if (slackCard != null && slackCard.isShowing() && heardOnCard(text)) return;
                 input.setText(text);
                 submit();
             }
@@ -872,7 +1017,20 @@ public final class ChatActivity extends Activity {
                 setStatus(text, DOT_READY, false);
             }
 
+            public void stageState(String state) {
+                voiceState = state;
+                updateStage();
+            }
+
+            public void selectVoice(android.speech.tts.TextToSpeech tts, android.speech.tts.Voice normal) {
+                stageVoice(tts, normal);
+            }
+
             public void voiceActive(boolean active) {
+                if (!active) {
+                    voiceState = "idle";
+                    updateStage();
+                }
                 if (active) {
                     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 } else {
@@ -883,6 +1041,39 @@ public final class ChatActivity extends Activity {
             }
         });
         voice.silenceMillis(getPreferences(0).getInt("voice_silence_ms", 1500));
+        roomTalk = new RoomTalkClient(this, status -> {
+            if (status != null && !status.isEmpty()) setStatus(status, DOT_READY, false);
+        });
+        faceToFace = new FaceToFaceClient(this, new FaceToFaceClient.StatusSink() {
+            @Override public void onFaceToFaceStatus(String status) {
+                if (status == null || status.isEmpty() || status.startsWith("Group mode: allow")
+                        || status.startsWith("Group mode: this phone has no")) faceStage("idle", "");
+                if (status != null && !status.isEmpty()) setStatus(status, DOT_READY, false);
+                if (input != null) input.setHint(composerHint());
+                if (voiceBtn != null) updateVoiceButton(voice.active());
+                updateGroupButton();
+            }
+
+            @Override public void onFaceToFacePage(String html) {
+                if (!canvasMode) toggleCanvasMode();
+                loadCanvasHtml(html);
+            }
+
+            @Override public void onFaceToFaceNote(String text) {
+                addFaceToFaceReply(text);
+            }
+
+            @Override public void onFaceToFaceLine(String who, String text) {
+                if (who != null) addUserBubble("\uD83D\uDDE8 " + who + ": " + text);
+                else addFaceToFaceReply(text);
+                stage.talkLine(who != null ? who : RoomTalkStore.load(ChatActivity.this).speakingName, text, who == null);
+                updateNewChatButton();
+            }
+        });
+        coWorkOverlay = new CoWorkOverlay(this, this::updateStage);
+        faceToFace.setCoWorkOverlay(coWorkOverlay);
+        roomTalk.refresh();
+        faceToFace.refresh();
 
         buildWelcomeView();
         refreshModelCheck();
@@ -894,12 +1085,193 @@ public final class ChatActivity extends Activity {
         showUnfinishedDriverTest();
         showEngineStartCrash();
         simulatorGame(getIntent());
+        roomsLink(getIntent());
         watchOffline();
         watchThermal();
         // The first-run sheet (a name, what to help with), once; not over the emulator's game check.
         if (!PersonalStartSheet.shown(this) && !getIntent().getBooleanExtra("tf_sim_game", false)) {
             PersonalStartSheet.open(this, null);
+        } else if (!getIntent().getBooleanExtra("tf_sim_game", false)) {
+            // Release notes on the first three opens of a new version; never on the first-run sheet's open.
+            WhatsNew.maybeShow(this);
         }
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (Outlook.handleIntent(this, intent)) return;
+        roomsLink(intent);
+    }
+
+    /** The chat has a page reply, or a request with the page instructions on it, after its system message. */
+    private static boolean hasPageTurn(JSONArray chat) {
+        for (int i = 1; i < chat.length(); i++) {
+            JSONObject m = chat.optJSONObject(i);
+            if (m == null) continue;
+            String content = m.optString("content");
+            if ("assistant".equals(m.optString("role")) && (BridgesCore.isPage(content) || BridgesCore.isPageNote(content))) return true;
+            if ("user".equals(m.optString("role")) && content.contains(CANVAS_TURN)) return true;
+        }
+        return false;
+    }
+
+    private boolean serviceUsable(String service) {
+        switch (service) {
+            case "Gmail": return GmailTools.usable(this);
+            case "Calendar": return CalendarTools.usable(this);
+            case "Google Drive": return DriveTools.usable(this);
+            case "Slack": return SlackConnection.usable(this);
+            case "Outlook": return OutlookTools.usable(this);
+            default: return false;
+        }
+    }
+
+    /** Where the user gets a service that is not connected: Gmail, Calendar and Drive are only in the Play version. */
+    private static String serviceWhere(String service) {
+        boolean google = service.equals("Gmail") || service.equals("Calendar") || service.equals("Google Drive");
+        if (google && !Gmail.OFFERED) return service + " is in the Google Play version of LocalFrontier";
+        return "connect it in Settings";
+    }
+
+    /** A scanned or tapped localfrontier-rooms:// link (the Add a phone QR code) opens Rooms, which asks first. */
+    private void roomsLink(android.content.Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        if (!"localfrontier-rooms".equals(intent.getData().getScheme())) return;
+        String link = intent.getDataString();
+        intent.setData(null);
+        RoomsScreen.openLink(this, link, this::enterRoom);
+    }
+
+    // ── LocalFrontier Rooms in the chat screen ─────────────────────────
+
+    /** Shows a room in this screen: its messages as bubbles, the message box posting to it. */
+    void enterRoom(String slug, String name) {
+        if (busy) return;
+        if (slug == null || slug.isEmpty()) {
+            backToChat();
+            return;
+        }
+        roomSlug = slug;
+        roomName = name == null || name.isEmpty() ? slug : name;
+        final int my = ++roomEpoch;
+        roomShown.clear();
+        messages.removeAllViews();
+        remixRows.clear();
+        welcomeContainer.setVisibility(View.GONE);
+        if (topTitle != null) topTitle.setText(roomName);
+        input.setHint("Message " + roomName);
+        setStatus("Room \u00b7 " + roomName, DOT_READY, false);
+        pollRoom(my);
+    }
+
+    /** "Chat with <model>" in the rooms list: the one-to-one chat as it was before the room opened. */
+    private void backToChat() {
+        if (roomSlug == null) return;
+        exitRoom();
+        messages.removeAllViews();
+        remixRows.clear();
+        boolean any = false;
+        for (int i = 0; bubbles != null && i < bubbles.length(); i++) {
+            JSONObject b = bubbles.optJSONObject(i);
+            if (b == null) continue;
+            any = true;
+            if ("user".equals(b.optString("role"))) addUserBubble(b.optString("text"));
+            else addFinishedAssistantBubble(b.optString("text"), b.optBoolean("page", false));
+        }
+        welcomeContainer.setVisibility(any ? View.GONE : View.VISIBLE);
+        refreshModelCheck();
+        scrollToBottom(true);
+    }
+
+    /** Back to the model chat: called by + New and by opening a saved chat. */
+    private void exitRoom() {
+        if (roomSlug == null) return;
+        roomSlug = null;
+        roomName = null;
+        roomEpoch++;
+        roomShown.clear();
+        if (topTitle != null) topTitle.setText(ModelSpec.current(this).label + " \u25BE");
+        input.setHint(composerHint());
+        setStatus("Ready", DOT_READY, false);
+    }
+
+    private void pollRoom(int my) {
+        final String slug = roomSlug;
+        new Thread(() -> {
+            java.util.List<RoomTalkCore.Message> got = null;
+            String problem = null;
+            try { got = RoomsScreen.fetchMessages(this, slug); }
+            catch (Exception e) { problem = RoomsScreen.describe(e); }
+            final java.util.List<RoomTalkCore.Message> list = got;
+            final String err = problem;
+            onUi(() -> {
+                if (my != roomEpoch) return;
+                if (err != null) setStatus("Room: " + err + ". Trying again\u2026", DOT_READY, false);
+                else setStatus("Room \u00b7 " + roomName, DOT_READY, false);
+                if (list != null) {
+                    boolean first = roomShown.isEmpty();
+                    String me = RoomsScreen.ownerHandle(this);
+                    for (RoomTalkCore.Message m : list) {
+                        if (m.id == null || !roomShown.add(m.id)) continue;
+                        boolean mine = me != null && me.equalsIgnoreCase(m.sender);
+                        if (mine) addUserBubble(m.body == null ? "" : m.body);
+                        else addRoomReply(m);
+                    }
+                    if (first) scrollToBottom(true);
+                }
+                uiHandler.postDelayed(() -> { if (my == roomEpoch && !destroyed) pollRoom(my); }, 4000);
+            });
+        }, "room-poll").start();
+    }
+
+    private void postToRoom(String text) {
+        final String slug = roomSlug;
+        final int my = roomEpoch;
+        input.setText("");
+        addUserBubble(text);
+        new Thread(() -> {
+            String problem = null;
+            String id = null;
+            try { id = RoomsScreen.postAsOwner(this, slug, text); }
+            catch (Exception e) { problem = RoomsScreen.describe(e); }
+            final String err = problem;
+            final String postedId = id;
+            onUi(() -> {
+                if (my != roomEpoch) return;
+                if (postedId != null) roomShown.add(postedId);
+                if (err != null) setStatus("Not sent: " + err, DOT_READY, false);
+            });
+        }, "room-send").start();
+    }
+
+    /** Someone else in the room: their name and time above the words, on the left like the model's answers. */
+    private void addRoomReply(RoomTalkCore.Message m) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(rounded(SURFACE, 18, BORDER, 1));
+        box.setPadding(dp(14), dp(8), dp(14), dp(10));
+        String who = m.fromName != null && !m.fromName.isEmpty() ? m.fromName : m.sender;
+        String when = m.createdAt != null && m.createdAt.length() >= 16 ? "  " + m.createdAt.substring(11, 16) + " UTC" : "";
+        TextView name = new TextView(this);
+        name.setText((who == null ? "" : who) + when);
+        name.setTextSize(12);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setTextColor(m.isHuman ? LAVENDER : 0xFF9A9AB0);
+        box.addView(name);
+        TextView v = new TextView(this);
+        v.setText(m.body == null ? "" : m.body);
+        v.setTextSize(15.5f);
+        v.setTextColor(Color.WHITE);
+        v.setTextIsSelectable(true);
+        box.addView(v);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(44);
+        lp.bottomMargin = dp(10);
+        messages.addView(box, lp);
+        scrollToBottom(false);
     }
 
     private View buildTopBar() {
@@ -908,6 +1280,16 @@ public final class ChatActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(0xEB08080C);
         bar.setPadding(dp(12), dp(12), dp(12), dp(10));
+
+        // Far left: a small arrow that opens LocalFrontier Rooms (19 Dec 2026), or how to install them.
+        TextView roomsBtn = new TextView(this);
+        roomsBtn.setText("\u2039");
+        roomsBtn.setTextSize(26);
+        roomsBtn.setTextColor(LAVENDER);
+        roomsBtn.setPadding(dp(4), 0, dp(10), dp(3));
+        roomsBtn.setContentDescription("Rooms");
+        roomsBtn.setOnClickListener(v -> RoomsScreen.open(this, this::enterRoom));
+        bar.addView(roomsBtn);
 
         // Left: New chat pill
         newChatBtn = new TextView(this);
@@ -942,12 +1324,16 @@ public final class ChatActivity extends Activity {
         centerLp.setMargins(dp(8), 0, dp(8), 0);
 
         TextView title = new TextView(this);
-        title.setText(ModelSpec.current(this).label);
+        topTitle = title;
+        title.setText(ModelSpec.current(this).label + " \u25BE");
         title.setTextSize(15);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(Color.WHITE);
         title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleCol.addView(title);
+        titleCol.setContentDescription("Model: " + ModelSpec.current(this).label + ". Tap to choose another");
+        titleCol.setOnClickListener(v -> showModelSwitcher());
 
         LinearLayout subRow = new LinearLayout(this);
         subRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -958,8 +1344,8 @@ public final class ChatActivity extends Activity {
         subRow.addView(smallLogo, new LinearLayout.LayoutParams(dp(13), dp(13)));
 
         TextView sub = new TextView(this);
-        sub.setText(" Powered by TensorFold · Android ");
-        sub.setTextSize(10.5f);
+        sub.setText(" Powered by TensorFold ");
+        sub.setTextSize(9f);
         sub.setTextColor(TEXT_MUTED);
         sub.setSingleLine(true);
         subRow.addView(sub);
@@ -987,6 +1373,31 @@ public final class ChatActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         canvasLp.setMarginEnd(dp(6));
         bar.addView(canvasToggleBtn, canvasLp);
+
+        // Group mode, beside Canvas (16 Dec 2026).
+        groupBtn = new TextView(this);
+        groupBtn.setText("\uD83D\uDC65");
+        groupBtn.setTextSize(15);
+        groupBtn.setGravity(Gravity.CENTER);
+        groupBtn.setOnClickListener(v -> toggleGroupMode());
+        LinearLayout.LayoutParams groupLp = new LinearLayout.LayoutParams(dp(34), dp(30));
+        groupLp.setMarginEnd(dp(6));
+        if (!FaceToFaceStore.OFFERED) groupBtn.setVisibility(View.GONE);
+        bar.addView(groupBtn, groupLp);
+        updateGroupButton();
+
+        stageFullBtn = new TextView(this);
+        stageFullBtn.setText("⛶");
+        stageFullBtn.setTextSize(15);
+        stageFullBtn.setContentDescription("Full screen");
+        stageFullBtn.setTextColor(LAVENDER);
+        stageFullBtn.setGravity(Gravity.CENTER);
+        stageFullBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
+        stageFullBtn.setVisibility(View.GONE);
+        stageFullBtn.setOnClickListener(v -> setStageFull(true));
+        LinearLayout.LayoutParams fullLp = new LinearLayout.LayoutParams(dp(34), dp(30));
+        fullLp.setMarginEnd(dp(6));
+        bar.addView(stageFullBtn, fullLp);
 
         settingsBtn = new TextView(this);
         settingsBtn.setText("···");
@@ -1186,11 +1597,12 @@ public final class ChatActivity extends Activity {
         composerBox = new LinearLayout(this);
         composerBox.setOrientation(LinearLayout.HORIZONTAL);
         composerBox.setGravity(Gravity.BOTTOM);
+        composerBox.setBaselineAligned(false);   // it pushed the buttons up, cut off at the top
         composerBox.setBackground(rounded(SURFACE, 22, BORDER, 1));
         composerBox.setPadding(dp(14), dp(4), dp(6), dp(4));
 
         input = new EditText(this);
-        input.setHint("Message " + ModelSpec.current(this).label + "...");
+        input.setHint(composerHint());
         input.setTextColor(Color.WHITE);
         input.setHintTextColor(TEXT_DIM);
         input.setTextSize(15.5f);
@@ -1216,6 +1628,12 @@ public final class ChatActivity extends Activity {
         voiceBtn.setOnClickListener(v -> {
             if (!EngineBridge.ready()) return;
             boolean wasActive = voice.active();
+            // Face to face already listens. The chat's own voice next to it answered the same question a second time,
+            // over the other phone, and with Canvas on as a page of code (16 Dec 2026, asking about Nasdaq).
+            if (!wasActive && FaceToFaceStore.load(this).enabled) {
+                toggleFaceToFaceMic();
+                return;
+            }
             voice.toggle();
             if (wasActive) setStatus("Voice paused", DOT_READY, false);
         });
@@ -1230,9 +1648,13 @@ public final class ChatActivity extends Activity {
         actionBtn.setOnClickListener(v -> {
             if (busy) {
                 stoppedByUser = true;
+                PhoneControl.stop();
                 voice.stop();
                 EngineBridge.stop();
                 setStatus("Stopping generation…", HOTPINK, true);
+            } else if (groupStop) {
+                faceToFace.letPersonSpeak(true);
+                updateActionButton();
             } else {
                 submit();
             }
@@ -1296,6 +1718,7 @@ public final class ChatActivity extends Activity {
         pane.addView(frame, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        canvasFrame = frame;
         canvasWebView = new WebView(this);
         canvasWebView.setBackgroundColor(0xFF07060D);
         WebSettings ws = canvasWebView.getSettings();
@@ -1527,56 +1950,110 @@ public final class ChatActivity extends Activity {
         submit();
     }
 
-    /** One line per model: its size, and whether it is the one in use, on the phone, partly there or not there. */
-    private String modelLine(ModelSpec m, ModelSpec current) {
-        long total = 0;
-        try {
-            total = ModelDownloader.loadManifest(this, m).totalBytes;
-        } catch (Exception ignored) {
-        }
-        long have = m.bytesOnPhone(this);
-        String state;
-        if (m == current) state = "in use";
-        else if (total > 0 && have >= total) state = "on this phone";
-        else if (have > 0) state = String.format(java.util.Locale.US, "%.1f GB downloaded", have / 1e9);
-        else state = "not downloaded";
-        String size = total > 0 ? String.format(java.util.Locale.US, " · %.1f GB", total / 1e9) : "";
-        return (m == current ? "✓ " : "") + m.label + size + " · " + state + (m.engineReady ? "" : " · test only");
-    }
-
     /** Switch the model chats run on; the chosen one is downloaded on the next screen if it is not here yet. */
     private void showModelSwitcher() {
         if (busy) {
             Toast.makeText(this, "Wait for the current answer to finish first.", Toast.LENGTH_SHORT).show();
             return;
         }
-        final java.util.List<ModelSpec> models = ModelSpec.offered(this);
         final ModelSpec current = ModelSpec.current(this);
-        String[] lines = new String[models.size()];
-        for (int i = 0; i < lines.length; i++) lines[i] = modelLine(models.get(i), current);
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("Models")
-                .setItems(lines, (d, which) -> {
-                    ModelSpec chosen = models.get(which);
-                    if (chosen == current) return;
-                    new AlertDialog.Builder(this)
-                            .setTitle("Switch to " + chosen.label + "?")
-                            .setMessage("A new chat starts with it. " + current.label
-                                    + " stays on the phone, so you can switch back without downloading it again.")
-                            .setPositiveButton("Switch", (d2, w2) -> {
-                                saveChat();
-                                ModelSpec.select(this, chosen);
-                                EngineBridge.reset();
-                                recreate();
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                })
-                .setNegativeButton("Close", null);
         final java.util.List<ModelSpec> removable = new java.util.ArrayList<>();
         for (ModelSpec m : ModelSpec.all()) if (m != current && m.bytesOnPhone(this) > 0) removable.add(m);
-        if (!removable.isEmpty()) b.setNeutralButton("Delete…", (d, w) -> confirmDeleteModel(removable));
-        b.show();
+        ModelPicker.show(this, ModelSpec.offered(this), current, !removable.isEmpty(), new ModelPicker.Listener() {
+            @Override public void chosen(ModelSpec m) {
+                // Nothing is lost by switching: the chat is kept under Chats and the other model stays on the phone.
+                // The new model starts a chat of its own: answers are shown under the name of the model in use.
+                saveChat();
+                clearChat();
+                ModelSpec.select(ChatActivity.this, m);
+                EngineBridge.reset();
+                recreate();
+            }
+
+            @Override public void delete() {
+                confirmDeleteModel(removable);
+            }
+        });
+    }
+
+    /** The address of a model list by someone else: its model is offered in Models, beside the app's own. */
+    private void showModelListAddress(LinearLayout row) {
+        String saved = ModelList.addedAddress(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(6), dp(22), 0);
+        TextView info = new TextView(this);
+        info.setText("Paste the address of a model list to get one more model beside the app's own. Whoever runs the list "
+                + "chooses the model, so use one you trust. Files come from huggingface.co, and each one is checked against the list.");
+        info.setTextSize(13.5f);
+        info.setTextColor(TEXT_MUTED);
+        box.addView(info);
+        final EditText field = styleSettingsInput(new EditText(this));
+        field.setHint("https://");
+        field.setSingleLine(true);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        if (saved != null) field.setText(saved);
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fp.topMargin = dp(12);
+        box.addView(field, fp);
+        final TextView result = new TextView(this);
+        result.setTextSize(13.5f);
+        result.setPadding(0, dp(10), 0, 0);
+        result.setTextColor(LAVENDER);
+        box.addView(result);
+        final Runnable describe = () -> {
+            ModelDownloader.Manifest m = ModelList.addedManifest(this);
+            String words = ModelList.instructions(this, ModelSpec.QWEN4_ADDED);
+            result.setTextColor(LAVENDER);
+            result.setText(m == null ? "" : m.name + " is in Models.\nFrom huggingface.co/" + m.repo
+                    + (words.isEmpty() ? "" : "\n\nWhat the list tells this model at the start of every chat:\n" + words));
+            TextView badge = (TextView) row.getChildAt(1);
+            badge.setText(ModelList.addedAddress(this) == null ? "None" : "Added");
+        };
+        describe.run();
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Model list address").setView(scroll)
+                .setPositiveButton("Use this list", null).setNegativeButton("Close", null);
+        if (saved != null) b.setNeutralButton("Remove", (d, w) -> {
+            boolean inUse = ModelSpec.current(this) == ModelSpec.QWEN4_ADDED;
+            ModelList.remove(this);
+            describe.run();
+            // Nothing of its model was on the phone, so it is gone with the list: back to the app's own.
+            if (inUse && ModelSpec.current(this) != ModelSpec.QWEN4_ADDED) {
+                EngineBridge.reset();
+                recreate();
+            }
+        });
+        final AlertDialog dialog = b.create();
+        dialog.show();
+        final android.widget.Button use = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        use.setOnClickListener(v -> {
+            final String typed = field.getText().toString();
+            use.setEnabled(false);
+            result.setTextColor(LAVENDER);
+            result.setText("Checking the list…");
+            new Thread(() -> {
+                String problem = null;
+                try {
+                    ModelList.add(getApplicationContext(), typed);
+                } catch (java.io.IOException e) {
+                    problem = e.getMessage();
+                }
+                final String why = problem;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    use.setEnabled(true);
+                    if (why == null) {
+                        field.setText(ModelList.addedAddress(this));
+                        describe.run();
+                    } else {
+                        result.setTextColor(0xFFFF6B6B);
+                        result.setText(why);
+                    }
+                });
+            }, "tf-add-list").start();
+        });
     }
 
     private void confirmDeleteModel(java.util.List<ModelSpec> removable) {
@@ -1593,9 +2070,8 @@ public final class ChatActivity extends Activity {
                             .setTitle("Delete " + m.label + "?")
                             .setMessage("Its files leave this phone. You can download it again later.")
                             .setPositiveButton("Delete", (d2, w2) -> {
-                                File dir = m.dir(this);
-                                File[] files = dir == null ? null : dir.listFiles();
-                                if (files != null) for (File f : files) if (f.isFile()) f.delete();
+                                m.deleteFiles(this);
+                                if (m == ModelSpec.QWEN4_ADDED) ModelList.applyAdded(this);
                                 Toast.makeText(this, m.label + " deleted", Toast.LENGTH_SHORT).show();
                             })
                             .setNegativeButton("Cancel", null)
@@ -1618,9 +2094,9 @@ public final class ChatActivity extends Activity {
         }
         File cfg = new File(modelDir, "config.json");
         File tok = new File(modelDir, "tokenizer.json");
-        File idx = new File(modelDir, "model.safetensors.index.json");
-        // Each file at its size is checked against the manifest just below.
-        if (!cfg.isFile() || !tok.isFile() || !idx.isFile()) {
+        // Each file at its size (the shard index too, where the model has one: LFM3-1.7B is a single
+        // model.safetensors without an index) is checked against the manifest just below.
+        if (!cfg.isFile() || !tok.isFile()) {
             return "Model files incomplete in:\n" + modelDir.getAbsolutePath();
         }
         // Every file this build expects, at its size: an empty or half-written file is not an installed model.
@@ -1636,7 +2112,7 @@ public final class ChatActivity extends Activity {
             android.util.Log.w("TensorFold", "Model sizes not checked: " + e);
         }
         // The draft head is Qwen4's (multi-token prediction); other models have none.
-        if (ModelSpec.current(this) == ModelSpec.QWEN4 && !DraftHeadBuilder.present(modelDir)) {
+        if (ModelSpec.current(this).isQwen4() && !DraftHeadBuilder.present(modelDir)) {
             return "Draft head not prepared yet (mtp_experts_nvfp4.safetensors).";
         }
         return null;
@@ -1769,6 +2245,8 @@ public final class ChatActivity extends Activity {
                     String info = mf.name + " · " + ModelDownloader.formatBytes(mf.totalBytes)
                             + " · Free: " + ModelDownloader.formatBytes(avail)
                             + "\nResumable download from Hugging Face (" + mf.licenseName + "), SHA-256 verified.";
+                    long copy = downloader.copyableBytes();
+                    if (copy > 0) info += "\n" + ModelDownloader.formatBytes(copy) + " of it is copied from a model already on this phone.";
                     msg.setText(info);
 
                     ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -1822,6 +2300,20 @@ public final class ChatActivity extends Activity {
                     btnRow.addView(recheckBtn, rcLp);
 
                     card.addView(btnRow);
+
+                    // A first start need not mean the largest model: the selector has smaller ones.
+                    TextView otherBtn = new TextView(this);
+                    otherBtn.setText("Choose another model");
+                    otherBtn.setTextSize(13.5f);
+                    otherBtn.setTypeface(null, Typeface.BOLD);
+                    otherBtn.setTextColor(LAVENDER);
+                    otherBtn.setPadding(dp(18), dp(12), dp(18), dp(4));
+                    otherBtn.setOnClickListener(v -> showModelSwitcher());
+                    otherBtn.setVisibility(downloader.isRunning() ? View.GONE : View.VISIBLE);
+                    LinearLayout.LayoutParams otherLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    otherLp.gravity = Gravity.CENTER_HORIZONTAL;
+                    card.addView(otherBtn, otherLp);
 
                     // Spark Chain, while the model downloads (the iPhone's download game).
                     TextView gameBtn = new TextView(this);
@@ -2012,6 +2504,9 @@ public final class ChatActivity extends Activity {
         statusSpinner.setVisibility(spinning ? View.VISIBLE : View.GONE);
     }
 
+    /** Text only: the send button stops both phones while one of them writes and nothing is typed here. */
+    private boolean groupStop;
+
     private void updateActionButton() {
         for (View row : remixRows) row.setVisibility(busy ? View.GONE : View.VISIBLE);
         if (busy) {
@@ -2022,6 +2517,14 @@ public final class ChatActivity extends Activity {
             return;
         }
         boolean hasText = input != null && !input.getText().toString().trim().isEmpty();
+        groupStop = !hasText && faceToFace != null && faceToFace.isTextOnly() && faceToFace.someoneIsBusy();
+        if (groupStop) {
+            actionBtn.setText("■");
+            actionBtn.setTextColor(Color.WHITE);
+            actionBtn.setBackground(circle(DEEP_MAGENTA, 0x55FF00FF, 1));
+            actionBtn.setEnabled(true);
+            return;
+        }
         boolean canSend = EngineBridge.ready() && hasText;
         actionBtn.setText("↑");
         actionBtn.setTextColor(canSend ? Color.WHITE : TEXT_DIM);
@@ -2029,13 +2532,69 @@ public final class ChatActivity extends Activity {
         actionBtn.setEnabled(canSend);
     }
 
+    private String composerHint() {
+        return faceToFace != null && faceToFace.isTextOnly() ? "Write to the group..." : "Message " + ModelSpec.current(this).label + "...";
+    }
+
+    /** Group mode's microphone button: speaking and listening on or off, on both phones. Off, they write. */
+    private void toggleFaceToFaceMic() {
+        if (faceToFace == null || !faceToFace.isOn()) return;
+        boolean soundOff = !faceToFace.isTextOnly();
+        if (!soundOff) askForMicrophone();
+        faceToFace.setTextOnly(soundOff, true);
+        input.setHint(composerHint());
+        updateVoiceButton(voice.active());
+        Toast.makeText(this, soundOff ? "Sound and microphone off. Write to the group." : "Sound and microphone on", Toast.LENGTH_SHORT).show();
+    }
+
+    private static final int GROUP_MIC_REQUEST = 4712;
+
+    private void askForMicrophone() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, GROUP_MIC_REQUEST);
+    }
+
+    /** The group button in the top bar. */
+    private void toggleGroupMode() {
+        FaceToFaceStore.Config c = FaceToFaceStore.load(this);
+        if (!c.enabled && !c.textOnly) askForMicrophone();
+        applyFaceToFaceNow(!c.enabled, String.valueOf(c.chirpId), c.phonesMap);
+        updateGroupButton();
+        updateVoiceButton(voice.active());
+        updateTalkButton();
+        input.setHint(composerHint());
+        if (c.enabled) setStatus("Group mode off", DOT_READY, false);
+    }
+
+    private void updateGroupButton() {
+        if (groupBtn == null) return;
+        boolean on = FaceToFaceStore.load(this).enabled;
+        groupBtn.setAlpha(on ? 1f : 0.5f);
+        groupBtn.setBackground(on ? userGradient(14) : rounded(SURFACE, 14, BORDER, 1));
+        groupBtn.setContentDescription(on ? "Group mode on" : "Group mode off");
+    }
+
+    /** There as long as face to face is on, in full screen only while the microphone is off. */
+    private void updateStageMic() {
+        if (stageMic == null) return;
+        boolean on = faceToFace != null && faceToFace.isOn(), muted = on && faceToFace.isTextOnly();
+        stageMic.setText(muted ? "Mic off" : "●  Mic on");
+        stageMic.setTextColor(muted ? Color.WHITE : HOTPINK);
+        stageMic.setContentDescription(muted ? "Sound and microphone off. Tap to switch on" : "Sound and microphone on. Tap to switch off");
+        stageMic.setVisibility(on && (!stageFull || muted) ? View.VISIBLE : View.GONE);
+    }
+
     private void updateVoiceButton(boolean active) {
-        if (active) {
+        updateStageMic();
+        boolean talkOn = faceToFace != null && faceToFace.isOn(), muted = talkOn && faceToFace.isTextOnly();
+        boolean listening = talkOn && !muted || "listening".equals(faceState);
+        voiceBtn.setContentDescription(muted ? "Group mode microphone off" : listening ? "Group mode microphone on" : active ? "Stop voice" : "Start voice");
+        if (active || listening) {
             voiceBtn.setText("On");
             voiceBtn.setTextColor(Color.WHITE);
             voiceBtn.setBackground(circle(HOTPINK, 0x88FFFFFF, 1));
         } else {
-            voiceBtn.setText("Mic");
+            voiceBtn.setText(muted ? "Off" : "Mic");
             voiceBtn.setTextColor(EngineBridge.ready() && !busy ? LAVENDER : TEXT_DIM);
             voiceBtn.setBackground(circle(SURFACE_RAISED, BORDER, 1));
         }
@@ -2052,19 +2611,25 @@ public final class ChatActivity extends Activity {
         }
     }
 
+    /** Page on top and chat below: an upright phone. An open foldable or a tablet is wide enough for side by side. */
+    private boolean stacked() {
+        return isPortrait() && getResources().getConfiguration().smallestScreenWidthDp < 600;
+    }
+
     private boolean isPortrait() {
         android.util.DisplayMetrics m = getResources().getDisplayMetrics();
         return m.heightPixels > m.widthPixels;
     }
 
     /**
-     * Canvas split: in portrait the page sits on top and the chat below (side by side was too narrow on the S26,
-     * petrus 13 Dec); in landscape the chat is left and the page right. The activity handles rotation itself, so
+     * Canvas split: on an upright phone the page sits on top and the chat below (side by side was too narrow on the S26,
+     * a tester 13 Dec); in landscape, and on an open foldable or a tablet, the chat is left and the page right. The activity handles rotation itself, so
      * this runs again from onConfigurationChanged. Re-adding the views keeps the web view's page.
      */
     private void layoutSplit() {
         if (splitRow == null || chatPane == null || canvasPane == null) return;
-        boolean portrait = isPortrait();
+        // An open foldable or a tablet is wide enough for side by side even upright (Chris, Android tester, 14 Dec 2026).
+        boolean portrait = stacked();
         splitRow.removeAllViews();
         if (portrait) {
             splitRow.setOrientation(LinearLayout.VERTICAL);
@@ -2088,8 +2653,187 @@ public final class ChatActivity extends Activity {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        stage.refresh();
         reloadCanvasOnResize = lastCanvasHtml != null;   // the page sized itself for the old shape
         layoutSplit();
+    }
+
+    @Override public void stageLevels(int[] levels, int stepMs) {
+        if (canvasMode) runOnUiThread(() -> { if (stage != null && !destroyed) stage.levels(levels, stepMs); });
+    }
+
+    @Override public void faceStage(String state, String text) {
+        onUi(() -> {
+            faceState = state;
+            updateVoiceButton(voice.active());
+            if (text != null && !stageGenerating) stageText = canvasMode ? text : "";
+            updateStage();
+        });
+    }
+
+    @Override public void stageVoice(android.speech.tts.TextToSpeech tts, android.speech.tts.Voice normal) {
+        CanvasStage.selectVoice(tts, normal, canvasMode &&
+                "hal".equals(getPreferences(0).getString(CanvasStage.AVATAR, "hal")));
+    }
+
+    private boolean stageFull;
+    private String stageFullPage;
+    private Object stageBack;
+    private final Runnable fadeClose = () -> {
+        for (View v : new View[]{stageClose, stageColors}) v.animate().alpha(0f).withEndAction(() -> v.setVisibility(View.GONE));
+    };
+
+    private final Runnable talkButtonTask = this::updateTalkButton;
+
+    /** Talk, or Stop while a phone talks or thinks: stops both phones and listens to the person. Always there while face to face is on, also in full screen. */
+    private void updateTalkButton() {
+        if (stageTalk == null || destroyed) return;
+        boolean on = FaceToFaceStore.load(this).enabled, yours = on && faceToFace != null && faceToFace.personHasFloor();
+        boolean busyNow = on && faceToFace != null && faceToFace.someoneIsBusy();
+        boolean textOnly = on && faceToFace != null && faceToFace.isTextOnly();
+        stageTalk.setVisibility(on && (!textOnly || busyNow) ? View.VISIBLE : View.GONE);
+        if (!busy && groupStop != (textOnly && busyNow && input.getText().toString().trim().isEmpty())) updateActionButton();
+        uiHandler.removeCallbacks(talkButtonTask);
+        if (on) uiHandler.postDelayed(talkButtonTask, 300L);
+        String label = yours ? "Listening to you…" : busyNow ? "■  Stop" : "Talk";
+        if (!label.contentEquals(stageTalk.getText())) {
+            stageTalk.setText(label);
+            stageTalk.setContentDescription(yours ? "Listening to you" : busyNow ? "Stop both phones" : "Talk: both phones listen to me");
+            stageTalk.setBackground(rounded(yours ? HOTPINK : busyNow ? 0xFFD32F2F : 0xCC2A2A36, 24, 0x55FFFFFF, 1));
+        }
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) stageTalk.getLayoutParams();
+        int gravity = Gravity.BOTTOM | (stageFull ? Gravity.CENTER_HORIZONTAL : Gravity.START);
+        if (lp.gravity != gravity) {
+            lp.gravity = gravity;
+            stageTalk.setLayoutParams(lp);
+        }
+    }
+
+    private void markStageColor() {
+        boolean lobster = "lobster".equals(getPreferences(0).getString(CanvasStage.AVATAR, "hal"));
+        String now = getPreferences(0).getString(lobster ? CanvasStage.LOBSTER_COLOR : CanvasStage.COLOR,
+                lobster ? CanvasStage.LOBSTER_DEFAULT : CanvasStage.COLORS[0]);
+        for (int i = 0; i < stageColors.getChildCount(); i++) {
+            String c = CanvasStage.COLORS[i];
+            stageColors.getChildAt(i).setBackground(rounded(Color.parseColor(c), 15, c.equals(now) ? Color.WHITE : 0x00000000, c.equals(now) ? 3 : 0));
+        }
+    }
+
+
+    /** Only the face, over the whole screen, without the bars (16 Dec 2026). The iPhone's StageFullScreen. */
+    private void setStageFull(boolean on) {
+        if (stageFull == on) return;
+        stageFull = on;
+        stageFullPage = lastCanvasHtml;
+        stage.faceOnly = on;
+        for (int i = 0; i < rootColumn.getChildCount(); i++) {
+            View v = rootColumn.getChildAt(i);
+            if (v == stageBody) continue;
+            if (on) {
+                barsShown.put(v, v.getVisibility());
+                v.setVisibility(View.GONE);
+            } else if (barsShown.containsKey(v)) v.setVisibility(barsShown.remove(v));
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (on) c.hide(android.view.WindowInsets.Type.systemBars()); else c.show(android.view.WindowInsets.Type.systemBars());
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            if (on) {
+                android.window.OnBackInvokedCallback back = () -> setStageFull(false);
+                stageBack = back;
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+            } else if (stageBack != null) {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) stageBack);
+                stageBack = null;
+            }
+        }
+        if (on) showStageClose();
+        else {
+            uiHandler.removeCallbacks(fadeClose);
+            stageClose.setVisibility(View.GONE);
+            stageColors.setVisibility(View.GONE);
+        }
+        updateStage();
+        stage.refresh();
+    }
+
+    private final java.util.Map<View, Integer> barsShown = new java.util.HashMap<>();
+
+    /** The close button fades after three seconds; a tap brings it back. */
+    private void showStageClose() {
+        uiHandler.removeCallbacks(fadeClose);
+        markStageColor();
+        for (View v : new View[]{stageClose, stageColors}) {
+            v.animate().cancel();
+            v.setAlpha(1f);
+            v.setVisibility(View.VISIBLE);
+        }
+        uiHandler.postDelayed(fadeClose, 3000);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (stageFull && e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) showStageClose();
+        return super.dispatchTouchEvent(e);
+    }
+
+    private void updateStage() {
+        if (stage == null || destroyed) return;
+        // Canvas switched off, or a page is finished: that is what should be seen now.
+        if (stageFull && (!canvasMode || (!stageGenerating && lastCanvasHtml != null && !lastCanvasHtml.equals(stageFullPage)))) {
+            setStageFull(false);
+            return;
+        }
+        stageFullBtn.setVisibility(canvasMode ? View.VISIBLE : View.GONE);
+        String state = !"idle".equals(voiceState) ? voiceState
+                : stageGenerating ? (stageText.isEmpty() ? "thinking" : "idle") : faceState;
+        boolean coWorking = coWorkOverlay != null && coWorkOverlay.isActive();
+        // A drawing stays in sight while voice listens and speaks: the stage covered the bicycle with its listening
+        // ring (Duo-to-Fold8 test, 19 Dec 2026). The chat beside it still says "Listening…".
+        boolean drawing = sketchCanvas || sketchWhat != null;
+        // Avatar None: the Canvas stays as it is while the model thinks, talks or listens; the stage comes up only
+        // when asked for (full screen) or for co-work (19 Dec 2026: "you should not switch views when avatar
+        // is off").
+        boolean noAvatar = "none".equals(getPreferences(0).getString(CanvasStage.AVATAR, "hal"));
+        boolean full = canvasMode && (stageFull || coWorking
+                || (!noAvatar && (stageGenerating || (!drawing && !"idle".equals(state)))));
+        if (full && stageLayer.getVisibility() != View.VISIBLE) {
+            input.clearFocus();
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(input.getWindowToken(), 0);
+        }
+        splitRow.setImportantForAccessibility(full ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        boolean preview = canvasMode && !full && lastCanvasHtml == null && CANVAS_HINT.contentEquals(canvasEmptyHint.getText());
+        updateTalkButton();
+        updateStageMic();
+        stageStop.setVisibility(stageGenerating || !"idle".equals(voiceState) ? View.VISIBLE : View.GONE);
+        stageLayer.setVisibility(full ? View.VISIBLE : View.GONE);
+        canvasWebView.setVisibility(preview ? View.GONE : View.VISIBLE);
+        canvasEmptyHint.setVisibility(lastCanvasHtml == null && !preview ? View.VISIBLE : View.GONE);
+        stage.display(full ? stageLayer : preview ? canvasFrame : null, state, stageText);
+        if (coWorkOverlay != null) coWorkOverlay.display(full ? stageLayer : preview ? canvasFrame : null);
+    }
+
+    private void chooseStage(boolean color) {
+        // The color is the face's own: HAL's eye (red by default) or the lobster (orange by default).
+        boolean lobster = "lobster".equals(getPreferences(0).getString(CanvasStage.AVATAR, "hal"));
+        String pref = !color ? CanvasStage.AVATAR : lobster ? CanvasStage.LOBSTER_COLOR : CanvasStage.COLOR;
+        String[] labels = color ? CanvasStage.LABELS : new String[]{"HAL", "Orange lobster", "None"};
+        String[] values = color ? CanvasStage.COLORS : new String[]{"hal", "lobster", "none"};
+        String selected = getPreferences(0).getString(pref, color && lobster ? CanvasStage.LOBSTER_DEFAULT : values[0]);
+        int checked = java.util.Arrays.asList(values).indexOf(selected);
+        new AlertDialog.Builder(this).setTitle(!color ? "Canvas avatar" : lobster ? "Lobster color" : "HAL color")
+                .setSingleChoiceItems(labels, checked, (dialog, index) -> {
+                    getPreferences(0).edit().putString(pref, values[index]).apply();
+                    // refresh() alone draws nothing while the stage isn't on screen, and the next turn came too late:
+                    // a tester saw "the fold settings dont work yet". updateStage() puts the stage back and redraws it now.
+                    updateStage();
+                    stage.refresh();
+                    dialog.dismiss();
+                }).setNegativeButton("Cancel", null).show();
     }
 
     private void toggleCanvasMode() {
@@ -2098,6 +2842,7 @@ public final class ChatActivity extends Activity {
             return;
         }
         canvasMode = !canvasMode;
+        sketchCanvas = false;
         if (canvasMode) {
             canvasToggleBtn.setText("Canvas ✓");
             canvasToggleBtn.setTextColor(Color.WHITE);
@@ -2107,7 +2852,7 @@ public final class ChatActivity extends Activity {
             try {
                 Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(CANVAS_REPLY_TOKENS), true);
             } catch (Exception ignored) {}
-            setStatus(isPortrait() ? "Canvas on (page on top, chat below)" : "Canvas on (chat left, page right)", HOTPINK, false);
+            setStatus(stacked() ? "Canvas on (page on top, chat below)" : "Canvas on (chat left, page right)", HOTPINK, false);
         } else {
             canvasToggleBtn.setText("Canvas");
             canvasToggleBtn.setTextColor(TEXT_MUTED);
@@ -2119,7 +2864,12 @@ public final class ChatActivity extends Activity {
             } catch (Exception ignored) {}
             setStatus("Ready · " + modeLabel() + " · on-device", DOT_READY, false);
         }
+        if (!canvasMode) stageText = "";
+        getPreferences(0).edit().putBoolean(LAST_CANVAS, canvasMode).apply();
+        updateStage();
     }
+
+    private static final String LAST_CANVAS = "canvas_last_choice";
 
     private void addUserBubble(String text) {
         welcomeContainer.setVisibility(View.GONE);
@@ -2148,6 +2898,42 @@ public final class ChatActivity extends Activity {
         scrollToBottom(true);
     }
 
+    /** What this phone said in face to face. Shown only: the talk is not part of the saved chat. */
+    private void addFaceToFaceReply(String text) {
+        welcomeContainer.setVisibility(View.GONE);
+        TextView v = new TextView(this);
+        v.setText(text);
+        v.setTextSize(15.5f);
+        v.setTextColor(Color.WHITE);
+        v.setBackground(rounded(SURFACE, 18, BORDER, 1));
+        v.setPadding(dp(14), dp(10), dp(14), dp(10));
+        v.setTextIsSelectable(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(44);
+        lp.bottomMargin = dp(10);
+        messages.addView(v, lp);
+        scrollToBottom(true);
+    }
+
+    /** This turn in the model's memory: the person's words without the drawing rules, and a line for the answer. */
+    private void forgetStrokes(String line) {
+        try {
+            for (int i = history.length() - 1; i >= 0; i--) {
+                JSONObject m = history.optJSONObject(i);
+                if (m == null) continue;
+                if ("assistant".equals(m.optString("role")) && i == history.length() - 1) m.put("content", line);
+                if ("user".equals(m.optString("role"))) {
+                    String c = m.optString("content");
+                    for (String rules : new String[]{Sketch.RULES, Sketch.SHAPE_RULES})
+                        if (c.endsWith(rules)) m.put("content", c.substring(0, c.length() - rules.length()));
+                    break;
+                }
+            }
+        } catch (JSONException ignored) {
+        }
+    }
+
     private boolean isNearBottom() {
         View child = scroll.getChildAt(0);
         if (child == null) return true;
@@ -2166,6 +2952,47 @@ public final class ChatActivity extends Activity {
             int target = Math.max(0, child.getBottom() - scroll.getHeight());
             scroll.scrollTo(0, target);
         });
+    }
+
+    // ── An answer that flows in evenly (TextPacer says why) ─────────────
+    private TextPacer pacer;
+    private AssistantBubble pacedReply;
+    private String pacedText = "";
+    private boolean pacedDone;
+    private long pacedAt;
+    private final Runnable paceTask = this::pace;
+
+    private void paceText(AssistantBubble reply, String text) {
+        if (pacedReply != reply) {
+            settleText();
+            pacer = new TextPacer();
+            pacedReply = reply;
+            pacedDone = false;
+            pacedAt = System.nanoTime();
+            pacedText = text;
+            pace();
+        }
+        pacedText = text;
+    }
+
+    private void pace() {
+        uiHandler.removeCallbacks(paceTask);
+        if (pacedReply == null) return;
+        long now = System.nanoTime();
+        int n = pacer.step(pacedText.length(), (now - pacedAt) / 1e9, pacedDone);
+        pacedAt = now;
+        String cut = TextPacer.cut(pacedText, n);
+        pacedReply.body.setText(styled(cut));
+        scrollToBottom(false);
+        if (pacedDone && cut.length() == pacedText.length()) { pacedReply = null; return; }
+        uiHandler.postDelayed(paceTask, TextPacer.intervalMs(pacedText.length()));
+    }
+
+    /** The whole text now: something else is about to be written into this bubble. */
+    private void settleText() {
+        uiHandler.removeCallbacks(paceTask);
+        if (pacedReply != null) pacedReply.body.setText(styled(pacedText));
+        pacedReply = null;
     }
 
     /** Reply text with code blocks coloured by syntax, `inline code` and **bold**; see RichText. */
@@ -2357,7 +3184,12 @@ public final class ChatActivity extends Activity {
      */
     private void restoreChat() {
         JSONObject saved = ChatStore.loadCurrent(getFilesDir());
-        if (saved == null || saved.optJSONArray("bubbles").length() == 0) return;
+        if (saved == null || saved.optJSONArray("bubbles").length() == 0) {
+            // An empty chat keeps the last Canvas choice: with Canvas as the chat animation, a tester found it off
+            // after every restart (16 Dec 2026). A saved chat still keeps its own.
+            if (getPreferences(0).getBoolean(LAST_CANVAS, false) != canvasMode) toggleCanvasMode();
+            return;
+        }
         chatId = ChatStore.current(getFilesDir());
         drawChat(saved);
         if (getPreferences(0).getBoolean("turn_active", false)) {
@@ -2385,11 +3217,32 @@ public final class ChatActivity extends Activity {
         }
         if (saved.has("canvasHtml")) loadCanvasHtml(saved.optString("canvasHtml"));
         if (saved.optBoolean("canvas") != canvasMode) toggleCanvasMode();
+        // The last answer was a drawing: a change ("add whiskers") draws it again with the change.
+        // Remarks after it (answers that are neither a drawing nor a page, to a remark) keep it.
+        lastSketch = null;
+        turnService = false; // a service run belongs to its own chat (codexmb)
+        for (int i = bubbles.length() - 1; i >= 0; i--) {
+            JSONObject b = bubbles.optJSONObject(i);
+            if (b == null) continue;
+            if (b.has("sketch")) { lastSketch = b.optString("sketch"); break; }
+            if (b.optBoolean("page") || ("user".equals(b.optString("role")) && !CanvasCore.isRemark(b.optString("text")))) break;
+        }
+    }
+
+    /** The newest drawing's strokes saved in this chat (cut at 6000 characters), or null. */
+    private String savedDrawRaw() {
+        for (int i = bubbles.length() - 1; i >= 0; i--) {
+            JSONObject b = bubbles.optJSONObject(i);
+            if (b != null && b.has("raw") && b.optBoolean("page")) return b.optString("raw");
+        }
+        return null;
     }
 
     private void loadCanvasHtml(String html) {
+        if (destroyed) return;
         html = closeCutPage(html);   // also covers a page saved before the closing-tag fix
         lastCanvasHtml = html;
+        updateStage();
         canvasEmptyHint.setVisibility(View.GONE);
         canvasError = null;
         if (canvasErrorBar != null) canvasErrorBar.setVisibility(View.GONE);
@@ -2397,7 +3250,9 @@ public final class ChatActivity extends Activity {
                 + "script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; "
                 + "font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-                + "<style>html,body{margin:0;padding:0;max-width:100vw;max-height:100vh;overflow:hidden;}"
+                // A page taller than the screen scrolls (a landing page could not reach its end: Chris, Android tester,
+                // 14 Dec 2026); a game's canvas still fits the screen by the rule below.
+                + "<style>html,body{margin:0;padding:0;max-width:100vw;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;}"
                 + "canvas{max-width:100vw!important;max-height:100vh!important;width:auto!important;height:auto!important;object-fit:contain!important;}</style>"
                 + "<script>" + CANVAS_CHECKS + "</script>";
         String wrapped;
@@ -2590,9 +3445,12 @@ public final class ChatActivity extends Activity {
 
     private void clearChat() {
         if (busy) return;
+        exitRoom();
         voice.stop();
         epoch++;
+        SlackConnection.clearSearch();
         history = new JSONArray();
+        keptFrom = 0;
         bubbles = new JSONArray();
         failedTurns = 0;   // a failure in the old chat must not count toward the new chat's fresh start
         turnPrompt = null;
@@ -2603,21 +3461,145 @@ public final class ChatActivity extends Activity {
         // The new chat starts with an empty Canvas: otherwise the old page stays on screen, the next save writes it
         // into the new chat's file, and the "no HTML page" hint never shows because a page seems to exist.
         lastCanvasHtml = null;
+        lastSketch = null;
+        turnService = false; // a service run belongs to its own chat (codexmb)
+        if (sketchCanvas && canvasMode && !busy) toggleCanvasMode();
         canvasWebView.loadUrl("about:blank");
         canvasEmptyHint.setText(CANVAS_HINT);
         canvasEmptyHint.setVisibility(View.VISIBLE);
+        stageText = "";
+        stage.clearTalk();
+        updateStage();
         messages.removeAllViews();
         remixRows.clear();
         fillStarters();
         welcomeContainer.setVisibility(View.VISIBLE);
-        EngineBridge.reset();
+        // Face to face uses the model too: it forgets its talk, and empties the model when its answer has ended.
+        if (faceToFace != null && faceToFace.isOn()) faceToFace.newTalk();
+        else EngineBridge.reset();
         refreshModelCheck();
         updateNewChatButton();
+    }
+
+    /** The next submit is for the model: phone control has tried the line, or it came in as a question. */
+    private boolean skipDirect;
+    /** The line being submitted came from phone control (said over another app). */
+    private boolean phoneLine;
+    /** This turn came from phone control: strokes it writes are the draw step's, for the other app, never our Canvas. */
+    private boolean turnPhone;
+    /**
+     * Canvas on, and this turn asks for Gmail, Calendar, Drive or Slack: it has the tools and its answer is words in the
+     * chat, not a page (Fold8, 21 Dec 2026: with Canvas on, "search gmail for my flight" came back as a page).
+     */
+    private boolean turnService;
+    /** This turn asks for an HTML page (Canvas on, no drawing, no service): the page rules are its system message. */
+    private boolean turnHtmlCanvas;
+
+    /** Control edition: a line spoken over another app, for the model. False when the chat cannot take it now. */
+    private boolean takePhoneLine(String line) {
+        // A drawing is made on the Canvas and needs no tools, so it is taken with Canvas on or tools off as well.
+        boolean drawing = Sketch.subject(line) != null;
+        // Canvas on (left on after a drawing) no longer turns a line away: a line said over another app is a phone turn
+        // with the tools, never a page (Fold8, 19 Dec 2026: "start a new story in create mode", nothing happened).
+        if (busy || destroyed || roomSlug != null || (!drawing && !getPreferences(0).getBoolean(AgentTools.PREF, true))) return false;
+        phoneLine = true;
+        skipDirect = true;
+        input.setText(line);
+        submit();
+        return busy;
+    }
+
+    /** Control edition: what a plain command did, as a chat turn of its own. The model's history does not get it. */
+    private void directDone(String prompt, String did) {
+        busy = false;
+        updateActionButton();
+        // The Mic was greyed out and dead after a typed phone command until something else redrew it (Fold8,
+        // 18 Dec 2026: "mic button does not work" after "open Chrome").
+        updateVoiceButton(voice.active());
+        updateNewChatButton();
+        if (did == null) {
+            skipDirect = true;
+            input.setText(prompt);
+            submit();
+            return;
+        }
+        addUserBubble(prompt);
+        addFinishedAssistantBubble(did, false);
+        try {
+            bubbles.put(new JSONObject().put("role", "user").put("text", prompt));
+            bubbles.put(new JSONObject().put("role", "assistant").put("text", did));
+        } catch (JSONException ignored) {
+        }
+        saveChat();
+        setStatus("Phone control ended", DOT_READY, false);
+        if (voice.active()) voice.foreground();   // still in the chat: listen for the next line
     }
 
     private void submit() {
         String prompt = input.getText().toString().trim();
         if (busy || prompt.isEmpty()) return;
+        if (roomSlug != null) {
+            postToRoom(prompt);
+            return;
+        }
+        if (faceToFace != null && faceToFace.isTextOnly() && refreshModelCheck()) {
+            skipDirect = false;
+            input.setText("");
+            addUserBubble(prompt);
+            updateNewChatButton();
+            faceToFace.typed(prompt);
+            return;
+        }
+        boolean forModel = skipDirect;
+        skipDirect = false;
+        final boolean phoneTurn = phoneLine;
+        phoneLine = false;
+        turnPhone = phoneTurn;
+        if (!forModel && PhoneControl.direct(this, prompt, true, did -> onUi(() -> directDone(prompt, did)))) {
+            busy = true;
+            input.setText("");
+            updateActionButton();
+            setStatus("Working in other apps…", MAGENTA, true);
+            return;
+        }
+        // "Open my calendar", "show me Slack": the app opens it; no model turn.
+        String[] app = forModel ? null : BridgesCore.openApp(prompt);
+        if (app != null) {
+            input.setText("");
+            addUserBubble(prompt);
+            boolean opened = openNamedApp(app[1]);
+            android.util.Log.i("TensorFold", "open app: " + app[0] + (opened ? " opened" : " not opened"));
+            String said = opened ? "Opened " + app[0] + "." : app[0] + " could not be opened. Is it installed?";
+            addFinishedAssistantBubble(said, false);
+            try {
+                bubbles.put(new JSONObject().put("role", "user").put("text", prompt));
+                bubbles.put(new JSONObject().put("role", "assistant").put("text", said));
+            } catch (JSONException ignored) {
+            }
+            saveChat();
+            return;
+        }
+
+        // "draw it in my Instagram story" after a drawing: no model needed, the strokes are traced there.
+        String bare = prompt.replaceFirst("(?is)^\\s*in [^,:]{1,40}[,:]\\s*", "");
+        if (Sketch.toStory(prompt) && Sketch.thisOne(bare) && PhoneControl.ready(this)) {
+            String raw = lastDrawRaw != null ? lastDrawRaw : savedDrawRaw();
+            if (raw != null) {
+                input.setText("");
+                addUserBubble(prompt);
+                boolean going = PhoneControl.copyToStory(this, raw, modelLoadedOnce);
+                String said = going ? "✏️ Drawing it in a new Instagram story. Nothing is shared: tap Your story yourself."
+                        : "⚠️ I can't open Instagram from here (is it installed, and phone control on?).";
+                addFinishedAssistantBubble(said, false);
+                try {
+                    bubbles.put(new JSONObject().put("role", "user").put("text", prompt));
+                    bubbles.put(new JSONObject().put("role", "assistant").put("text", said));
+                } catch (JSONException ignored) {
+                }
+                saveChat();
+                return;
+            }
+        }
 
         if (!refreshModelCheck()) {
             voice.stop();
@@ -2626,25 +3608,75 @@ public final class ChatActivity extends Activity {
             return;
         }
 
+        // "draw a whale": the model writes pen strokes and the Canvas draws them as they come (Sketch). Canvas opens
+        // for it; the turn has no tools, so the strokes are the whole answer.
+        turnSketchBefore = lastSketch;
+        sketchWhat = Sketch.subject(prompt);
+        // In another app ("in an Instagram story"): phone control draws there with its draw step.
+        // "draw a cat in my Instagram story": drawn here first, then traced into a story with the model's memory
+        // freed (StoryCopy). Other apps: phone control draws there with its draw step.
+        drewThisTurn = false;
+        copyAfter = sketchWhat != null && Sketch.toStory(prompt) && PhoneControl.ready(this);
+        if (copyAfter) sketchWhat = Sketch.withoutPlace(sketchWhat);
+        final boolean drawElsewhere = !copyAfter && sketchWhat != null && Sketch.inOtherApp(prompt) && PhoneControl.ready(this);
+        if (drawElsewhere) sketchWhat = null;
+        // "make it blue", "add a sun" right after a drawing: drawn again with the change.
+        // Never for a line said over another app: "add a sticker" in Instagram is no change to our cat.
+        if (sketchWhat == null && lastSketch != null && !phoneTurn && Sketch.isChange(prompt)) sketchWhat = lastSketch;
+        // "draw whiskers on it": the cat again, with whiskers, not whiskers alone.
+        if (sketchWhat != null && lastSketch != null && !drawElsewhere && Sketch.isPartOnto(prompt)) sketchWhat = lastSketch;
+        // A remark in between ("that's a special cat") leaves the drawing on the Canvas, so "add whiskers" after it
+        // still changes the drawing (MiniCPM5-15B wrote a page instead, 19 Dec 2026).
+        if (sketchWhat != null || !CanvasCore.isRemark(prompt)) lastSketch = null;
+        sketchShown = 0;
+        sketchLoopStopped = false;
+        if (sketchWhat != null && !canvasMode) {
+            toggleCanvasMode();
+            sketchCanvas = true;
+            // Opened for this drawing only: the next start of the app does not open Canvas.
+            getPreferences(0).edit().putBoolean(LAST_CANVAS, false).apply();
+        }
+        // Canvas asks for HTML pages only when the user turned it on; a drawing's Canvas leaves the chat as it was.
+        // Canvas on, and a drawing asked for in another app: the turn has the phone tools, not the page.
+        // A request for a service, connected here or not (the GitHub editions have no Gmail), and the follow-ups after
+        // one until a page is asked for ("what terminal is it?" after a flight search): words, not a page (antigravity).
+        final String serviceName = BridgesCore.serviceAsked(prompt);
+        final boolean followsService = turnService && !BridgesCore.asksForPage(prompt);
+        final boolean serviceTurn = canvasMode && sketchWhat == null && getPreferences(0).getBoolean(AgentTools.PREF, true)
+                && (serviceName != null || followsService);
+        turnService = serviceTurn;
+        if (serviceTurn) android.util.Log.i("TensorFold", "Canvas on, the request is for a service: tools and words this turn");
+        final boolean htmlCanvas = canvasMode && !sketchCanvas && !drawElsewhere && !phoneTurn && !serviceTurn;
+        turnHtmlCanvas = htmlCanvas;
+
         input.setText("");
         turnViewMark = messages.getChildCount();
         addUserBubble(prompt);
 
-        final boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
+        final boolean tools = sketchWhat == null && !htmlCanvas && getPreferences(0).getBoolean(AgentTools.PREF, true);
+        final boolean environmentAsk = !tools && EnvironmentReader.isQuestion(prompt);
+        SlackConnection.clearSearch();
+        PhoneControl.beginTurn();
         turnHistoryMark = history.length();
         turnBubbleMark = bubbles.length();
         turnPrompt = prompt;
         try {
             if (history.length() == 0) {
-                String system = canvasMode
+                String system = htmlCanvas && sketchWhat == null
                         ? CANVAS_SYSTEM
-                        : getPreferences(0).getString("system_text", defaultSystemInstruction()).trim();
+                        : systemInstruction().trim();
                 // The first-run answers (name, what to help with): this chat only. Connected apps and Server mode
                 // send their own messages and never get this line.
                 String personal = PersonalStartSheet.systemLine(this);
                 if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
+                // What the user's own model list tells its model, shown where the list is added.
+                String own = htmlCanvas ? "" : ModelList.instructions(this, ModelSpec.current(this));
+                if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
                 if (tools) {
-                    system = (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date(), WebSearch.key(this) != null);
+                    system = (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date(),
+                            WebSearch.key(this) != null, PhoneControl.ready(this) && ModelSpec.current(this).worksPhone() ? PhoneControl.toolLines() : "",
+                            GmailTools.usable(this), CalendarTools.usable(this), DriveTools.usable(this), OutlookTools.usable(this),
+                            roomSlug == null && SlackConnection.usable(this));
                 }
                 if (!system.isEmpty()) {
                     history.put(new JSONObject().put("role", "system").put("content", system));
@@ -2669,8 +3701,30 @@ public final class ChatActivity extends Activity {
                     }
                 }
             }
-            history.put(new JSONObject().put("role", "user").put("content",
-                    canvasMode && !canvasChat ? prompt + CANVAS_TURN : prompt));
+            // A request for a service names its tool (and today's date) to the model before its first reply. A plain
+            // "search Gmail for ..." is run by the app itself, below.
+            appRanTool = false;
+            // Canvas on too: a Gmail search is the app's own, and its answer is words, not a page (codexmb, 21 Dec 2026:
+            // with Canvas on the request went to the page model and came back as HTML).
+            gmailWords = sketchWhat == null && getPreferences(0).getBoolean(AgentTools.PREF, true) && GmailTools.usable(this)
+                    ? BridgesCore.gmailAsk(prompt) : null;
+            askedTool = tools && gmailWords == null ? BridgesCore.serviceTool(prompt, GmailTools.usable(this),
+                    CalendarTools.usable(this), DriveTools.usable(this), SlackConnection.usable(this)) : null;
+            turnHint = askedTool == null ? "" : BridgesCore.toolHint(askedTool, new java.util.Date(), java.util.TimeZone.getDefault());
+            // Asked for a service this app has not got connected: the model says so rather than make up results.
+            if (tools && askedTool == null && gmailWords == null && serviceName != null && !serviceUsable(serviceName)) {
+                turnHint = BridgesCore.notConnectedHint(serviceName, serviceWhere(serviceName));
+                // The hint goes out on the request message; without this mark it was never sent (codexmb).
+                if (turnNotesAt < 0) turnNotesAt = history.length();
+                android.util.Log.i("TensorFold", "the request is for " + serviceName + ", not connected here: the model is told");
+            }
+            if (askedTool != null) {
+                android.util.Log.i("TensorFold", "the request needs " + askedTool + ": the model is told before its reply");
+                if (turnNotesAt < 0) turnNotesAt = history.length();
+            }
+            history.put(new JSONObject().put("role", "user").put("content", sketchWhat != null ? prompt + Sketch.rulesFor(ModelSpec.current(this).id)
+                    : htmlCanvas && !canvasChat && !environmentAsk && gmailWords == null && !CanvasCore.isRemark(prompt)
+                    ? prompt + CANVAS_TURN : prompt));
             bubbles.put(new JSONObject().put("role", "user").put("text", prompt));
         } catch (JSONException e) {
             setStatus("Message could not be encoded", DOT_ERROR, false);
@@ -2678,8 +3732,97 @@ public final class ChatActivity extends Activity {
         }
         saveChat();   // the question is kept even if the app is closed while answering
         getPreferences(0).edit().putBoolean("turn_active", true).apply();
-        generate(addAssistantBubble(), 0, tools);
+        final AssistantBubble bubble = addAssistantBubble();
+        if (environmentAsk) {
+            // Canvas (and tools off) has no where_am_i tool, so "how is your environment?" is answered as face to
+            // face does it: the sensors are read first and the reading goes in front of the question, like notes.
+            // The reading takes up to about 12 s (location fix), so it runs off the UI thread.
+            final int at = history.length() - 1;
+            final boolean online = WebSearch.key(this) != null;
+            busy = true;
+            setStatus("Reading the sensors…", MAGENTA, true);
+            new Thread(() -> {
+                String reading = EnvironmentReader.read(this, online);
+                onUi(() -> {
+                    turnNotes = reading + (canvasMode ? "\n(Answer this one in words, without a code block or a page.)" : "")
+                            + "\n\n";
+                    turnNotesAt = at;
+                    generate(bubble, 0, false);
+                });
+            }).start();
+            return;
+        }
+        if (gmailWords != null) {
+            // Left to itself the phone's model often answers from memory instead of calling the tool (Duo, 20 Dec
+            // 2026). "My next flight" reads the emails found and picks the one naming the nearest day ahead.
+            final String words = gmailWords;
+            final int at = history.length() - 1;
+            final boolean nearest = BridgesCore.wantsNearest(prompt, words);
+            android.util.Log.i("TensorFold", "the request names a Gmail search: the app runs it" + (nearest ? ", nearest date" : ""));
+            busy = true;
+            stoppedByUser = false;
+            updateActionButton();
+            setStatus("Reading Gmail…", MAGENTA, true);
+            new Thread(() -> {
+                java.util.Map<String, String> q = new java.util.LinkedHashMap<>();
+                q.put("query", words);
+                AgentTools.Result r = nearest ? GmailTools.next(this, words) : GmailTools.run(this, new AgentTools.Call("gmail_search", q));
+                onUi(() -> {
+                    if (destroyed) return;
+                    if (stoppedByUser) {
+                        // Stop was tapped while the search ran: its result is dropped.
+                        busy = false;
+                        bubble.spinner.setVisibility(View.GONE);
+                        setStatus("Stopped", DOT_READY, false);
+                        updateActionButton();
+                        updateVoiceButton(voice.active());
+                        updateNewChatButton();
+                        return;
+                    }
+                    showAppSearch(bubble, r.shown);
+                    appRanTool = true;
+                    turnNotes = "[The app ran gmail_search for this request]\n" + r.forModel
+                            + "\n[If no email is listed, say that nothing was found. Never invent an email.]"
+                            + (canvasMode ? "\n(Answer this one in words, without a code block or a page.)" : "") + "\n\n";
+                    turnNotesAt = at;
+                    generate(addAssistantBubble(), 0, true);
+                });
+            }, "gmail-search").start();
+            return;
+        }
+        generate(bubble, 0, tools);
     }
+
+    /** The system message of a chat without Canvas, with the tools: what a service turn sends in a Canvas chat. */
+    private String toolsSystem() {
+        String system = systemInstruction().trim();
+        String personal = PersonalStartSheet.systemLine(this);
+        if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
+        String own = ModelList.instructions(this, ModelSpec.current(this));
+        if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
+        return (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date(),
+                WebSearch.key(this) != null, PhoneControl.ready(this) && ModelSpec.current(this).worksPhone() ? PhoneControl.toolLines() : "",
+                GmailTools.usable(this), CalendarTools.usable(this), DriveTools.usable(this), OutlookTools.usable(this),
+                roomSlug == null && SlackConnection.usable(this));
+    }
+
+    /** A turn whose answer is words for the chat: no page, no drawing, and no code asked for. */
+    private boolean wordsTurn(boolean tools) {
+        return (tools || appRanTool) && sketchWhat == null && !BridgesCore.asksForCode(turnPrompt);
+    }
+
+    /** What the app's own search found, as the line above the answer. */
+    private void showAppSearch(AssistantBubble bubble, String shown) {
+        bubble.spinner.setVisibility(View.GONE);
+        bubble.body.setText(styled(shown));
+        try {
+            bubbles.put(new JSONObject().put("role", "assistant").put("text", shown));
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /** The words of this turn's "search Gmail for ..." when the app runs the search itself. */
+    private String gmailWords;
 
     /**
      * One model turn on the history. With tools on, a reply that calls a tool runs it, and a lookup (the notes)
@@ -2691,29 +3834,67 @@ public final class ChatActivity extends Activity {
         int replyTokens = canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS;
         JSONArray withNotes = history;
         JSONObject asked = turnNotesAt >= 0 ? history.optJSONObject(turnNotesAt) : null;
-        if (asked != null && !turnNotes.isEmpty()) {
+        if (asked != null && (!turnNotes.isEmpty() || !turnHint.isEmpty())) {
+            // The notes and the hint stay in the chat as they were sent: the engine reuses what it read only while each
+            // run starts with exactly the last one, and a request sent with its notes and kept without them made it read
+            // the whole chat again on the next turn (Fold8: 830 tokens, 22 s, 21 Dec 2026). The bubbles keep the
+            // question alone. Sent once, so a run after a tool call does not add them twice.
             try {
-                withNotes = new JSONArray();
-                for (int i = 0; i < history.length(); i++) {
-                    withNotes.put(i == turnNotesAt
-                            ? new JSONObject().put("role", asked.optString("role"))
-                                    .put("content", turnNotes + asked.optString("content"))
-                            : history.get(i));
-                }
-            } catch (JSONException e) {
-                withNotes = history;
+                history.put(turnNotesAt, new JSONObject().put("role", asked.optString("role"))
+                        .put("content", turnNotes + asked.optString("content") + turnHint));
+                turnNotes = "";
+                turnHint = "";
+            } catch (JSONException ignored) {
             }
         }
-        JSONArray sent = ChatContext.fit(withNotes, EngineSetup.promptBudget(replyTokens));
+        // A chat begun with Canvas on keeps the page rules as its system message. A turn that is not a page (Canvas
+        // turned off since, or a Gmail/Calendar/Slack request) sends the tools instead, and the pages written before
+        // go as one short line each: with them in its memory the model wrote pages again (a tester's Fold8 chat, 21 Dec
+        // 2026: the page rules and four HTML replies, so Gmail, calendar and Slack all came back as HTML).
+        JSONObject sys = withNotes.optJSONObject(0);
+        // Also a chat begun in words with Canvas turned on later (codexmb's harness): its pages and their page
+        // instructions come out too, and its own system message stays.
+        boolean pageRulesFirst = sys != null && sys.optString("content").startsWith(CANVAS_SYSTEM);
+        if (!turnHtmlCanvas && sketchWhat == null && sys != null && (pageRulesFirst || hasPageTurn(withNotes))) {
+            try {
+                JSONArray swapped = new JSONArray();
+                swapped.put(pageRulesFirst ? new JSONObject().put("role", "system").put("content", toolsSystem()) : sys);
+                withNotes = BridgesCore.withoutPages(withNotes, swapped, CANVAS_TURN,
+                        t -> BridgesCore.isPage(t) || BridgesCore.isPageNote(t));
+                android.util.Log.i("TensorFold", pageRulesFirst
+                        ? "a Canvas chat, not a page this turn: the tools are sent instead of the page rules"
+                        : "a chat with pages, not a page this turn: the pages are left out");
+            } catch (JSONException ignored) {
+            }
+        }
+        keptFrom = ChatContext.keepFrom(withNotes, EngineSetup.promptBudget(replyTokens), keptFrom);
+        JSONArray sent = ChatContext.from(withNotes, keptFrom);
         if (sent.length() < withNotes.length() && !contextTrimNoted) {
             contextTrimNoted = true;
             Toast.makeText(this, "This chat is longer than the model's memory: it now remembers only the newest part. "
                     + "Start a new chat for a fresh topic.", Toast.LENGTH_LONG).show();
         }
         final String formatted = sent.toString();
+        // Where the time goes before the first word (21 Dec 2026: the Fold8 took 30 s where the Duo took 3).
+        // The engine reuses what it read last run only up to the first message that differs, so the log names that
+        // message and the size of what is read again. Counts only, never the words.
+        int same = 0;
+        while (same < sent.length() && same < lastSentMessages.size()
+                && sent.optJSONObject(same).toString().equals(lastSentMessages.get(same))) same++;
+        int totalTok = 0, againTok = 0;
+        for (int i = 0; i < sent.length(); i++) {
+            int t = ChatContext.tokens(sent.optJSONObject(i).optString("content"));
+            totalTok += t;
+            if (i >= same) againTok += t;
+        }
+        android.util.Log.i("TensorFold", "prompt: " + sent.length() + " messages, about " + totalTok + " tok; same as the last run for "
+                + same + " messages, about " + againTok + " tok read again");
+        lastSentMessages.clear();
+        for (int i = 0; i < sent.length(); i++) lastSentMessages.add(sent.optJSONObject(i).toString());
         final StringBuilder answer = new StringBuilder();
         final int[] count = {0};
         final boolean[] success = {false};
+        final boolean[] loopCut = {false};
 
         busy = true;
         stoppedByUser = false;
@@ -2721,6 +3902,9 @@ public final class ChatActivity extends Activity {
         firstTokenNano = 0;
 
         voice.generationStarted();
+        stageGenerating = canvasMode && !sketchCanvas && sketchWhat == null && !turnService;   // a drawing is watched as it comes, not behind the stage
+        stageText = "";
+        if (stageGenerating) updateStage();
         updateFriendlyStats();
         updateActionButton();
         updateVoiceButton(false);
@@ -2737,7 +3921,22 @@ public final class ChatActivity extends Activity {
             try {
                 if (depth == 0) {
                     Boolean gpuOk = gpuSelfCheck(modelPath);
-                    if (gpuOk == null) return;
+                    if (gpuOk == null) {
+                        android.util.Log.i("TensorFold", "turn ended in the GPU self-check (stopped)");
+                        // Stop during the check: the screen leaves its busy state, as after any stopped turn
+                        // (Fold8, 21 Dec 2026: "stop button does not work").
+                        onUi(() -> {
+                            busy = false;
+                            reply.spinner.setVisibility(View.GONE);
+                            if (reply.body.getText().length() == 0) reply.body.setText("⏹ Stopped");
+                            getPreferences(0).edit().putBoolean("turn_active", false).apply();
+                            setStatus("Stopped", DOT_READY, false);
+                            updateActionButton();
+                            updateVoiceButton(voice.active());
+                            updateNewChatButton();
+                        });
+                        return;
+                    }
                     if (!gpuOk) {
                         onUi(() -> showGpuUnsupported(reply));
                         return;
@@ -2751,6 +3950,8 @@ public final class ChatActivity extends Activity {
                     if (epoch != turn) return;
                     if (firstTokenNano == 0) {
                         firstTokenNano = System.nanoTime();
+                        android.util.Log.i("TensorFold", String.format(java.util.Locale.ROOT, "first word after %.1f s",
+                                (firstTokenNano - genStartNano) / 1e9));
                         modelLoadedOnce = true;
                         uiHandler.removeCallbacks(elapsedTicker);
                         reply.body.setTextColor(TEXT_SOFT);
@@ -2760,9 +3961,57 @@ public final class ChatActivity extends Activity {
                     String text = new String(delta, StandardCharsets.UTF_8);
                     answer.setLength(0);
                     answer.append(text);
-                    String shown = tools ? AgentTools.visible(text) : text;
-                    reply.body.setText(shown.isEmpty() && tools ? "…" : styled(shown));
-                    voice.generationText(shown);
+                    // The same lines over and over until the reply limit (Qwen4 on the Duo, 20 Dec 2026, 500 tokens
+                    // read aloud): stopped, and one copy kept.
+                    if (tools && !loopCut[0] && sketchWhat == null && BridgesCore.repeatStart(text) >= 0) {
+                        loopCut[0] = true;
+                        android.util.Log.i("TensorFold", "the reply repeats itself: stopped at " + count[0] + " tokens");
+                        EngineBridge.stop();
+                    }
+                    // Thoughts written in front of the answer ("The user just said hello...") are neither shown nor
+                    // spoken (a tester on the S26, 19 Dec 2026).
+                    String shown = tools ? Musing.strip(AgentTools.visible(text)) : text;
+                    // The model answered with strokes anyway: it is a drawing, drawn on the Canvas, never read out.
+                    if (sketchWhat == null && !turnPhone && Sketch.looksLikeDrawing(text)) {
+                        sketchWhat = turnSketchBefore != null ? turnSketchBefore : "the drawing";
+                        if (!canvasMode) {
+                            toggleCanvasMode();
+                            sketchCanvas = true;
+                        }
+                    }
+                    if (sketchWhat != null) {
+                        java.util.List<int[]> raw = Sketch.parse(text), strokes = Sketch.tidy(raw);
+                        if (strokes.size() > sketchShown) {
+                            // The page is loaded once; later strokes are added to it, so the one being drawn is not
+                            // cut off and the Canvas does not flash (antigravity's review, 19 Dec 2026).
+                            if (sketchShown == 0) loadCanvasHtml(Sketch.page(strokes, 0));
+                            else canvasWebView.evaluateJavascript(Sketch.addJs(strokes), null);
+                            sketchShown = strokes.size();
+                        }
+                        // A model in a loop (the same line again and again, or a line that never ends) is stopped;
+                        // the drawing so far is kept and shown as done.
+                        // Or the drawing is whole (its list closed): what a model writes after it is chatter.
+                        if (!sketchLoopStopped && (Sketch.looping(text, raw) || Sketch.noStrokes(count[0], strokes)
+                                || (!strokes.isEmpty() && Sketch.finished(text)))) {
+                            sketchLoopStopped = true;
+                            android.util.Log.i("TensorFold", "sketch: stopped a loop at " + strokes.size() + " strokes");
+                            EngineBridge.stop();
+                        }
+                        shown = Sketch.progress(sketchWhat, strokes.size());
+                        reply.body.setText(shown);
+                    } else if (shown.isEmpty()) reply.body.setText(tools ? "…" : "");
+                    else if (wordsTurn(tools)) {
+                        // A chat answer is words: markup and code the user did not ask for are never on screen, also
+                        // while the reply comes in (Fold8, 21 Dec 2026: Gmail, calendar and Slack showed HTML).
+                        String words = SpeechText.withoutCode(shown);
+                        if (words.trim().isEmpty()) reply.body.setText("…");
+                        else paceText(reply, words);
+                    } else paceText(reply, shown);
+                    if (stageGenerating) {
+                        stageText = shown;
+                        updateStage();
+                    }
+                    voice.generationText(sketchWhat != null ? "" : SpeechText.withoutCode(shown));
 
                     double secs = (System.nanoTime() - firstTokenNano) / 1e9;
                     double tps = secs > 0.05 ? Math.max(0, count[0] - 1) / secs : 0;
@@ -2779,11 +4028,14 @@ public final class ChatActivity extends Activity {
                     double tps = secs > 0 ? Math.max(0, count[0] - 1) / secs : 0;
                     // The plain-words line uses this same measurement, and none when fewer than two tokens came.
                     lastDecodeTokPerSec = count[0] >= 2 ? tps : 0;
+                    android.util.Log.i("TensorFold", String.format(java.util.Locale.ROOT, "reply: %d tokens at %.1f tok/s",
+                            count[0], tps));
                     setStatus(String.format("%d tokens · %.2f tok/s decode · PSS %d MB",
                             count[0], tps, Debug.getPss() / 1024), DOT_READY, false);
                 });
             } catch (Throwable e) {
                 onUi(() -> {
+                    settleText();
                     reply.body.setTextColor(DOT_ERROR);
                     reply.body.setTypeface(null, Typeface.NORMAL);
                     reply.body.setText("Engine error: " + e.getMessage());
@@ -2793,58 +4045,217 @@ public final class ChatActivity extends Activity {
                 onUi(() -> {
                     uiHandler.removeCallbacks(elapsedTicker);
                     reply.spinner.setVisibility(View.GONE);
+                    pacedDone = true;
 
+                    if (loopCut[0]) {
+                        String kept = BridgesCore.trimmed(answer.toString());
+                        answer.setLength(0);
+                        answer.append(kept);
+                    }
                     String spoken = answer.toString();
                     boolean followUp = false;
                     final java.util.List<AgentTools.Call> webCalls = new java.util.ArrayList<>();
+                    final java.util.List<AgentTools.Call> phoneCalls = new java.util.ArrayList<>();
                     final String webKey = WebSearch.key(this);
                     if (success[0]) {
                         String fullReply = answer.toString();
                         AgentTools.Parsed parsed = tools && !stoppedByUser ? AgentTools.parse(fullReply) : null;
-                        String display = tools ? AgentTools.visible(fullReply) : fullReply;
+                        String display = tools ? Musing.orWhole(AgentTools.visible(fullReply)) : fullReply;
                         if (display.isEmpty() && tools) display = "…";
                         try {
+                            if (depth == 0) chainCalls.clear();
                             if (parsed != null && !parsed.calls.isEmpty()) {
-                                JSONArray calls = new JSONArray();
-                                for (AgentTools.Call c : parsed.calls) calls.put(c.toJson());
-                                history.put(new JSONObject().put("role", "assistant")
-                                        .put("content", parsed.text).put("tool_calls", calls));
+                                // Names only, never what they were called with.
+                                StringBuilder names = new StringBuilder();
+                                for (AgentTools.Call c : parsed.calls) names.append(names.length() > 0 ? ", " : "").append(c.name);
+                                android.util.Log.i("TensorFold", "tool calls at depth " + depth + ": " + names);
+                                // The reply goes into the chat as the model wrote it, tool call markup and all (the
+                                // chat template writes past tool calls the same way). Its prompt plus this reply is what
+                                // the engine has read, and it reuses that next run only if the chat starts with exactly
+                                // those tokens; a call rebuilt from its parts did not match (Fold8, 21 Dec 2026).
+                                history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
                                 StringBuilder lines = new StringBuilder(parsed.text);
                                 StringBuilder said = new StringBuilder(parsed.text);
+                                boolean repeated = false, ranHere = false;
                                 for (AgentTools.Call c : parsed.calls) {
+                                    String key = c.name + "|" + new java.util.TreeMap<>(c.args);
+                                    if (depth > 0 && chainCalls.contains(key)) {
+                                        repeated = true;
+                                        continue;
+                                    }
+                                    chainCalls.add(key);
+                                    if (c.name.equals("slack_send")) {
+                                        // Never sent here: a card shows the message, Slack gets it only on Send.
+                                        ranHere = true;
+                                        AgentTools.Call send = c;
+                                        String named = BridgesCore.slackChannelNamed(turnPrompt);
+                                        if (named != null && !named.equals(SlackCore.channel(c.args.get("channel")))) {
+                                            java.util.Map<String, String> a = new java.util.HashMap<>(c.args);
+                                            a.put("channel", named);
+                                            send = new AgentTools.Call("slack_send", a);
+                                            android.util.Log.i("TensorFold", "slack_send: the model picked another channel than the one the user named: the user's is used");
+                                        }
+                                        AgentTools.Result r = roomSlug == null && SlackConnection.usable(this) ? slackSend(send)
+                                                : AgentTools.Result.refused("Slack needs a private chat, Premium and a connection.");
+                                        history.put(new JSONObject().put("role", "tool").put("content", r.forModel));
+                                        lines.append(lines.length() > 0 ? "\n" : "").append(r.shown);
+                                        continue;
+                                    }
                                     // Web search goes over the network: it runs on its own thread, below.
-                                    if (c.name.equals("web_search") && depth < 2 && webKey != null) {
+                                    if (((c.name.equals("web_search") || c.name.equals("market_quote")) && webKey != null
+                                            || c.name.equals("where_am_i") || GmailCore.handles(c.name) && GmailTools.usable(this)
+                                            || CalendarCore.handles(c.name) && CalendarTools.usable(this)
+                                            || DriveCore.handles(c.name) && DriveTools.usable(this)
+                                            || OutlookCore.handles(c.name) && OutlookTools.usable(this)
+                                            || SlackCore.handles(c.name) && roomSlug == null && SlackConnection.usable(this)) && depth < 2) {
                                         webCalls.add(c);
                                         continue;
                                     }
+                                    // Phone control (control edition): each call is one step in other apps, run on
+                                    // its own thread below; the stub in the other builds handles nothing.
+                                    if (PhoneControl.handles(c.name)) {
+                                        phoneCalls.add(c);
+                                        continue;
+                                    }
+                                    ranHere = true;
                                     AgentTools.Result r = AgentTools.run(this, c);
                                     history.put(new JSONObject().put("role", "tool").put("content", r.forModel));
                                     lines.append(lines.length() > 0 ? "\n" : "").append(r.shown);
                                     if (!r.answer) said.append(said.length() > 0 ? ". " : "").append(r.shown.replaceFirst("^\\S+\\s", ""));
                                     followUp |= r.answer;
                                 }
+                                if (repeated && !ranHere && webCalls.isEmpty() && phoneCalls.isEmpty()) {
+                                    // The same call again after its result (Qwen4 on the Duo, 20 Dec 2026): a second
+                                    // result can fill the context. Ask for the answer instead.
+                                    android.util.Log.i("TensorFold", "tool call repeated after its result: told the model to answer");
+                                    history.put(new JSONObject().put("role", "user").put("content", AgentTools.ANSWER_NOW));
+                                    followUp = true;
+                                }
                                 followUp &= depth < 2;
                                 display = lines.toString();
+                                settleText();
                                 reply.body.setText(styled(display));
                                 spoken = said.toString();
                             } else {
                                 history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
-                                if (tools) spoken = parsed == null ? AgentTools.visible(fullReply) : parsed.text;
-                                if (parsed != null && depth < 2 && AgentTools.claimsAction(parsed.text)) {
+                                if (tools) spoken = Musing.strip(parsed == null ? AgentTools.visible(fullReply) : parsed.text, true);
+                                if (parsed != null && depth < 2 && askedTool != null && chainCalls.isEmpty()) {
+                                    android.util.Log.i("TensorFold", "reply without the " + askedTool + " call: " + BridgesCore.markupShape(fullReply));
+                                    java.util.Map<String, String> direct = depth == 0 && "add_event".equals(askedTool) ? chatEventArgs() : null;
+                                    String[] slackDirect = depth == 0 && direct == null && "slack_send".equals(askedTool)
+                                            ? BridgesCore.slackArgs(turnPrompt) : null;
+                                    if (slackDirect != null) {
+                                        // The user's words name the channel and the message: the app puts them on the
+                                        // Send card itself. Nothing goes to Slack until the user taps Send.
+                                        android.util.Log.i("TensorFold", "the request needs slack_send, the reply had none and the words name it: the app made the card");
+                                        java.util.Map<String, String> a = new java.util.HashMap<>();
+                                        a.put("channel", slackDirect[0]);
+                                        a.put("text", slackDirect[1]);
+                                        AgentTools.Result r = slackSend(new AgentTools.Call("slack_send", a));
+                                        display = r.shown;
+                                        spoken = "The message is on a card. Say send, or tap Send.";
+                                        settleText();
+                                        reply.body.setText(styled(display));
+                                    } else if (direct != null) {
+                                        // The chat already names the event (the flight Gmail found): the app opens it in
+                                        // the calendar now instead of asking the model again (Fold8, 21 Dec 2026: the model
+                                        // wrote a web page twice instead of the call). The user saves it in Calendar.
+                                        android.util.Log.i("TensorFold", "the request needs add_event, the reply had none and the chat names the event: the app made it");
+                                        AgentTools.Result r = AgentTools.run(this, new AgentTools.Call("add_event", direct));
+                                        display = r.shown;
+                                        spoken = AgentTools.eventSpoken(r);
+                                        settleText();
+                                        reply.body.setText(styled(display));
+                                    } else if (depth == 0) {
+                                        android.util.Log.i("TensorFold", "the request needs a tool and the reply had none: told the model to call it");
+                                        history.put(new JSONObject().put("role", "user").put("content", BridgesCore.serviceNudge(askedTool)));
+                                        followUp = true;
+                                        // That reply is not the answer (the model is told it was not shown): it leaves
+                                        // the screen and is not read out. It was a web page on the Fold8, 21 Dec 2026.
+                                        display = BridgesCore.workingLine(askedTool);
+                                        spoken = "";
+                                        settleText();
+                                        reply.body.setText(styled(display));
+                                    } else {
+                                        // A calendar request the model would not write as a call: the app opens the
+                                        // event from the chat's last answer that names a day and a time.
+                                        java.util.Map<String, String> args = "add_event".equals(askedTool) ? chatEventArgs() : null;
+                                        String line;
+                                        if (args != null) {
+                                            android.util.Log.i("TensorFold", "the request needs add_event and the model wrote none twice: the app made the event from the chat");
+                                            AgentTools.Result r = AgentTools.run(this, new AgentTools.Call("add_event", args));
+                                            line = r.shown;
+                                            spoken = AgentTools.eventSpoken(r);
+                                        } else {
+                                            android.util.Log.i("TensorFold", "the request needs a tool and the second reply had none: said so");
+                                            line = "⚠️ I could not do that this time. Please ask again.";
+                                            spoken = "I could not do that this time. Please ask again.";
+                                        }
+                                        String words = BridgesCore.plainReply(parsed.text);
+                                        display = (words.isEmpty() ? "" : words + "\n") + line;
+                                        settleText();
+                                        reply.body.setText(styled(display));
+                                    }
+                                } else if (parsed != null && depth < 2 && !appRanTool && AgentTools.claimsAction(parsed.text)) {
                                     // Said it did something, ran nothing: ask once more, out of the user's sight.
                                     history.put(new JSONObject().put("role", "user").put("content", AgentTools.NUDGE));
-                                    display = parsed.text + "\n⚠️ Not done yet: no tool ran. Asking the model to make the call…";
+                                    display = BridgesCore.plainReply(parsed.text) + "\n⚠️ Not done yet: no tool ran. Asking the model to make the call…";
+                                    settleText();
+                                    reply.body.setText(styled(display));
+                                    followUp = true;
+                                } else if (parsed != null && depth < 2 && !appRanTool && chainCalls.isEmpty() && AgentTools.claimsLookup(parsed.text)
+                                        && (GmailTools.usable(this) || CalendarTools.usable(this) || DriveTools.usable(this)
+                                            || roomSlug == null && SlackConnection.usable(this))) {
+                                    // It said what a search gave, and no search ran since the user's message.
+                                    android.util.Log.i("TensorFold", "reply claimed a search result with no tool call: told the model to search");
+                                    history.put(new JSONObject().put("role", "user").put("content", AgentTools.LOOKUP_NUDGE));
+                                    display = BridgesCore.plainReply(parsed.text) + "\n⚠️ No search ran for that answer. Searching now…";
+                                    settleText();
                                     reply.body.setText(styled(display));
                                     followUp = true;
                                 }
                             }
                         } catch (JSONException e) {
                             history = new JSONArray();
+                            keptFrom = 0;
                             followUp = false;
                             setStatus("Reply could not be saved", DOT_ERROR, false);
                         }
                         boolean page = false;
-                        if (canvasMode) {
+                        if (sketchWhat != null) {
+                            java.util.List<int[]> strokes = Sketch.tidy(Sketch.parse(fullReply));
+                            if (!strokes.isEmpty()) {
+                                final int n = strokes.size();
+                                if (sketchShown == 0) loadCanvasHtml(Sketch.page(strokes, 0));
+                                else canvasWebView.evaluateJavascript(Sketch.addJs(strokes), v -> {
+                                    // The page was still loading: it is shown whole instead.
+                                    if (v == null || v.equals("null")) loadCanvasHtml(Sketch.page(strokes, n));
+                                });
+                                // Saved with the chat: the whole drawing, without the pen.
+                                lastCanvasHtml = Sketch.page(strokes, n);
+                            }
+                            // Kept also when nothing could be drawn: "add whiskers" or "try again" then draws it anew.
+                            lastSketch = sketchWhat;
+                            turnDrawRaw = fullReply;
+                            if (!strokes.isEmpty()) { lastDrawRaw = fullReply; drewThisTurn = true; }
+                            page = !strokes.isEmpty();
+                            display = stoppedByUser ? Sketch.stopped(sketchWhat, strokes.size()) : Sketch.done(sketchWhat, strokes.size());
+                            spoken = page ? "Here is " + sketchWhat + "." : "I couldn't draw that. Ask again, maybe more simply.";
+                            android.util.Log.i("TensorFold", "sketch: " + strokes.size() + " strokes, " + count[0] + " tokens");
+                            // The model remembers a drawing as one plain line, not as the drawing rules and its strokes:
+                            // with those in its memory the next ordinary message got code back (MiniCPM, a tester 19 Dec
+                            // 2026). A change ("add whiskers") sends the rules again and the drawing is made anew.
+                            forgetStrokes(Sketch.memory(sketchWhat, strokes.size()));
+                            settleText();
+                            reply.body.setText(styled(display));
+                            sketchWhat = null;
+                        } else if (!followUp && wordsTurn(tools) && SpeechText.hasCode(display)) {
+                            String words = BridgesCore.plainReply(SpeechText.withoutCode(display)).trim();
+                            android.util.Log.i("TensorFold", "reply had markup in a chat answer: shown as words (" + BridgesCore.markupShape(display) + ")");
+                            display = words.isEmpty() ? BridgesCore.PAGE_NOTE : words;
+                            settleText();
+                            reply.body.setText(styled(display));
+                        } else if (canvasMode && !sketchCanvas && !turnService) {
                             String html = extractHtml(fullReply);
                             if (html != null) {
                                 loadCanvasHtml(html);
@@ -2857,10 +4268,25 @@ public final class ChatActivity extends Activity {
                                 canvasEmptyHint.setText("This reply has no HTML page, so there is nothing to run "
                                         + "here. Canvas runs HTML and JavaScript, not Python: ask for it as an HTML page.");
                             }
+                        } else if (!followUp && (!canvasMode || turnService)) {
+                            // Canvas off and a web page came back that nobody asked for: plain words instead of code.
+                            String plain = BridgesCore.chatReply(display, turnPrompt, false);
+                            if (!plain.equals(display)) {
+                                android.util.Log.i("TensorFold", "reply was a web page with Canvas off: shown as words");
+                                display = plain;
+                                settleText();
+                                reply.body.setText(styled(display));
+                            }
                         }
                         try {
                             JSONObject saved = new JSONObject().put("role", "assistant").put("text", display);
                             if (page) saved.put("page", true);
+                            // What was drawn, so "add whiskers" still changes it after the app restarts.
+                            if (lastSketch != null) saved.put("sketch", lastSketch);
+                            // The model's own strokes, kept in the chat file on the phone, to see why a drawing failed.
+                            if (turnDrawRaw != null)
+                                saved.put("raw", turnDrawRaw.length() > 6000 ? turnDrawRaw.substring(0, 6000) : turnDrawRaw);
+                            turnDrawRaw = null;
                             bubbles.put(saved);
                         } catch (JSONException ignored) {
                         }
@@ -2870,7 +4296,9 @@ public final class ChatActivity extends Activity {
                         if (failedTurns >= 2) {
                             // Twice in a row: most likely the chat no longer fits, so the model starts fresh.
                             history = new JSONArray();
+                            keptFrom = 0;
                             failedTurns = 0;
+                            settleText();
                             reply.body.append("\n\nThis chat may be too long for the model. It starts fresh from your "
                                     + "next message: the messages above stay here but are no longer in its memory.");
                         } else if (depth == 0) {
@@ -2884,13 +4312,46 @@ public final class ChatActivity extends Activity {
                         }
                     }
 
+                    if (!phoneCalls.isEmpty() && epoch == turn) {
+                        runPhoneSteps(reply, depth, turn, phoneCalls);
+                        return;
+                    }
                     if (!webCalls.isEmpty() && epoch == turn) {
                         // busy stays on while the search runs; the answer to it is the next turn.
-                        setStatus("Searching the web…", MAGENTA, true);
+                        boolean slack = webCalls.stream().anyMatch(c -> SlackCore.handles(c.name));
+                        boolean gmailOnly = true, mailOnly = true, calendarOnly = true, driveOnly = true;
+                        for (AgentTools.Call c : webCalls) {
+                            gmailOnly &= GmailCore.handles(c.name);
+                            mailOnly &= (GmailCore.handles(c.name) || OutlookCore.handles(c.name));
+                            calendarOnly &= CalendarCore.handles(c.name);
+                            driveOnly &= DriveCore.handles(c.name);
+                        }
+                        setStatus(slack ? "Reading Slack…" : gmailOnly ? "Reading Gmail…" : mailOnly ? "Reading mail & calendar…"
+                                : calendarOnly ? "Reading Google Calendar…" : driveOnly ? "Reading Google Drive…" : "Searching the web…", MAGENTA, true);
                         new Thread(() -> {
                             java.util.List<AgentTools.Result> found = new java.util.ArrayList<>();
-                            for (AgentTools.Call c : webCalls) found.add(WebSearch.run(webKey, c));
+                            for (AgentTools.Call c : webCalls)
+                                found.add(SlackCore.handles(c.name) ? SlackConnection.run(this,c)
+                                        : GmailCore.handles(c.name) ? GmailTools.run(this, c)
+                                        : CalendarCore.handles(c.name) ? CalendarTools.run(this, c)
+                                        : DriveCore.handles(c.name) ? DriveTools.run(this, c)
+                                        : OutlookCore.handles(c.name) ? OutlookTools.run(this, c)
+                                        : c.name.equals("where_am_i")
+                                        ? new AgentTools.Result(EnvironmentReader.read(this, webKey != null), "📍 Sensors read", true)
+                                        : c.name.equals("market_quote") ? MarketQuote.run(c) : WebSearch.run(webKey, c));
                             onUi(() -> {
+                                if (slack && (destroyed || epoch != turn || stoppedByUser || roomSlug != null
+                                        || !SlackConnection.usable(this) || !getPreferences(0).getBoolean(AgentTools.PREF, true))) {
+                                    SlackConnection.clearSearch();
+                                    if (!destroyed && epoch == turn) {
+                                        busy = false;
+                                        setStatus("Slack request cancelled", MAGENTA, false);
+                                        updateActionButton();
+                                        updateVoiceButton(voice.active());
+                                        updateNewChatButton();
+                                    }
+                                    return;
+                                }
                                 StringBuilder lines = new StringBuilder();
                                 for (AgentTools.Result r : found) {
                                     try {
@@ -2900,6 +4361,7 @@ public final class ChatActivity extends Activity {
                                     if (lines.length() > 0 || reply.body.length() > 0) lines.append('\n');
                                     lines.append(r.shown);
                                 }
+                                settleText();
                                 reply.body.append(styled(lines.toString()));
                                 // The saved chat shows the search lines too.
                                 JSONObject last = bubbles.optJSONObject(bubbles.length() - 1);
@@ -2928,16 +4390,127 @@ public final class ChatActivity extends Activity {
                         return;
                     }
                     if (epoch == turn) saveChat();
+                    // "draw a cat in my Instagram story": the drawing is done, now into the story.
+                    if (copyAfter && epoch == turn && success[0] && !stoppedByUser && lastDrawRaw != null && drewThisTurn) {
+                        copyAfter = false;
+                        final String raw = lastDrawRaw;
+                        uiHandler.postDelayed(() -> PhoneControl.copyToStory(this, raw, true), 1500);
+                    }
+                    copyAfter = false;
                     getPreferences(0).edit().putBoolean("turn_active", false).apply();
                     if (!success[0]) lastDecodeTokPerSec = 0;
                     updateFriendlyStats();
                     updateActionButton();
                     updateVoiceButton(voice.active());
                     updateNewChatButton();
-                    voice.generationFinished(spoken, success[0] && !stoppedByUser);
+                    stageGenerating = false;
+                    sketchWhat = null;   // also after Stop or an error
+                    voice.generationFinished(SpeechText.spokenAnswer(spoken), success[0] && !stoppedByUser);
+                    updateStage();
+                    PhoneControl.finishTurn(spoken);
                 });
             }
         });
+    }
+
+    /**
+     * Control edition: the model's phone tool calls, one step each, on their own thread (a step reads the window and
+     * may wait for the user's tap on a confirm card). Each step shows as a short line ("▸ Tapping Battery") and the
+     * model reads the new screen in the next turn. The run ends with an answer without a phone call, with Stop (here
+     * or on the overlay), or after PhoneLoop.MAX_STEPS steps; then the model gets one last turn to answer.
+     */
+    private void runPhoneSteps(final AssistantBubble reply, final int depth, final int turn,
+                               final java.util.List<AgentTools.Call> calls) {
+        if (stoppedByUser || PhoneControl.over()) {
+            // No more steps: each call still gets its tool message, and the turn ends here.
+            String why = stoppedByUser ? "the user pressed Stop" : PhoneControl.why();
+            for (int i = 0; i < calls.size(); i++) {
+                try {
+                    history.put(new JSONObject().put("role", "tool").put("content", "Not done: " + why + "."));
+                } catch (JSONException ignored) {
+                }
+            }
+            settleText();
+            reply.body.append(styled((reply.body.length() > 0 ? "\n" : "") + "⏹ Phone control stopped: " + why));
+            finishPhoneTurn(reply, turn);
+            return;
+        }
+        setStatus("Working in other apps…", MAGENTA, true);
+        new Thread(() -> {
+            java.util.List<AgentTools.Result> results = new java.util.ArrayList<>();
+            for (AgentTools.Call c : calls) {
+                if (PhoneControl.over()) {
+                    results.add(AgentTools.Result.refused(PhoneControl.why()));
+                    continue;
+                }
+                results.add(PhoneControl.run(this, c, line -> onUi(() -> {
+                    if (epoch == turn) setStatus(line + "…", MAGENTA, true);
+                })));
+            }
+            onUi(() -> {
+                try {
+                    // Only the newest screen stays whole: older ones keep their result line, so a run fits the session.
+                    for (int i = Math.max(0, turnHistoryMark); i < history.length(); i++) {
+                        JSONObject m = history.optJSONObject(i);
+                        if (m != null && "tool".equals(m.optString("role"))) m.put("content", PhoneControl.older(m.optString("content")));
+                    }
+                } catch (JSONException ignored) {
+                }
+                StringBuilder lines = new StringBuilder();
+                boolean last = PhoneControl.over();
+                for (int k = 0; k < results.size(); k++) {
+                    AgentTools.Result r = results.get(k);
+                    String forModel = r.forModel;
+                    if (last && k == results.size() - 1 && !PhoneControl.stopped()) {
+                        forModel += "\n(That was the last phone step for this question: answer the user now.)";
+                    }
+                    try {
+                        history.put(new JSONObject().put("role", "tool").put("content", forModel));
+                    } catch (JSONException ignored) {
+                    }
+                    if (lines.length() > 0 || reply.body.length() > 0) lines.append('\n');
+                    lines.append(r.shown);
+                }
+                settleText();
+                reply.body.append(styled(lines.toString()));
+                if (epoch == turn && !stoppedByUser && !PhoneControl.stopped()) {
+                    JSONObject saved = bubbles.optJSONObject(bubbles.length() - 1);
+                    if (saved != null && "assistant".equals(saved.optString("role"))) {
+                        try {
+                            saved.put("text", reply.body.getText().toString());
+                        } catch (JSONException ignored) {
+                        }
+                    }
+                    busy = false;
+                    generate(addAssistantBubble(), depth + 1, true);
+                    return;
+                }
+                settleText();
+                if (PhoneControl.stopped()) reply.body.append(styled("\n⏹ Phone control stopped"));
+                finishPhoneTurn(reply, turn);
+            });
+        }, "phone-control").start();
+    }
+
+    private void finishPhoneTurn(AssistantBubble reply, int turn) {
+        // The saved chat shows the step lines too.
+        JSONObject saved = bubbles.optJSONObject(bubbles.length() - 1);
+        if (saved != null && "assistant".equals(saved.optString("role"))) {
+            try {
+                saved.put("text", reply.body.getText().toString());
+            } catch (JSONException ignored) {
+            }
+        }
+        busy = false;
+        if (epoch == turn) saveChat();
+        getPreferences(0).edit().putBoolean("turn_active", false).apply();
+        updateFriendlyStats();
+        updateActionButton();
+        updateVoiceButton(voice.active());
+        updateNewChatButton();
+        setStatus("Phone control ended", DOT_READY, false);
+        voice.generationFinished("", false);
+        PhoneControl.finishTurn("");
     }
 
     /** The saved chats, newest first: tap one to open it, hold one to delete it. */
@@ -3042,6 +4615,67 @@ public final class ChatActivity extends Activity {
         return card;
     }
 
+
+    /** Saves Face to face at once and starts or stops it; Room talk is switched off while it runs. */
+    private void applyFaceToFaceNow(boolean on, String idText, String phones) {
+        int chirpId = FaceToFaceStore.DEFAULT_CHIRP_ID;
+        try {
+            chirpId = Integer.parseInt(idText.trim());
+        } catch (NumberFormatException ignored) {
+        }
+        FaceToFaceStore.save(this, on, chirpId, phones);
+        if (on) {
+            RoomTalkStore.Config rt = RoomTalkStore.load(this);
+            if (rt.talkEnabled) {
+                RoomTalkStore.saveSettings(this, rt.serverUrl, rt.roomSlug, rt.speakingName, rt.otherPhonesCsv,
+                        false, rt.listenEnabled);
+                if (roomTalk != null) roomTalk.refresh();
+            }
+        }
+        if (faceToFace != null) faceToFace.refresh();
+    }
+
+    /** A row with a title, subtitle and badge that shows or hides {@code body} below it (the iPhone opens a page). */
+    private void addSettingsFoldRow(LinearLayout parent, String title, String subtitle, String badge, LinearLayout body) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(15f);
+        textCol.addView(t);
+        TextView sub = new TextView(this);
+        sub.setText(subtitle);
+        sub.setTextColor(TEXT_MUTED);
+        sub.setTextSize(12.5f);
+        sub.setPadding(0, dp(2), 0, 0);
+        textCol.addView(sub);
+        row.addView(textCol);
+        TextView b = new TextView(this);
+        b.setText(badge);
+        b.setTextColor(LAVENDER);
+        b.setTextSize(13f);
+        b.setPadding(dp(8), 0, dp(6), 0);
+        row.addView(b);
+        final TextView chevron = new TextView(this);
+        chevron.setText("\u203A");
+        chevron.setTextColor(TEXT_MUTED);
+        chevron.setTextSize(18f);
+        row.addView(chevron);
+        body.setVisibility(View.GONE);
+        row.setOnClickListener(v -> {
+            boolean open = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(open ? View.VISIBLE : View.GONE);
+            chevron.setRotation(open ? 90f : 0f);
+        });
+        parent.addView(row);
+    }
+
     private android.widget.Switch addSettingsSwitchRow(LinearLayout card, String title, String subtitle, boolean checked, boolean withDivider) {
         if (withDivider) card.addView(settingsDivider());
         LinearLayout row = new LinearLayout(this);
@@ -3087,6 +4721,349 @@ public final class ChatActivity extends Activity {
         return sw;
     }
 
+    /** slack_send: shows the message on a card. Nothing goes to Slack until the user taps Send there. */
+    private AgentTools.Result slackSend(AgentTools.Call c) {
+        String channel = SlackCore.channel(c.args.get("channel"));
+        if (channel == null) return AgentTools.Result.refused("Give the Slack channel name, e.g. #team.");
+        String text = SlackCore.sendText(c.args.get("text"));
+        if (text == null) return AgentTools.Result.refused("Give the text to send.");
+        slackCard = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Send to " + channel + " in Slack?")
+                .setMessage(text)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Send", (d, w) -> new Thread(() -> {
+                    String why = SlackConnection.send(getApplicationContext(), channel, text);
+                    onUi(() -> {
+                        if (destroyed) return;
+                        android.widget.Toast.makeText(this, why == null ? "Sent to " + channel + " in Slack"
+                                : "Not sent to Slack: " + why, android.widget.Toast.LENGTH_LONG).show();
+                    });
+                }, "slack-send").start())
+                .show();
+        return new AgentTools.Result("NOT sent yet: the message to " + channel + " is on a card; it goes to Slack only if the "
+                + "user taps Send. Do not say it was sent.", "💬 Slack message to " + channel + ": tap Send to post it", false);
+    }
+
+    /** The tool calls already run since the user's last message (name and arguments). */
+    private final java.util.List<String> chainCalls = new java.util.ArrayList<>();
+    /** The service tool this request needs ("add_event", "slack_send"...), named to the model before its reply. */
+    private String askedTool;
+    /** The app itself ran this turn's Gmail search: the reply that reports it is not a claim without a call. */
+    private boolean appRanTool;
+    /** The line after the user's message that names the tool and today's date (sent, never saved or shown). */
+    private String turnHint = "";
+    /** The Slack card on screen, so a spoken "send it" or "cancel" answers it. */
+    private AlertDialog slackCard;
+
+    /**
+     * A spoken answer while the Slack card is up: yes sends, no cancels, a word or two the app does not understand
+     * keeps the card and asks again ("add it" was heard as "edit" on the Duo, 20 Dec 2026). A longer line is a new
+     * request: the card goes and the line is sent. Logs the answer's shape only, never its words.
+     */
+    private boolean heardOnCard(String heard) {
+        BridgesCore.Answer a = BridgesCore.reading(heard, "Send");
+        android.util.Log.i("TensorFold", "voice on the Slack card: " + a + " (" + BridgesCore.shape(heard) + ")");
+        if (a == BridgesCore.Answer.YES) {
+            slackCard.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            voice.say("Sending.");
+            return true;
+        }
+        if (a == BridgesCore.Answer.NO) {
+            slackCard.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            voice.say("Cancelled.");
+            return true;
+        }
+        if (heard.trim().split("\\s+").length <= 2) {
+            android.util.Log.i("TensorFold", "card kept, the answer was not understood");
+            voice.say("Say yes, or cancel.");
+            return true;
+        }
+        slackCard.dismiss();
+        return false;
+    }
+
+    /** "Open Slack", "open my calendar": opens that app. Calendar is the phone's own calendar app. */
+    private boolean openNamedApp(String target) {
+        try {
+            Intent i = "calendar".equals(target)
+                    ? Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
+                    : getPackageManager().getLaunchIntentForPackage(target);
+            if (i == null) return false;
+            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The newest answer in this chat that names a day and a time, as add_event's arguments, or null. */
+    private java.util.Map<String, String> chatEventArgs() {
+        for (int i = history.length() - 1; i >= 0; i--) {
+            JSONObject m = history.optJSONObject(i);
+            if (m == null || !"assistant".equals(m.optString("role"))) continue;
+            java.util.Map<String, String> args = BridgesCore.eventArgs(BridgesCore.plainReply(m.optString("content")), new java.util.Date(),
+                    java.util.TimeZone.getDefault());
+            if (args != null) return args;
+        }
+        return null;
+    }
+
+    /** The Settings rows of Gmail, Google Calendar and Google Drive (one Google connection), for their badges. */
+    private final LinearLayout[] googleRows = new LinearLayout[3];
+    /** Settings' Slack row, so its badge follows a connection made while Settings was open. */
+    private LinearLayout slackRow;
+    private static final String[] GOOGLE_TITLES = {"Gmail", CalendarCore.TITLE, DriveCore.TITLE};
+    /** What each lets the model do, for the Premium dialog. */
+    private static final String[] GOOGLE_CAN = {
+            "search your Gmail and read single emails when you ask",
+            "look up your Google Calendar events when you ask",
+            "find your Google Drive files and read Docs, Sheets and text files when you ask"};
+    private static final String[] GOOGLE_NOUN = {"mail goes", "events go", "documents go"};
+    private static final String[] GOOGLE_WHAT = {
+            "The model can search your Gmail and read single emails when you ask, for example "
+                    + "\u201cWhat did the airline send me?\u201d. Access is read-only: it can never send, change or delete mail.\n\n"
+                    + "Your phone talks to Google directly. Searches and the mails you open go from Google to this phone only, "
+                    + "and the model reads them here. Nothing goes to ThinkOff. Chats you keep can contain parts of emails.",
+            "The model can look up your Google Calendar events and open single events when you ask, for example "
+                    + "\u201cWhat do I have on Tuesday?\u201d. Access is read-only: it can never add, change or delete events.\n\n"
+                    + "Your phone talks to Google directly. The events go from Google to this phone only, and the model reads them "
+                    + "here. Nothing goes to ThinkOff. Chats you keep can contain parts of events.",
+            "The model can find your Google Drive files and read Google Docs, Google Sheets and text files when you ask, "
+                    + "for example \u201cWhat does my budget sheet say for March?\u201d. Access is read-only: it can never change, "
+                    + "share or delete files.\n\n"
+                    + "Your phone talks to Google directly. Searches and the files you open go from Google to this phone only, "
+                    + "and the model reads them here. Nothing goes to ThinkOff. Chats you keep can contain parts of documents."};
+    private static final String GOOGLE_ALL = "Google cannot take back one permission alone, so Disconnect disconnects LocalFrontier "
+            + "from Google: Gmail, Google Calendar and Google Drive all disconnect.";
+
+    private boolean googleConnected(int which) {
+        return which == 0 ? Gmail.connected(this) : which == 1 ? GoogleCalendar.connected(this) : GoogleDrive.connected(this);
+    }
+
+    private String googleEmail(int which) {
+        return which == 0 ? Gmail.email(this) : which == 1 ? GoogleCalendar.email(this) : GoogleDrive.email(this);
+    }
+
+    private void googleConnect(int which, java.util.function.Consumer<String> done) {
+        if (which == 0) Gmail.connect(this, done);
+        else if (which == 1) GoogleCalendar.connect(this, done);
+        else GoogleDrive.connect(this, done);
+    }
+
+    /** Ends the whole Google connection (all three): Google cannot take back one scope alone. */
+    private void googleDisconnect(int which, Runnable done) {
+        if (which == 0) Gmail.disconnect(this, done);
+        else if (which == 1) GoogleCalendar.disconnect(this, done);
+        else GoogleDrive.disconnect(this, done);
+    }
+
+    private String googleBadge(int which) {
+        boolean on = googleConnected(which);
+        return on && BridgeAccess.open(this) ? "On" : BridgeAccess.open(this) || on ? "Off" : "Premium";
+    }
+
+    private String googleAllBadge() {
+        boolean any = googleConnected(0) || googleConnected(1) || googleConnected(2);
+        return any && BridgeAccess.open(this) ? "On" : BridgeAccess.open(this) || any ? "Off" : "Premium";
+    }
+
+    private void setGoogleBadges() {
+        setRowBadge(googleRows[0], googleAllBadge());
+        setRowBadge(slackRow, slackBadge());
+    }
+
+    private String slackBadge() {
+        return SlackConnection.usable(this) ? "On" : BridgeAccess.open(this) ? "Off" : "Premium";
+    }
+
+    /** "On" in green, anything else in lavender (21 Dec 2026: "show on switched in green"). */
+    private static int badgeColor(String badge) { return "On".equals(badge) ? ON_GREEN : LAVENDER; }
+    private static final int ON_GREEN = 0xFF99DD00;   // thinkoff_green_light, as in the Canvas colours
+
+    private void setRowBadge(LinearLayout row, String badge) {
+        if (row == null || row.getChildCount() < 2 || !(row.getChildAt(1) instanceof TextView)) return;
+        TextView b = (TextView) row.getChildAt(1);
+        b.setText(badge);
+        b.setTextColor(badgeColor(badge));
+    }
+
+    /**
+     * The one Google row's sheet: Connect asks Google once for Gmail, Calendar and Drive (all read-only; Google's page
+     * lets the user untick any); when connected, it says which are on and can connect the rest or disconnect all.
+     */
+    private void showGoogleAll() {
+        if (!BridgeAccess.open(this)) { showGoogle(0); return; }
+        java.util.List<String> on = new java.util.ArrayList<>(), missing = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) (googleConnected(i) ? on : missing).add(GOOGLE_TITLES[i]);
+        String email = "";
+        for (int i = 0; i < 3 && email.isEmpty(); i++) if (googleConnected(i)) email = googleEmail(i);
+        String tools = getPreferences(0).getBoolean(AgentTools.PREF, true) ? ""
+                : "\n\nPhone tools are off, so the model cannot use Google. Switch them on above.";
+        String what = "The model can search your mail, look up your calendar events and find your documents when you ask. "
+                + "Access is read-only: it can never send, change or delete anything. Your data goes from Google to this "
+                + "phone only; nothing goes to ThinkOff.";
+        java.util.function.Consumer<String> done = err -> {
+            setGoogleBadges();
+            String now = "";
+            for (int i = 0; i < 3 && now.isEmpty(); i++) if (googleConnected(i)) now = googleEmail(i);
+            Toast.makeText(this, err != null ? err : "Google connected" + (now.isEmpty() ? "" : ": " + now), Toast.LENGTH_LONG).show();
+        };
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        if (on.isEmpty()) {
+            b.setTitle("Google (read-only)")
+                    .setMessage(what + "\n\nConnect asks Google once for Gmail, Calendar and Drive. Google's page lets you untick any you don't want." + tools)
+                    .setPositiveButton("Connect", (d, w) -> Gmail.connectAll(this, done))
+                    .setNegativeButton("Not now", null);
+        } else {
+            b.setTitle("Google is on")
+                    .setMessage("Connected" + (email.isEmpty() ? "" : " as " + email) + ": " + GoogleText.names(on) + ".\n\n" + what + tools)
+                    .setPositiveButton("Close", null)
+                    .setNegativeButton("Disconnect", (d, w) -> googleDisconnect(0, () -> {
+                        setGoogleBadges();
+                        Toast.makeText(this, "Google disconnected.", Toast.LENGTH_SHORT).show();
+                    }));
+            if (!missing.isEmpty()) b.setNeutralButton("Add " + GoogleText.names(missing), (d, w) -> Gmail.connectAll(this, done));
+        }
+        b.show();
+    }
+
+    /**
+     * The Settings sheet of Gmail (0), Google Calendar (1) or Google Drive (2): what read-only access means, then
+     * Connect (Google's own screen, only this one's permission, on the account already connected) or Disconnect.
+     */
+    private void showGoogle(int which) {
+        String title = GOOGLE_TITLES[which];
+        boolean on = googleConnected(which);
+        int others = 0;
+        for (int i = 0; i < 3; i++) if (i != which && googleConnected(i)) others++;
+        final boolean all = others > 0;
+        Runnable disconnect = () -> googleDisconnect(which, () -> {
+            setGoogleBadges();
+            Toast.makeText(this, all ? "Google disconnected: Gmail, Google Calendar and Google Drive." : title + " disconnected.",
+                    Toast.LENGTH_SHORT).show();
+        });
+        if (!BridgeAccess.open(this)) {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(title + " is part of Premium")
+                    .setMessage("With Premium, the model can " + GOOGLE_CAN[which] + ". "
+                            + "Access is read-only, and your " + GOOGLE_NOUN[which] + " from Google to this phone only."
+                            + (on ? "\n\nYour " + title + " stays connected and works again once Premium is active." + (all ? "\n\n" + GOOGLE_ALL : "") : ""))
+                    .setPositiveButton("See Premium", (d, w) -> Premium.show(this))
+                    .setNegativeButton(on ? (all ? "Disconnect Google" : "Disconnect " + title) : "Not now", (d, w) -> {
+                        if (on) disconnect.run();
+                    })
+                    .show();
+            return;
+        }
+        String email = googleEmail(which);
+        String head = on ? "Connected" + (email.isEmpty() ? "" : " as " + email) + ".\n\n"
+                : all && !email.isEmpty() ? "Connect adds " + title + " to the Google account " + email + ".\n\n" : "";
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(on ? title + " is on" : title + " (read-only)")
+                .setMessage(head + GOOGLE_WHAT[which] + (on && all ? "\n\n" + GOOGLE_ALL : "")
+                        + (getPreferences(0).getBoolean(AgentTools.PREF, true) ? "" : "\n\nPhone tools are off, so the model cannot use " + title + ". Switch them on above."));
+        if (on) {
+            b.setPositiveButton("Close", null).setNegativeButton(all ? "Disconnect all" : "Disconnect", (d, w) -> disconnect.run());
+        } else {
+            java.util.List<String> missing = new java.util.ArrayList<>();
+            for (int i = 0; i < 3; i++) if (!googleConnected(i)) missing.add(GOOGLE_TITLES[i]);
+            java.util.function.Consumer<String> one = err -> {
+                if (err == null) {
+                    setGoogleBadges();
+                    String now = googleEmail(which);
+                    Toast.makeText(this, title + " connected" + (now.isEmpty() ? "" : ": " + now), Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                }
+            };
+            if (missing.size() > 1) {
+                // One Google screen for all of them; Google's screen lets the user untick any.
+                String names = GoogleText.names(missing);
+                b.setMessage(head + GOOGLE_WHAT[which] + "\n\nConnect all asks Google once for " + names
+                        + " (all read-only). Google's page lets you untick any you don't want."
+                        + (getPreferences(0).getBoolean(AgentTools.PREF, true) ? "" : "\n\nPhone tools are off, so the model cannot use " + title + ". Switch them on above."));
+                b.setPositiveButton("Connect all", (d, w) -> Gmail.connectAll(this, err -> {
+                    setGoogleBadges();
+                    String now = googleEmail(which);
+                    Toast.makeText(this, err != null ? err : names + " connected" + (now.isEmpty() ? "" : ": " + now), Toast.LENGTH_LONG).show();
+                })).setNeutralButton("Only " + title, (d, w) -> googleConnect(which, one)).setNegativeButton("Not now", null);
+            } else {
+                b.setPositiveButton("Connect " + title, (d, w) -> googleConnect(which, one)).setNegativeButton("Not now", null);
+            }
+        }
+        b.show();
+    }
+
+    /** Outlook's Settings sheet: read-only mail & calendar via Microsoft Graph PKCE OAuth. */
+    private void showOutlook(LinearLayout row) {
+        if (!BridgeAccess.open(this)) {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Outlook is part of Premium")
+                    .setMessage("With Premium, the model can search your Outlook mail and read upcoming calendar events when you ask. "
+                            + "Access is read-only, and your data goes from Microsoft to this phone only."
+                            + (Outlook.connected(this) ? "\n\nYour Outlook stays connected and works again once Premium is active." : ""))
+                    .setPositiveButton("See Premium", (d, w) -> Premium.show(this))
+                    .setNegativeButton(Outlook.connected(this) ? "Disconnect Outlook" : "Not now", (d, w) -> {
+                        if (Outlook.connected(this)) Outlook.disconnect(this, () -> Toast.makeText(this, "Outlook disconnected.", Toast.LENGTH_SHORT).show());
+                    })
+                    .show();
+            return;
+        }
+        boolean on = Outlook.connected(this);
+        String what = "The model can search your Outlook mail, read single messages, and check upcoming calendar events when you ask. "
+                + "Access is read-only: it can never send, change or delete mail or events.\n\n"
+                + "Your phone talks directly to Microsoft Graph. Tokens stay encrypted on this phone; nothing goes to ThinkOff.";
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(on ? "Outlook is on" : "Outlook (read-only)")
+                .setMessage((on ? "Connected" + (Outlook.email(this).isEmpty() ? "" : " as " + Outlook.email(this)) + ".\n\n" : "") + what
+                        + (getPreferences(0).getBoolean(AgentTools.PREF, true) ? "" : "\n\nPhone tools are off, so the model cannot use Outlook. Switch them on above."));
+        java.util.function.Consumer<String> badge = text -> {
+            if (row.getChildCount() > 1 && row.getChildAt(1) instanceof TextView) ((TextView) row.getChildAt(1)).setText(text);
+        };
+        if (on) {
+            b.setPositiveButton("Close", null)
+                    .setNeutralButton("Microsoft permissions", (d, w) -> {
+                        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                                .setTitle("Microsoft app permissions")
+                                .setItems(new String[]{"Personal Microsoft account", "Work or school account"}, (dd, which) -> {
+                                    String url = which == 0 ? "https://account.live.com/consent/Manage" : "https://myapps.microsoft.com";
+                                    try {
+                                        startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                                    } catch (Exception ignored) {}
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    })
+                    .setNegativeButton("Disconnect", (d, w) ->
+                            Outlook.disconnect(this, () -> {
+                                badge.accept("Off");
+                                Toast.makeText(this, "Outlook disconnected. You can also revoke consent in Microsoft app permissions.", Toast.LENGTH_LONG).show();
+                            }));
+        } else {
+            EditText clientInput = null;
+            if (!Outlook.builtInClientId(this)) {
+                clientInput = new EditText(this);
+                clientInput.setHint("Microsoft App (Client) ID");
+                clientInput.setSingleLine(true);
+                clientInput.setText(Outlook.clientId(this));
+                b.setView(clientInput);
+            }
+            final EditText inputRef = clientInput;
+            b.setPositiveButton("Connect Outlook", (d, w) -> {
+                String cid = inputRef == null ? "" : inputRef.getText().toString().trim();
+                Outlook.connect(this, cid, err -> {
+                    if (err == null) {
+                        badge.accept("On");
+                        Toast.makeText(this, "Outlook connected" + (Outlook.email(this).isEmpty() ? "" : ": " + Outlook.email(this)), Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }).setNegativeButton("Not now", null);
+        }
+        b.show();
+    }
+
     private LinearLayout addSettingsActionRow(LinearLayout card, String title, String subtitle, String badge, int titleColor, boolean withDivider) {
         if (withDivider) card.addView(settingsDivider());
         LinearLayout row = new LinearLayout(this);
@@ -3119,7 +5096,7 @@ public final class ChatActivity extends Activity {
         if (badge != null && !badge.isEmpty()) {
             TextView b = new TextView(this);
             b.setText(badge);
-            b.setTextColor(LAVENDER);
+            b.setTextColor(badgeColor(badge));
             b.setTextSize(13f);
             b.setPadding(0, 0, dp(6), 0);
             row.addView(b);
@@ -3216,6 +5193,10 @@ public final class ChatActivity extends Activity {
                 ModelSpec.current(this).label, Color.WHITE, false);
         modelRow.setOnClickListener(v -> showModelSwitcher());
 
+        LinearLayout listRow = addSettingsActionRow(modelCard, "Model list address", "Add a model from someone else's list",
+                ModelList.addedAddress(this) == null ? "None" : "Added", Color.WHITE, true);
+        listRow.setOnClickListener(v -> showModelListAddress(listRow));
+
         final android.widget.Switch fastBox = addSettingsSwitchRow(modelCard,
                 "Fast Mode",
                 "2-bit experts (+ NPU prefill on Snapdragon 8 Elite Gen 5) · faster, slightly less exact",
@@ -3268,9 +5249,47 @@ public final class ChatActivity extends Activity {
                 "Timer, alarm, calendar, messages, notes (confirmed in each app; ~140 prompt tokens)",
                 getPreferences(0).getBoolean(AgentTools.PREF, true), false);
 
-        // Web search (Tavily)
+        // Control my phone (control edition only): off by default; the accessibility service is the user's to allow.
+        final android.widget.Switch phoneBox = PhoneControl.EDITION ? addSettingsSwitchRow(capCard,
+                "Control my phone",
+                "The model reads the screen and taps in other apps. Asks before sending, calling, paying, deleting. Needs Phone tools on",
+                PhoneControl.enabled(this), true) : null;
+        if (PhoneControl.EDITION) {
+            LinearLayout phoneRow = addSettingsActionRow(capCard, "Phone control: how it works",
+                    PhoneControl.serviceOn() ? "Accessibility service is on" : "Accessibility service is off",
+                    null, Color.WHITE, true);
+            phoneRow.setOnClickListener(v -> PhoneControl.showSetup(this));
+        }
+
+        if (SlackConnection.OFFERED) {
+            slackRow = addSettingsActionRow(capCard, "Slack",
+                    "Search messages; send only after your tap. Requires Premium and Phone tools.",
+                    slackBadge(), Color.WHITE, true);
+            slackRow.setOnClickListener(v -> SlackConnection.settings(this));
+        }
+
+        // Gmail, Google Calendar and Google Drive, read-only (Play builds; one Google connection): the model can search
+        // and read the user's mail, events and documents on request.
+        // Gmail, Google Calendar and Google Drive, read-only, as one row: one Google connection, one Connect, one
+        // Disconnect (21 Dec 2026: "make it one switch for all, the settings is getting large").
+        java.util.Arrays.fill(googleRows, null);
+        if (Gmail.OFFERED || GoogleCalendar.OFFERED || GoogleDrive.OFFERED) {
+            googleRows[0] = addSettingsActionRow(capCard, "Google (read-only)",
+                    "Gmail, Calendar and Drive: the model searches and reads them when you ask. Part of Premium; needs Phone tools on",
+                    googleAllBadge(), Color.WHITE, true);
+            googleRows[0].setOnClickListener(v -> showGoogleAll());
+        }
+
+        // Microsoft Outlook (mail & calendar, read-only): direct PKCE OAuth to Microsoft Graph, all builds.
+        LinearLayout outlookRow = addSettingsActionRow(capCard, "Outlook (read-only)",
+                "Search Outlook mail and read upcoming calendar events. Part of Premium; needs Phone tools on",
+                OutlookTools.usable(this) ? "On" : BridgeAccess.open(this) || Outlook.connected(this) ? "Off" : "Premium", Color.WHITE, true);
+        outlookRow.setOnClickListener(v -> showOutlook(outlookRow));
+
+        // Web search with the user's own key, from Brave or Tavily; with both saved, the user picks one.
         capCard.addView(settingsDivider());
         final boolean hadWebKey = WebSearch.key(this) != null;
+        final boolean bothWebKeys = WebSearch.key(this, WebSearch.BRAVE) != null && WebSearch.key(this, WebSearch.TAVILY) != null;
         LinearLayout webBlock = new LinearLayout(this);
         webBlock.setOrientation(LinearLayout.VERTICAL);
         webBlock.setPadding(dp(16), dp(12), dp(16), dp(12));
@@ -3279,41 +5298,71 @@ public final class ChatActivity extends Activity {
         webHeader.setOrientation(LinearLayout.HORIZONTAL);
         webHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
         TextView webTitle = new TextView(this);
-        webTitle.setText("Web search (Tavily)");
+        webTitle.setText("Web search");
         webTitle.setTextColor(Color.WHITE);
         webTitle.setTextSize(15f);
         webTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView webBadge = new TextView(this);
-        webBadge.setText(hadWebKey ? "Saved" : "Get free key ↗");
-        webBadge.setTextColor(hadWebKey ? DOT_READY : HOTPINK);
-        webBadge.setTextSize(12.5f);
-        if (!hadWebKey) {
-            webBadge.setOnClickListener(v -> {
-                try {
-                    startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(WebSearch.SIGNUP)));
-                } catch (android.content.ActivityNotFoundException ignored) {
-                }
-            });
-        }
         webHeader.addView(webTitle);
-        webHeader.addView(webBadge);
+        if (hadWebKey) {
+            TextView webBadge = new TextView(this);
+            webBadge.setText("On: " + WebSearch.service(WebSearch.key(this)));
+            webBadge.setTextColor(DOT_READY);
+            webBadge.setTextSize(12.5f);
+            webHeader.addView(webBadge);
+        }
         webBlock.addView(webHeader);
 
         TextView webSub = new TextView(this);
-        webSub.setText("Needs Phone tools on · 1,000 free searches/mo · only search words leave the phone");
+        webSub.setText("Uses your own Brave or Tavily key. Needs Phone tools on. Only the search words leave the phone.");
         webSub.setTextColor(TEXT_MUTED);
         webSub.setTextSize(12.5f);
         webSub.setPadding(0, dp(2), 0, dp(8));
         webBlock.addView(webSub);
 
+        for (String service : new String[]{WebSearch.BRAVE, WebSearch.TAVILY}) {
+            if (WebSearch.key(this, service) != null) continue;
+            TextView link = new TextView(this);
+            link.setText(service.equals(WebSearch.BRAVE) ? "Brave key: about 1,000 free searches a month, needs a card ↗"
+                    : "Tavily key: 1,000 free searches a month, no card ↗");
+            link.setTextColor(HOTPINK);
+            link.setTextSize(13f);
+            link.setPadding(0, dp(6), 0, dp(6));
+            link.setOnClickListener(v -> {
+                try {
+                    startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(WebSearch.signup(service))));
+                } catch (android.content.ActivityNotFoundException ignored) {
+                }
+            });
+            webBlock.addView(link);
+        }
+
         final EditText webKeyField = styleSettingsInput(new EditText(this));
-        webKeyField.setHint(hadWebKey ? "Paste new key to replace" : "tvly-...");
+        webKeyField.setHint("Paste a Brave or Tavily key");
         webKeyField.setSingleLine(true);
         webKeyField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         webBlock.addView(webKeyField);
 
+        final android.widget.RadioGroup webPick = new android.widget.RadioGroup(this);
+        webPick.setOrientation(LinearLayout.HORIZONTAL);
+        webPick.setPadding(0, dp(6), 0, 0);
+        final android.widget.RadioButton webBrave = new android.widget.RadioButton(this);
+        final android.widget.RadioButton webTavily = new android.widget.RadioButton(this);
+        webBrave.setText("Search with Brave");
+        webTavily.setText("With Tavily");
+        for (android.widget.RadioButton b : new android.widget.RadioButton[]{webBrave, webTavily}) {
+            b.setId(android.view.View.generateViewId());
+            b.setTextColor(TEXT_SOFT);
+            b.setTextSize(13f);
+            b.setPadding(0, 0, dp(14), 0);
+            webPick.addView(b);
+        }
+        if (bothWebKeys) {
+            webPick.check(WebSearch.service(WebSearch.key(this)).equals(WebSearch.BRAVE) ? webBrave.getId() : webTavily.getId());
+            webBlock.addView(webPick);
+        }
+
         final android.widget.CheckBox webRemove = new android.widget.CheckBox(this);
-        webRemove.setText("Remove saved key (turn web search off)");
+        webRemove.setText(bothWebKeys ? "Remove both keys (turn web search off)" : "Remove saved key (turn web search off)");
         webRemove.setTextColor(TEXT_SOFT);
         webRemove.setTextSize(13f);
         webRemove.setPadding(0, dp(6), 0, 0);
@@ -3324,6 +5373,187 @@ public final class ChatActivity extends Activity {
                 "Server mode (LAN API)",
                 "Let other devices on your Wi-Fi use this phone's model with a key",
                 ServerMode.on(this), true);
+        final android.widget.Switch tailscaleBox = addSettingsSwitchRow(capCard,
+                "Allow Tailscale",
+                "Also answer your devices on Tailscale, away from home. The key is still needed",
+                ServerMode.tailscale(this), true);
+
+        // Room talk (GroupMind voice rooms): hidden with Group mode, since it sends what people nearby say to a server
+        if (FaceToFaceStore.OFFERED) capCard.addView(settingsDivider());
+        final RoomTalkStore.Config rtCfg = RoomTalkStore.load(this);
+        final boolean hadRoomKey = RoomTalkStore.hasKey(this);
+        LinearLayout rtBlock = new LinearLayout(this);
+        rtBlock.setOrientation(LinearLayout.VERTICAL);
+        if (!FaceToFaceStore.OFFERED) rtBlock.setVisibility(View.GONE);
+        rtBlock.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        LinearLayout rtHeader = new LinearLayout(this);
+        rtHeader.setOrientation(LinearLayout.HORIZONTAL);
+        rtHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView rtTitle = new TextView(this);
+        rtTitle.setText("Room talk");
+        rtTitle.setTextColor(Color.WHITE);
+        rtTitle.setTextSize(15f);
+        rtTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView rtBadge = new TextView(this);
+        rtBadge.setText(hadRoomKey ? "Key saved" : "Keystore");
+        rtBadge.setTextColor(hadRoomKey ? DOT_READY : TEXT_MUTED);
+        rtBadge.setTextSize(12.5f);
+        rtHeader.addView(rtTitle);
+        rtHeader.addView(rtBadge);
+        rtBlock.addView(rtHeader);
+
+        TextView rtSub = new TextView(this);
+        rtSub.setText("Join a local room with other phones and speak replies aloud");
+        rtSub.setTextColor(TEXT_MUTED);
+        rtSub.setTextSize(12.5f);
+        rtSub.setPadding(0, dp(2), 0, dp(8));
+        rtBlock.addView(rtSub);
+
+        final android.widget.Switch rtTalkBox = addSettingsSwitchRow(rtBlock,
+                "Talk in room",
+                rtCfg.talkEnabled ? "In room: " + rtCfg.roomSlug : "Join a room on your own computer by voice",
+                rtCfg.talkEnabled, false);
+        final android.widget.Switch rtListenBox = addSettingsSwitchRow(rtBlock,
+                "Listen for people",
+                "Post what people near this phone say",
+                rtCfg.listenEnabled, false);
+
+        // "Server, room and key": the fields fold away under one row, as on the iPhone's own page.
+        LinearLayout rtServerBody = new LinearLayout(this);
+        rtServerBody.setOrientation(LinearLayout.VERTICAL);
+        addSettingsFoldRow(rtBlock, "Server, room and key",
+                "Your computer's rooms address and this phone's agent key",
+                hadRoomKey ? rtCfg.roomSlug : "Not set", rtServerBody);
+
+        final EditText rtUrlField = styleSettingsInput(new EditText(this));
+        rtUrlField.setHint("Server URL (e.g. http://100.x.y.z:8000)");
+        rtUrlField.setText(rtCfg.serverUrl);
+        rtUrlField.setSingleLine(true);
+        rtServerBody.addView(rtUrlField);
+
+        final EditText rtRoomField = styleSettingsInput(new EditText(this));
+        rtRoomField.setHint("Room slug (phones)");
+        rtRoomField.setText(rtCfg.roomSlug);
+        rtRoomField.setSingleLine(true);
+        rtServerBody.addView(rtRoomField);
+
+        final EditText rtNameField = styleSettingsInput(new EditText(this));
+        rtNameField.setHint("Speaking name (Fold8)");
+        rtNameField.setText(rtCfg.speakingName);
+        rtNameField.setSingleLine(true);
+        rtServerBody.addView(rtNameField);
+
+        final EditText rtPhonesField = styleSettingsInput(new EditText(this));
+        rtPhonesField.setHint("Phones in this room (e.g. duo)");
+        rtPhonesField.setText(rtCfg.otherPhonesCsv);
+        rtPhonesField.setSingleLine(true);
+        rtServerBody.addView(rtPhonesField);
+
+        final EditText rtKeyField = styleSettingsInput(new EditText(this));
+        rtKeyField.setHint(hadRoomKey ? "Paste new agent key to replace" : "Agent API key (saved in Keystore)");
+        rtKeyField.setSingleLine(true);
+        rtKeyField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        rtServerBody.addView(rtKeyField);
+
+        final android.widget.CheckBox rtKeyRemove = new android.widget.CheckBox(this);
+        rtKeyRemove.setText("Remove saved Room talk key");
+        rtKeyRemove.setTextColor(TEXT_SOFT);
+        rtKeyRemove.setTextSize(13f);
+        rtKeyRemove.setPadding(0, dp(6), 0, 0);
+        if (hadRoomKey) rtServerBody.addView(rtKeyRemove);
+        rtBlock.addView(rtServerBody);
+        capCard.addView(rtBlock);
+
+        // Face to face (offline LF-CHIRP v1 acoustic mode)
+        if (FaceToFaceStore.OFFERED) capCard.addView(settingsDivider());
+        final FaceToFaceStore.Config f2fCfg = FaceToFaceStore.load(this);
+        LinearLayout f2fBlock = new LinearLayout(this);
+        if (!FaceToFaceStore.OFFERED) f2fBlock.setVisibility(View.GONE);
+        f2fBlock.setOrientation(LinearLayout.VERTICAL);
+        f2fBlock.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        final android.widget.Switch f2fBox = addSettingsSwitchRow(f2fBlock,
+                "Group mode",
+                f2fCfg.enabled ? "On, chirp id " + f2fCfg.chirpId + ", words over your Wi-Fi"
+                        : "Phones on one table talk by voice and chirps",
+                f2fCfg.enabled, false);
+
+        LinearLayout f2fBody = new LinearLayout(this);
+        f2fBody.setOrientation(LinearLayout.VERTICAL);
+        addSettingsFoldRow(f2fBlock, "Chirp id and phones",
+                "This phone's chirp id and the other phones' names", "id " + f2fCfg.chirpId, f2fBody);
+        TextView f2fAbout = new TextView(this);
+        f2fAbout.setText("Phones on one table talk with the people around it and with each other. Between paired phones on the same Wi-Fi the words also go over it, encrypted. "
+                + "Speech carries the words; short chirps say which phone is speaking and when it starts and stops. "
+                + "Keep the volume up.");
+        f2fAbout.setTextColor(TEXT_MUTED);
+        f2fAbout.setTextSize(12.5f);
+        f2fAbout.setPadding(0, 0, 0, dp(8));
+        f2fBody.addView(f2fAbout);
+
+        final boolean[] inGroup = {FaceToFaceStore.groupKey(this) != null};
+        LinearLayout pairRow = addSettingsActionRow(f2fBlock, "Pair a phone",
+                inGroup[0] ? "Paired. Only paired phones can read along over the Wi-Fi" : "Needed once, before phones write to each other",
+                null, Color.WHITE, false);
+        LinearLayout leaveRow = addSettingsActionRow(f2fBlock, "Leave this group", "Forgets the paired phones", null, Color.WHITE, false);
+        leaveRow.setVisibility(inGroup[0] ? View.VISIBLE : View.GONE);
+
+        final EditText f2fIdField = styleSettingsInput(new EditText(this));
+        f2fIdField.setHint("Chirp id (1-63, default 2)");
+        f2fIdField.setText(String.valueOf(f2fCfg.chirpId));
+        f2fIdField.setSingleLine(true);
+        f2fIdField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        f2fBody.addView(f2fIdField);
+
+        final EditText f2fPhonesField = styleSettingsInput(new EditText(this));
+        f2fPhonesField.setHint("Phones (e.g. 1=Duo)");
+        f2fPhonesField.setText(f2fCfg.phonesMap);
+        f2fPhonesField.setSingleLine(true);
+        f2fBody.addView(f2fPhonesField);
+        final Runnable f2fFields = () -> {
+            FaceToFaceStore.Config now = FaceToFaceStore.load(this);
+            f2fIdField.setText(String.valueOf(now.chirpId));
+            f2fPhonesField.setText(now.phonesMap);
+            leaveRow.setVisibility(FaceToFaceStore.groupKey(this) != null ? View.VISIBLE : View.GONE);
+        };
+        pairRow.setOnClickListener(v -> PairingSheet.open(this, faceToFace, f2fFields));
+        leaveRow.setOnClickListener(v -> {
+            faceToFace.leaveGroup();
+            f2fFields.run();
+        });
+        TextView f2fFooter = new TextView(this);
+        f2fFooter.setText("Every phone needs its own chirp id (the iPhone 1, this phone 2 by default). Phones: the other "
+                + "phones' ids and names, comma-separated, as in \"1=Duo\"; a phone not listed is \"Phone 1\". "
+                + "The speaking name under Server, room and key is what people call this phone. Group mode and "
+                + "Talk in room never run together. Pairing fills in the phones and their ids.");
+        f2fFooter.setTextColor(TEXT_MUTED);
+        f2fFooter.setTextSize(12f);
+        f2fFooter.setPadding(0, dp(6), 0, 0);
+        f2fBody.addView(f2fFooter);
+        f2fBlock.addView(f2fBody);
+
+        // Mutually exclusive toggles: Face to face <-> Room talk. Face to face starts or stops the moment it is
+        // switched, as on the iPhone (it plays HELLO on start); the id and phones typed so far go with it.
+        f2fBox.setOnCheckedChangeListener((btn, checked) -> {
+            if (checked) rtTalkBox.setChecked(false);
+            applyFaceToFaceNow(checked, f2fIdField.getText().toString(), f2fPhonesField.getText().toString());
+        });
+        // Talk in room and Listen for people also act at once, as on the iPhone, with the server fields typed so far.
+        final Runnable applyRoomNow = () -> {
+            String typedKey = rtKeyField.getText().toString().trim();
+            if (!typedKey.isEmpty()) RoomTalkStore.saveKey(this, typedKey);
+            RoomTalkStore.saveSettings(this, rtUrlField.getText().toString(), rtRoomField.getText().toString(),
+                    rtNameField.getText().toString(), rtPhonesField.getText().toString(),
+                    rtTalkBox.isChecked() && !f2fBox.isChecked(), rtListenBox.isChecked());
+            if (roomTalk != null) roomTalk.refresh();
+        };
+        rtTalkBox.setOnCheckedChangeListener((btn, checked) -> {
+            if (checked) f2fBox.setChecked(false);
+            applyRoomNow.run();
+        });
+        rtListenBox.setOnCheckedChangeListener((btn, checked) -> applyRoomNow.run());
+        capCard.addView(f2fBlock);
 
         LinearLayout serverRow = addSettingsActionRow(capCard, "Server address & key",
                 "View local URL and API key", null, Color.WHITE, true);
@@ -3346,6 +5576,19 @@ public final class ChatActivity extends Activity {
                 Toast.makeText(this, "Saved. New chats will use it.", Toast.LENGTH_SHORT).show();
             }
         }));
+
+        addSettingsActionRow(voiceCard, "Canvas avatar", "HAL, Orange lobster or None", null, Color.WHITE, true)
+                .setOnClickListener(v -> chooseStage(false));
+        addSettingsActionRow(voiceCard, "Avatar color", "HAL's eye or the lobster: red or a ThinkOff color", null, Color.WHITE, true)
+                .setOnClickListener(v -> chooseStage(true));
+        android.widget.Switch codeSwitch = addSettingsSwitchRow(voiceCard, "Code window on top",
+                "Shows the code the model is writing over the chat animation",
+                getPreferences(0).getBoolean(CanvasStage.SHOW_CODE, true), true);
+        codeSwitch.setOnCheckedChangeListener((b, on) -> {
+            getPreferences(0).edit().putBoolean(CanvasStage.SHOW_CODE, on).apply();
+            updateStage();
+            stage.refresh();
+        });
 
         // Voice silence input
         voiceCard.addView(settingsDivider());
@@ -3398,7 +5641,7 @@ public final class ChatActivity extends Activity {
         system.setMaxLines(4);
         system.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
         system.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
-        system.setText(getPreferences(0).getString("system_text", defaultSystemInstruction()));
+        system.setText(systemInstruction());
         sysBlock.addView(sysTitle);
         sysBlock.addView(sysSub);
         sysBlock.addView(system);
@@ -3406,6 +5649,16 @@ public final class ChatActivity extends Activity {
         fields.addView(voiceCard);
 
         // ── SECTION 4: DIAGNOSTICS & ABOUT ───────────────────────────────────
+        // Premium: shown once Google Play returned the product, or while it is on (Play builds only).
+        if (Premium.available() || Premium.active(this)) {
+            fields.addView(settingsSectionHeader("Premium", false));
+            LinearLayout premiumCard = settingsCard();
+            LinearLayout premiumRow = addSettingsActionRow(premiumCard, "LocalFrontier Premium",
+                    "Agent tools, notes memory, new features first", Premium.active(this) ? "Active" : null, HOTPINK, false);
+            premiumRow.setOnClickListener(v -> Premium.show(this));
+            fields.addView(premiumCard);
+        }
+
         fields.addView(settingsSectionHeader("Diagnostics & About", false));
         LinearLayout diagCard = settingsCard();
 
@@ -3513,16 +5766,16 @@ public final class ChatActivity extends Activity {
             // Only a change the model sees (instructions, mode, tools) starts a new chat; saving the dialog
             // unchanged or with only a new silence time keeps the conversation and its Canvas page.
             android.content.SharedPreferences prev = getPreferences(0);
-            boolean chatChanged = !system.getText().toString().equals(prev.getString("system_text", defaultSystemInstruction()))
+            boolean chatChanged = !system.getText().toString().equals(systemInstruction())
                     || fastMode != prev.getBoolean("fast_mode_q2", true)
-                    || toolsBox.isChecked() != prev.getBoolean(AgentTools.PREF, true);
+                    || toolsBox.isChecked() != prev.getBoolean(AgentTools.PREF, true)
+                    || (phoneBox != null && phoneBox.isChecked() != PhoneControl.enabled(this));
             String newWebKey = webKeyField.getText().toString().trim();
-            if (webRemove.isChecked()) newWebKey = "";
-            if (!newWebKey.isEmpty() || webRemove.isChecked()) {
-                WebSearch.saveKey(this, newWebKey);
-                // The model's tool list names web_search only while a key is saved.
-                chatChanged |= hadWebKey != !newWebKey.isEmpty() && toolsBox.isChecked();
-            }
+            if (webRemove.isChecked()) WebSearch.removeKeys(this);
+            else if (!newWebKey.isEmpty()) WebSearch.saveKey(this, newWebKey);
+            else if (bothWebKeys) WebSearch.choose(this, webBrave.isChecked() ? WebSearch.BRAVE : WebSearch.TAVILY);
+            // The model's tool list names web_search only while a key is saved.
+            chatChanged |= hadWebKey != (WebSearch.key(this) != null) && toolsBox.isChecked();
             boolean cacheChanged = cacheMb != prev.getInt("expert_cache_mb", 0);
             getPreferences(0).edit()
                     .putString("system_text", system.getText().toString())
@@ -3532,11 +5785,17 @@ public final class ChatActivity extends Activity {
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
             voice.silenceMillis(ms);
+            if (phoneBox != null && phoneBox.isChecked() != PhoneControl.enabled(this)) {
+                PhoneControl.setEnabled(this, phoneBox.isChecked());
+                // Turned on: the one-screen explanation, with the button to Android's Accessibility settings.
+                if (phoneBox.isChecked()) PhoneControl.showSetup(this);
+            }
             if (updatesBox.isChecked() != AppUpdates.enabled(this)) {
                 AppUpdates.setEnabled(this, updatesBox.isChecked());
                 if (updatesBox.isChecked()) ChannelUpdates.start(this);
                 else hideUpdateBar();
             }
+            if (tailscaleBox.isChecked() != ServerMode.tailscale(this)) ServerMode.setTailscale(this, tailscaleBox.isChecked());
             if (serverBox.isChecked() != ServerMode.on(this)) {
                 ServerMode.setOn(this, serverBox.isChecked());
                 if (serverBox.isChecked()) {
@@ -3548,6 +5807,30 @@ public final class ChatActivity extends Activity {
                     showServerInfo();
                 }
             }
+            boolean f2fOn = f2fBox.isChecked();
+            boolean rtOn = rtTalkBox.isChecked() && !f2fOn;
+            int chirpId = FaceToFaceStore.DEFAULT_CHIRP_ID;
+            try {
+                chirpId = Integer.parseInt(f2fIdField.getText().toString().trim());
+            } catch (NumberFormatException ignored) {
+            }
+            FaceToFaceStore.save(this, f2fOn, chirpId, f2fPhonesField.getText().toString());
+            RoomTalkStore.saveSettings(
+                    this,
+                    rtUrlField.getText().toString(),
+                    rtRoomField.getText().toString(),
+                    rtNameField.getText().toString(),
+                    rtPhonesField.getText().toString(),
+                    rtOn,
+                    rtListenBox.isChecked());
+            String newRtKey = rtKeyField.getText().toString().trim();
+            if (rtKeyRemove.isChecked()) {
+                RoomTalkStore.saveKey(this, "");
+            } else if (!newRtKey.isEmpty()) {
+                RoomTalkStore.saveKey(this, newRtKey);
+            }
+            if (roomTalk != null) roomTalk.refresh();
+            if (faceToFace != null) faceToFace.refresh();
             if (welcomeSpec != null) welcomeSpec.setText(welcomeSpecText());
             // A new cache size keeps the chat: the engine reloads with it on the next turn.
             if (cacheChanged && !chatChanged) applyEngineEnv(fastMode);
@@ -3576,12 +5859,30 @@ public final class ChatActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         ChannelUpdates.onActivityResult(this, requestCode, resultCode);
+        Gmail.onActivityResult(this, requestCode, resultCode, data);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        stage.start();
+    }
+
+    @Override
+    protected void onStop() {
+        stage.stop();
+        super.onStop();
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        setGoogleBadges();   // a connection made in the browser while Settings was open
+        if (canvasWebView != null) canvasWebView.onResume();
         ChannelUpdates.onResume(this);
+        // Premium (Play builds; a no-op elsewhere): the product and this account's subscription, from Play.
+        Premium.start(this);
+        PhoneControl.chatShown();
         if (voice != null) voice.foreground();
         if (!busy && messages.getChildCount() == 0) {
             refreshModelCheck();
@@ -3592,20 +5893,26 @@ public final class ChatActivity extends Activity {
     @Override
     public void onPause() {
         if (voice != null) voice.background();
+        if (canvasWebView != null) canvasWebView.onPause();
         super.onPause();
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == GROUP_MIC_REQUEST && results.length > 0
+                && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED && faceToFace != null) faceToFace.restart();
         if (code == SpeechLoop.MICROPHONE_REQUEST) {
             voice.permissionResult(results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
         }
+        PairingSheet.onPermissionResult(code, results);
     }
 
     @Override
     public void onDestroy() {
         destroyed = true;
+        PhoneControl.attach(null);
+        stage.destroy();
         uiHandler.removeCallbacks(elapsedTicker);
         // The download belongs to DownloadService and keeps going; only drop this screen's listener.
         DownloadService.ui = null;
@@ -3619,9 +5926,19 @@ public final class ChatActivity extends Activity {
                 getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(offlineWatch);
             } catch (RuntimeException ignored) {}
         }
+        if (faceToFace != null) faceToFace.destroy();
+        if (roomTalk != null) roomTalk.destroy();
         voice.destroy();
         EngineBridge.stop();
         worker.shutdown();
+        if (canvasWebView != null) {
+            canvasWebView.stopLoading();
+            canvasWebView.setWebChromeClient(null);
+            canvasWebView.setWebViewClient(null);
+            android.view.ViewParent parent = canvasWebView.getParent();
+            if (parent instanceof android.view.ViewGroup) ((android.view.ViewGroup) parent).removeView(canvasWebView);
+            canvasWebView.destroy();
+        }
         super.onDestroy();
     }
 }

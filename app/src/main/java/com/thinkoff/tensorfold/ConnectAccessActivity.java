@@ -42,7 +42,7 @@ public class ConnectAccessActivity extends Activity {
                     finishWith(RESULT_OK, new Intent()
                             .putExtra(EXTRA_KEY, key)
                             .putExtra(EXTRA_BASE_URL, "http://127.0.0.1:" + ConnectServer.PORT + "/v1")
-                            .putExtra(EXTRA_MODEL, ConnectServer.MODEL_ID));
+                            .putExtra(EXTRA_MODEL, ConnectServer.modelId(this)));
                 })
                 .setNegativeButton("Don't allow", (d, w) -> finishWith(RESULT_CANCELED, new Intent().putExtra(EXTRA_ERROR, "denied")))
                 .setOnCancelListener(d -> finishWith(RESULT_CANCELED, new Intent().putExtra(EXTRA_ERROR, "denied")));

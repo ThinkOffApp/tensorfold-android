@@ -16,6 +16,10 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * TensorFold Connect's API: OpenAI-compatible, on 127.0.0.1 only (other apps on this phone, never the network).
@@ -25,7 +29,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class ConnectServer {
     static final int PORT = 8765;
-    static final String MODEL_ID = "qwen4-35b-a3b";
+    private static final String QWEN4_ID = "qwen4-35b-a3b";
+
+    /** The model that answers, by the name other apps see. */
+    static String modelId(Context c) {
+        ModelSpec m = ModelSpec.current(c);
+        return m == ModelSpec.QWEN4 ? QWEN4_ID : m.id;
+    }
     /** A caller may ask for replies up to the engine's limit; the prompt is fitted next to it (EngineSetup). */
     static final int DEFAULT_REPLY_TOKENS = 768, MAX_REPLY_TOKENS = EngineSetup.REPLY_ROOM;
     private static final String TAG = "TFConnect";
@@ -41,7 +51,28 @@ final class ConnectServer {
     /** Called after each answer (Server mode updates its notification). */
     volatile Runnable onServed;
 
-    ConnectServer(Context c) { app = c.getApplicationContext(); }
+    // Service lifecycle calls are serialized on the main thread. Both services share one port.
+    private static ConnectServer instance;
+    private static int owners;
+
+    static ConnectServer acquire(Context c) {
+        if (instance == null) instance = new ConnectServer(c);
+        owners++;
+        return instance;
+    }
+
+    static void release() {
+        if (--owners == 0) {
+            instance.stop();
+            instance = null;
+        }
+    }
+
+    private ConnectServer(Context c) { app = c.getApplicationContext(); }
+
+    // One generation plus capacity for health checks and short requests. Never queue open sockets.
+    private static final ThreadPoolExecutor CALLS = new ThreadPoolExecutor(
+            0, 8, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> new Thread(r, "tf-connect-call"));
 
     synchronized boolean running() { return socket != null && !socket.isClosed(); }
 
@@ -51,14 +82,25 @@ final class ConnectServer {
         stop();
         onNetwork = network;
         ServerSocket s = new ServerSocket();
-        s.setReuseAddress(true);
-        s.bind(new java.net.InetSocketAddress(network ? InetAddress.getByName("0.0.0.0") : InetAddress.getByName("127.0.0.1"), PORT), 8);
+        try {
+            s.setReuseAddress(true);
+            s.bind(new java.net.InetSocketAddress(network ? InetAddress.getByName("0.0.0.0") : InetAddress.getByName("127.0.0.1"), PORT), 8);
+        } catch (IOException e) {
+            s.close();
+            throw e;
+        }
         socket = s;
         acceptor = new Thread(() -> {
             while (!s.isClosed()) {
                 try {
                     Socket client = s.accept();
-                    new Thread(() -> serve(client), "tf-connect-call").start();
+                    try {
+                        CALLS.execute(() -> serve(client));
+                    } catch (RejectedExecutionException full) {
+                        try (Socket rejected = client) {
+                            rejected.getOutputStream().write(ConnectHttp.error(503, "server_error", "Too many connections."));
+                        }
+                    }
                 } catch (IOException e) {
                     if (!s.isClosed()) Log.w(TAG, "accept: " + e.getMessage());
                 }
@@ -79,12 +121,14 @@ final class ConnectServer {
         try (Socket c = client) {
             c.setSoTimeout(15000);
             boolean remote = !c.getInetAddress().isLoopbackAddress();
-            // Another device: only while Server mode is on, only from this phone's own Wi-Fi or Ethernet network,
-            // never from mobile data or the internet.
-            if (remote && !(onNetwork && ServerMode.on(app) && ConnectHttp.isLocalNetwork(c.getInetAddress())
-                    && ServerMode.arrivedOnLocalNetwork(app, c.getLocalAddress()))) {
+            // Another device: only while Server mode is on, only from this phone's own Wi-Fi or Ethernet network or,
+            // with Allow Tailscale on, the user's Tailscale network; never from mobile data or the internet.
+            boolean lan = ConnectHttp.isLocalNetwork(c.getInetAddress())
+                    && ServerMode.arrivedOnLocalNetwork(app, c.getLocalAddress());
+            boolean tailnet = ServerMode.arrivedOnTailscale(app, c.getInetAddress(), c.getLocalAddress());
+            if (remote && !(onNetwork && ServerMode.on(app) && (lan || tailnet))) {
                 Log.i(TAG, "refused " + c.getInetAddress().getHostAddress() + " on " + c.getLocalAddress().getHostAddress()
-                        + ": not from this phone's Wi-Fi network, or Server mode is off");
+                        + ": not from this phone's Wi-Fi or Tailscale network, or Server mode is off");
                 return;
             }
             OutputStream out = c.getOutputStream();
@@ -125,7 +169,7 @@ final class ConnectServer {
         long created = System.currentTimeMillis() / 1000;
         if (req.path.equals("/v1/models")) {
             if (!req.method.equals("GET")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
-            out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + MODEL_ID
+            out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + modelId(app)
                     + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\"}]}"));
             return;
         }
@@ -209,10 +253,13 @@ final class ConnectServer {
         int[] pieces = {0};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
-        if (stream) out.write(ConnectHttp.STREAM_HEAD);
+        ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
         Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
         final int replyTokens = maxTokens;
-        boolean ran = EngineBridge.tryGenerate(model, sent.toString(),
+        boolean ran = false;
+        String failed = null;
+        try {
+            ran = EngineBridge.tryGenerate(model, sent.toString(),
                 () -> EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens), delta -> {
             if (gone.get()) return;
             // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
@@ -226,6 +273,7 @@ final class ConnectServer {
             // replies until we know whether to emit content or a structured tool call.
             if (stream && !tools.enabled() && !piece.isEmpty()) {
                 try {
+                    events.start();
                     out.write(ConnectHttp.event(chunk(id, created, piece, null)));
                     out.flush();
                 } catch (IOException e) {
@@ -235,35 +283,33 @@ final class ConnectServer {
                 }
             }
         });
+        } catch (RuntimeException e) {
+            // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
+            Log.w(TAG, "engine: " + e.getMessage());
+            failed = "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
+        }
+        if (gone.get()) return;
         if (!ran) {
-            String message = "The model is answering another question. Try again in a moment.";
-            if (stream) {
-                out.write(ConnectHttp.event("{\"error\":{\"message\":" + ConnectHttp.quote(message) + ",\"type\":\"server_error\"}}"));
-                out.write(ConnectHttp.DONE);
-            } else {
-                out.write(ConnectHttp.error(503, "server_error", message));
-            }
+            String message = failed != null ? failed : "The model is answering another question. Try again in a moment.";
+            if (stream) events.fail(message);
+            else out.write(ConnectHttp.error(503, "server_error", message));
             return;
         }
         if (pieces[0] > 1) lastTokensPerSecond = (pieces[0] - 1) / ((System.nanoTime() - firstPieceNs[0]) / 1e9);
         served++;
         Runnable r = onServed;
         if (r != null) r.run();
-        if (gone.get()) return;
         String finish = pieces[0] >= maxTokens ? "length" : "stop";
         JSONObject call = tools.enabled() && finish.equals("stop") ? tools.parse(text.toString()) : null;
         if (call != null) finish = "tool_calls";
         if (tools.required && call == null && finish.equals("stop")) {
             String message = "The model did not produce the required function call.";
-            if (stream) {
-                out.write(ConnectHttp.event("{\"error\":{\"message\":" + ConnectHttp.quote(message) + ",\"type\":\"server_error\"}}"));
-                out.write(ConnectHttp.DONE);
-            } else {
-                out.write(ConnectHttp.error(500, "server_error", message));
-            }
+            if (stream) events.fail(message);
+            else out.write(ConnectHttp.error(500, "server_error", message));
             return;
         }
         if (stream) {
+            events.start();
             if (call != null) {
                 out.write(ConnectHttp.event(event(id, created, ConnectTools.assistantCall(call, true), null)));
             } else if (tools.enabled()) {
@@ -274,7 +320,7 @@ final class ConnectServer {
         } else {
             String message = call != null ? ConnectTools.assistantCall(call, false)
                     : "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(text.toString()) + "}";
-            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + MODEL_ID
+            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
                     + "\",\"choices\":[{\"index\":0,\"message\":" + message + ",\"finish_reason\":\"" + finish
                     + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
@@ -282,12 +328,12 @@ final class ConnectServer {
         Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
     }
 
-    private static String chunk(String id, long created, String delta, String finish) {
+    private String chunk(String id, long created, String delta, String finish) {
         return event(id, created, delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}", finish);
     }
 
-    private static String event(String id, long created, String delta, String finish) {
-        return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + MODEL_ID
+    private String event(String id, long created, String delta, String finish) {
+        return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + modelId(app)
                 + "\",\"choices\":[{\"index\":0,\"delta\":" + delta
                 + ",\"finish_reason\":" + (finish == null ? "null" : "\"" + finish + "\"") + "}]}";
     }

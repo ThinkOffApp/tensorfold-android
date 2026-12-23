@@ -17,7 +17,7 @@ import java.util.List;
 final class ModelSpec {
     /** The engine family that runs the model; the native engine is asked by this name. */
     final String id;
-    final String label;
+    volatile String label;
     final String dirName;
     final String manifestAsset;
     /** The native engine in this build runs it. A model without one is listed only for testing (see offered). */
@@ -25,7 +25,11 @@ final class ModelSpec {
     /** One line for the start screen: size class, weight format. */
     final String summary;
 
-    private ModelSpec(String id, String label, String summary, String dirName, String manifestAsset, boolean engineReady) {
+    /** One line for the model selector: what to pick it for. */
+    final String goodFor;
+
+    private ModelSpec(String id, String label, String summary, String dirName, String manifestAsset, boolean engineReady, String goodFor) {
+        this.goodFor = goodFor;
         this.summary = summary;
         this.id = id;
         this.label = label;
@@ -34,30 +38,90 @@ final class ModelSpec {
         this.engineReady = engineReady;
     }
 
-    static final ModelSpec QWEN4 = new ModelSpec("qwen4", "Qwen4-35B-A3B", "35B MoE · NVFP4", "model", "qwen4.manifest.json", true);
-    /** Inkling 2 Mini in EXL3 3.1 bpw (turboderp's sc_3.10bpw): 11.1 GB. The Vulkan engine for it is being built. */
+    static final ModelSpec QWEN4 = new ModelSpec("qwen4", "Qwen4-35B-A3B", "35B MoE · NVFP4", "model", "qwen4.manifest.json", true,
+            "Knows and reasons the most. For Canvas, code and hard questions.");
+    /** Inkling 2 Mini in EXL3 3.1 bpw (turboderp's sc_3.10bpw): 11.1 GB, experts read from storage into a cache.
+     * Not offered yet: on the S26 (17 Dec 2026) it reads 4 to 5 tokens a second and its replies came out empty. */
     static final ModelSpec INKLING2_EXL3 = new ModelSpec("inkling2-exl3", "Inkling 2 Mini (EXL3)",
             "Inkling 2 Mini MoE · EXL3 3.1 bits", "inkling2-exl3",
-            "inkling2-exl3.manifest.json", false);
+            "inkling2-exl3.manifest.json", false,
+            "Another strong model, a much smaller download than Qwen4. Slower on this phone.");
 
-    private static final List<ModelSpec> ALL = Collections.unmodifiableList(Arrays.asList(QWEN4, INKLING2_EXL3));
+    /**
+     * A second Qwen4 from the model list the user added in Settings (ModelList.add): the same engine, a folder of its
+     * own, no bundled manifest. It is offered only while that list, or the phone, has one; its label is the list's.
+     */
+    static final ModelSpec QWEN4_ADDED = new ModelSpec("qwen4-listed", "Qwen4 from your list",
+            "35B MoE · NVFP4 · from your model list", "model-listed", null, true, "From the model list you added in Settings.");
+
+    /**
+     * MiniCPM5-2B (OpenBMB, Apache 2.0): a dense 2B model, published as LlamaForCausalLM in BF16 (5.0 GB). The Vulkan
+     * engine keeps every weight on the GPU and quantizes it to 8 bits while loading (about 2.4 GB).
+     */
+    static final ModelSpec MINICPM5_2B = new ModelSpec("minicpm5-2b", "MiniCPM5-2B",
+            "2B dense · 8-bit on the phone", "minicpm5-2b", "minicpm5-2b.manifest.json", true,
+            "Small. For short questions and everyday text.");
+    /**
+     * LFM3-1.7B (Liquid AI, LFM Open License v1.0): a dense 1.7B hybrid of short convolutions and attention, BF16
+     * (3.5 GB), every weight on the GPU in 8 bits like MiniCPM5-2B. Its licence travels with the download.
+     */
+    static final ModelSpec LFM3_1_7B = new ModelSpec("lfm3-1.7b", "LFM3-1.7B",
+            "1.7B dense · 8-bit on the phone", "lfm3-1.7b", "lfm3-1.7b.manifest.json", true,
+            "The smallest download. For short questions and quick drafts.");
+
+    /**
+     * MiniCPM5-15B-A2.5B (OpenBMB, Apache 2.0): a mixture of experts, 160 a layer with 16 in use, its experts in NVFP4
+     * (10.5 GB). Experts are read from storage into a cache like Qwen4's; the other weights are kept in 8 bits.
+     */
+    static final ModelSpec MINICPM5_15B = new ModelSpec("minicpm5-15b", "MiniCPM5-15B",
+            "15B MoE · NVFP4 experts", "minicpm5-15b", "minicpm5-15b.manifest.json", true,
+            "In between: knows more than the small ones, a smaller download than Qwen4.");
+    /** Its converted files are on Hugging Face since 17 Dec 2026. false: it shows only on a phone that has them. */
+    private static final boolean MINICPM5_15B_PUBLISHED = true;
+
+    private static final List<ModelSpec> ALL = Collections.unmodifiableList(
+            Arrays.asList(LFM3_1_7B, MINICPM5_2B, MINICPM5_15B, INKLING2_EXL3, QWEN4, QWEN4_ADDED));
+
+    /** Runs on the Qwen4 engine, with its modes, packed experts and draft head. */
+    boolean isQwen4() {
+        return this == QWEN4 || this == QWEN4_ADDED;
+    }
+
+    /**
+     * Gets the phone control tools. Qwen4 only: in a test on the Mac (17 Dec 2026) MiniCPM5-2B set a timer when asked
+     * for dark mode and MiniCPM5-15B said it can't. Direct commands ("open Settings") need no model and always work.
+     */
+    boolean worksPhone() {
+        return isQwen4();
+    }
 
     private static final String PREFS = "tf.model";
     private static final String PREF_SELECTED = "selected";
     /** Test switch (debug builds): list models whose engine is not in this build yet, to try downloads and the menu. */
     static final String PREF_SHOW_UNREADY = "show_unready";
 
-    /** Every model this build knows, in menu order. */
+    /** Every model this build knows, in menu order: smallest first. */
     static List<ModelSpec> all() {
         return ALL;
     }
 
-    /** The models the menu offers: those this build's engine runs, plus the rest when the test switch is on. */
+    /** The models the menu offers: the app's own, plus the one from the user's list when there is one. */
     static List<ModelSpec> offered(Context c) {
+        List<ModelSpec> out = own(c);
+        if (ModelList.addedManifest(c) != null) out.add(QWEN4_ADDED);
+        return out;
+    }
+
+    /** The app's own models: those this build's engine runs, plus the rest when the test switch is on. */
+    static List<ModelSpec> own(Context c) {
         boolean all = (c.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
                 && c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_SHOW_UNREADY, false);
         java.util.ArrayList<ModelSpec> out = new java.util.ArrayList<>();
-        for (ModelSpec s : ALL) if (s.engineReady || all) out.add(s);
+        for (ModelSpec s : ALL) {
+            if (s == QWEN4_ADDED || !(s.engineReady || all)) continue;
+            if (s == MINICPM5_15B && !MINICPM5_15B_PUBLISHED && s.bytesOnPhone(c) == 0) continue;
+            out.add(s);
+        }
         return out;
     }
 
@@ -85,6 +149,21 @@ final class ModelSpec {
 
     static void select(Context c, ModelSpec s) {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(PREF_SELECTED, s.id).apply();
+    }
+
+    /** Deletes the model's files, those in its subfolders too. */
+    void deleteFiles(Context c) {
+        File d = dir(c);
+        if (d != null) deleteInside(d);
+    }
+
+    private static void deleteInside(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) deleteInside(f);
+            f.delete();
+        }
     }
 
     /** The model's folder, or null while external storage is unavailable. */

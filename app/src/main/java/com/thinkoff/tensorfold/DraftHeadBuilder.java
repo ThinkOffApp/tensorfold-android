@@ -51,10 +51,13 @@ final class DraftHeadBuilder {
         for (int i = 0; i < 126; i++) FP8_MIDS[i] = 0.5f * (FP8_LUT[i] + FP8_LUT[i + 1]);
     }
 
-    /** True when the draft head is already there with the expected size. */
+    /**
+     * True when the draft head is already there with the expected size. The file's header holds the source folder's
+     * name, so a copy made by the Python tool (the iPhone's, 453266984 bytes) differs by a few bytes there.
+     */
     static boolean present(File modelDir) {
         File f = new File(modelDir, FILE_NAME);
-        return f.isFile() && f.length() == expectedSize();
+        return f.isFile() && Math.abs(f.length() - expectedSize()) < 1024;
     }
 
     /** Size of the file for Qwen4-35B-A3B (E=256, D=2048, MI=512), header included. */

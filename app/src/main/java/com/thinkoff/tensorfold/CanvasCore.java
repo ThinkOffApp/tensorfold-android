@@ -10,6 +10,24 @@ import java.util.regex.Pattern;
  * as an .html file (its name and footer).
  */
 final class CanvasCore {
+    private static final java.util.regex.Pattern REMARK = java.util.regex.Pattern.compile("(?i)^\\W*(?:(?:ok(?:ay)?|well|so|oh|ah|hmm+|haha+|lol|wow|yes|yeah|no|nice|cool|great|thanks|thank you|love it|"
+            + "i love|beautiful|cute|awesome|amazing|perfect|good|funny|that'?s|that is|it'?s|it is|this is|what a|so))\\b");
+    private static final java.util.regex.Pattern MAKE = java.util.regex.Pattern.compile("(?i)\\b(?:make|build|create|draw|write|code|"
+            + "show|simulate|animate|add|change|turn|put|give|game|page|app|chart|plot|graph|visuali[sz]e|generate|program|"
+            + "explain)\\b");
+
+    /**
+     * A remark, not a request: "That's a special cat", "Okay well that's a pretty special cat". With Canvas on it is
+     * answered in words, not with an HTML page (19 Dec 2026: MiniCPM answered a compliment with code). "please"
+     * does not make it a request for a page: "that's wonderful please take a screenshot" got a page too.
+     */
+    static boolean isRemark(String prompt) {
+        if (prompt == null) return false;
+        String p = prompt.trim();
+        if (p.isEmpty() || p.split("\\s+").length > 20) return false;
+        return REMARK.matcher(p).find() && !MAKE.matcher(p).find();
+    }
+
     private CanvasCore() {}
 
     /** One-tap changes offered under a reply with a page: each is sent as the next message, as if typed. */

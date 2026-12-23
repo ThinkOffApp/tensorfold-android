@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/ThinkOffApp/TensorFold",
-  "branch": "android-0.4.3 (public; the engine of 0.4.3 and 0.4.4)",
-  "commit": "98508fb8128ff7d9c099e75bd70455604e12c557",
+  "branch": "android-0.6",
+  "commit": "a9e3f7a7b8357f000118165fce48bf8b7e7d6bed",
   "zig_version": "0.17.0",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_android_lib.sh)",
@@ -12,6 +12,6 @@
     "tf_chat_stop"
   ],
   "npu_library": "libhmx_prefill_skel.so (vulkan_m1/hmx/build_skel.sh: MIT kernels adapted from llama.cpp ggml-hexagon, no Qualcomm SDK source compiled in; built with Hexagon SDK 6.7 tools, v81)",
-  "library_sha256": "b54c409147a4bc41c8227b05ee8a2b97d3efcaefe45fb4388267c462536e9dfb",
-  "note": "0.5 keeps the 0.4.4 engine: bb382e568 (local/vk-045-decode) gave reasoning-only replies in Fast mode on the Fold8 on 14 Dec 2026 and was not qualified on a phone. The library is byte-identical to Play release 9 (0.4.4)."
+  "library_sha256": "d219022735010c037323b373246967a0931742cd539f4c9f6f25082af7f8e1d7",
+  "note": "One library, five models: Qwen4 (engine and shaders of 0.5), MiniCPM5-2B and LFM3-1.7B in 8 bits (vk_dense.zig), MiniCPM5-15B-A2.5B with NVFP4 experts (vk_minicpm5.zig) and Inkling 2 Mini in EXL3 (vk_inkling2.zig)."
 }

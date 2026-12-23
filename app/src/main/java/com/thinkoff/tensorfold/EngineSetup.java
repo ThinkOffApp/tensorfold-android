@@ -11,9 +11,30 @@ import android.system.Os;
 final class EngineSetup {
     private EngineSetup() {}
 
-    /** The chat screen's preferences (Activity.getPreferences uses the activity's class name). */
-    static SharedPreferences prefs(Context c) {
-        return c.getSharedPreferences("ChatActivity", Context.MODE_PRIVATE);
+    private static final String CHAT_PREFS = "ChatActivity", MERGED = "merged_chat_prefs";
+
+    /**
+     * The chat screen's preferences, one file for the chat, Connect and the engine (ChatActivity.getPreferences
+     * returns this too). Until 0.5 the chat used Activity.getPreferences, which names its file after the class: that
+     * is "ChatActivity" only when the app id is also the class's package. In the Play app it isn't, so Connect never
+     * saw the GPU check and Fast Mode off did nothing. What the chat saved there is taken over once, and wins.
+     */
+    static synchronized SharedPreferences prefs(Context c) {
+        SharedPreferences p = c.getSharedPreferences(CHAT_PREFS, Context.MODE_PRIVATE);
+        String cls = ChatActivity.class.getName();
+        if (cls.startsWith(c.getPackageName() + ".") || p.getBoolean(MERGED, false)) return p;
+        SharedPreferences.Editor e = p.edit();
+        for (java.util.Map.Entry<String, ?> old : c.getSharedPreferences(cls, Context.MODE_PRIVATE).getAll().entrySet()) {
+            String k = old.getKey();
+            Object v = old.getValue();
+            if (v instanceof Boolean) e.putBoolean(k, (Boolean) v);
+            else if (v instanceof Integer) e.putInt(k, (Integer) v);
+            else if (v instanceof Long) e.putLong(k, (Long) v);
+            else if (v instanceof Float) e.putFloat(k, (Float) v);
+            else if (v instanceof String) e.putString(k, (String) v);
+        }
+        e.putBoolean(MERGED, true).commit();
+        return p;
     }
 
     static boolean fastModeOn(Context c) {
@@ -27,14 +48,30 @@ final class EngineSetup {
 
     /** True when this install passed the chat's GPU check (or the user chose Try anyway in the chat). */
     static boolean gpuChecked(Context c) {
+        SharedPreferences p = prefs(c);
+        return "ok".equals(p.getString(gpuCheckKey(c), null)) || p.getBoolean(gpuOverrideKey(c), false);
+    }
+
+    /** Where this install's GPU verdict for the current model is kept. */
+    static String gpuCheckKey(Context c) {
         long installed = 0;
         try {
             installed = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
         } catch (Exception ignored) {
-            // Same fallback as the chat's own key.
+            // 0: one verdict for an install whose time cannot be read.
         }
-        SharedPreferences p = prefs(c);
-        return "ok".equals(p.getString("gpu_check@" + installed, null)) || p.getBoolean("gpu_check_override", false);
+        return "gpu_check@" + installed + checkedEngine(c);
+    }
+
+    /** "Try anyway", for the current model. */
+    static String gpuOverrideKey(Context c) {
+        return "gpu_check_override" + checkedEngine(c);
+    }
+
+    /** The small models run other GPU code than Qwen4, so each of them has a verdict of its own. */
+    private static String checkedEngine(Context c) {
+        ModelSpec m = ModelSpec.current(c);
+        return m.isQwen4() ? "" : "@" + m.id;
     }
 
     static String modelPath(Context c) {
@@ -46,12 +83,12 @@ final class EngineSetup {
 
     /**
      * Whether Fast Mode uses packed experts (the engine's experts_q2.bin, 10.4 GB next to the model). On unless
-     * Settings says otherwise (petrus, 13 Dec 2026): when the file is already there, or when the phone has room to
+     * Settings says otherwise (13 Dec 2026): when the file is already there, or when the phone has room to
      * build it. A phone without the room keeps reading the model files, and is asked again on the next start.
      */
     static boolean packOn(Context c) {
         // The packed 2-bit experts file is made from Qwen4's NVFP4 experts only.
-        if (ModelSpec.current(c) != ModelSpec.QWEN4) return false;
+        if (!ModelSpec.current(c).isQwen4()) return false;
         SharedPreferences p = prefs(c);
         if (p.contains("q2_pack")) return p.getBoolean("q2_pack", false);
         String dir = modelPath(c);
@@ -69,7 +106,9 @@ final class EngineSetup {
      * 5,415,595 KB with a 4096-token session against 5,488,030 KB with 2048 (13 Dec 2026, logs read). Speed with the
      * larger session is not measured yet.
      */
-    static final int MAX_CTX = 4096, MAX_REPLY = MAX_CTX, REPLY_ROOM = 2048;
+    // The engine refuses a reply limit over 2048 (VK_CHAT_ERROR InvalidSteps), so Canvas asks for 2048: with 4096 every
+    // Canvas message failed with "Engine error" on the Fold8 (16 Dec 2026, CLI run with the same settings).
+    static final int MAX_CTX = 4096, REPLY_ROOM = 2048, MAX_REPLY = REPLY_ROOM;
     /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
     private static final int PROMPT_CAP = 1792;
 
@@ -80,6 +119,20 @@ final class EngineSetup {
 
     static boolean npuChipKnown() {
         return android.os.Build.VERSION.SDK_INT >= 31 && "SM8850".equals(android.os.Build.SOC_MODEL);
+    }
+
+    private static int automaticCache = -1;
+
+    /** Once per run: a changed value makes the engine load again. 0 leaves it to the engine (16 GB phones). */
+    private static synchronized int automaticCacheMb(Context c) {
+        if (automaticCache < 0) {
+            android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+            ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+            automaticCache = mem.totalMem >= 13_500L << 20 ? 0
+                    : (int) Math.max(512, Math.min(3072, (mem.availMem >> 20) - 2200));
+            android.util.Log.i("LF-F2F", "expert cache " + automaticCache + " MB, free " + (mem.availMem >> 20) + " MB");
+        }
+        return automaticCache;
     }
 
     static void apply(Context c, boolean fastMode, int maxTokens) {
@@ -115,6 +168,9 @@ final class EngineSetup {
             // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
             // on the next turn. From olekslev's PR #1.
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
+            // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android
+            // closed the app in the middle of a talk (16 Dec 2026, LOW_MEMORY).
+            if (cacheMb == 0) cacheMb = automaticCacheMb(c);
             if (cacheMb >= 256) Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
             else Os.unsetenv("TF_VK_CACHE_MB");
             // The NPU looks for its kernel library in the app's own native library folder first.

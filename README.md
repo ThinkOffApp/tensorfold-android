@@ -4,13 +4,15 @@
   <img src="app/src/main/res/drawable/thinkoff_heart.png" alt="ThinkOff logo" height="104">
 </p>
 
-<h1 align="center">TensorFold for Android</h1>
+<h1 align="center">LocalFrontier for Android</h1>
 
 <p align="center">
-  <strong>Offline voice and text chat for Android running Qwen4-35B-A3B (NVFP4) completely on device</strong>
+  <strong>Offline voice and text chat on Android. Choose from four AI models, up to Qwen4-35B, all running on the phone</strong><br>
+  Powered by TensorFold
 </p>
 
 <p align="center">
+  <a href="#models">Models</a> ·
   <a href="#measured-numbers">Measured Numbers</a> ·
   <a href="#build-from-source">Build from Source</a> ·
   <a href="#getting-the-model-onto-the-phone">Model</a> ·
@@ -19,7 +21,7 @@
 
 <p align="center">
   <strong>Three licences:</strong> the app in this repository (UI, voice, build scripts) is <a href="LICENSE">AGPL-3.0</a>.<br>
-  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/android-0.4.0">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository; its NPU kernels are MIT. <a href="#licences">Details</a>
+  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/android-0.6">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository; its NPU kernels are MIT. <a href="#licences">Details</a>
 </p>
 
 <p align="center">
@@ -29,29 +31,57 @@
 ---
 
 > [!NOTE]
-> **Preview release.** Measured on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra** only; no other phone
-> has been tried yet. The app runs the model on the phone's GPU through Vulkan (no CPU path). The numbers below
-> use the engine's speed settings (4-bit dense weights and two tokens per pass); see [Measured Numbers](#measured-numbers).
-> Version 0.4.0 adds **Fast mode**, which reads the prompt on the phone's NPU (Snapdragon Hexagon) instead of the GPU.
-> Version 0.4.1 adds a **GPU self-check**: before the first reply it asks the model one question with a known answer,
-> and if the phone's GPU gets it wrong the app says so instead of showing garbage. If replies look wrong, open
-> **Settings > Copy diagnostics** and paste the result into a GitHub issue: it lists the app version, phone, Android
-> version, chip, GPU driver build and the self-check's answer, and no chat text.
+> **Version 0.7, Bridges (preview).** Tested on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra**.
+> The app runs the models on the phone's GPU through Vulkan. Before the first reply it asks the model one question with
+> a known answer, and says so if the phone's GPU gets it wrong. Some phones fail that check: Galaxy S26+
+> ([#6](https://github.com/ThinkOffApp/tensorfold-android/issues/6)), OnePlus Ace 2 Pro
+> ([#5](https://github.com/ThinkOffApp/tensorfold-android/issues/5)) and REDMAGIC NX809J
+> ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
+> and paste the result into an issue. It contains no chat text.
 
-<p align="center">
-  <img src="docs/img/android-0.4.0.png" alt="TensorFold for Android 0.4.0 on a Galaxy Z Fold8: the model wrote a fireworks animation, shown live next to its code. Fast mode, best runs: Fold8 22.5 tok/s prompt reading and 15.1 tok/s writing; S26 Ultra 19.6 and 13.6 tok/s. Exact mode: Fold8 8.9 and 10.5, S26 Ultra 9.4 and 11.3 tok/s." width="100%">
-</p>
+**Get it:** download `LocalFrontier-0.7.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
 
-**Download:** [LocalFrontier-0.5.apk](https://github.com/ThinkOffApp/tensorfold-android/releases/latest) (release v0.5; same engine as 0.4.4).
+## Models
+
+Tap the model's name at the top of the chat to choose. Each card shows the size, what the model is good for and whether it
+is already on your phone. Switching starts a new chat; your earlier chats stay.
+
+| Model | Download | Good for | Writing speed on a Galaxy S26 Ultra |
+| --- | ---: | --- | ---: |
+| **LFM3-1.7B** | 3.5 GB | Short questions and quick drafts | 31.8 tok/s |
+| **MiniCPM5-2B** | 5.0 GB | Short questions and everyday text | 24.5 tok/s |
+| **MiniCPM5-15B-A2.5B** | 10.5 GB | More knowledge than the small ones | 10.1 tok/s |
+| **Qwen4-35B-A3B** | about 47 GB | The hardest questions, code, Canvas and tools | 7.8 tok/s, 13.6 at best |
+
+Measured on 17 December 2026 with the 0.6 engine alone, one short answer per model; Qwen4's best run is from 10 December.
+A token is a little less than a word. The small models are quick, but they get more facts wrong than Qwen4. Canvas and tools
+work with Qwen4 only.
 
 ### Quick Start
 
-1. **Check the phone:** 12 GB of RAM or more, about 49 GB of free storage, Vulkan 1.2 (tested on a Galaxy Z Fold8 and a
+1. **Check the phone:** 12 GB of RAM or more, Vulkan 1.2, and free storage for the model you choose: about 4 GB for the smallest, 49 GB for Qwen4 (tested on a Galaxy Z Fold8 and a
    Galaxy S26 Ultra).
-2. **Install the APK** from the release. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
-3. **Tap Download Model** in the app (about 47 GB, Wi-Fi only by default; it resumes after a pause).
-4. **Optional:** turn on **Fast mode** in Settings. On Snapdragon phones with the newest Hexagon NPU (v81) it reads
+2. **Install the app** from the Google Play beta, or the APK you built. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
+3. **Choose a model** in the app and download it (Wi-Fi only by default; it resumes after a pause).
+4. **Optional, for Qwen4:** turn on **Fast mode** in Settings. On Snapdragon phones with the newest Hexagon NPU (v81) it reads
    prompts on the NPU; elsewhere it reads them on the GPU.
+
+### New in 0.7
+
+- **Bridges** (in the Google Play version): connect Google and Slack in Settings, and the model on your phone can use your
+  own accounts. Gmail: "search Gmail for my flight" finds the emails, and the model reads them on the phone. Calendar:
+  "add it to my calendar" adds the event. Drive: find and read your documents. Slack: search and read channels; a message
+  is sent only after you tap Send. The GitHub APK has no Google libraries, so it does not offer them.
+- Faster follow-ups: a follow-up question no longer makes the model read the whole chat again.
+- The voice no longer reads out code or web pages that the model writes into a reply.
+
+### New in 0.6
+
+- A model menu and three more models.
+- Web search with your own **Brave or Tavily** key. Off without a key; with one, the search words go to that service.
+- Your own model list: Settings can take the address of a list made by someone else. Off until you add one.
+- Answers appear at an even pace instead of in jumps.
+- Connect no longer refuses requests while the chat itself works ([#7](https://github.com/ThinkOffApp/tensorfold-android/issues/7)), and the app reconnects by itself if Android cuts the link to the AI chip.
 
 ## Demo Video
 
@@ -69,7 +99,7 @@ A Galaxy S26 Ultra, recorded on 9 Dec 2026: a short spoken chat, then in Canvas 
 ## TensorFold Connect: use the model from other apps and devices
 
 LocalFrontier shares its on-device model through an OpenAI-compatible API, so other software can use a
-35-billion-parameter model without the cloud:
+model of up to 35 billion parameters without the cloud:
 
 - **Connect:** other apps on the same phone ask once, the user taps Allow, and they get their own key for
   `http://127.0.0.1:8765/v1`.
@@ -81,7 +111,7 @@ on the **[TensorFold Connect page](connect/README.md)**.
 
 ## How It Works
 
-No server and no cloud calls: the 35B language model, speech recognition and spoken replies all run on the phone.
+No server and no cloud calls: the language models, speech recognition and spoken replies all run on the phone.
 
 - **Flash-streamed 35B engine:** the model is about 47 GB, far more than the phone's memory. The always-loaded weights
   stay in memory; of the mixture-of-experts layers only the experts the model picks for each token are read from the
@@ -108,6 +138,9 @@ No server and no cloud calls: the 35B language model, speech recognition and spo
 ---
 
 ## Measured Numbers
+
+The speeds of all four models in 0.6 are in the [Models](#models) table. **Qwen4's best single writing run** on the S26 Ultra in Fast mode is
+**13.6 tok/s**. The tables below are the detailed Qwen4 measurements of version 0.4.0; prompt reading has become faster since then and has not been measured again for this page.
 
 ### 0.4.0 Fast mode on both phones (10 December 2026)
 
@@ -201,8 +234,8 @@ it the app still builds and Fast mode reads prompts on the GPU.
 export ANDROID_HOME=...          # Android SDK
 export ANDROID_NDK_HOME=...      # NDK 27.2
 export ZIG=...                   # Zig 0.17.0
-git clone -b android-0.4.0 https://github.com/ThinkOffApp/TensorFold ../TensorFold
-git -C ../TensorFold checkout e0150fd557c4902a767e429ef53cc2d96cf357ea   # the commit in engine-pin.json
+git clone -b android-0.6 https://github.com/ThinkOffApp/TensorFold ../TensorFold
+git -C ../TensorFold checkout a9e3f7a7b8357f000118165fce48bf8b7e7d6bed   # the commit in engine-pin.json
 export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
 sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
 # optional, Fast mode on the NPU: needs the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
@@ -229,8 +262,8 @@ sh scripts/test-voice-text.sh
 
 ### In the app (default)
 
-Open the app and tap **Download Model**. It needs 47 GB free for the model (43.7 GiB), 0.45 GB for the draft
-head and 1 GB of margin. It:
+Open the app, choose a model and tap **Download**. The steps below are for Qwen4, which needs 47 GB free for the model
+(43.7 GiB), 0.45 GB for the draft head and 1 GB of margin. The other models work the same way, without a draft head. The app:
 
 - downloads the files of [`RadixArk/Qwen4-35B-A3B-NVFP4`](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4)
   at the revision pinned in `app/src/main/assets/qwen4.manifest.json`, and checks each file's SHA-256;
@@ -274,9 +307,10 @@ Three licences apply to the code that ends up on the phone (the model has its ow
 | Part | Licence | Where it lives |
 | --- | --- | --- |
 | **The app** (UI, voice, build scripts) | **AGPL-3.0-only** | This repository, [`LICENSE`](LICENSE) |
-| **The TensorFold engine** (runs the model) | **Apache License 2.0** | [ThinkOffApp/TensorFold](https://github.com/ThinkOffApp/TensorFold/tree/android-0.4.0), a fork of [ashhart/TensorFold](https://github.com/ashhart/TensorFold) |
+| **The TensorFold engine** (runs the model) | **Apache License 2.0** | [ThinkOffApp/TensorFold](https://github.com/ThinkOffApp/TensorFold/tree/android-0.6), a fork of [ashhart/TensorFold](https://github.com/ashhart/TensorFold) |
 | **The NPU kernels** (`libhmx_prefill_skel.so`, Fast mode) | MIT, adapted from [llama.cpp](https://github.com/ggml-org/llama.cpp) `ggml-hexagon`, notice kept | In the engine repository, `vulkan_m1/hmx/`. No Qualcomm SDK source is compiled in |
 | **The model** (`Qwen4-35B-A3B-NVFP4`) | Apache License 2.0, by its authors | [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4), downloaded separately, never stored here |
+| **LFM3-1.7B, MiniCPM5-2B, MiniCPM5-15B** | Their authors' licences, shown in the app | Hugging Face, downloaded separately, never stored here |
 | **Names and logos** | Not licensed | [`TRADEMARKS.md`](TRADEMARKS.md) |
 
 The app code in this repository (everything under `app/`, `scripts/` and `tests/`, and the build files) is licensed
@@ -299,4 +333,4 @@ Not covered by that licence:
 
 Pull requests, bug reports and suggestions are welcome. Contributions to this repository are accepted under the
 repository's licence, AGPL-3.0-only. Changes to the engine itself belong in the
-[engine repository](https://github.com/ThinkOffApp/TensorFold/tree/android-0.4.0).
+[engine repository](https://github.com/ThinkOffApp/TensorFold/tree/android-0.6).

@@ -6,8 +6,9 @@ import java.util.List;
 
 /**
  * The empty chat's starters: each shows something a cloud chatbot can't (a live page made on the phone, a private
- * question answered on the phone) and opens the mode it needs. The same wording as the iPhone app; this app has no
- * file attach, so "Ask privately" is a private question in plain words instead of the iPhone's document question.
+ * question answered on the phone) and opens the mode it needs. The same wording as the iPhone app, for advanced users
+ * (16 Dec 2026: the thank-you note had to go); this app has no file attach, so "Ask privately" is a private
+ * question in plain words instead of the iPhone's contract question.
  * The fourth, "Today", is one of 30 prompts picked by the day of the year (the iPhone's DailyStarter list).
  */
 final class Starters {
@@ -29,11 +30,13 @@ final class Starters {
     }
 
     static final List<Starter> FIXED = List.of(
-            new Starter("Make", "📝",
-                    "Build me a packing list for a weekend in Helsinki, with boxes I can tick.", Action.CANVAS),
-            new Starter("Play", "🎆", "Make fireworks I can launch by tapping.", Action.CANVAS),
+            new Starter("Build", "🔨", "Build Tetris with touch controls, levels and a high score.", Action.CANVAS),
+            // An ant farm, for the team's history (the first rooms were called Ant Farm).
+            new Starter("Simulate", "🐜",
+                    "Simulate an ant farm: ants dig tunnels, follow pheromone trails and carry food home.", Action.CANVAS),
             new Starter("Ask privately", "🔒",
-                    "Help me prepare questions for my doctor about a health worry.", Action.TEXT));
+                    "Check this SSH server config for security mistakes: PermitRootLogin yes, PasswordAuthentication yes, Port 22.",
+                    Action.TEXT));
 
     /** One "Today" prompt: a Canvas toy (canvas true) or a question in plain words. */
     static final class Daily {
@@ -48,36 +51,36 @@ final class Starters {
 
     /** The iPhone's DailyStarter.all, word for word and in the same order. */
     static final List<Daily> ALL = List.of(
-            new Daily("A snow globe I can shake by tapping.", true),
-            new Daily("Help me plan a calm morning routine.", false),
-            new Daily("A night sky where tapping makes shooting stars.", true),
-            new Daily("Give me three easy dinners from what is usually in a fridge.", false),
-            new Daily("A garden where flowers grow wherever I touch.", true),
-            new Daily("Help me write a kind message to a friend I have not called in a while.", false),
-            new Daily("Bubbles I can pop, with a score.", true),
-            new Daily("Explain compound interest like I am twelve.", false),
-            new Daily("A lava lamp that changes colour when I tap.", true),
-            new Daily("Make me a 10-minute stretching plan for my desk.", false),
-            new Daily("A tiny piano with eight keys I can play.", true),
-            new Daily("Help me sort out my week: ask me what is on it first.", false),
-            new Daily("A fish tank where fish follow my finger.", true),
-            new Daily("Give me five questions to ask myself before a big decision.", false),
-            new Daily("A paint pad that draws rainbow lines.", true),
-            new Daily("Help me plan a cheap, fun weekend at home.", false),
-            new Daily("A countdown timer that ends in confetti.", true),
-            new Daily("Teach me one useful phrase in five languages.", false),
-            new Daily("A bouncing ball game where I keep the ball up.", true),
-            new Daily("Help me write a short thank-you note to a teacher.", false),
-            new Daily("Raindrops on a window that I can wipe away.", true),
-            new Daily("What is a simple way to start journaling?", false),
-            new Daily("A dice roller for two dice that shakes when I tap.", true),
-            new Daily("Plan a 20-minute walk that feels like an adventure.", false),
-            new Daily("A starfield I can fly through by holding the screen.", true),
-            new Daily("Help me say no politely to an extra task at work.", false),
-            new Daily("A memory game with six pairs of cards.", true),
-            new Daily("Give me a calming breathing exercise I can do now.", false),
-            new Daily("A clock that shows the time as growing circles.", true),
-            new Daily("Help me make a packing list for a day at the beach.", false));
+            new Daily("A double pendulum that shows chaos, with a fading trail.", true),
+            new Daily("Explain how a KV cache works and why it limits context length.", false),
+            new Daily("Conway's Game of Life I can draw on, with play, pause and step.", true),
+            new Daily("Write a Python script that finds duplicate files by SHA-256, with tests.", false),
+            new Daily("A Mandelbrot set I can zoom into by tapping.", true),
+            new Daily("Compare B-trees and LSM-trees: when would you pick each?", false),
+            new Daily("Bubble, merge and quick sort racing side by side on the same data.", true),
+            new Daily("Explain mixture-of-experts and why a 35B model can run on a phone.", false),
+            new Daily("A* pathfinding: I draw walls, it finds and animates the route.", true),
+            new Daily("Design a SQL schema for a library with loans and holds, with indexes.", false),
+            new Daily("A physics sandbox: tap to drop boxes and balls that collide and stack.", true),
+            new Daily("TCP versus QUIC: the real trade-offs, with numbers where you can.", false),
+            new Daily("A Web Audio synth with oscillator, filter and ADSR sliders.", true),
+            new Daily("Write an async Python scraper with rate limiting and retries.", false),
+            new Daily("The solar system with true orbital periods and a speed slider.", true),
+            new Daily("Explain quantization (FP16, INT8, NVFP4) and what each costs in quality.", false),
+            new Daily("Fourier circles drawing a square wave, with a slider for the term count.", true),
+            new Daily("Show how a digital signature proves who sent a message, worked through.", false),
+            new Daily("Particles that flow like a fluid around my finger.", true),
+            new Daily("Find the bug: def avg(xs): return sum(xs) / len(xs)", false),
+            new Daily("A tiny neural net learning XOR, drawing its decision boundary live.", true),
+            new Daily("Write a regex for IPv4 addresses and test it on tricky cases.", false),
+            new Daily("Voronoi diagram: colour each 4-pixel square by its nearest point; drag points by finger.", true),
+            new Daily("How does Signal's double ratchet protect old messages if a key leaks?", false),
+            new Daily("An L-system tree with sliders for angle, length and depth.", true),
+            new Daily("Explain the CAP theorem using a real outage as the example.", false),
+            new Daily("Snake that speeds up, with a high score kept between games.", true),
+            new Daily("Derive the variance of a sum of two correlated random variables.", false),
+            new Daily("A 3D wireframe cube and torus I can rotate by dragging.", true),
+            new Daily("Write a bash one-liner for the 10 largest files in a folder, then explain it.", false));
 
     /** The prompt for the day of the year (1 to 366) of `day`, going round the list: the same all day. */
     static Daily pick(Calendar day, List<Daily> list) {

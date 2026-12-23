@@ -1,0 +1,22 @@
+{
+  "version": "0.6",
+  "title": "What's new in LocalFrontier 0.6",
+  "items": [
+    {
+      "title": "Choose your model",
+      "text": "Tap the model's name at the top. Each one shows its size, what it is good for and whether it is on your phone."
+    },
+    {
+      "title": "Two small models",
+      "text": "LFM3-1.7B (3.5 GB) and MiniCPM5-2B (5.0 GB) download sooner and need far less space and memory. They know less than Qwen4 and get more facts wrong."
+    },
+    {
+      "title": "One in between",
+      "text": "MiniCPM5-15B (10.5 GB) knows more than the small ones and is a much smaller download than Qwen4."
+    },
+    {
+      "title": "A new chat for each switch",
+      "text": "Switching models starts a new chat. Your earlier ones stay in your chats, and every model stays on your phone until you delete it."
+    }
+  ]
+}
