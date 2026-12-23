@@ -106,6 +106,26 @@ final class ConnectHttp {
         return response(status, "{\"error\":{\"message\":" + quote(message) + ",\"type\":" + quote(type) + "}}");
     }
 
+    /** Commit HTTP 200 only after admission. Once a stream starts, failures must stay in the event stream. */
+    static final class StreamReply {
+        private final java.io.OutputStream out;
+        private boolean started;
+        StreamReply(java.io.OutputStream out) { this.out = out; }
+        void start() throws IOException {
+            if (started) return;
+            out.write(STREAM_HEAD);
+            started = true;
+        }
+        void fail(String message) throws IOException {
+            if (!started) {
+                out.write(error(503, "server_error", message));
+                return;
+            }
+            out.write(event("{\"error\":{\"message\":" + quote(message) + ",\"type\":\"server_error\"}}"));
+            out.write(DONE);
+        }
+    }
+
     static final byte[] STREAM_HEAD = ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
             + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8);
     static final byte[] DONE = "data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8);
@@ -156,6 +176,18 @@ final class ConnectHttp {
         if (a.isLoopbackAddress() || a.isLinkLocalAddress() || a.isSiteLocalAddress()) return true;
         byte[] b = a.getAddress();
         return b.length == 16 && (b[0] & 0xfe) == 0xfc;
+    }
+
+    /**
+     * A Tailscale address: IPv4 100.64.0.0/10 or IPv6 fd7a:115c:a1e0::/48. Mobile carriers use 100.64/10 too, so this alone
+     * proves nothing: Server mode also checks that the connection arrived on this phone's own Tailscale address.
+     */
+    static boolean isTailscale(java.net.InetAddress a) {
+        if (a == null) return false;
+        byte[] b = a.getAddress();
+        if (b.length == 4) return (b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64;
+        return b.length == 16 && (b[0] & 0xff) == 0xfd && (b[1] & 0xff) == 0x7a && (b[2] & 0xff) == 0x11
+                && (b[3] & 0xff) == 0x5c && (b[4] & 0xff) == 0xa1 && (b[5] & 0xff) == 0xe0;
     }
 
     /** Compares two keys in time that does not depend on where they differ. */

@@ -520,4 +520,36 @@ final class RoomTalkCore {
         }
         return "";
     }
+
+    // ---- LocalFrontier Rooms phone link, pasted from the install's "Add a phone" page (RoomsScreen) ----
+
+    /** What a phone link carries. Null fields mean the link did not have them. */
+    static final class PhoneLink {
+        final String base, room, key;
+        PhoneLink(String base, String room, String key) { this.base = base; this.room = room; this.key = key; }
+    }
+
+    /** Parses localfrontier-rooms://v1?base=...&room=...&key=...; null when it is not such a link or lacks base or key. */
+    static PhoneLink parsePhoneLink(String text) {
+        if (text == null) return null;
+        String t = text.trim();
+        int at = t.indexOf("localfrontier-rooms://v1?");
+        if (at < 0) return null;
+        t = t.substring(at + ("localfrontier-rooms://v1?").length()).split("\\s")[0];
+        String base = null, room = null, key = null;
+        for (String part : t.split("&")) {
+            int eq = part.indexOf('=');
+            if (eq <= 0) continue;
+            String name = part.substring(0, eq), value;
+            try { value = java.net.URLDecoder.decode(part.substring(eq + 1), "UTF-8").trim(); }
+            catch (Exception e) { return null; }
+            if (name.equals("base")) base = value;
+            else if (name.equals("room")) room = value;
+            else if (name.equals("key")) key = value;
+        }
+        if (base == null || base.isEmpty() || key == null || key.isEmpty()) return null;
+        if (!base.startsWith("http://") && !base.startsWith("https://")) return null;
+        while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        return new PhoneLink(base, room == null || room.isEmpty() ? null : room, key);
+    }
 }

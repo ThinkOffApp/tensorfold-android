@@ -645,6 +645,7 @@ final class ModelDownloader {
         try (InputStream in = new FileInputStream(from); OutputStream out = new FileOutputStream(part)) {
             int n;
             while ((n = in.read(buf)) != -1 && !cancelled.get()) {
+                DownloadPolicy.checkChunk(f.size, written, n);
                 out.write(buf, 0, n);
                 written += n;
                 long now = System.currentTimeMillis();
@@ -666,6 +667,10 @@ final class ModelDownloader {
                                     int fileIdx, int fileCount, Listener listener) throws IOException {
         long existing = part.isFile() ? part.length() : 0L;
         if (existing == f.size) return;
+        if (existing > f.size) {
+            if (!part.delete()) throw new IOException("Could not discard oversized partial download");
+            existing = 0;
+        }
 
         HttpURLConnection conn = openFollowingRedirects(manifest.fileUrl(f), existing);
         activeConn = conn;
@@ -703,6 +708,7 @@ final class ModelDownloader {
                 int n;
                 while ((n = in.read(buf)) != -1) {
                     if (cancelled.get()) return;
+                    DownloadPolicy.checkChunk(f.size, written, n);
                     out.write(buf, 0, n);
                     written += n;
                     long now = System.currentTimeMillis();
@@ -729,9 +735,9 @@ final class ModelDownloader {
     }
 
     private HttpURLConnection openFollowingRedirects(String urlStr, long rangeStart) throws IOException {
-        String current = urlStr;
+        URL current = DownloadPolicy.https(null, urlStr);
         for (int hops = 0; hops < MAX_REDIRECTS; hops++) {
-            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            HttpURLConnection conn = (HttpURLConnection) current.openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
@@ -746,12 +752,20 @@ final class ModelDownloader {
                 conn.disconnect();
                 throw new IOException("paused");
             }
-            int code = conn.getResponseCode();
+            int code;
+            try {
+                code = conn.getResponseCode();
+            } catch (IOException e) {
+                conn.disconnect();
+                activeConn = null;
+                throw e;
+            }
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
+                activeConn = null;
                 if (loc == null || loc.isEmpty()) throw new IOException("Redirect without Location");
-                current = new URL(new URL(current), loc).toString();
+                current = DownloadPolicy.https(current, loc);
                 continue;
             }
             return conn;

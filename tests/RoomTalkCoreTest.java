@@ -142,6 +142,19 @@ public final class RoomTalkCoreTest {
         check("2026-12-15T20:00:09Z".equals(cur.sinceParam()), "cursor advances to m4 after processing");
         check(cur.historySnapshot().size() == 4, "history retains m1, m2, m3, m4 in order");
 
+        // LocalFrontier Rooms phone link from the install's Add a phone page.
+        RoomTalkCore.PhoneLink pl = RoomTalkCore.parsePhoneLink(
+                "localfrontier-rooms://v1?base=http%3A%2F%2Frooms.example.ts.net%3A3005%2F&room=thinkoff-development&key=antfarm_abc");
+        check(pl != null && pl.base.equals("http://rooms.example.ts.net:3005"), "phone link base decoded, trailing slash cut");
+        check(pl.room.equals("thinkoff-development") && pl.key.equals("antfarm_abc"), "phone link room and key");
+        RoomTalkCore.PhoneLink pasted = RoomTalkCore.parsePhoneLink(
+                "  Link: localfrontier-rooms://v1?base=http://10.0.0.5:3005&key=k1 copied ");
+        check(pasted != null && pasted.base.equals("http://10.0.0.5:3005") && pasted.room == null, "pasted with text around, no room");
+        check(RoomTalkCore.parsePhoneLink("localfrontier-rooms://v1?base=http://x:3005") == null, "no key refused");
+        check(RoomTalkCore.parsePhoneLink("localfrontier-rooms://v1?base=javascript:alert(1)&key=k") == null, "non-http base refused");
+        check(RoomTalkCore.parsePhoneLink("https://example.com/?base=http://x&key=k") == null, "other links refused");
+        check(RoomTalkCore.parsePhoneLink(null) == null, "null refused");
+
         System.out.println("RoomTalkCoreTest: " + passed + "/" + passed + " checks passed");
     }
 }

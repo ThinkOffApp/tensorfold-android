@@ -34,9 +34,47 @@ final class ServerMode {
 
     static boolean on(Context c) { return prefs(c).getBoolean("on", false); }
 
+    /** Also answer devices on the user's Tailscale network (off by default; the key is still needed). */
+    static boolean tailscale(Context c) { return prefs(c).getBoolean("tailscale", false); }
+
+    static void setTailscale(Context c, boolean on) { prefs(c).edit().putBoolean("tailscale", on).apply(); }
+
+    /** This phone's own Tailscale addresses: on a VPN network, in Tailscale's ranges. Empty when Tailscale is off. */
+    static List<InetAddress> tailscaleAddresses(Context c) {
+        List<InetAddress> out = new ArrayList<>();
+        ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return out;
+        for (Network n : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
+            LinkProperties lp = cm.getLinkProperties(n);
+            if (lp == null) continue;
+            for (LinkAddress la : lp.getLinkAddresses()) if (ConnectHttp.isTailscale(la.getAddress())) out.add(la.getAddress());
+        }
+        return out;
+    }
+
+    /**
+     * A caller on the user's Tailscale network: Allow Tailscale is on, the caller has a Tailscale address, and the
+     * connection arrived on this phone's own Tailscale address (so a carrier's 100.64 address on mobile data never counts).
+     */
+    static boolean arrivedOnTailscale(Context c, InetAddress remote, InetAddress local) {
+        if (!tailscale(c) || !ConnectHttp.isTailscale(remote) || local == null) return false;
+        for (InetAddress a : tailscaleAddresses(c)) if (a.equals(local)) return true;
+        return false;
+    }
+
+    /** The address to show for Tailscale: http://<Tailscale IPv4>:8765/v1, or null when Tailscale is off. */
+    static String tailscaleUrl(Context c) {
+        for (InetAddress a : tailscaleAddresses(c)) {
+            if (a instanceof Inet4Address) return "http://" + a.getHostAddress() + ":" + ConnectServer.PORT + "/v1";
+        }
+        return null;
+    }
+
     static void setOn(Context c, boolean on) {
         prefs(c).edit().putBoolean("on", on).apply();
-        Intent i = new Intent(c, ConnectService.class).setAction(on ? ACTION_START : ACTION_STOP);
+        Intent i = new Intent(c, ServerModeService.class).setAction(on ? ACTION_START : ACTION_STOP);
         if (on && Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
         else c.startService(i);
     }

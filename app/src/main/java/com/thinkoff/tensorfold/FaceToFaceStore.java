@@ -50,7 +50,7 @@ final class FaceToFaceStore {
         }
     }
 
-    /** Group mode waits for a later release (petrus, 17 Dec 2026): its button and settings are hidden and it stays off. */
+    /** Group mode waits for a later release (17 Dec 2026): its button and settings are hidden and it stays off. */
     static final boolean OFFERED = GroupEdition.OFFERED;
     /** The same as in LfChirp and FaceLinkSecure, which are not in every build. */
     static final int DEFAULT_CHIRP_ID = 2;

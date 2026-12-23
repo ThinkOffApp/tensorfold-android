@@ -67,6 +67,8 @@ final class PhoneControl {
 
     static void attach(java.util.function.Function<String, Boolean> takesLine) {}
 
+    static boolean copyToStory(Context c, String strokes, boolean modelLoaded) { return false; }
+
     static long settleMs(Context c, String partial) { return 0; }
 
     static void expect(Context c, android.content.Intent i) {}

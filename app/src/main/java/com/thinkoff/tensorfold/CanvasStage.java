@@ -24,10 +24,10 @@ import org.json.JSONObject;
 final class CanvasStage {
     private static final String PAGE = "file:///android_asset/stage.html";
     static final String AVATAR = "canvas_avatar", COLOR = "canvas_color", SHOW_CODE = "canvas_show_code";
-    /** The lobster's color, from the same list; orange by default (petrus, 16 Dec 2026). */
+    /** The lobster's color, from the same list; orange by default (16 Dec 2026). */
     static final String LOBSTER_COLOR = "canvas_lobster_color", LOBSTER_DEFAULT = "#ff8800";
     // Red, then the ThinkOff colors; yellow, orange and the greens are the ThinkOff app's thinkoff_yellow,
-    // thinkoff_orange, thinkoff_green_light and thinkoff_green (petrus, 16 Dec 2026). The iPhone has the same list.
+    // thinkoff_orange, thinkoff_green_light and thinkoff_green (16 Dec 2026). The iPhone has the same list.
     static final String[] COLORS = {"#ff1a1a", "#ff00ff", "#ff69b4", "#e6b8ff", "#ffdd00", "#ff8800", "#99dd00", "#55aa00"};
     static final String[] LABELS = {"Red", "Magenta", "Hot pink", "Lavender", "Yellow", "Orange", "Lime green", "Royal green"};
     private final Activity host;

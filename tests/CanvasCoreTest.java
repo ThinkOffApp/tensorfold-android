@@ -52,6 +52,14 @@ public final class CanvasCoreTest {
         check(CanvasCore.pickPage("<!DOCTYPE html><html><body><script>x()</script></body></html>").contains("x()"), "no fence");
         check(CanvasCore.pickPage("Just words, no page.") == null && !CanvasCore.onlyDrafts("Just words."), "no page");
         check(CanvasCore.pickPage("```python\nprint(1)\n```") == null, "python is not a page");
+        // Remarks get words, not a page (MiniCPM, 19 Dec 2026).
+        for (String r : new String[]{"That's a special cat", "Okay well that's a pretty special cat", "wow", "Nice!",
+                "haha that is funny", "it is beautiful", "Thanks", "Okay that's wonderful please take a screenshot"})
+            check(CanvasCore.isRemark(r), "remark: " + r);
+        for (String q : new String[]{"Make a game", "draw a dog", "That's nice, now make it a game", "Show me a clock",
+                "So can you add sound", "Build Tetris", "Simulate an ant farm", "", "it is a page about cats",
+                "How does gravity work"})
+            check(!CanvasCore.isRemark(q), "request: " + q);
         System.out.println("CanvasCoreTest ok");
     }
 

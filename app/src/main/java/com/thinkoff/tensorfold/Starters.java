@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * The empty chat's starters: each shows something a cloud chatbot can't (a live page made on the phone, a private
  * question answered on the phone) and opens the mode it needs. The same wording as the iPhone app, for advanced users
- * (petrus, 16 Dec 2026: the thank-you note had to go); this app has no file attach, so "Ask privately" is a private
+ * (16 Dec 2026: the thank-you note had to go); this app has no file attach, so "Ask privately" is a private
  * question in plain words instead of the iPhone's contract question.
  * The fourth, "Today", is one of 30 prompts picked by the day of the year (the iPhone's DailyStarter list).
  */
@@ -73,7 +73,7 @@ final class Starters {
             new Daily("Find the bug: def avg(xs): return sum(xs) / len(xs)", false),
             new Daily("A tiny neural net learning XOR, drawing its decision boundary live.", true),
             new Daily("Write a regex for IPv4 addresses and test it on tricky cases.", false),
-            new Daily("A Voronoi diagram that updates as I drag its points.", true),
+            new Daily("Voronoi diagram: colour each 4-pixel square by its nearest point; drag points by finger.", true),
             new Daily("How does Signal's double ratchet protect old messages if a key leaks?", false),
             new Daily("An L-system tree with sliders for angle, length and depth.", true),
             new Daily("Explain the CAP theorem using a real outage as the example.", false),

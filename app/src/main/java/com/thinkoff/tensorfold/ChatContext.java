@@ -34,6 +34,45 @@ final class ChatContext {
         return (narrow + 2) / 3 + wide;
     }
 
+    /**
+     * Where a trimmed chat starts (the index of its first message after the system message), kept at {@code from}, the
+     * last turn's start, while the chat still fits from there. The engine reuses what it read last turn only up to the
+     * first message that differs, so a start that moved by one turn each time made it read the whole chat again: 830
+     * tokens and 22.6 s before the first word on the Fold8 (21 Dec 2026). A new start leaves room for a few
+     * turns (three fifths of the budget), so it moves rarely. {@code from} 0 is no earlier start.
+     */
+    static int keepFrom(JSONArray history, int budget, int from) {
+        JSONObject sys = history.optJSONObject(0);
+        boolean hasSystem = sys != null && "system".equals(sys.optString("role"));
+        int first = hasSystem ? 1 : 0;
+        int sysTokens = hasSystem ? estimate(sys) : 0;
+        int[] tail = new int[history.length() + 1];
+        for (int i = history.length() - 1; i >= first; i--) tail[i] = tail[i + 1] + estimate(history.optJSONObject(i));
+        if (from <= first && sysTokens + tail[first] <= budget) return first;
+        if (from > first && from < history.length() && "user".equals(history.optJSONObject(from).optString("role"))
+                && sysTokens + tail[from] <= budget) return from;
+        int target = budget * 3 / 5;
+        int start = history.length();
+        for (int i = history.length() - 1; i >= first; i--) {
+            if (!"user".equals(history.optJSONObject(i).optString("role"))) continue;
+            if (sysTokens + tail[i] > target && start < history.length()) break;
+            start = i;
+            if (sysTokens + tail[i] > target) break;
+        }
+        return start < history.length() ? start : first;
+    }
+
+    /** The system message, then the chat from {@code start} on. */
+    static JSONArray from(JSONArray history, int start) {
+        JSONObject sys = history.optJSONObject(0);
+        boolean hasSystem = sys != null && "system".equals(sys.optString("role"));
+        if (start <= (hasSystem ? 1 : 0)) return history;
+        JSONArray out = new JSONArray();
+        if (hasSystem) out.put(sys);
+        for (int i = start; i < history.length(); i++) out.put(history.optJSONObject(i));
+        return out;
+    }
+
     /** The chat itself when it fits; otherwise a copy with the oldest turns left out (never the last one). */
     static JSONArray fit(JSONArray history, int budget) {
         int total = 0;

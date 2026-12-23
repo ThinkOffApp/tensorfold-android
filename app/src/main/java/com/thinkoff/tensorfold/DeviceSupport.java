@@ -36,21 +36,24 @@ final class DeviceSupport {
     static final int ADRENO_TESTED = 750;
     /** Below this an Adreno is a generation older than anything that ran (the 6xx series and before). */
     static final int ADRENO_TOO_OLD = 700;
+    /** The newest Adreno that has answered correctly so far. An Adreno 850 (Snapdragon 8 Elite Gen 6) gave wrong output in
+     *  a tester's report (nubia NX819J, Dec 2026), so newer chips get the untested warning before a download of tens of GB. */
+    static final int ADRENO_NEWEST_TESTED = 840;
     /** totalMem of an 8 GB phone reads about 7.2 to 7.6 GiB; below this it is a 6 GB phone or smaller. */
     static final long MIN_RAM_BYTES = 6_500L * 1024 * 1024;
-    /** Vulkan 1.1 (VK_API_VERSION_1_1), which the engine's shaders need. */
-    static final int VULKAN_1_1 = 0x00401000;
+    /** Vulkan 1.2 (VK_API_VERSION_1_2): the engine asks for it when it starts (vk_layer0.c). The check said 1.1, so a 1.1 phone passed (Mi 9T Pro, Android 10, 18 Dec 2026). */
+    static final int VULKAN_1_2 = 0x00402000;
 
     private static final Pattern ADRENO = Pattern.compile("Adreno[^0-9]*([0-9]{3})");
 
     static Verdict check(Context c) {
-        return ModelSpec.current(c).isQwen4() ? judge(GpuInfo.describe(), totalRam(c), hasVulkan11(c))
-                : judgeSmall(GpuInfo.describe(), totalRam(c), hasVulkan11(c));
+        return ModelSpec.current(c).isQwen4() ? judge(GpuInfo.describe(), totalRam(c), hasVulkan12(c))
+                : judgeSmall(GpuInfo.describe(), totalRam(c), hasVulkan12(c));
     }
 
     /** MiniCPM5-2B and LFM3-1.7B: run only on a Fold8 and an S26 Ultra so far (Adreno 840, 12 GB; 16 Dec 2026). */
-    static Verdict judgeSmall(String gpu, long ramBytes, boolean vulkan11) {
-        if (!vulkan11) return new Verdict(Level.TOO_OLD, "This phone doesn't report Vulkan 1.1, which the model's GPU code needs.");
+    static Verdict judgeSmall(String gpu, long ramBytes, boolean vulkan12) {
+        if (!vulkan12) return new Verdict(Level.TOO_OLD, "This phone doesn't report Vulkan 1.2, which the model's GPU code needs.");
         Matcher m = ADRENO.matcher(gpu == null ? "" : gpu);
         if (m.find() && Integer.parseInt(m.group(1)) >= 840 && ramBytes >= 10_000L * 1024 * 1024) return new Verdict(Level.LIKELY, "");
         return new Verdict(Level.UNTESTED, "This small model has only been tested on phones with an Adreno 840 GPU and "
@@ -58,9 +61,9 @@ final class DeviceSupport {
     }
 
     /** The rules alone, kept apart from the phone so they can be read and tested on their own. */
-    static Verdict judge(String gpu, long ramBytes, boolean vulkan11) {
+    static Verdict judge(String gpu, long ramBytes, boolean vulkan12) {
         String g = gpu == null ? "" : gpu;
-        if (!vulkan11) return new Verdict(Level.TOO_OLD, "This phone doesn't report Vulkan 1.1, which the model's GPU code needs.");
+        if (!vulkan12) return new Verdict(Level.TOO_OLD, "This phone doesn't report Vulkan 1.2, which the model's GPU code needs.");
         if (ramBytes > 0 && ramBytes < MIN_RAM_BYTES) {
             return new Verdict(Level.TOO_OLD, String.format(java.util.Locale.US,
                     "This phone has about %.0f GB of RAM; the model needs 8 GB or more.", ramBytes / 1073741824.0));
@@ -75,6 +78,11 @@ final class DeviceSupport {
             if (n < ADRENO_TESTED) {
                 return new Verdict(Level.UNTESTED, "Its GPU (Adreno " + n + ") is older than the ones the model has "
                         + "run on so far (Adreno " + ADRENO_TESTED + " and newer).");
+            }
+            if (n > ADRENO_NEWEST_TESTED) {
+                return new Verdict(Level.UNTESTED, "Its GPU (Adreno " + n + ") is newer than the ones the model has run on "
+                        + "so far (Adreno " + ADRENO_TESTED + " to " + ADRENO_NEWEST_TESTED + "), and one report from a newer "
+                        + "Adreno had wrong answers.");
             }
             return new Verdict(Level.LIKELY, "");
         }
@@ -94,7 +102,7 @@ final class DeviceSupport {
         }
     }
 
-    static boolean hasVulkan11(Context c) {
-        return c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_1_1);
+    static boolean hasVulkan12(Context c) {
+        return c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_1_2);
     }
 }

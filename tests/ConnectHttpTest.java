@@ -44,6 +44,25 @@ public final class ConnectHttpTest {
         for (String no : new String[]{"8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:4860::8888", "1.1.1.1", "192.169.0.1"}) {
             check(!ConnectHttp.isLocalNetwork(java.net.InetAddress.getByName(no)), "not local " + no);
         }
+        for (String ok : new String[]{"100.64.0.1", "100.101.102.103", "100.127.255.254", "fd7a:115c:a1e0::1", "fd7a:115c:a1e0:ab12::42"}) {
+            check(ConnectHttp.isTailscale(java.net.InetAddress.getByName(ok)), "tailscale " + ok);
+        }
+        for (String no : new String[]{"100.63.255.255", "100.128.0.1", "192.168.1.5", "8.8.8.8", "fd7a:115c:a1e1::1", "fd00::1"}) {
+            check(!ConnectHttp.isTailscale(java.net.InetAddress.getByName(no)), "not tailscale " + no);
+        }
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        ConnectHttp.StreamReply busy = new ConnectHttp.StreamReply(bytes);
+        busy.fail("busy");
+        String refusal = bytes.toString("UTF-8");
+        check(refusal.startsWith("HTTP/1.1 503 ") && !refusal.contains("text/event-stream"), "busy before stream");
+        bytes.reset();
+        ConnectHttp.StreamReply active = new ConnectHttp.StreamReply(bytes);
+        active.start();
+        active.start();
+        active.fail("late error");
+        String late = bytes.toString("UTF-8");
+        check(late.startsWith("HTTP/1.1 200 ") && late.indexOf("HTTP/1.1", 1) == -1, "one status only");
+        check(late.contains("late error") && late.contains("[DONE]"), "in-stream failure terminates");
         System.out.println("ConnectHttpTest OK");
     }
 }
