@@ -44,9 +44,29 @@ final class PhoneLab {
    android.widget.Toast.makeText(a,"Report copied",android.widget.Toast.LENGTH_SHORT).show();
   }catch(Exception e){android.widget.Toast.makeText(a,"Could not copy. Use Share report.",android.widget.Toast.LENGTH_LONG).show();}
  }
+ static File charts(Activity a,String runId){
+  if(!"beta31".equals(runId))return null;
+  File html=new File(last(a,runId).getParentFile(),"LF-beta31-performance.html");
+  return html.isFile()?html:null;
+ }
+ static void openCharts(Activity a,String runId){
+  File html=charts(a,runId);
+  if(html==null){android.widget.Toast.makeText(a,"Run Beta 31 lab first",android.widget.Toast.LENGTH_SHORT).show();return;}
+  try{
+   File copy=new File(ShareProvider.folder(a),java.util.UUID.randomUUID()+"/"+html.getName());
+   copy.getParentFile().mkdirs();
+   Files.copy(html.toPath(),copy.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+   android.net.Uri uri=ShareProvider.uriFor(a,copy);
+   a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"text/html").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+  }catch(Exception e){android.widget.Toast.makeText(a,e.toString(),android.widget.Toast.LENGTH_LONG).show();}
+ }
  static void share(Activity a, String runId){
-  new AlertDialog.Builder(a).setTitle("Share "+runId+" test results").setItems(new String[]{"Profile ZIP · report, memory and timings","Text report only","Copy report"},(d,w)->{
-   if(w==2)copy(a,runId);else send(a,w==0,runId);
+  String[] opts={"Profile ZIP · report, charts, memory and timings","Performance charts (HTML)","Text report only","Copy report"};
+  new AlertDialog.Builder(a).setTitle("Share "+runId+" test results").setItems(opts,(d,w)->{
+   if(w==3)copy(a,runId);
+   else if(w==1)openCharts(a,runId);
+   else if(w==2)send(a,false,runId);
+   else send(a,true,runId);
   }).show();
  }
  static void send(Activity a,boolean detailed,String runId){
@@ -200,12 +220,19 @@ final class PhoneLab {
         "\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+(finals!=null?finals.summary():streams!=null?streams.summary():hidden==null?suite.summary():hidden.summary());
    }
    log(summary);
+   if("beta31".equals(runId)&&summary.startsWith("Finished"))try{LabCharts.writeBeta31(file);}catch(Exception chart){log("CHART_FAIL "+chart);}
   }catch(Exception | LinkageError e){summary=e.toString();log("FAIL "+summary);}
   finally{
    EngineBridge.bind(null);
    try{EngineBridge.reset();}finally{active.set(false);}
    final String message=summary;
-   a.runOnUiThread(()->{if(!a.isDestroyed()){dialog.dismiss();new AlertDialog.Builder(a).setTitle("Test report").setMessage(message).setPositiveButton("Copy report",(d,w)->copy(a,runId)).setNeutralButton("Share ZIP",(d,w)->send(a,true,runId)).setNegativeButton("Close",null).show();}});
+   final boolean chartsReady=charts(a,runId)!=null;
+   a.runOnUiThread(()->{if(!a.isDestroyed()){dialog.dismiss();
+    AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle("Test report").setMessage(message)
+     .setPositiveButton("Share ZIP",(d,w)->send(a,true,runId))
+     .setNegativeButton("Copy report",(d,w)->copy(a,runId));
+    if(chartsReady)b.setNeutralButton("Open charts",(d,w)->openCharts(a,runId));
+    b.show();}});
   }
  }
  String tags="";

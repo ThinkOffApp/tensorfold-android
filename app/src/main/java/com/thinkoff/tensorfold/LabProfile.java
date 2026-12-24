@@ -233,6 +233,11 @@ final class LabProfile {
                 z.putNextEntry(new ZipEntry(name));
                 Files.copy(f.toPath(),z);z.closeEntry();
             }
+            File chart=PhoneLab.charts(a,runId);
+            if(chart!=null){
+                z.putNextEntry(new ZipEntry("performance.html"));
+                Files.copy(chart.toPath(),z);z.closeEntry();
+            }
         }
     }
 }

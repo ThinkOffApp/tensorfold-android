@@ -6111,12 +6111,16 @@ public final class ChatActivity extends Activity implements FaceStage {
             updateFriendlyStats();
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Beta 31 · Shell repairs, HumanEval JS and short answers",
+        addSettingsActionRow(debug, "Do the test", "Christmas beta · shell, HumanEval, charts vs upstream 0.7.3",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
             dialog.dismiss();
             new PhoneLab(this, "beta31").start();
         });
+        if (PhoneLab.charts(this, "beta31") != null) {
+            addSettingsActionRow(debug, "Open performance charts", "Stock vs fork optimized (last Beta 31 run)",
+                    null, Color.WHITE, true).setOnClickListener(v -> PhoneLab.openCharts(this, "beta31"));
+        }
         for (String id : new String[]{"beta31","beta30","beta29","beta28","beta27","beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
             if (PhoneLab.last(this,id).isFile()) {
                 addSettingsActionRow(debug, "Share " + ("beta31".equals(id) ? "Beta 31" : "beta30".equals(id) ? "Beta 30" : "beta29".equals(id) ? "Beta 29" : "beta28".equals(id) ? "Beta 28" : "beta27".equals(id) ? "Beta 27" : "beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",

@@ -111,7 +111,10 @@ final class McpSettings {
   ArrayList<String> names=new ArrayList<>();
   for(File f:files)try{names.add((selected!=null&&f.equals(selected.source)?"✓ ":"")+load(f).getUrl());}catch(Exception e){names.add("Unreadable entry");}
   names.add("+ Add server");
-  new AlertDialog.Builder(a).setTitle("MCP servers").setItems(names.toArray(new String[0]),(d,i)->{
+  AlertDialog.Builder list=new AlertDialog.Builder(a).setTitle("MCP servers");
+  if("github".equals(BuildConfig.FLAVOR))
+   list.setMessage("githubDebug: use local://python (Chaquopy). Host scripts can push files/mcp-bootstrap.json to auto-enable a tool after restart.");
+  list.setItems(names.toArray(new String[0]),(d,i)->{
    if(i==files.length){add();return;}
    File f=files[i];
    new AlertDialog.Builder(a).setTitle(names.get(i)).setItems(new String[]{"Enable MCP · select tool","Disable MCP","Remove"},(x,k)->{
