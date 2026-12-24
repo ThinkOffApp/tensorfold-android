@@ -204,6 +204,29 @@ public final class PhoneControlTest {
         camel.viewId = "btnDeleteAll";
         check(asksTap(camel, "com.example.notes", null), "resource id btnDeleteAll");
         // True: the app (any tap there).
+        // Other words for deleting and ending, and a harmless label on a button that says something else (24 Dec 2026).
+        for (String w : new String[]{"Trash", "Move to trash", "Discard", "Empty bin", "Clear all", "Unsubscribe", "Archive",
+                "Roskakori", "Hylkää", "Papierkorb", "Verwerfen"}) {
+            check(asksTap(button(w), "com.example.gallery", null), "asks before " + w);
+        }
+        for (String w : new String[]{"Photos", "Next", "Search", "Settings", "Open", "Play", "Albums"}) {
+            check(!asksTap(button(w), "com.example.gallery", null), "no card for " + w);
+        }
+        {
+            ScreenNode outer = button("");
+            outer.desc = "Move to trash";
+            ScreenNode label = node("android.widget.TextView", "3 items");
+            label.clickable = false;
+            outer.add(label);
+            check(SensitiveAction.pressed(label, "tap") == outer, "the press lands on the button around the label");
+            check(SensitiveAction.check("tap", label, "com.example.gallery", "", "").confirm, "the button around the label says trash: asks");
+            outer.desc = "Selection";
+            check(!SensitiveAction.check("tap", label, "com.example.gallery", "", "").confirm, "the button around the label is harmless: no card");
+            ScreenNode far = button("");
+            far.desc = "Delete";
+            far.add(outer);
+            check(!SensitiveAction.check("tap", label, "com.example.gallery", "", "").confirm, "a button further out is never pressed");
+        }
         // Messaging apps: moving around goes without a card, reaching someone asks (18 Dec 2026).
         check(!asksTap(button("Chats"), "com.whatsapp", null), "whatsapp: Chats, no card");
         check(!asksTap(button("New chat"), "com.whatsapp", null), "whatsapp: New chat, no card");

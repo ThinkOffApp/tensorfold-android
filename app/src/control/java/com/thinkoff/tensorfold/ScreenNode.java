@@ -20,6 +20,8 @@ final class ScreenNode {
     boolean visible = true, enabled = true;
     boolean clickable, longClickable, editable, scrollable, checkable, checked, password, focused;
     final List<ScreenNode> children = new ArrayList<>();
+    /** The node this one is in; null at the top. */
+    ScreenNode parent;
     /** The words the dump showed for it (its own, or its row's text): what the safety check and the step line read. */
     String shown = "";
     Object ref;
@@ -33,6 +35,7 @@ final class ScreenNode {
 
     ScreenNode add(ScreenNode child) {
         children.add(child);
+        child.parent = this;
         return this;
     }
 

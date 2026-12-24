@@ -382,7 +382,9 @@ public final class PhoneControlService extends AccessibilityService {
         // Instagram's story camera (Create, the tools) answered "done" and stayed put (a tester's demo, 19 Dec 2026).
         boolean touchOnly = n.getPackageName() != null && TOUCH_ONLY.contains(n.getPackageName().toString());
         if (!touchOnly) for (AccessibilityNodeInfo t = n; t != null; t = t.getParent()) {
-            if ((longPress ? t.isLongClickable() : t.isClickable()) && t.performAction(action)) return null;
+            if (!(longPress ? t.isLongClickable() : t.isClickable())) continue;
+            if (t.performAction(action)) return null;
+            break;   // only the button the check looked at (SensitiveAction.pressed), never one further out
         }
         Rect r = new Rect();
         n.getBoundsInScreen(r);

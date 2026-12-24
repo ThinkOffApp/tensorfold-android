@@ -39,17 +39,25 @@ final class SensitiveAction {
             "update", "allow", "grant", "accept", "agree", "transfer", "subscribe", "post", "publish", "share",
             "sign out", "log out", "reset", "block", "report", "forward", "reply", "donate", "book", "reserve",
             "clear data", "clear storage", "force stop", "disable", "turn off protection",
+            // Other names for deleting, ending or spending (review, 24 Dec 2026: "Trash" and "Discard" went without a card)
+            "trash", "bin", "recycle bin", "discard", "empty", "clear all", "clear chat", "clear history", "destroy",
+            "overwrite", "replace", "restore", "archive", "leave group", "exit group", "unsubscribe", "unfriend",
+            "cancel subscription", "cancel order", "cancel booking", "deactivate", "close account", "withdraw", "top up",
+            "add funds", "add card", "redeem", "bid", "place bid", "sell", "rent", "invite", "apply", "sign", "unlock",
             // Instagram's story button says neither share nor post (a tester's story test, Fold8, 18 Dec 2026)
             "your story", "close friends", "go live", "upload",
             // Finnish
             "lähet*", "maksa*", "maksu*", "osta*", "tilaa", "tilaus*", "poista*", "soita*", "videopuhelu*",
             "vahvist*", "hyväksy*", "asenna*", "päivitä", "salli*", "siirrä", "jaa", "julkaise*", "kirjaudu ulos",
-            "palauta*", "estä*", "vastaa", "välitä",
+            "palauta*", "estä*", "vastaa", "välitä", "roskakori*", "roskiin", "hylkää", "tyhjennä*", "korvaa", "arkistoi*",
+            "irtisano*", "peruuta tilaus", "poistu ryhmästä", "varaa", "myy", "allekirjoita", "kutsu",
             // German
             "sende*", "absenden", "zahl*", "bezahl*", "kauf*", "kaufen", "bestell*", "lösch*", "entfern*", "anruf*",
             "videoanruf*", "bestätig*", "installier*", "deinstallier*", "aktualisier*", "zulassen", "erlaub*",
             "akzeptier*", "zustimm*", "überweis*", "teilen", "veröffentlich*", "posten", "abonnier*", "abmelden",
             "zurücksetz*", "sperr*", "weiterleit*", "antwort*", "buchen", "reservier*",
+            "papierkorb", "verwerf*", "leeren", "ersetzen", "archivier*", "kündig*", "gruppe verlassen", "stornier*",
+            "verkauf*", "unterschreib*", "einladen",
     };
 
     /** A security setting: on the target, or in the title of a Settings page (then every change there asks). */
@@ -142,8 +150,13 @@ final class SensitiveAction {
         } else if (sensitivePackage(p)) return new Verdict(true, "in " + p + ", where a tap can call, message, pay or install");
         String hit = match(label, ACTION_WORDS);
         if (hit != null) return new Verdict(true, "the control says \"" + hit + "\"");
+        // The words may be on a label while the press lands on the button around it: that button's own words count too.
+        ScreenNode around = pressed(target, action);
+        String outer = around == target ? "" : ownWords(around);
+        hit = match(outer, ACTION_WORDS);
+        if (hit != null) return new Verdict(true, "the button around it says \"" + hit + "\"");
         if (isSettings(p)) {
-            String sec = match(label, SECURITY_WORDS);
+            String sec = match(label + " " + outer, SECURITY_WORDS);
             if (sec == null) sec = match(title == null ? "" : title, SECURITY_WORDS);
             if (sec != null) return new Verdict(true, "a security setting (\"" + sec + "\")");
         }
@@ -156,6 +169,19 @@ final class SensitiveAction {
             return new Verdict(true, "the control has no label, so what it does is unknown");
         }
         return Verdict.OK;
+    }
+
+    /** The node Android will press: the target, or the nearest one around it that takes the press. */
+    static ScreenNode pressed(ScreenNode target, String action) {
+        if (action.equals("type")) return target;
+        for (ScreenNode n = target; n != null; n = n.parent) {
+            if (action.equals("long_press") ? n.longClickable : n.clickable) return n;
+        }
+        return target;
+    }
+
+    private static String ownWords(ScreenNode n) {
+        return (n.password ? "" : n.text) + " " + n.desc + " " + n.hint + " " + idWords(n.viewId);
     }
 
     static boolean isSettings(String pkg) {
