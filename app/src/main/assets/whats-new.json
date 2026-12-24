@@ -1,7 +1,11 @@
 {
-  "version": "0.7.2",
-  "title": "What's new in LocalFrontier 0.7.2",
+  "version": "0.7.3",
+  "title": "What's new in LocalFrontier 0.7.3",
   "items": [
+    {
+      "title": "Open an app by name",
+      "text": "Say or type \"open Instagram\" in the chat, and the app you name opens."
+    },
     {
       "title": "Merry Christmas!",
       "text": "The lobster wears an elf hat, with snow, until 30 December. You can switch it off in Settings."

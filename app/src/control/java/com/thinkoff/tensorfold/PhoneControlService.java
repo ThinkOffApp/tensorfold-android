@@ -158,6 +158,14 @@ public final class PhoneControlService extends AccessibilityService {
         return ScreenDump.all(copy(root, 0, new int[]{0}), appName(pkg), pkg);
     }
 
+    /**
+     * Android keeps a copy of the nodes it has handed out. An app that is still loading can fill its list without that
+     * copy hearing of it: Settings showed nine rows and read as three (emulator, 24 Dec 2026). The next read is new.
+     */
+    void forgetScreen() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) clearCache();
+    }
+
     /** The package of the app in front, or "". */
     String front() {
         AccessibilityNodeInfo r = activeRoot();

@@ -188,7 +188,34 @@ public final class BridgesCoreTest {
         String[] r = BridgesCore.openApp(s);
         return r == null ? null : r[1];
     }
+    /** Whether the line opens `want` on a phone that has both apps. */
+    private static boolean opens(String line, String want, String other) {
+        for (String n : BridgesCore.appsAsked(line)) {
+            String k = BridgesCore.appKey(n);
+            if (k.equals(BridgesCore.appKey(want))) return true;
+            if (k.equals(BridgesCore.appKey(other))) return false;
+        }
+        return false;
+    }
     private static void openApp() {
+        for (String s : new String[] {"open Instagram", "Open instagram.", "please open the Instagram app", "launch Instagram now",
+                "avaa Instagram", "öffne Instagram", "can you open Instagram?"}) {
+            if (!opens(s, "Instagram", "Insta Editor")) throw new AssertionError("app asked: " + s + " -> " + BridgesCore.appsAsked(s));
+        }
+        if (!BridgesCore.appKey("Whats App").equals(BridgesCore.appKey("WhatsApp"))) throw new AssertionError("whats app");
+        for (String s : new String[] {"how do I open Instagram", "Instagram", "explain open source", "open"}) {
+            if (!BridgesCore.appsAsked(s).isEmpty()) throw new AssertionError("no app asked: " + s);
+        }
+        // The full name wins over a shortened one; names with "My", "The" or "App" in them are found.
+        for (String[] c : new String[][] {{"open My Files", "My Files", "Files"}, {"open files", "Files", "My Files"}, {"open Cash App", "Cash App", "Cash"},
+                {"open the Weather Channel please", "The Weather Channel", "Weather"}, {"open my Instagram", "Instagram", "My"},
+                {"open Google Now", "Google Now", "Google"}, {"open up WhatsApp now", "WhatsApp", "Now"}, {"open the calendar app", "Calendar", "App"}}) {
+            if (!opens(c[0], c[1], c[2])) throw new AssertionError("which app: " + c[0] + " -> " + BridgesCore.appsAsked(c[0]));
+        }
+        // Messages for a room, never an app.
+        for (String s : new String[] {"show me the calendar", "go to Slack", "switch to slack", "show inbox"}) {
+            if (!BridgesCore.appsAsked(s).isEmpty()) throw new AssertionError("a message, not an app: " + s);
+        }
         check(eq(openTarget("Open my calendar."), "calendar"), "open my calendar");
         check(eq(openTarget("show me the calendar app"), "calendar"), "calendar app");
         check(eq(openTarget("Open Slack"), "com.Slack"), "open slack");

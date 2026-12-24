@@ -21,6 +21,11 @@
         <!-- "Open Slack", "open Gmail": the chat opens these apps itself (ChatActivity.openNamedApp). -->
         <package android:name="com.Slack"/>
         <package android:name="com.google.android.gm"/>
+        <!-- "Open Instagram": any app the home screen can start, by its name (ChatActivity.installedApp). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
     </queries>
     <application
         android:label="LocalFrontier"

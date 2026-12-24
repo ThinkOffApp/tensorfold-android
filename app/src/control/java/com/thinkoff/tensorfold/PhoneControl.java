@@ -449,6 +449,17 @@ final class PhoneControl {
         return enabled(c) && serviceOn() ? DirectCommand.pick(guesses) : guesses.get(0).trim();
     }
 
+    /** A plain command while only Android's own switch is missing: the chat says so instead of asking the model. */
+    static boolean needsSetup(Context c, String line, java.util.function.Predicate<String> installed) {
+        if (!enabled(c) || serviceOn()) return false;
+        java.util.List<DirectCommand> steps = DirectCommand.parse(line);
+        if (steps.isEmpty()) return false;
+        DirectCommand d = steps.get(0);
+        return d.action.equals("home") || (d.action.equals("open_app") && installed.test(d.value))
+                // "What time is it?", "what's 12 times 7?": the model answers those without the switch.
+                || (d.action.equals("quick") && !d.value.startsWith("calc:") && !d.value.startsWith("read:"));
+    }
+
     static boolean direct(Context c, String line, boolean chatInFront, Consumer<String> done) {
         java.util.List<DirectCommand> parsed = DirectCommand.parse(line);
         PhoneControlService s = PhoneControlService.live;
@@ -522,7 +533,8 @@ final class PhoneControl {
                     java.util.List<Integer> found;
                     String before = null;
                     int scrolls = 0;
-                    while (true) {
+                    for (int look = 0; ; look++) {
+                        if (look > 0) s.forgetScreen();
                         now = s.readAll();
                         if (d.action.equals("type")) {
                             int f = DirectCommand.field(now);
@@ -531,7 +543,8 @@ final class PhoneControl {
                         if (!found.isEmpty() || loop.stopped()) break;
                         boolean still = now != null && !now.ids.isEmpty() && now.text.equals(before);
                         before = now == null ? null : now.text;
-                        if (still && !d.action.equals("type")) {
+                        // A camera shows its shutter only once it has started, and there is nothing to scroll to.
+                        if (still && !d.action.equals("type") && !shutter(d)) {
                             if (scrolls == MAX_SCROLLS || !s.further()) break;
                             scrolls++;
                             s.status("Looking for " + d.value);
@@ -864,9 +877,40 @@ final class PhoneControl {
     }
 
     /** The one-screen explanation, with the button to Android's Accessibility settings. */
+    /** Only the switch that is missing, after a command that needs it; showSetup has the whole story. */
+    static void askSwitch(Activity a) {
+        new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("One switch is missing")
+                .setMessage("Android lets an app tap and scroll for you only after you allow it yourself:\n\n"
+                        + "1. Tap Open settings.\n2. Tap Installed apps, then LocalFrontier phone control.\n3. Turn it on, "
+                        + "come back and say it again.\n\nIs it grey, or does Android say \"Restricted setting\"? Tap App info, "
+                        + "then the three dots at the top, then Allow restricted settings.")
+                .setPositiveButton("Open settings", (d, w) -> openAccessibility(a))
+                .setNeutralButton("App info", (d, w) -> {
+                    try {
+                        a.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.fromParts("package", a.getPackageName(), null)));
+                    } catch (ActivityNotFoundException e) {
+                        a.startActivity(new Intent(Settings.ACTION_SETTINGS));
+                    }
+                })
+                .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    private static void openAccessibility(Activity a) {
+        try {
+            a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            a.startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
+    }
+
     static void showSetup(Activity a) {
         String state = serviceOn() ? "The phone control service is ON in Android's Accessibility settings."
-                : "The phone control service is OFF. Turn it on in Accessibility settings to use this.";
+                : "The phone control service is OFF. Turn it on in Accessibility settings to use this. If Android says "
+                + "\"Restricted setting\": Settings → Apps → LocalFrontier Control → the three dots → Allow restricted settings, "
+                + "then turn it on.";
         String text = "The model on this phone can read what is on the screen and tap, type, scroll and open apps for "
                 + "you. Try: \"What is my battery level?\"\n\n"
                 + "• Everything stays on the phone: the screen text goes only to the model running here.\n"
@@ -886,13 +930,7 @@ final class PhoneControl {
         new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Control my phone")
                 .setMessage(text)
-                .setPositiveButton("Open Accessibility settings", (d, w) -> {
-                    try {
-                        a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                    } catch (ActivityNotFoundException e) {
-                        a.startActivity(new Intent(Settings.ACTION_SETTINGS));
-                    }
-                })
+                .setPositiveButton("Open Accessibility settings", (d, w) -> openAccessibility(a))
                 .setNegativeButton("Close", null)
                 .show();
     }

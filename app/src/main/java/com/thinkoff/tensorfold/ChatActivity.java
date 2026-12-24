@@ -3611,6 +3611,15 @@ public final class ChatActivity extends Activity implements FaceStage {
         String prompt = input.getText().toString().trim();
         if (busy || prompt.isEmpty()) return;
         if (roomSlug != null) {
+            // "Open Instagram" is for this phone, not for the room (S26, 24 Dec 2026: it was posted, nothing opened).
+            // Only "open" and the exact name of an installed app: "show me the calendar" is a message for the room.
+            String[] named = installedApp(BridgesCore.appsAsked(prompt));
+            if (named != null && openLauncher(named)) {
+                android.util.Log.i("TensorFold", "open app from a room: opened");
+                input.setText("");
+                setStatus("Opened " + named[0], DOT_READY, false);
+                return;
+            }
             postToRoom(prompt);
             return;
         }
@@ -3646,11 +3655,31 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         // "Open my calendar", "show me Slack": the app opens it; no model turn.
         String[] app = forModel ? null : BridgesCore.openApp(prompt);
+        // Any other app by its name: Android lets the chat start it, no accessibility switch needed (24 Dec 2026: "open
+        // instagram" on the S26 was answered with "I can't open apps").
+        if (app == null && !forModel) app = installedApp(BridgesCore.appsAsked(prompt));
+        if (app == null && !forModel && PhoneControl.needsSetup(this, prompt,
+                name -> installedApp(java.util.Collections.singletonList(name)) != null)) {
+            input.setText("");
+            String need = "I can do that once Android's own switch for phone control is on. It is under Accessibility, "
+                    + "Installed apps, LocalFrontier phone control.";
+            addUserBubble(prompt);
+            addFinishedAssistantBubble(need, false);
+            try {
+                bubbles.put(new JSONObject().put("role", "user").put("text", prompt));
+                bubbles.put(new JSONObject().put("role", "assistant").put("text", need));
+            } catch (JSONException ignored) {
+            }
+            saveChat();
+            PhoneControl.askSwitch(this);
+            if (voice.active()) voice.foreground();   // a spoken conversation listens on
+            return;
+        }
         if (app != null) {
             input.setText("");
             addUserBubble(prompt);
-            boolean opened = openNamedApp(app[1]);
-            android.util.Log.i("TensorFold", "open app: " + app[0] + (opened ? " opened" : " not opened"));
+            boolean opened = app.length > 2 ? openLauncher(app) : openNamedApp(app[1]);
+            android.util.Log.i("TensorFold", "open app: " + (opened ? " opened" : " not opened"));
             String said = opened ? "Opened " + app[0] + "." : app[0] + " could not be opened. Is it installed?";
             addFinishedAssistantBubble(said, false);
             try {
@@ -4894,6 +4923,39 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         slackCard.dismiss();
         return false;
+    }
+
+    /** The installed app with the first of these names that fits, as {its name, its package, its screen}, or null. */
+    private String[] installedApp(java.util.List<String> names) {
+        if (names.isEmpty()) return null;
+        java.util.Map<String, String[]> apps = new java.util.HashMap<>();
+        try {
+            for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+                if (r.activityInfo.packageName.equals(getPackageName())) continue;
+                String label = String.valueOf(r.loadLabel(getPackageManager()));
+                apps.putIfAbsent(BridgesCore.appKey(label), new String[] {label, r.activityInfo.packageName, r.activityInfo.name});
+            }
+        } catch (RuntimeException ignored) {
+            return null;   // the list could not be read: the model has the line
+        }
+        for (String name : names) {
+            String key = BridgesCore.appKey(name);
+            if (!key.isEmpty() && apps.containsKey(key)) return apps.get(key);
+        }
+        return null;
+    }
+
+    /** Starts exactly the launcher screen installedApp found, as a tap on its icon does. */
+    private boolean openLauncher(String[] app) {
+        try {
+            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(new android.content.ComponentName(app[1], app[2]))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** "Open Slack", "open my calendar": opens that app. Calendar is the phone's own calendar app. */

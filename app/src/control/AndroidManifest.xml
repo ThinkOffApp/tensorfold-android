@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Control edition only (GitHub distribution, never Play): the model reads the screen and acts in other apps
          through this accessibility service. The user turns it on in Android's Accessibility settings; the app never
          does. Opening an app by name needs to see the launcher's app list. -->
@@ -8,7 +9,10 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application>
+    <!-- Its own name, so it can be told from the Google Play app on the same phone. -->
+    <application
+        android:label="LocalFrontier Control"
+        tools:replace="android:label">
         <service
             android:name=".PhoneControlService"
             android:label="@string/phone_control_label"

@@ -31,7 +31,7 @@
 ---
 
 > [!NOTE]
-> **Version 0.7.2, Christmas (preview).** Developed and measured on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra**.
+> **Version 0.7.3, Christmas (preview).** Developed and measured on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra**.
 > The app runs the models on the phone's GPU through Vulkan. Before the first reply it asks the model one question with
 > a known answer, and says so if the phone's GPU gets it wrong. Some phones fail that check: Galaxy S26+
 > ([#6](https://github.com/ThinkOffApp/tensorfold-android/issues/6)), OnePlus Ace 2 Pro
@@ -39,7 +39,7 @@
 > ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
 > and paste the result into an issue. It contains no chat text.
 
-**Get it:** download `LocalFrontier-0.7.2.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7.2), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
+**Get it:** download `LocalFrontier-0.7.3.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7.3), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
 
 ## Models
 
@@ -66,9 +66,16 @@ work with Qwen4 only.
 4. **Optional, for Qwen4:** turn on **Fast mode** in Settings. On Snapdragon phones with the newest Hexagon NPU (v81) it reads
    prompts on the NPU; elsewhere it reads them on the GPU.
 
+### New in 0.7.3
+
+- **Open any app by its name.** Say or type "open Instagram" in the chat or in a room, and the app opens. This works in
+  every edition and needs no accessibility service.
+- **Voice control (control edition).** "Take a photo" waits until the camera is ready. When Android's own switch is still
+  off, the app says so and takes you there. The edition is now called **LocalFrontier Control** on your phone.
+
 ### New in 0.7.2
 
-- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.7.2-control.apk` adds **Control my phone**:
+- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.7.3-control.apk` adds **Control my phone**:
   say or type "open WhatsApp", "scroll down" or "take a photo", and the app does it in other apps. You turn on its
   accessibility service yourself in Android's settings. When a button's
   words look like sending, calling, paying or deleting, it shows the action and waits for your tap. It goes by the

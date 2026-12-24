@@ -75,9 +75,13 @@ final class PhoneControl {
 
     static String pick(Context c, java.util.List<String> guesses) { return guesses.get(0).trim(); }
 
+    static boolean needsSetup(Context c, String line, java.util.function.Predicate<String> installed) { return false; }
+
     static boolean direct(Context c, String line, boolean chatInFront, Consumer<String> done) {
         return false;
     }
 
     static void showSetup(Activity a) {}
+
+    static void askSwitch(Activity a) {}
 }

@@ -324,6 +324,34 @@ final class BridgesCore {
     }
 
     /**
+     * The names a plain "open Instagram" (or "avaa Instagram", "öffne Instagram") can mean, the fullest first: "my files
+     * app", "files app", "my files", "files". Empty when the line is not that. The caller opens one only when an
+     * installed app has exactly this name, so "open a bank account" still goes to the model.
+     */
+    static List<String> appsAsked(String text) {
+        List<String> names = new ArrayList<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(?:(?:please|ok|okay|now|can you|could you)[, ]+)*"
+                + "(?:open|launch|avaa|[öÖ]ffne)\\s+(.{1,60}?)[.!?]*$")
+                .matcher(text.trim().replaceAll("\\s+", " "));
+        if (!m.matches()) return names;
+        String[] whole = {m.group(1), m.group(1).replaceFirst("(?i)[, ]+(?:please|now)$", "")};
+        for (String w : whole) {
+            for (String s : new String[] {w, w.replaceFirst("(?i)^up ", "")}) {
+                for (String n : new String[] {s, s.replaceFirst("(?i) app$", ""), s.replaceFirst("(?i)^(?:the|my) ", ""),
+                        s.replaceFirst("(?i)^(?:the|my) ", "").replaceFirst("(?i) app$", "")}) {
+                    if (!n.isEmpty() && !names.contains(n)) names.add(n);
+                }
+            }
+        }
+        return names;
+    }
+
+    /** App names as compared: "whats app" and "WhatsApp" are the same. */
+    static String appKey(String name) {
+        return name == null ? "" : name.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}+]", "");
+    }
+
+    /**
      * Which tool a request for a service needs ("put it on my calendar" gives add_event), else null. The model is told
      * before its first reply: left to itself it often answers in words (Duo, 20 Dec 2026).
      */
