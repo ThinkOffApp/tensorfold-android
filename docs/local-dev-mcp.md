@@ -61,6 +61,21 @@ Wire zword in your IDE or **llama-ui** separately (HTTP URL + bearer token). lla
 
 Installer **restricted** profile includes `run-as ` for debug app cache without **NewTermux**; opt-in **dev-full** clears prefix allowlist (`ADBMCP_PROFILE=dev-full`). **VSCodroid** Copilot harness is on-device file/terminal work; adb MCP runs on the host — see code-bootstraps `docs/vscodroid-copilot-harness.md`.
 
+### Verify MCP stack (adb-critical)
+
+On the host with a device serial:
+
+```sh
+export ADBMCP_ALLOWED_DEVICES=<serial>
+sh ~/workspace/code-bootstraps-llama.cpp-v1.0.0/scripts/mcp-stack-verify.sh --skip-ui
+```
+
+- **adbmcp**: `adbmcp-android-dev-validate.sh` (shell prefixes, `run-as`).
+- **local://**: `tensorfold-local-mcp-probe.sh` — `adb broadcast` → `cache/mcp-probe.json` (no Rooms / + New UI).
+- **zword**: `zword-adb-reverse-verify.sh` — host listener + `adb reverse` when device has `curl`.
+
+Full chat UI path: `mcp-stack-verify.sh` without `--skip-ui` (taps **+ New**, not ‹ Rooms).
+
 ## Typical loop (this repo)
 
 1. Build: `sh scripts/assemble-github-debug.sh` (or `--skip-native` when `jniLibs/arm64-v8a/` already has `libtensorfold_*.so` and `libhmx_prefill_skel.so`; SM8850 lab builds fail `verify-hmx-packaging.sh` without the skel).

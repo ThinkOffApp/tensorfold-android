@@ -1,6 +1,6 @@
 # S26 Inference Lab
 
-[Beta Christmas · 0.7.3 fork vs upstream charts and MCP gate](BETA-CHRISTMAS.md)
+[Beta 33 · Christmas MCP release](BETA33.md) · [fork vs upstream charts](BETA-CHRISTMAS.md)
 
 [Beta 31 · Standard agent setup and maintenance](BETA31.md)
 

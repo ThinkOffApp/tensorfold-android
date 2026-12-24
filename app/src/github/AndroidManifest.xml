@@ -6,5 +6,19 @@
         <receiver
             android:name=".UpdateInstallReceiver"
             android:exported="false"/>
+        <receiver
+            android:name=".LocalMcpProbe"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.thinkoff.tensorfold.MCP_PROBE"/>
+            </intent-filter>
+        </receiver>
+        <!-- adb: am start -a com.thinkoff.tensorfold.MCP_PROBE (writes cache/mcp-probe.json) -->
+        <activity android:name=".ChatActivity">
+            <intent-filter>
+                <action android:name="com.thinkoff.tensorfold.MCP_PROBE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

@@ -848,6 +848,10 @@ public final class ChatActivity extends Activity implements FaceStage {
     @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
+        Intent launch = getIntent();
+        if (launch != null && LocalMcpProbe.ACTION.equals(launch.getAction())) {
+            LocalMcpProbe.runProbe(this);
+        }
         EngineBridge.redirectStderrForDebug(this);
         McpSettings.consumeBootstrap(this);
 
@@ -1118,6 +1122,10 @@ public final class ChatActivity extends Activity implements FaceStage {
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && LocalMcpProbe.ACTION.equals(intent.getAction())) {
+            LocalMcpProbe.runProbe(this);
+            return;
+        }
         if (Outlook.handleIntent(this, intent)) return;
         roomsLink(intent);
     }
@@ -1311,6 +1319,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         // Left: New chat pill
         newChatBtn = new TextView(this);
         newChatBtn.setText("+ New");
+        newChatBtn.setContentDescription("New chat");
         newChatBtn.setTextSize(13);
         newChatBtn.setTypeface(null, Typeface.BOLD);
         newChatBtn.setTextColor(LAVENDER);

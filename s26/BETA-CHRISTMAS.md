@@ -1,4 +1,4 @@
-# Christmas beta (0.7.3-beta32) · fork vs ThinkOffApp 0.7.3
+# Christmas beta (0.7.3-beta33) · fork vs ThinkOffApp 0.7.3
 
 **ThinkOffApp [v0.7.3](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7.3)** is the upstream Christmas preview: bridges, voice, app launcher — **without** the S26 inference-lab stack (`LiveAnswer`, `WorkLab`, Beta 28–31 diagnostics).
 
@@ -26,12 +26,13 @@ This fork keeps upstream 0.7.3 product features and adds:
 On host (device on wireless adb):
 
 ```sh
-export ADBMCP_ALLOWED_DEVICES=192.168.4.26:36231   # your serial
-sh ~/workspace/code-bootstraps-llama.cpp-v1.0.0/scripts/tensorfold-phone-mcp-bootstrap.sh --enable-tool get_current_time
-sh ~/workspace/code-bootstraps-llama.cpp-v1.0.0/scripts/tensorfold-phone-mcp-e2e.sh
+export ADBMCP_ALLOWED_DEVICES=<serial>
+sh ~/workspace/code-bootstraps-llama.cpp-v1.0.0/scripts/mcp-stack-verify.sh
 ```
 
-In app: **+ New chat** → ask “What time is it?” → approve tool if prompted → numeric/time answer without full-agent ramble.
+Quick path without chat UI: `mcp-stack-verify.sh --skip-ui` (adbmcp stdio, zword reverse, local `MCP_PROBE`, bootstrap).
+
+In app: tap **+ New** (not ‹ **Rooms**) → MCP prompt → **↑** send → **SEND ONCE** → UTC in the reply.
 
 Lab **SESSION30** (four MCP repair thresholds) must pass inside Beta 31; profile ZIP confirms `tests=2 failed=0` on all sessions.
 

@@ -1,4 +1,4 @@
-> **[S26 Beta 31 · Download APK](https://raw.githubusercontent.com/brianreborn/tensorfold-android/downloads-beta31/S26-Beta31.apk)** · [Release and checksums](https://github.com/brianreborn/tensorfold-android/releases/tag/s26-beta31) · [Test guide](s26/BETA31.md)
+> **[S26 Beta 33 · Christmas APK](https://raw.githubusercontent.com/brianreborn/tensorfold-android/downloads-beta33/S26-Beta33.apk)** · [SHA256](https://github.com/brianreborn/tensorfold-android/blob/downloads-beta33/SHA256SUMS) · [Test guide](s26/BETA33.md) · [Charts vs upstream 0.7.3](s26/BETA-CHRISTMAS.md) · [Beta 31 agent](s26/BETA31.md)
 
 > **Unofficial S26 Inference Lab fork** · [Build and test instructions](s26/README.md). The original upstream README follows.
 
