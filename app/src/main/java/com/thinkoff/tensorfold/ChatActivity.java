@@ -658,6 +658,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private ScrollView scroll;
     private LinearLayout messages;
     private LinearLayout welcomeContainer;
+    private View welcomeLogo, christmasGreeting;
     private LinearLayout errorCardContainer;
 
     private View statusDot;
@@ -1193,7 +1194,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (b == null) continue;
             any = true;
             if ("user".equals(b.optString("role"))) addUserBubble(b.optString("text"));
-            else addFinishedAssistantBubble(b.optString("text"), b.optBoolean("page", false));
+            else addSavedReply(b, canvasMode);
         }
         welcomeContainer.setVisibility(any ? View.GONE : View.VISIBLE);
         refreshModelCheck();
@@ -1827,6 +1828,14 @@ public final class ChatActivity extends Activity implements FaceStage {
         return pane;
     }
 
+    /** The Christmas lobster in the logo's place. With Canvas on, the stage has a face already. */
+    private void showGreeting() {
+        if (welcomeLogo == null) return;
+        boolean lobster = christmasGreeting != null && !canvasMode && getPreferences(0).getBoolean(CanvasStage.CHRISTMAS, true);
+        if (christmasGreeting != null) christmasGreeting.setVisibility(lobster ? View.VISIBLE : View.GONE);
+        welcomeLogo.setVisibility(lobster ? View.GONE : View.VISIBLE);
+    }
+
     private void buildWelcomeView() {
         welcomeContainer.removeAllViews();
 
@@ -1842,6 +1851,30 @@ public final class ChatActivity extends Activity implements FaceStage {
         badgeLp.topMargin = dp(18);
         badgeLp.bottomMargin = dp(12);
         welcomeContainer.addView(logoBadge, badgeLp);
+        welcomeLogo = logoBadge;
+        christmasGreeting = null;
+        if (CanvasStage.christmasSeason(java.util.Calendar.getInstance())) {
+            LinearLayout greeting = new LinearLayout(this);
+            greeting.setGravity(Gravity.CENTER);
+            ImageView lobster = new ImageView(this);
+            lobster.setImageResource(R.drawable.christmas_lobster);
+            lobster.setContentDescription("The lobster in an elf hat");
+            greeting.addView(lobster, new LinearLayout.LayoutParams(dp(84), dp(96)));
+            TextView merry = new TextView(this);
+            merry.setText("Merry\nChristmas!");
+            merry.setTextSize(22);
+            merry.setTypeface(null, Typeface.BOLD);
+            merry.setTextColor(0xFFFF69B4);
+            merry.setPadding(dp(14), 0, 0, 0);
+            greeting.addView(merry);
+            LinearLayout.LayoutParams greetingLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            greetingLp.topMargin = dp(10);
+            greetingLp.bottomMargin = dp(8);
+            welcomeContainer.addView(greeting, greetingLp);
+            christmasGreeting = greeting;
+        }
+        showGreeting();
 
         // Model Title
         TextView modelTitle = new TextView(this);
@@ -1849,6 +1882,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         modelTitle.setTextSize(22);
         modelTitle.setTypeface(null, Typeface.BOLD);
         modelTitle.setTextColor(Color.WHITE);
+        modelTitle.setGravity(Gravity.CENTER);
         welcomeContainer.addView(modelTitle);
 
         // Powered by TensorFold pill
@@ -2341,22 +2375,13 @@ public final class ChatActivity extends Activity implements FaceStage {
                     otherLp.gravity = Gravity.CENTER_HORIZONTAL;
                     card.addView(otherBtn, otherLp);
 
-                    // Spark Chain, while the model downloads (the iPhone's download game).
-                    TextView gameBtn = new TextView(this);
-                    gameBtn.setText("Play Spark Chain while you wait");
-                    gameBtn.setTextSize(13.5f);
-                    gameBtn.setTypeface(null, Typeface.BOLD);
-                    gameBtn.setTextColor(Color.WHITE);
-                    gameBtn.setGravity(Gravity.CENTER);
-                    gameBtn.setBackground(rounded(SURFACE_RAISED, 20, 0x8CFF69B4, dp(1)));
-                    gameBtn.setPadding(dp(18), dp(9), dp(18), dp(9));
-                    gameBtn.setOnClickListener(v -> openDownloadGame());
-                    gameBtn.setVisibility(downloader.isRunning() ? View.VISIBLE : View.GONE);
-                    LinearLayout.LayoutParams gameLp = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                    gameLp.topMargin = dp(10);
-                    gameLp.gravity = Gravity.CENTER_HORIZONTAL;
-                    card.addView(gameBtn, gameLp);
+                    // How to use the app, while the model downloads; its last step has the update sign-up and the game.
+                    View guide = DownloadGuide.build(this, LAVENDER, TEXT_MUTED, this::openDownloadGame);
+                    guide.setVisibility(downloader.isRunning() || simulatorGuide() ? View.VISIBLE : View.GONE);
+                    LinearLayout.LayoutParams guideLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    guideLp.topMargin = dp(12);
+                    card.addView(guide, guideLp);
 
                     android.widget.CheckBox mobile = new android.widget.CheckBox(this);
                     mobile.setText("Use mobile data (off: Wi-Fi only)");
@@ -2401,7 +2426,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 uiHandler.post(() -> {
                                     dlBtn.setEnabled(true);
                                     dlBtn.setText("Resume Download");
-                                    gameBtn.setVisibility(View.GONE);
+                                    guide.setVisibility(View.GONE);
                                     double pct = tot > 0 ? (100.0 * d / tot) : 0.0;
                                     dlDetail.setText(String.format(java.util.Locale.US,
                                             "Paused at %s / %s (%.1f%%)",
@@ -2414,7 +2439,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 uiHandler.post(() -> {
                                     dlBtn.setEnabled(true);
                                     dlBtn.setText("Retry / Resume");
-                                    gameBtn.setVisibility(View.GONE);
+                                    guide.setVisibility(View.GONE);
                                     dlDetail.setText("Error: " + errMsg);
                                     dlDetail.setTextColor(DOT_ERROR);
                                     setStatus("Download error — tap Retry", DOT_ERROR, false);
@@ -2454,7 +2479,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
                         }
                         dlBtn.setText("Pause");
-                        gameBtn.setVisibility(View.VISIBLE);
+                        guide.setVisibility(View.VISIBLE);
                         setStatus("Downloading model…", HOTPINK, true);
                         DownloadService.ui = uiListener;
                         DownloadService.start(this);
@@ -2508,6 +2533,12 @@ public final class ChatActivity extends Activity implements FaceStage {
                 game.progress(downloader.currentDownloadedBytes(), downloader.getManifest().totalBytes);
             } catch (Throwable ignored) {}
         }
+    }
+
+    /** Debug builds only: "--ez tf_sim_guide true" shows the download card's guide without a download. */
+    private boolean simulatorGuide() {
+        return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                && getIntent() != null && getIntent().getBooleanExtra("tf_sim_guide", false);
     }
 
     /**
@@ -2839,6 +2870,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         stageLayer.setVisibility(full ? View.VISIBLE : View.GONE);
         canvasWebView.setVisibility(preview ? View.GONE : View.VISIBLE);
         canvasEmptyHint.setVisibility(lastCanvasHtml == null && !preview ? View.VISIBLE : View.GONE);
+        stage.note(stageGenerating && turnHtmlCanvas ? CanvasCore.pageNote(stageText) : "");
         stage.display(full ? stageLayer : preview ? canvasFrame : null, state, stageText);
         if (coWorkOverlay != null) coWorkOverlay.display(full ? stageLayer : preview ? canvasFrame : null);
     }
@@ -2868,6 +2900,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             return;
         }
         canvasMode = !canvasMode;
+        showGreeting();
         sketchCanvas = false;
         if (canvasMode) {
             canvasToggleBtn.setText("Canvas ✓");
@@ -3150,40 +3183,82 @@ public final class ChatActivity extends Activity implements FaceStage {
      * A finished reply drawn the way generate() leaves it: no spinner, normal text, code and bold styled, and the remix
      * chips when it made a Canvas page.
      */
+    /** A saved reply; one from before the "page" mark has a page when its chat was saved in Canvas mode. */
+    private void addSavedReply(JSONObject b, boolean canvas) {
+        String text = b.optString("text");
+        addFinishedAssistantBubble(text, b.optBoolean("page", canvas && extractHtml(text) != null), canvas);
+    }
+
     private void addFinishedAssistantBubble(String text, boolean page) {
+        addFinishedAssistantBubble(text, page, false);
+    }
+
+    private void addFinishedAssistantBubble(String text, boolean page, boolean canvas) {
         AssistantBubble reply = addAssistantBubble();
         reply.spinner.setVisibility(View.GONE);
         reply.body.setTextColor(TEXT_SOFT);
         reply.body.setTypeface(null, Typeface.NORMAL);
-        reply.body.setText(styled(text));
-        if (page) addRemixChips(reply);
+        if (page || (canvas && CanvasCore.pageShown(text, CanvasCore.UNFINISHED) != null)) showPageReply(reply, text, page);
+        else reply.body.setText(styled(text));
+    }
+
+    /**
+     * A finished reply to a page question: how it went, in words, with the code behind "Show code". Without a page in it
+     * the reply is shown as it is.
+     */
+    private void showPageReply(AssistantBubble reply, String text, boolean opened) {
+        String words = CanvasCore.pageShown(text, opened ? CanvasCore.READY : CanvasCore.UNFINISHED);
+        reply.body.setText(styled(words == null ? text : words));
+        if (words == null && !opened) return;
+        FlowRow row = opened ? addRemixChips(reply) : chipRow(reply);
+        if (words == null) return;
+        TextView code = chip("Show code");
+        code.setOnClickListener(v -> {
+            boolean show = "Show code".contentEquals(code.getText());
+            reply.body.setText(styled(show ? text : words));
+            code.setText(show ? "Hide code" : "Show code");
+            code.setContentDescription(code.getText());
+        });
+        row.addView(code);
     }
 
     /** The remix chip rows on screen; hidden while a reply is being written. */
     private final java.util.List<View> remixRows = new java.util.ArrayList<>();
 
     /** Make it a game, Add sound, Make it harder, Change colours: under a reply that made a Canvas page. */
-    private void addRemixChips(AssistantBubble reply) {
-        FlowRow row = new FlowRow(this, dp(6));
+    private FlowRow addRemixChips(AssistantBubble reply) {
+        FlowRow row = chipRow(reply);
         for (String label : CanvasCore.REMIXES) {
-            TextView chip = new TextView(this);
-            chip.setText(CanvasCore.remixIcon(label) + " " + label);
-            chip.setTextSize(12);
-            chip.setTypeface(null, Typeface.BOLD);
-            chip.setTextColor(Color.WHITE);
-            chip.setSingleLine(true);
-            chip.setBackground(rounded(SURFACE_RAISED, 14, 0x66FF69B4, dp(1)));
-            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+            TextView chip = chip(CanvasCore.remixIcon(label) + " " + label);
             chip.setContentDescription(label);
             chip.setOnClickListener(v -> remix(label));
             row.addView(chip);
         }
+        return row;
+    }
+
+    private TextView chip(String text) {
+        TextView chip = new TextView(this);
+        chip.setText(text);
+        chip.setTextSize(12);
+        chip.setTypeface(null, Typeface.BOLD);
+        chip.setTextColor(Color.WHITE);
+        chip.setSingleLine(true);
+        chip.setBackground(rounded(SURFACE_RAISED, 14, 0x66FF69B4, dp(1)));
+        chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+        return chip;
+    }
+
+    /** An empty row for chips at the foot of a reply; hidden while a reply is being written. */
+    private FlowRow chipRow(AssistantBubble reply) {
+        FlowRow row = new FlowRow(this, dp(6));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(10);
         row.setVisibility(busy ? View.GONE : View.VISIBLE);
         reply.card.addView(row, lp);
         remixRows.add(row);
+        return row;
     }
 
     /** A remix chip: sent as the next message in this chat, as if typed, with Canvas on. */
@@ -3235,10 +3310,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             if ("user".equals(b.optString("role"))) {
                 addUserBubble(b.optString("text"));
             } else {
-                // Replies saved before the "page" mark: a page in a chat saved in Canvas mode.
-                String text = b.optString("text");
-                addFinishedAssistantBubble(text, b.optBoolean("page",
-                        saved.optBoolean("canvas") && extractHtml(text) != null));
+                addSavedReply(b, saved.optBoolean("canvas"));
             }
         }
         if (saved.has("canvasHtml")) loadCanvasHtml(saved.optString("canvasHtml"));
@@ -3280,7 +3352,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 // 14 Dec 2026); a game's canvas still fits the screen by the rule below.
                 + "<style>html,body{margin:0;padding:0;max-width:100vw;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;}"
                 + "canvas{max-width:100vw!important;max-height:100vh!important;width:auto!important;height:auto!important;object-fit:contain!important;}</style>"
-                + "<script>" + CANVAS_CHECKS + "</script>";
+                + "<script>" + CanvasCore.PAGE_STORAGE + CANVAS_CHECKS + "</script>";
         String wrapped;
         int headIdx = html.toLowerCase().indexOf("<head>");
         if (headIdx >= 0) {
@@ -3565,6 +3637,15 @@ public final class ChatActivity extends Activity implements FaceStage {
         String prompt = input.getText().toString().trim();
         if (busy || prompt.isEmpty()) return;
         if (roomSlug != null) {
+            // "Open Instagram" is for this phone, not for the room (S26, 24 Dec 2026: it was posted, nothing opened).
+            // Only "open" and the exact name of an installed app: "show me the calendar" is a message for the room.
+            String[] named = installedApp(BridgesCore.appsAsked(prompt));
+            if (named != null && openLauncher(named)) {
+                android.util.Log.i("TensorFold", "open app from a room: opened");
+                input.setText("");
+                setStatus("Opened " + named[0], DOT_READY, false);
+                return;
+            }
             postToRoom(prompt);
             return;
         }
@@ -3581,6 +3662,16 @@ public final class ChatActivity extends Activity implements FaceStage {
         final boolean phoneTurn = phoneLine;
         phoneLine = false;
         turnPhone = phoneTurn;
+        // "Scroll up" with the chat in front: the chat scrolls. No bubble is added, since a new one brings the end back.
+        ChatScroll way = forModel || canvasPane.getVisibility() == View.VISIBLE ? null : ChatScroll.command(prompt);
+        if (way != null) {
+            input.setText("");
+            View child = scroll.getChildAt(0);
+            int end = child == null ? 0 : child.getBottom() - scroll.getHeight();
+            scroll.smoothScrollTo(0, way.target(scroll.getScrollY(), scroll.getHeight(), end));
+            if (voice.active()) voice.foreground();   // a spoken conversation listens on
+            return;
+        }
         if (!forModel && PhoneControl.direct(this, prompt, true, did -> onUi(() -> directDone(prompt, did)))) {
             busy = true;
             input.setText("");
@@ -3590,11 +3681,31 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         // "Open my calendar", "show me Slack": the app opens it; no model turn.
         String[] app = forModel ? null : BridgesCore.openApp(prompt);
+        // Any other app by its name: Android lets the chat start it, no accessibility switch needed (24 Dec 2026: "open
+        // instagram" on the S26 was answered with "I can't open apps").
+        if (app == null && !forModel) app = installedApp(BridgesCore.appsAsked(prompt));
+        if (app == null && !forModel && PhoneControl.needsSetup(this, prompt,
+                name -> installedApp(java.util.Collections.singletonList(name)) != null)) {
+            input.setText("");
+            String need = "I can do that once Android's own switch for phone control is on. It is under Accessibility, "
+                    + "Installed apps, LocalFrontier phone control.";
+            addUserBubble(prompt);
+            addFinishedAssistantBubble(need, false);
+            try {
+                bubbles.put(new JSONObject().put("role", "user").put("text", prompt));
+                bubbles.put(new JSONObject().put("role", "assistant").put("text", need));
+            } catch (JSONException ignored) {
+            }
+            saveChat();
+            PhoneControl.askSwitch(this);
+            if (voice.active()) voice.foreground();   // a spoken conversation listens on
+            return;
+        }
         if (app != null) {
             input.setText("");
             addUserBubble(prompt);
-            boolean opened = openNamedApp(app[1]);
-            android.util.Log.i("TensorFold", "open app: " + app[0] + (opened ? " opened" : " not opened"));
+            boolean opened = app.length > 2 ? openLauncher(app) : openNamedApp(app[1]);
+            android.util.Log.i("TensorFold", "open app: " + (opened ? " opened" : " not opened"));
             String said = opened ? "Opened " + app[0] + "." : app[0] + " could not be opened. Is it installed?";
             addFinishedAssistantBubble(said, false);
             try {
@@ -3985,6 +4096,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         uiHandler.postDelayed(elapsedTicker, 300);
 
         final String modelPath = ModelSpec.current(this).path(this);
+        final boolean mayThink = !ModelSpec.current(this).isQwen4();   // see Thoughts
 
         worker.execute(() -> {
             EngineBridge.bind(signal);
@@ -4039,9 +4151,15 @@ public final class ChatActivity extends Activity implements FaceStage {
                         android.util.Log.i("TensorFold", "the reply repeats itself: stopped at " + count[0] + " tokens");
                         EngineBridge.stop();
                     }
+                    if (turnHtmlCanvas && !loopCut[0] && CanvasCore.pageLoops(text)) {
+                        loopCut[0] = true;
+                        android.util.Log.i("TensorFold", "the page repeats itself: stopped at " + count[0] + " tokens");
+                        EngineBridge.stop();
+                    }
                     // Thoughts written in front of the answer ("The user just said hello...") are neither shown nor
                     // spoken (a tester on the S26, 19 Dec 2026).
-                    String shown = (tools || mcpActive) ? Musing.strip(AgentTools.visible(text)) : text;
+                    String seen = mayThink ? Thoughts.answer(text, false) : text;
+                    String shown = (tools || mcpActive) ? Musing.strip(AgentTools.visible(seen)) : seen;
                     // The model answered with strokes anyway: it is a drawing, drawn on the Canvas, never read out.
                     if (sketchWhat == null && !turnPhone && Sketch.looksLikeDrawing(text)) {
                         sketchWhat = turnSketchBefore != null ? turnSketchBefore : "the drawing";
@@ -4077,12 +4195,21 @@ public final class ChatActivity extends Activity implements FaceStage {
                         String words = SpeechText.withoutCode(shown);
                         if (words.trim().isEmpty()) reply.body.setText("…");
                         else paceText(reply, words);
-                    } else paceText(reply, shown);
+                    } else {
+                        // A page is told by how far it is, not by its code (23 Dec 2026).
+                        String built = turnHtmlCanvas ? CanvasCore.pageShown(shown, CanvasCore.WRITING) : null;
+                        paceText(reply, built == null ? shown : built.isEmpty() ? "…" : built);
+                    }
                     if (stageGenerating) {
                         stageText = shown;
                         updateStage();
                     }
-                    voice.generationText(sketchWhat != null ? "" : SpeechText.withoutCode(shown));
+                    String told = shown;
+                    if (mayThink) {
+                        told = Thoughts.flow(text, false);
+                        if (tools) told = Musing.strip(AgentTools.visible(told));
+                    }
+                    voice.generationText(sketchWhat != null ? "" : SpeechText.withoutCode(told));
 
                     double secs = (System.nanoTime() - firstTokenNano) / 1e9;
                     double tps = secs > 0.05 ? Math.max(0, count[0] - 1) / secs : 0;
@@ -4153,7 +4280,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                         answer.setLength(0);
                         answer.append(kept);
                     }
-                    String spoken = answer.toString();
+                    String spoken = mayThink ? Thoughts.flow(answer.toString(), true) : answer.toString();
                     boolean followUp = false;
                     final java.util.List<AgentTools.Call> webCalls = new java.util.ArrayList<>();
                     final java.util.List<AgentTools.Call> phoneCalls = new java.util.ArrayList<>();
@@ -4171,8 +4298,12 @@ public final class ChatActivity extends Activity implements FaceStage {
                     } else if (success[0]) {
                         String fullReply = answer.toString();
                         boolean remoteCall = mcpActive && fullReply.contains("function=mcp_remote");
-                        AgentTools.Parsed parsed = (tools || remoteCall) && !stoppedByUser ? AgentTools.parse(fullReply) : null;
-                        String display = tools ? Musing.orWhole(AgentTools.visible(fullReply)) : fullReply;
+                        // The chat keeps the reply as the model wrote it; the screen gets it without the thinking.
+                        final String seen = mayThink ? Thoughts.answer(fullReply, true) : fullReply;
+                        AgentTools.Parsed parsed = (tools || remoteCall) && !stoppedByUser ? AgentTools.parse(seen) : null;
+                        String display = tools ? Musing.orWhole(AgentTools.visible(seen)) : seen;
+                        // What the voice has already begun to read, the thinking included.
+                        final String told = mayThink && tools ? AgentTools.visible(spoken) : null;
                         if (display.isEmpty() && tools) display = "…";
                         try {
                             if (parsed != null && !parsed.calls.isEmpty() && fullReply.contains("function=mcp_remote")) {
@@ -4191,7 +4322,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 // those tokens; a call rebuilt from its parts did not match (Fold8, 21 Dec 2026).
                                 history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
                                 StringBuilder lines = new StringBuilder(parsed.text);
-                                StringBuilder said = new StringBuilder(parsed.text);
+                                StringBuilder said = new StringBuilder(told == null ? parsed.text : told);
                                 boolean repeated = false, ranHere = false;
                                 for (AgentTools.Call c : parsed.calls) {
                                     String key = c.name + "|" + new java.util.TreeMap<>(c.args);
@@ -4254,7 +4385,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 spoken = said.toString();
                             } else {
                                 history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
-                                if (tools) spoken = Musing.strip(parsed == null ? AgentTools.visible(fullReply) : parsed.text, true);
+                                if (tools) spoken = Musing.strip(told != null ? told : parsed == null ? AgentTools.visible(fullReply) : parsed.text, true);
                                 if (parsed != null && depth < 2 && askedTool != null && chainCalls.isEmpty()) {
                                     android.util.Log.i("TensorFold", "reply without the " + askedTool + " call: " + BridgesCore.markupShape(fullReply));
                                     java.util.Map<String, String> direct = depth == 0 && "add_event".equals(askedTool) ? chatEventArgs() : null;
@@ -4372,10 +4503,13 @@ public final class ChatActivity extends Activity implements FaceStage {
                             settleText();
                             reply.body.setText(styled(display));
                         } else if (canvasMode && !sketchCanvas && !turnService) {
-                            String html = extractHtml(fullReply);
-                            if (html != null) {
+                            String html = loopCut[0] ? null : extractHtml(fullReply);
+                            if (loopCut[0]) {
+                                canvasEmptyHint.setText("The page started to repeat itself, so it was stopped before it "
+                                        + "was finished. Ask again in other words, or for a simpler page.");
+                                setStatus("The page repeated itself and was stopped", DOT_ERROR, false);
+                            } else if (html != null) {
                                 loadCanvasHtml(html);
-                                addRemixChips(reply);
                                 page = true;
                             } else if (CanvasCore.onlyDrafts(fullReply)) {
                                 canvasEmptyHint.setText("This reply has only unfinished drafts of a page (it may have "
@@ -4383,6 +4517,15 @@ public final class ChatActivity extends Activity implements FaceStage {
                             } else if (lastCanvasHtml == null && fullReply.contains("```")) {
                                 canvasEmptyHint.setText("This reply has no HTML page, so there is nothing to run "
                                         + "here. Canvas runs HTML and JavaScript, not Python: ask for it as an HTML page.");
+                            }
+                            // The words on screen; the saved chat keeps the whole reply, code included.
+                            if (page || CanvasCore.pageShown(display, CanvasCore.UNFINISHED) != null) {
+                                settleText();
+                                showPageReply(reply, display, page);
+                            } else if (turnHtmlCanvas && !followUp) {
+                                // Stopped while the start of a page was held back: the reply as it is.
+                                settleText();
+                                reply.body.setText(styled(display));
                             }
                         } else if (!followUp && (!canvasMode || turnService)) {
                             // Canvas off and a web page came back that nobody asked for: plain words instead of code.
@@ -4396,7 +4539,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                         }
                         try {
                             JSONObject saved = new JSONObject().put("role", "assistant").put("text", display);
-                            if (page) saved.put("page", true);
+                            if (page || turnHtmlCanvas) saved.put("page", page);
                             // What was drawn, so "add whiskers" still changes it after the app restarts.
                             if (lastSketch != null) saved.put("sketch", lastSketch);
                             // The model's own strokes, kept in the chat file on the phone, to see why a drawing failed.
@@ -4947,6 +5090,39 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         slackCard.dismiss();
         return false;
+    }
+
+    /** The installed app with the first of these names that fits, as {its name, its package, its screen}, or null. */
+    private String[] installedApp(java.util.List<String> names) {
+        if (names.isEmpty()) return null;
+        java.util.Map<String, String[]> apps = new java.util.HashMap<>();
+        try {
+            for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+                if (r.activityInfo.packageName.equals(getPackageName())) continue;
+                String label = String.valueOf(r.loadLabel(getPackageManager()));
+                apps.putIfAbsent(BridgesCore.appKey(label), new String[] {label, r.activityInfo.packageName, r.activityInfo.name});
+            }
+        } catch (RuntimeException ignored) {
+            return null;   // the list could not be read: the model has the line
+        }
+        for (String name : names) {
+            String key = BridgesCore.appKey(name);
+            if (!key.isEmpty() && apps.containsKey(key)) return apps.get(key);
+        }
+        return null;
+    }
+
+    /** Starts exactly the launcher screen installedApp found, as a tap on its icon does. */
+    private boolean openLauncher(String[] app) {
+        try {
+            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(new android.content.ComponentName(app[1], app[2]))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** "Open Slack", "open my calendar": opens that app. Calendar is the phone's own calendar app. */
@@ -5784,6 +5960,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             updateStage();
             stage.refresh();
         });
+        if (CanvasStage.christmasSeason(java.util.Calendar.getInstance())) {
+            addSettingsSwitchRow(voiceCard, "Christmas edition", "The lobster wears an elf hat, with snow, until 30 December",
+                    getPreferences(0).getBoolean(CanvasStage.CHRISTMAS, true), true).setOnCheckedChangeListener((b, on) -> {
+                getPreferences(0).edit().putBoolean(CanvasStage.CHRISTMAS, on).apply();
+                showGreeting();
+                updateStage();
+                stage.refresh();
+            });
+        }
 
         // Voice silence input
         voiceCard.addView(settingsDivider());

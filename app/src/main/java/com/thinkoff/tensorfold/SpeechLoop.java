@@ -249,7 +249,13 @@ final class SpeechLoop {
         try { enqueue(stream.update(answer, true)); }
         catch (IllegalArgumentException e) { fail("Voice paused: streamed reply was revised."); return; }
         if (pending == 0) listenLater();
-        else host.voiceStatus("Speaking… tap Stop to interrupt");
+        else host.voiceStatus(speakingStatus());
+    }
+    /** A muted phone looks as if the app only wrote its answer (RedMagic, 22 Dec 2026), so say that the sound is off. */
+    private String speakingStatus() {
+        android.media.AudioManager audio = activity.getSystemService(android.media.AudioManager.class);
+        boolean silent = audio != null && audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0;
+        return silent ? "The sound is off. Turn the volume up to hear the answer." : "Speaking… tap Stop to interrupt";
     }
     private int utteranceNumber;
     private void enqueue(List<String> segments) {
@@ -257,7 +263,7 @@ final class SpeechLoop {
             for (String chunk : SpeechText.chunks(segment, TextToSpeech.getMaxSpeechInputLength() - 1)) {
                 if (pending == 0) host.selectVoice(tts, normalVoice);
                 pending++;
-                host.voiceStatus("Speaking… tap Stop to interrupt");
+                host.voiceStatus(speakingStatus());
                 String id = speechEpoch + ":" + (++utteranceNumber);
                 if (tts.speak(chunk, TextToSpeech.QUEUE_ADD, null, id) == TextToSpeech.ERROR) {
                     fail("Speech output failed. Tap Voice to retry.");

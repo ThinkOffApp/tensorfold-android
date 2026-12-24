@@ -38,7 +38,7 @@ final class DeviceSupport {
     static final int ADRENO_TOO_OLD = 700;
     /** The newest Adreno that has answered correctly so far. An Adreno 850 (Snapdragon 8 Elite Gen 6) gave wrong output in
      *  a tester's report (nubia NX819J, Dec 2026), so newer chips get the untested warning before a download of tens of GB. */
-    static final int ADRENO_NEWEST_TESTED = 840;
+    static final int ADRENO_NEWEST_TESTED = 850;
     /** totalMem of an 8 GB phone reads about 7.2 to 7.6 GiB; below this it is a 6 GB phone or smaller. */
     static final long MIN_RAM_BYTES = 6_500L * 1024 * 1024;
     /** Vulkan 1.2 (VK_API_VERSION_1_2): the engine asks for it when it starts (vk_layer0.c). The check said 1.1, so a 1.1 phone passed (Mi 9T Pro, Android 10, 18 Dec 2026). */

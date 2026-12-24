@@ -122,7 +122,9 @@ final class EngineSetup {
      */
     // The engine refuses a reply limit over 2048 (VK_CHAT_ERROR InvalidSteps), so Canvas asks for 2048: with 4096 every
     // Canvas message failed with "Engine error" on the Fold8 (16 Dec 2026, CLI run with the same settings).
-    static final int MAX_CTX = 4096, REPLY_ROOM = 2048, MAX_REPLY = REPLY_ROOM;
+    // Since then the engine takes any limit up to the session (vk_android_chat.zig) and stops when the session is full.
+    // 3072: Qwen4's Tetris in Exact mode was cut at 2048 inside its last touch handler (RedMagic, 22 Dec 2026).
+    static final int MAX_CTX = 4096, REPLY_ROOM = 2048, MAX_REPLY = 3072;
     /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
     private static final int PROMPT_CAP = 1792;
 
@@ -132,7 +134,7 @@ final class EngineSetup {
     }
 
     static boolean npuChipKnown() {
-        return android.os.Build.VERSION.SDK_INT >= 31 && "SM8850".equals(android.os.Build.SOC_MODEL);
+        return android.os.Build.VERSION.SDK_INT >= 31 && ("SM8850".equals(android.os.Build.SOC_MODEL) || "SM8975".equals(android.os.Build.SOC_MODEL));
     }
 
     private static int automaticCache = -1;
@@ -142,13 +144,12 @@ final class EngineSetup {
         automaticCache = automaticCache <= 0 ? 1024 : Math.max(512, automaticCache / 2);
     }
 
-    /** Once per run: a changed value makes the engine load again. 0 leaves it to the engine (16 GB phones). */
+    /** Once per run: a changed value makes the engine load again. */
     private static synchronized int automaticCacheMb(Context c) {
         if (automaticCache < 0) {
             android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
             ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
-            automaticCache = mem.totalMem >= 13_500L << 20 ? 0
-                    : (int) Math.max(512, Math.min(3072, (mem.availMem >> 20) - 2200));
+            automaticCache = automaticCacheMb(android.os.Build.MANUFACTURER, mem.totalMem >> 20, mem.availMem >> 20);
             if (npuChipKnown() && automaticCache > 0) automaticCache = Math.min(1024, automaticCache);
             android.util.Log.i("LF-F2F", "expert cache " + automaticCache + " MB, free " + (mem.availMem >> 20) + " MB");
         }
@@ -159,6 +160,17 @@ final class EngineSetup {
     static int expertBudget(int setting, boolean sharedModel, int automatic) {
         if (setting != 0) return setting;
         return sharedModel ? HOT_MIB : automatic;
+    }
+
+    /**
+     * nubia (RedMagic) and ZTE: their system closes any app over 3,500 MB (3,584,000 KB), whatever is free, unless the
+     * person locks it in the recent apps. Four of four runs with larger caches were closed on the RedMagic NX819J, 21
+     * Dec 2026. The rest of the app takes about 1,800 MB beside the cache.
+     * 16 GB phones: 4608 MB, as in 0.7. The engine's own choice went up to 7680 MB, which left the RedMagic 730 MB.
+     */
+    static int automaticCacheMb(String maker, long totalMb, long availMb) {
+        int cap = "nubia".equalsIgnoreCase(maker) || "ZTE".equalsIgnoreCase(maker) ? 1536 : totalMb >= 13_500 ? 4608 : 3072;
+        return (int) Math.max(512, Math.min(cap, availMb - 2200));
     }
 
     static void apply(Context c, boolean fastMode, int maxTokens) {

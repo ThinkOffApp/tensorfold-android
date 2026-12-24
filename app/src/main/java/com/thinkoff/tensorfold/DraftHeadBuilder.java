@@ -156,10 +156,13 @@ final class DraftHeadBuilder {
                 }
             }
         }
-        if (part.length() != expectedSize()) {
+        // The source name is in the header, so a longer one makes a longer file: check against this file's own header,
+        // not the stock model's size (Qwen4-35B-A3B-Abliterated-NVFP4 is 16 bytes over and was refused, 22 Dec 2026).
+        long want = 8L + hdr.length + pad + off;
+        if (part.length() != want) {
             long got = part.length();
             part.delete();
-            throw new IOException("Draft head came out " + got + " bytes, expected " + expectedSize());
+            throw new IOException("Draft head came out " + got + " bytes, expected " + want);
         }
         if (out.exists()) out.delete();
         if (!part.renameTo(out)) throw new IOException("Could not finalize " + FILE_NAME);

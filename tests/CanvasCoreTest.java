@@ -60,6 +60,72 @@ public final class CanvasCoreTest {
                 "So can you add sound", "Build Tetris", "Simulate an ant farm", "", "it is a page about cats",
                 "How does gravity work"})
             check(!CanvasCore.isRemark(q), "request: " + q);
+        // Tetris on the RedMagic, 22 Dec 2026: the list of pieces again and again.
+        String pieces = "const pieces=[\n[[1,1,1,1]],\n[[2,2],[2,2]],\n[[3,3,3],[0,0,0]],\n[[0,0,3,3],[3,3,0,0]],\n];\n";
+        check(!CanvasCore.pageLoops("<script>\n" + pieces + pieces), "twice is no loop");
+        check(CanvasCore.pageLoops("<script>\n" + pieces + pieces + pieces), "three times is");
+        check(!CanvasCore.pageLoops("let board=[\n" + "[0,0,0,0,0,0,0,0,0,0],\n".repeat(20)), "an empty board");
+        check(!CanvasCore.pageLoops("//" + "-".repeat(900)), "a line of dashes");
+        check(!CanvasCore.pageLoops(""), "empty");
+        // How a page is told in the chat while it is written and after (23 Dec 2026: "Coding just prints html").
+        int w = CanvasCore.WRITING;
+        String head = "Here is a ball.\n\n";
+        check(CanvasCore.pageShown("Just words, a < b and `code`.", w) == null, "words stay");
+        check(CanvasCore.pageShown("```python\nprint(1)\n```", w) == null, "python stays");
+        check(CanvasCore.pageShown("```python\nprint(1)\n```", CanvasCore.UNFINISHED) == null, "python stays, done");
+        for (String half : new String[]{"`", "``", "```", "```h", "```html", "<", "<!", "<!doc", "<!DOCTYPE", "<!DOCTYPE ht", "<ht", "<html"})
+            check(head.trim().equals(CanvasCore.pageShown(head + half, w)), "half mark " + half + ": " + CanvasCore.pageShown(head + half, w));
+        check(CanvasCore.pageShown("```html", w).isEmpty(), "nothing yet");
+        check(CanvasCore.pageShown(head + "```html\n<!DOCTYPE html>\n<style>", w).equals(head
+                + "🛠 Building your page: 2 lines so far\nFirst how it looks. This can take a few minutes."), "look");
+        check(CanvasCore.pageShown(head + "```html\n<!DOCTYPE html>\n<style></style>\n<script>\nlet a", w).equals(head
+                + "🛠 Building your page: 4 lines so far\nNow how it works."), "script");
+        check(CanvasCore.pageShown(head + "<!DOCTYPE html>\n<html>", w).startsWith(head + "🛠 Building your page: 2 lines"), "no fence");
+        check(CanvasCore.pageShown(head + "```\n<html>\n<canvas>", w).startsWith(head + "🛠 Building your page: 2 lines"), "fence without a name");
+        String whole = head + "```html\n<html>\n<body></body>\n</html>\n```\nTap to bounce.";
+        check(CanvasCore.pageShown(whole, CanvasCore.READY).equals(head + "✅ Your page is ready: 3 lines\n\nTap to bounce."), "ready");
+        check(CanvasCore.pageShown(whole, w).equals(head + "🛠 Your page is written: 3 lines\n\nTap to bounce."), "written");
+        check(CanvasCore.pageShown(head + "```html\n<html>", CanvasCore.UNFINISHED).equals(head + "⚠️ The page isn't finished: 1 line"), "cut");
+        check(CanvasCore.pageShown("<html>\n<body>x</body></html>\nEnjoy", CanvasCore.READY).equals("✅ Your page is ready: 2 lines\n\nEnjoy"), "bare, words after");
+        // Drafts before the page: only the last one counts, none of their code shows.
+        String drafts = "Plan:\n```html\n<html>\n// ...\n</html>\n```\nBetter:\n```html\n<html>\n<script>\ngo()";
+        check(CanvasCore.pageShown(drafts, w).startsWith("Plan:\n\nBetter:\n\n🛠 Building your page: 3 lines so far\nNow"), "drafts: " + CanvasCore.pageShown(drafts, w));
+        // At no point of the writing does code reach the chat, with a fence, with a nameless one and without.
+        for (String all : new String[]{whole, whole.replace("```html", "```"), head + "<!DOCTYPE html>\n<html>\n<body></body>\n</html>\nTap."})
+            for (int i = 0; i <= all.length(); i++) {
+                String part = all.substring(0, i), s = CanvasCore.pageShown(part, w), seen = s == null ? part : s;
+                check(!seen.contains("<") && !seen.contains("`"), "code seen at " + i + ": " + seen);
+            }
+        // The review's cases, 23 Dec 2026; the same list as in the iPhone's CanvasCoreTests.
+        int ok = CanvasCore.READY, no = CanvasCore.UNFINISHED;
+        String page = "<!DOCTYPE html>\n<html>\n<body><script>\ngo()\n</script></body>\n</html>";
+        String cutPage = "Here:\n```html\n<!DOCTYPE html>\n<html><body><script>\n" + "step();\n".repeat(90) + "function dr";
+        check(CanvasCore.pickPage(cutPage) != null && CanvasCore.pageShown(cutPage, ok).equals("Here:\n\n⚠️ The page isn't finished: 93 lines"), "cut in its script: " + CanvasCore.pageShown(cutPage, ok));
+        for (String fence : new String[]{"```html index.html\n", "```html:index.html\n", "```HTML\n", "```html\r\n"})
+            check(CanvasCore.pageShown("Hi\n" + fence + page + "\n```", ok).equals("Hi\n\n✅ Your page is ready: 6 lines"), "fence " + fence);
+        check(CanvasCore.pageShown("Hi\n```html\n" + page + "\n```\nTo change it, edit this:\n```html\n<b>x</b>\n```\nEnjoy.", ok)
+                .equals("Hi\n\n✅ Your page is ready: 6 lines\n\nTo change it, edit this:\n```html\n<b>x</b>\n```\nEnjoy."), "a small example after the page");
+        check(CanvasCore.pageShown("Use a button:\n```html\n<button>Go</button>\n```\nThat is all.", no) == null, "an example is an answer");
+        check(CanvasCore.pageShown("The main tags are:\n<html> is the root.\n<head> holds the title.\n<body> is what you see.", no) == null, "tags in words");
+        check(CanvasCore.pageShown("The main tags are:\n<html> is the root.\n<head>", w) == null, "tags in words, writing");
+        check(CanvasCore.pageShown("<!DOCTYPE html> says it is HTML5.", no) == null, "doctype in words");
+        check(CanvasCore.pageShown("Here it is:\n<!DOCTYPE html>\n<html><body>", no).equals("Here it is:\n\n⚠️ The page isn't finished: 2 lines"), "stopped early, no fence");
+        check(CanvasCore.pageShown("Here it is:\n" + page + "\n```", ok).equals("Here it is:\n\n✅ Your page is ready: 6 lines"), "a stray fence");
+        check(CanvasCore.pageShown("Here it is:\n" + page + "\n```css\na{}\n```", ok).equals("Here it is:\n\n✅ Your page is ready: 6 lines\n\n```css\na{}\n```"), "css behind it");
+        check(CanvasCore.pageShown("```python\nx\n```\n" + page, ok).equals("```python\nx\n```\n\n✅ Your page is ready: 6 lines"), "python before it");
+        check(CanvasCore.pageShown("A ball.\n```html\n" + page, ok).equals("A ball.\n\n✅ Your page is ready: 6 lines"), "whole, fence not closed");
+        check(CanvasCore.pageShown("```html\n<canvas id=c></canvas>\n<script>go()</script>\n```", ok).equals("✅ Your page is ready: 2 lines"), "a page without html and body");
+        String two = "First a draft.\n```html\n<html>\n<body>DRAFT</body>\n</html>\n```\nNow the real one:\n```html\n" + page + "\n```\nDone.";
+        check(CanvasCore.pageShown(two, ok).equals("First a draft.\n\nNow the real one:\n\n✅ Your page is ready: 6 lines\n\nDone."), "draft, then page");
+        for (int i = 0; i <= two.length(); i++) {
+            String part = two.substring(0, i), t = CanvasCore.pageShown(part, w), seen = t == null ? part : t;
+            check(!seen.contains("<") && !seen.contains("`"), "draft's code seen at " + i + ": " + seen);
+        }
+        String big = "```html\n<!DOCTYPE html>\n<html><body><script>\n" + "ctx.fillRect(x, y, 10, 10);\n".repeat(400);
+        long t0 = System.nanoTime();
+        for (int i = 0; i < 200; i++) CanvasCore.pageShown(big, w);
+        check((System.nanoTime() - t0) / 200 < 20_000_000L, "slow");
+        check(CanvasCore.pageNote("hello").isEmpty() && CanvasCore.pageNote(head + "```html\n<html>\n<body>").equals("Building your page: 2 lines"), "note");
         System.out.println("CanvasCoreTest ok");
     }
 

@@ -663,6 +663,9 @@ final class ModelDownloader {
         }
     }
 
+    /** One for the whole download, so the speed does not start over with every file. */
+    private final DownloadRate rate = new DownloadRate();
+
     private void downloadSingleFile(ManifestFile f, File part, long baseCompleted,
                                     int fileIdx, int fileCount, Listener listener) throws IOException {
         long existing = part.isFile() ? part.length() : 0L;
@@ -699,9 +702,10 @@ final class ModelDownloader {
             }
 
             long written = existing;
-            long lastReportMs = System.currentTimeMillis();
+            long lastReportMs = System.nanoTime() / 1_000_000;
             long lastReportBytes = written;
             byte[] buf = new byte[256 * 1024];
+            rate.begin(lastReportMs);
 
             try (InputStream in = new BufferedInputStream(conn.getInputStream(), 256 * 1024);
                  OutputStream out = new FileOutputStream(part, append)) {
@@ -711,12 +715,11 @@ final class ModelDownloader {
                     DownloadPolicy.checkChunk(f.size, written, n);
                     out.write(buf, 0, n);
                     written += n;
-                    long now = System.currentTimeMillis();
-                    long dt = now - lastReportMs;
-                    if (dt >= 400) {
-                        double mbps = ((written - lastReportBytes) / 1048576.0) / (dt / 1000.0);
+                    long now = System.nanoTime() / 1_000_000;
+                    if (now - lastReportMs >= 400) {
+                        rate.add(written - lastReportBytes, now);
                         listener.onProgress(baseCompleted + written, manifest.totalBytes,
-                                fileIdx, fileCount, f.path, mbps, "Downloading");
+                                fileIdx, fileCount, f.path, rate.mbps(), "Downloading");
                         lastReportMs = now;
                         lastReportBytes = written;
                     }

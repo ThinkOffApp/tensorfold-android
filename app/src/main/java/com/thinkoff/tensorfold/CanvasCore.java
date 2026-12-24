@@ -141,6 +141,167 @@ final class CanvasCore {
         return null;
     }
 
+    /**
+     * The web view has no storage (a page's data is never kept), so localStorage is null and a game that asks for its
+     * high score stopped at its first line (Tetris, 22 Dec 2026). The page gets a storage in memory instead: it is
+     * gone when the page is loaded again. On one line, so the page's own line numbers stay.
+     */
+    static final String PAGE_STORAGE = "(function(){['localStorage','sessionStorage'].forEach(function(n){"
+            + "try{if(window[n])return;}catch(e){}var m={};var s={getItem:function(k){k=String(k);"
+            + "return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null;},setItem:function(k,v){m[String(k)]=String(v);},"
+            + "removeItem:function(k){delete m[String(k)];},clear:function(){m={};},"
+            + "key:function(i){var a=Object.keys(m);return i<a.length?a[i]:null;}};"
+            + "Object.defineProperty(s,'length',{get:function(){return Object.keys(m).length;}});"
+            + "try{Object.defineProperty(window,n,{value:s,configurable:true});}catch(e){}});})();";
+
+    /**
+     * A page that has started to repeat itself: the same block of 60 to 600 characters three times in a row at the end
+     * (Qwen4 wrote Tetris' list of pieces again and again until the reply limit, RedMagic, 22 Dec 2026). A block made
+     * of a shorter repeat does not count, so the equal rows of an empty board are fine.
+     */
+    static boolean pageLoops(String text) {
+        int n = text.length();
+        for (int p = 60; p <= 600 && 3 * p <= n; p++) {
+            if (!text.regionMatches(n - p, text, n - 2 * p, p) || !text.regionMatches(n - p, text, n - 3 * p, p)) continue;
+            String block = text.substring(n - p);
+            if ((block + block).indexOf(block, 1) == p) return true;
+        }
+        return false;
+    }
+
+    /** How a reply with a page is shown in the chat: while it is written, when it opened in Canvas, when it did not. */
+    static final int WRITING = 0, READY = 1, UNFINISHED = 2;
+
+    /** A page written without a code fence: its first tag starts a line, and no words follow that tag. */
+    private static final Pattern BARE_PAGE = Pattern.compile("(?im)^[ \\t]*(?:<!doctype html[^>\\n]*>|<html(?:\\s[^>\\n]*)?>)(?=[ \\t]*(?:<|\\r?$))");
+    /** The start of a code fence or of a page that is still being written: one line at the very end. */
+    private static final Pattern HALF_MARK = Pattern.compile("(?i)(?:^|\\n)[ \\t]*(?:`{1,2}|```[^\\n`]*|<|<![a-z]*|<!doctype[^>\\n]*>?[ \\t]*|<h(?:t(?:ml?)?)?|<html(?:\\s[^>\\n]*)?>?[ \\t]*)\\z");
+    private static final Pattern STRAY_FENCE = Pattern.compile("\\s*```[ \\t]*(?=\\r?\\n|\\z)");
+    private static final Pattern PAGE_TAG = Pattern.compile("(?i)<(?:!doctype html|html|body|canvas|script|style|svg)[\\s>]");
+
+    /** One page in a reply: the whole block, its code, and whether its fence (or its own end) was written. */
+    private static final class Page {
+        int start, bodyStart, bodyEnd, end;
+        boolean closed;
+    }
+
+    /** The pages in a reply, in order; other code blocks are left out. */
+    private static final class Pages {
+        final List<Page> all = new ArrayList<>();
+        /** Where a mark begins that may become a page, at the end of a reply still being written; else the reply's length. */
+        int half;
+    }
+
+    private static Pages findPages(String reply, boolean writing) {
+        Pages found = new Pages();
+        found.half = reply.length();
+        Matcher bare = BARE_PAGE.matcher(reply);
+        String lower = reply.toLowerCase(java.util.Locale.ROOT);
+        int pos = 0;
+        while (pos < reply.length()) {
+            int fence = reply.indexOf("```", pos);
+            Page page = new Page();
+            if (bare.find(pos) && bare.start() < (fence < 0 ? reply.length() : fence)) {
+                int close = lower.indexOf("</html>", bare.start());
+                page.start = page.bodyStart = bare.start();
+                page.closed = close >= 0;
+                page.bodyEnd = page.end = pos = page.closed ? close + 7 : fence >= 0 ? fence : reply.length();
+                // Finished, it must be a page and not a list of tags in words.
+                String code = lower.substring(page.start, page.end);
+                if (writing || page.closed || code.contains("</body>") || code.contains("<script") || code.contains("<style")
+                        || code.replaceAll("\\s+", "").matches("(?s)<!doctypehtml[^>]*><html.*")) {
+                    found.all.add(page);
+                    // A closing fence without an opening one belongs to the page.
+                    Matcher stray = STRAY_FENCE.matcher(reply).region(pos, reply.length());
+                    if (stray.lookingAt()) page.end = pos = stray.end();
+                }
+                continue;
+            }
+            if (fence < 0) break;
+            int line = reply.indexOf('\n', fence + 3);
+            if (line < 0) break;   // the fence's own line is still being written
+            String lang = lower.substring(fence + 3, line).trim().split("[^a-z0-9]", 2)[0];
+            int close = reply.indexOf("```", line + 1);
+            page.start = fence;
+            page.bodyStart = line + 1;
+            page.closed = close >= 0;
+            page.bodyEnd = page.closed ? close : reply.length();
+            page.end = pos = page.closed ? close + 3 : reply.length();
+            boolean html = lang.equals("html") || lang.equals("htm");
+            if (!html && !lang.isEmpty()) continue;
+            boolean open = writing && !page.closed;
+            boolean tagged = PAGE_TAG.matcher(reply).region(page.bodyStart, html ? page.bodyEnd : Math.min(page.bodyEnd, page.bodyStart + 400)).find();
+            // A few lines of HTML that are no page are an answer, shown as code like any other.
+            if (tagged || (html && open)) found.all.add(page);
+            else if (open) {
+                String begun = reply.substring(page.bodyStart, Math.min(page.bodyEnd, page.bodyStart + 80)).trim();
+                if (begun.length() < 60 && (begun.isEmpty() || begun.startsWith("<"))) {
+                    found.half = fence;   // a fence without a name: not known yet what it is
+                    return found;
+                }
+            }
+        }
+        if (writing) {
+            Matcher half = HALF_MARK.matcher(reply).region(Math.min(pos, reply.length()), reply.length());
+            if (half.find()) found.half = half.start();
+        }
+        return found;
+    }
+
+    private static String lines(String code) {
+        code = code.trim();
+        int n = code.isEmpty() ? 1 : code.split("\n", -1).length;
+        return n == 1 ? "1 line" : n + " lines";
+    }
+
+    /** The page has its own end, or is a closed block of a page that names no html or body. */
+    private static boolean complete(String code, boolean closed) {
+        String lower = code.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("</html>") || lower.contains("</body>") || (closed && !lower.contains("<html") && !lower.contains("<body"));
+    }
+
+    /**
+     * The reply as the chat shows it: the page's code becomes a line or two that say how far it is, the words around it
+     * stay. Null when there is no page in it (23 Dec 2026: "Nothing works. Coding just prints html", and five
+     * minutes later "Ok it did work just took some time"). The same words as the iPhone's CanvasCore.shownText.
+     * With READY a page that was cut off or stopped still says that it isn't finished.
+     */
+    static String pageShown(String reply, int state) {
+        if (reply == null) return null;
+        Pages pages = findPages(reply, state == WRITING);
+        if (pages.all.isEmpty()) return pages.half < reply.length() ? reply.substring(0, pages.half).trim() : null;
+        StringBuilder out = new StringBuilder();
+        int from = 0;
+        for (int i = 0; i < pages.all.size(); i++) {
+            Page page = pages.all.get(i);
+            add(out, reply.substring(from, page.start));
+            from = page.end;
+            if (i < pages.all.size() - 1) continue;   // a draft: only the last page counts
+            String code = reply.substring(page.bodyStart, page.bodyEnd), count = lines(code);
+            boolean complete = complete(code, page.closed);
+            add(out, state == READY && complete ? "✅ Your page is ready: " + count
+                    : state != WRITING ? "⚠️ The page isn't finished: " + count
+                    : page.closed ? "🛠 Your page is written: " + count
+                    : "🛠 Building your page: " + count + " so far\n" + (code.toLowerCase(java.util.Locale.ROOT).contains("<script")
+                        ? "Now how it works." : "First how it looks. This can take a few minutes."));
+        }
+        add(out, reply.substring(from, Math.max(from, pages.half)));
+        return out.toString();
+    }
+
+    private static void add(StringBuilder out, String words) {
+        words = words.trim();
+        if (!words.isEmpty()) out.append(out.length() > 0 ? "\n\n" : "").append(words);
+    }
+
+    /** The page being written, in a few words for under the face (stage.note), or "". */
+    static String pageNote(String reply) {
+        List<Page> all = reply == null ? new ArrayList<>() : findPages(reply, true).all;
+        if (all.isEmpty()) return "";
+        Page page = all.get(all.size() - 1);
+        return "Building your page: " + lines(reply.substring(page.bodyStart, page.bodyEnd));
+    }
+
     /** True when a reply has page code but no block worth running: only drafts, or a page cut off before its script. */
     static boolean onlyDrafts(String text) {
         if (text == null || pickPage(text) != null) return false;
