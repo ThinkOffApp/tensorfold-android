@@ -227,6 +227,46 @@ public final class PhoneControlTest {
             far.add(outer);
             check(!SensitiveAction.check("tap", label, "com.example.gallery", "", "").confirm, "a button further out is never pressed");
         }
+        // Second review, 24 Dec 2026: the words of a row stand beside its switch.
+        for (String[] c : new String[][] {{"Allow from this source", "y"}, {"Delete account", "y"}, {"Wi-Fi", ""}}) {
+            ScreenNode row = button(""), sw = node("android.widget.Switch", "");
+            sw.viewId = "switch_widget";
+            sw.checkable = true;
+            sw.clickable = false;
+            ScreenNode words = node("android.widget.TextView", c[0]);
+            words.clickable = false;
+            row.add(words).add(sw);
+            ScreenNode root = node("android.widget.FrameLayout", "").add(node("android.widget.TextView", "Display over other apps")).add(row);
+            ScreenDump d = ScreenDump.render(root, "Settings", "com.android.settings");
+            PhonePlan p = PhonePlan.plan("tap", args("id", String.valueOf(d.ids.indexOf(sw) + 1)), d);
+            check(d.ids.contains(sw) && (p.kind == PhonePlan.Kind.CONFIRM) == !c[1].isEmpty(), "switch in the row " + c[0]);
+        }
+        {
+            ScreenNode list = node("androidx.recyclerview.widget.RecyclerView", "");
+            list.viewId = "recycler_view";
+            list.scrollable = true;
+            check(asksTap(list, "com.example.notes", null), "a whole list asks");
+            ScreenNode del = button("Delete"), box = node("android.widget.CheckBox", "Item");
+            box.checkable = true;
+            box.clickable = false;
+            del.add(box);
+            check(SensitiveAction.check("long_press", box, "com.example.notes", "", "").confirm, "a long press that ends as a click on Delete asks");
+            check(SensitiveAction.changed(button("Edit"), button("Delete"), false), "Edit became Delete: not pressed");
+            check(!SensitiveAction.changed(button("Play"), button("Pause"), false), "Play became Pause: still pressed");
+            check(SensitiveAction.changed(button("Delete photo 1"), button("Delete photo 2"), true), "another row after the OK: not pressed");
+            check(!SensitiveAction.changed(button("Delete photo 1"), button("Delete photo 1"), true), "the same row after the OK: pressed");
+            check(!asksTap(button("Anna · Bin gleich da"), "com.whatsapp", null), "whatsapp: a German preview with bin, no card");
+            check(!asksTap(button("Sign in"), "com.example.notes", null), "Sign in, no card");
+            for (String w : new String[]{"Leave", "Don't save", "Logout", "Approve", "Start free trial", "Eroa ryhmästä", "Älä tallenna",
+                    "Nicht speichern", "Netzwerk vergessen", "Blockieren"}) {
+                check(asksTap(button(w), "com.example.notes", null), "asks before " + w);
+            }
+            ScreenNode mail = node("android.widget.FrameLayout", "").add(button("Inbox"));
+            check(PhonePlan.plan("scroll", args("direction", "left"), ScreenDump.render(mail, "Gmail", "com.google.android.gm")).kind
+                    == PhonePlan.Kind.CONFIRM, "a sideways swipe in mail asks");
+            check(PhonePlan.plan("scroll", args("direction", "down"), ScreenDump.render(mail, "Gmail", "com.google.android.gm")).kind
+                    == PhonePlan.Kind.DO, "scrolling down in mail does not");
+        }
         // Messaging apps: moving around goes without a card, reaching someone asks (18 Dec 2026).
         check(!asksTap(button("Chats"), "com.whatsapp", null), "whatsapp: Chats, no card");
         check(!asksTap(button("New chat"), "com.whatsapp", null), "whatsapp: New chat, no card");

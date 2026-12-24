@@ -40,24 +40,31 @@ final class SensitiveAction {
             "sign out", "log out", "reset", "block", "report", "forward", "reply", "donate", "book", "reserve",
             "clear data", "clear storage", "force stop", "disable", "turn off protection",
             // Other names for deleting, ending or spending (review, 24 Dec 2026: "Trash" and "Discard" went without a card)
-            "trash", "bin", "recycle bin", "discard", "empty", "clear all", "clear chat", "clear history", "destroy",
-            "overwrite", "replace", "restore", "archive", "leave group", "exit group", "unsubscribe", "unfriend",
-            "cancel subscription", "cancel order", "cancel booking", "deactivate", "close account", "withdraw", "top up",
-            "add funds", "add card", "redeem", "bid", "place bid", "sell", "rent", "invite", "apply", "sign", "unlock",
+            // Not "bin" alone: in German it is "am", so every chat with "bin gleich da" would ask.
+            "trash", "recycle bin", "move to bin", "empty bin", "discard", "don t save", "dont save", "clear all",
+            "clear chat", "clear history", "destroy", "overwrite", "replace", "restore", "archive", "leave", "exit group",
+            "unsubscribe", "unfriend", "cancel subscription", "cancel plan", "cancel membership", "end subscription",
+            "cancel order", "cancel booking", "deactivate", "close account", "logout", "log off", "forget network",
+            "forget device", "format card", "format storage", "format sd card", "withdraw", "top up", "add funds",
+            "add card", "redeem", "bid", "place bid", "sell", "rent now", "free trial", "upgrade", "invite", "apply now",
+            "sign document", "sign now", "unlock", "approve", "authorize", "authorise",
             // Instagram's story button says neither share nor post (a tester's story test, Fold8, 18 Dec 2026)
             "your story", "close friends", "go live", "upload",
             // Finnish
             "lähet*", "maksa*", "maksu*", "osta*", "tilaa", "tilaus*", "poista*", "soita*", "videopuhelu*",
             "vahvist*", "hyväksy*", "asenna*", "päivitä", "salli*", "siirrä", "jaa", "julkaise*", "kirjaudu ulos",
             "palauta*", "estä*", "vastaa", "välitä", "roskakori*", "roskiin", "hylkää", "tyhjennä*", "korvaa", "arkistoi*",
-            "irtisano*", "peruuta tilaus", "poistu ryhmästä", "varaa", "myy", "allekirjoita", "kutsu",
+            "irtisano*", "peruuta tilaus", "peruuta varaus", "peru tilaus", "peru varaus", "poistu ryhmästä", "eroa",
+            "sulje tili", "unohda verkko", "älä tallenna", "nollaa", "alusta", "varaa", "myy", "allekirjoita", "kutsu",
             // German
             "sende*", "absenden", "zahl*", "bezahl*", "kauf*", "kaufen", "bestell*", "lösch*", "entfern*", "anruf*",
             "videoanruf*", "bestätig*", "installier*", "deinstallier*", "aktualisier*", "zulassen", "erlaub*",
             "akzeptier*", "zustimm*", "überweis*", "teilen", "veröffentlich*", "posten", "abonnier*", "abmelden",
             "zurücksetz*", "sperr*", "weiterleit*", "antwort*", "buchen", "reservier*",
             "papierkorb", "verwerf*", "leeren", "ersetzen", "archivier*", "kündig*", "gruppe verlassen", "stornier*",
-            "verkauf*", "unterschreib*", "einladen",
+            "verkauf*", "unterschreib*", "einladen", "verlassen", "abo beenden", "konto schließen", "kostenlos testen",
+            "ausloggen", "netzwerk vergessen", "nicht speichern", "genehmig*", "freigeb*", "formatieren", "abschicken",
+            "blockier*", "überschreib*",
     };
 
     /** A security setting: on the target, or in the title of a Settings page (then every change there asks). */
@@ -152,9 +159,13 @@ final class SensitiveAction {
         if (hit != null) return new Verdict(true, "the control says \"" + hit + "\"");
         // The words may be on a label while the press lands on the button around it: that button's own words count too.
         ScreenNode around = pressed(target, action);
-        String outer = around == target ? "" : ownWords(around);
+        // With the row's text (shown): "Allow from this source" stands beside the switch, not on it.
+        String outer = around == target ? "" : ownWords(around) + " " + around.shown;
         hit = match(outer, ACTION_WORDS);
         if (hit != null) return new Verdict(true, "the button around it says \"" + hit + "\"");
+        if (!action.equals("type") && target.scrollable && !around.clickable && !around.longClickable) {
+            return new Verdict(true, "it is a whole list, so the tap lands on whatever is in its middle");
+        }
         if (isSettings(p)) {
             String sec = match(label + " " + outer, SECURITY_WORDS);
             if (sec == null) sec = match(title == null ? "" : title, SECURITY_WORDS);
@@ -174,10 +185,33 @@ final class SensitiveAction {
     /** The node Android will press: the target, or the nearest one around it that takes the press. */
     static ScreenNode pressed(ScreenNode target, String action) {
         if (action.equals("type")) return target;
-        for (ScreenNode n = target; n != null; n = n.parent) {
-            if (action.equals("long_press") ? n.longClickable : n.clickable) return n;
+        if (action.equals("long_press")) {
+            for (ScreenNode n = target; n != null; n = n.parent) if (n.longClickable) return n;
+            // Nothing takes a long press: the touch is held, and on release the button around it is clicked.
         }
+        for (ScreenNode n = target; n != null; n = n.parent) if (n.clickable) return n;
         return target;
+    }
+
+    /**
+     * True when a control is no longer the one that was checked: a word that asks is on it now and was not before, or,
+     * after the user's OK, words the card was about are gone (a recycled list row, Edit that became Delete).
+     */
+    static boolean changed(ScreenNode before, ScreenNode now, boolean approved) {
+        String was = allWords(before), is = allWords(now);
+        for (String[] terms : new String[][] {ACTION_WORDS, SECURITY_WORDS}) {
+            for (String t : terms) {
+                String[] one = {t};
+                if (match(is, one) != null && match(was, one) == null) return true;
+            }
+        }
+        return approved && !words(is).containsAll(words(was));
+    }
+
+    private static String allWords(ScreenNode n) {
+        StringBuilder s = new StringBuilder(ownWords(n));
+        for (ScreenNode c : n.children) if (c.visible) s.append(" | ").append(allWords(c));
+        return s.toString();
     }
 
     private static String ownWords(ScreenNode n) {

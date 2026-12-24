@@ -70,8 +70,9 @@ work with Qwen4 only.
 
 - **Voice control of the phone (preview, its own download).** `LocalFrontier-0.7.2-control.apk` adds **Control my phone**:
   say or type "open WhatsApp", "scroll down" or "take a photo", and the app does it in other apps. You turn on its
-  accessibility service yourself in Android's settings. Before anything that looks like
-  sending, calling, paying or deleting, it shows the action and waits for your tap. It is not in the Google Play version and does not update itself yet.
+  accessibility service yourself in Android's settings. When a button's
+  words look like sending, calling, paying or deleting, it shows the action and waits for your tap. It goes by the
+  words on the screen, so it can miss one, above all with swipes and pictures. It is not in the Google Play version and does not update itself yet.
 - The lobster wears an elf hat until 30 December; Settings switches it off.
 - Coding with Canvas: the chat says how far the page is, and no longer fills with code. Longer pages fit.
 - Small models: the model's own thinking no longer slips into the answer, on the screen or aloud.

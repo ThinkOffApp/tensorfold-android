@@ -129,6 +129,12 @@ final class PhonePlan {
                 if (!dir.matches("up|down|left|right")) return refuse(action, "scroll direction is up, down, left or right");
                 String target = arg(args, "id");
                 if (target.isEmpty() || target.equalsIgnoreCase("screen")) {
+                    // Where nothing scrolls sideways it becomes a swipe, and in a mail or chat list that archives or deletes.
+                    if (dir.matches("left|right") && last != null && !"com.instagram.android".equals(last.pkg)
+                            && (SensitiveAction.sensitivePackage(last.pkg) || SensitiveAction.messagingPackage(last.pkg))) {
+                        return new PhonePlan(Kind.CONFIRM, action, null, "Scrolling " + dir,
+                                "a sideways swipe can archive or delete in " + last.pkg, dir, 0, true);
+                    }
                     return done(action, null, "Scrolling " + dir, dir, 0, true, last);
                 }
                 int id = ScreenDump.parseId(target);

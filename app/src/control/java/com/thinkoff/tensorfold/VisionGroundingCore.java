@@ -170,6 +170,9 @@ final class VisionGroundingCore {
             if (v.confirm) {
                 return new TapCheck(TapCheck.Kind.CONFIRM, v.reason, hit);
             }
+            if (!SensitiveAction.pressed(hit, "tap").clickable) {
+                return new TapCheck(TapCheck.Kind.CONFIRM, "nothing at that point says what a tap does", hit);
+            }
             return new TapCheck(TapCheck.Kind.DO, "", hit);
         }
         // No accessibility node at (x, y): refuse if target names a sensitive action or security setting.

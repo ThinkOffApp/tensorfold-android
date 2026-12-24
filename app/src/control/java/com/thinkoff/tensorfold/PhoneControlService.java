@@ -232,9 +232,9 @@ public final class PhoneControlService extends AccessibilityService {
             case "scroll":
                 return p.screen ? scrollScreen(p.value) : scrollNode(live(p), p.value);
             case "tap":
-                return click(live(p), false);
+                return changed(p) ? CHANGED : click(live(p), false);
             case "long_press":
-                return click(live(p), true);
+                return changed(p) ? CHANGED : click(live(p), true);
             case "type":
                 return type(live(p), p.value);
             case "draw":
@@ -356,6 +356,7 @@ public final class PhoneControlService extends AccessibilityService {
         try {
             AccessibilityNodeInfo n = live(p);
             if (n == null) return "it is no longer on screen; read the screen again";
+            if (changed(p)) return CHANGED;
             Rect r = new Rect();
             n.getBoundsInScreen(r);
             if (r.isEmpty()) return "it has no place on the screen";
@@ -363,6 +364,17 @@ public final class PhoneControlService extends AccessibilityService {
         } finally {
             peerConsentGate.endAction();
         }
+    }
+
+    private static final String CHANGED = "it changed after it was read, so nothing was tapped; read the screen again";
+
+    /** The button the plan will press, read again now and compared with what was checked (SensitiveAction.changed). */
+    private static boolean changed(PhonePlan p) {
+        if (p.node == null) return false;   // live() answers for that
+        ScreenNode was = SensitiveAction.pressed(p.node, p.action);
+        if (!(was.ref instanceof AccessibilityNodeInfo)) return false;
+        AccessibilityNodeInfo n = (AccessibilityNodeInfo) was.ref;
+        return !n.refresh() || SensitiveAction.changed(was, copy(n, 0, new int[]{0}), p.kind == PhonePlan.Kind.CONFIRM);
     }
 
     /** The plan's node, if it is still on screen. */
