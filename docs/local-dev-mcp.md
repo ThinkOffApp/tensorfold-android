@@ -1,4 +1,6 @@
-# Local development: adbmcp + zword (no familia / Hermes)
+# Local development: adbmcp + zword (IDE MCP)
+
+Canonical operator notes (pins, smoke script, env): **`brianreborn/familia`** `docs/local-dev-zword-adbmcp.md`.
 
 Host-side Android access for this repo uses **[adbmcp](https://github.com/yhuangsh/adbmcp)** (`@yhuangsh/adbmcp@0.8.0`, MIT): a thin stdio MCP over the real **`adb`** binary. Pair with **zword** on HTTP for binary work on the same machine.
 
