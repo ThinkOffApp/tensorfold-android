@@ -233,6 +233,8 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 | `app/src/main/java/com/thinkoff/tensorfold/ChatActivity.java` | Chat screen, streaming text, Stop, New chat, settings |
 | `app/src/main/java/com/thinkoff/tensorfold/EngineBridge.java` | Java side of the engine bridge |
 | `app/src/main/java/com/thinkoff/tensorfold/AgentTools.java` | On-device tools: timer, alarm, calendar event, text message, notes |
+| `docs/chat-tools-framework.md` | How built-ins, `PhoneControl`, connectors, and MCP share one parse path |
+| `app/src/control/.../PhoneControl.java` | Control flavor: phone-access tools (`toolLines` + `handles` + `run`; pattern for new integrations) |
 | `app/src/main/java/com/thinkoff/tensorfold/RichText.java` | Reply formatting: syntax-coloured code blocks, inline code, bold |
 | `app/src/main/java/com/thinkoff/tensorfold/ModelDownloader.java`, `DownloadService.java` | In-app model download: pinned revision, SHA-256 per file, resume, retries, Wi-Fi only by default, foreground service |
 | `app/src/main/java/com/thinkoff/tensorfold/DraftHeadBuilder.java` | Builds the draft head file on the phone after the download (port of the engine's `requant_mtp_nvfp4.py`, byte-identical output) |

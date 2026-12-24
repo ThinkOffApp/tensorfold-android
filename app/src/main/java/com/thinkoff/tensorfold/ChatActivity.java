@@ -3549,6 +3549,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         epoch++;
         SlackConnection.clearSearch();
         history = new JSONArray();
+        enabledMcp = null;
+        mcpHistory = null;
         keptFrom = 0;
         bubbles = new JSONArray();
         failedTurns = 0;   // a failure in the old chat must not count toward the new chat's fresh start
@@ -3812,12 +3814,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 String own = htmlCanvas ? "" : ModelList.instructions(this, ModelSpec.current(this));
                 if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
                 plainFirstTurn = defaultPrompt && own.isEmpty();
-                if (tools) {
-                    system = (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date(),
-                            WebSearch.key(this) != null, PhoneControl.ready(this) && ModelSpec.current(this).worksPhone() ? PhoneControl.toolLines() : "",
-                            GmailTools.usable(this), CalendarTools.usable(this), DriveTools.usable(this), OutlookTools.usable(this),
-                            roomSlug == null && SlackConnection.usable(this));
-                }
+                if (tools) system = (system.isEmpty() ? "" : system + "\n") + agentToolsBlock();
                 enabledMcp=!canvasMode ? McpSettings.selected : null;
                 mcpHistory=history;
                 if(enabledMcp!=null) system+=McpSettings.prompt(enabledMcp);
@@ -3943,8 +3940,14 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
         String own = ModelList.instructions(this, ModelSpec.current(this));
         if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
-        return (system.isEmpty() ? "" : system + "\n") + AgentTools.systemBlock(new java.util.Date(),
-                WebSearch.key(this) != null, PhoneControl.ready(this) && ModelSpec.current(this).worksPhone() ? PhoneControl.toolLines() : "",
+        return (system.isEmpty() ? "" : system + "\n") + agentToolsBlock();
+    }
+
+    /** Timers, connectors, and phone-access lines ({@link PhoneControl#toolLines}) — same compact block everywhere. */
+    private String agentToolsBlock() {
+        ModelSpec spec = ModelSpec.current(this);
+        String phone = PhoneControl.ready(this) && spec.worksPhone() ? PhoneControl.toolLines() : "";
+        return AgentTools.systemBlock(new java.util.Date(), WebSearch.key(this) != null, phone,
                 GmailTools.usable(this), CalendarTools.usable(this), DriveTools.usable(this), OutlookTools.usable(this),
                 roomSlug == null && SlackConnection.usable(this));
     }
@@ -4022,15 +4025,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (mcpActive) {
             try {
                 JSONArray copy = new JSONArray(sent.toString());
-                JSONObject args = new JSONObject().put("type","object").put("properties",
-                        new JSONObject().put("arguments",new JSONObject().put("type","object")))
-                        .put("required",new JSONArray().put("arguments"));
-                JSONObject fn = new JSONObject().put("name","mcp_remote")
-                        .put("description",enabledMcp.operation.getName()+" "+enabledMcp.operation.getDescription())
-                        .put("parameters",args);
-                copy.getJSONObject(0).put("lab_tools",new JSONArray().put(new JSONObject().put("type","function").put("function",fn)));
+                copy.getJSONObject(0).put("lab_tools", McpSettings.labTools(enabledMcp));
                 sent=copy;
-            } catch(JSONException ignored) {}
+            } catch (Exception ignored) {}
         }
         final String formatted = sent.toString();
         final String originalQuestion = turnPrompt;
@@ -4298,16 +4295,17 @@ public final class ChatActivity extends Activity implements FaceStage {
                         setStatus("Stopped",DOT_READY,false);
                     } else if (success[0]) {
                         String fullReply = answer.toString();
-                        boolean remoteCall = mcpActive && fullReply.contains("function=mcp_remote");
                         // The chat keeps the reply as the model wrote it; the screen gets it without the thinking.
                         final String seen = mayThink ? Thoughts.answer(fullReply, true) : fullReply;
-                        AgentTools.Parsed parsed = (tools || remoteCall) && !stoppedByUser ? AgentTools.parse(seen) : null;
+                        AgentTools.Parsed parsed = (tools || mcpActive) && !stoppedByUser ? AgentTools.parse(seen) : null;
+                        boolean remoteCall = mcpActive && parsed != null && !parsed.calls.isEmpty()
+                                && McpSettings.matchesToolCall(enabledMcp, parsed.calls.get(0).name);
                         String display = tools ? Musing.orWhole(AgentTools.visible(seen)) : seen;
                         // What the voice has already begun to read, the thinking included.
                         final String told = mayThink && tools ? AgentTools.visible(spoken) : null;
                         if (display.isEmpty() && tools) display = "…";
                         try {
-                            if (parsed != null && !parsed.calls.isEmpty() && fullReply.contains("function=mcp_remote")) {
+                            if (parsed != null && !parsed.calls.isEmpty() && remoteCall) {
                                 handleMcp(reply, turn, depth, parsed, fullReply);
                                 return;
                             }
@@ -4755,6 +4753,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private McpSettings.Selected enabledMcp;
     private JSONArray mcpHistory;
     private volatile Thread mcpWorker;
+
     private void handleMcp(AssistantBubble reply,int turn,int depth,AgentTools.Parsed parsed,String raw) {
         if(epoch!=turn)return;
         McpSettings.Selected dest=enabledMcp;
@@ -4769,27 +4768,41 @@ public final class ChatActivity extends Activity implements FaceStage {
             }catch(Exception ignored){}
             finishPhoneTurn(reply,turn);
         };
-        if(dest==null||dest!=McpSettings.selected||mcpHistory!=history||depth>=2||parsed.calls.size()!=1||
-           !"mcp_remote".equals(c.name)||args==null||args.length()>4096||c.args.size()!=1||
-           !raw.trim().matches("(?s)<tool_call>\\s*<function=mcp_remote>\\s*<parameter=arguments>\\s*[^<]*</parameter>\\s*</function>\\s*</tool_call>")){
+        Remote.Operation mcpOp;
+        String invokeArgs;
+        if(dest==null||dest!=McpSettings.selected||mcpHistory!=history||depth>=2||parsed.calls.size()!=1){
             end.accept("MCP call blocked. Check the tool and start a new chat.");return;
         }
+        if(!McpSettings.localLink(dest)){
+            try{mcpOp=McpSettings.operationForCall(dest,c.name);}catch(Exception e){mcpOp=null;}
+            if(mcpOp==null){end.accept("MCP call blocked. Unknown tool "+c.name+".");return;}
+            try{invokeArgs=new JSONObject(c.args).toString();}catch(Exception e){end.accept("MCP call blocked. Bad arguments.");return;}
+            if(invokeArgs.length()>4096){end.accept("MCP call blocked. Arguments too large.");return;}
+        }else if(!"mcp_remote".equals(c.name)||args==null||args.length()>4096||c.args.size()!=1||
+           !raw.trim().matches("(?s)<tool_call>\\s*<function=mcp_remote>\\s*<parameter=arguments>\\s*[^<]*</parameter>\\s*</function>\\s*</tool_call>")){
+            end.accept("MCP call blocked. Check the tool and start a new chat.");return;
+        }else{
+            mcpOp=dest.operation;
+            invokeArgs=args;
+        }
+        final Remote.Operation op=mcpOp;
+        final String callArgs=invokeArgs;
         new android.app.AlertDialog.Builder(this).setTitle("Allow this MCP call?")
-            .setMessage(dest.link.getUrl()+"\n"+dest.operation.getName()+"\n\n"+args)
+            .setMessage(dest.link.getUrl()+"\n"+op.getName()+"\n\n"+callArgs)
             .setCancelable(false).setNegativeButton("Deny",(d,w)->end.accept("MCP call denied."))
             .setPositiveButton("Send once",(d,w)->{
                 if(epoch!=turn||stoppedByUser||dest!=McpSettings.selected){end.accept("Cancelled");return;}
                 setStatus("Waiting for MCP…",MAGENTA,true);
                 mcpWorker=new Thread(()->{
                     try{
-                        String result=dest.link.invoke(dest.operation,args);
+                        String result=dest.link.invoke(op,callArgs);
                         onUi(()->{
                             if(epoch!=turn||destroyed)return;
                             if(stoppedByUser||dest!=McpSettings.selected){end.accept("Result discarded.");return;}
                             try{
                                 history.put(new JSONObject().put("role","assistant").put("content","").put("tool_calls",new JSONArray().put(c.toJson())));
                                 history.put(new JSONObject().put("role","tool").put("content",result));
-                                String label="MCP · "+dest.operation.getName();
+                                String label="MCP · "+op.getName();
                                 reply.body.setText(label);
                                 bubbles.put(new JSONObject().put("role","assistant").put("text",label));
                                 busy=false;

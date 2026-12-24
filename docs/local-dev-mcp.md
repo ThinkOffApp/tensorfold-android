@@ -18,6 +18,8 @@ No port conflict: adb MCP never listens on the network.
 
 Tensorfold already embeds **Chaquopy**. **`local://`** servers run tools from `app/src/main/python/local_mcp.py` inside the app process (same pattern as Callo’s `phone_callo`). Use **Settings → MCP servers** or host `tensorfold-phone-mcp-bootstrap.sh` with `local://python`. HTTP to a host zword URL is optional; you do not need `adb reverse` for local Python MCP.
 
+**System prompts:** see `docs/chat-tools-framework.md`. **`local://`** → `mcp_remote` wrapper; **HTTP** → real tool names and an addendum that the server may do more than built-in phone tools.
+
 ## Environment
 
 ```sh
@@ -72,5 +74,7 @@ Installer **restricted** profile includes `run-as ` for debug app cache without 
 adb devices -l
 npm view @yhuangsh/adbmcp@0.8.0 version
 ```
+
+**Typing into chat from adb:** `input text` uses `%s` for spaces, not `%20`. URL-style escapes appear literally in the message field. See code-bootstraps `docs/android-local-dev-stack.md` and `scripts/adb-input-text.sh`.
 
 With a device authorized, call `list_devices` from your MCP client once to confirm the chain end-to-end.
