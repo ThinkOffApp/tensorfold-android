@@ -1,0 +1,25 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Control edition only (GitHub distribution, never Play): the model reads the screen and acts in other apps
+         through this accessibility service. The user turns it on in Android's Accessibility settings; the app never
+         does. Opening an app by name needs to see the launcher's app list. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+    </queries>
+    <application>
+        <service
+            android:name=".PhoneControlService"
+            android:label="@string/phone_control_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/phone_control_service"/>
+        </service>
+    </application>
+</manifest>

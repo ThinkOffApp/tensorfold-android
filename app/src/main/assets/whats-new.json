@@ -1,22 +1,18 @@
 {
-  "version": "0.6",
-  "title": "What's new in LocalFrontier 0.6",
+  "version": "0.7.2",
+  "title": "What's new in LocalFrontier 0.7.2",
   "items": [
     {
-      "title": "Choose your model",
-      "text": "Tap the model's name at the top. Each one shows its size, what it is good for and whether it is on your phone."
+      "title": "Merry Christmas!",
+      "text": "The lobster wears an elf hat, with snow, until 30 December. You can switch it off in Settings."
     },
     {
-      "title": "Two small models",
-      "text": "LFM3-1.7B (3.5 GB) and MiniCPM5-2B (5.0 GB) download sooner and need far less space and memory. They know less than Qwen4 and get more facts wrong."
+      "title": "Coding with Canvas",
+      "text": "While the model writes a page, the chat says how far it is. The code no longer fills the chat."
     },
     {
-      "title": "One in between",
-      "text": "MiniCPM5-15B (10.5 GB) knows more than the small ones and is a much smaller download than Qwen4."
-    },
-    {
-      "title": "A new chat for each switch",
-      "text": "Switching models starts a new chat. Your earlier ones stay in your chats, and every model stays on your phone until you delete it."
+      "title": "Small models",
+      "text": "The model's own thinking no longer slips into the answer, on the screen or aloud."
     }
   ]
 }

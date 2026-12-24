@@ -24,6 +24,14 @@ import org.json.JSONObject;
 final class CanvasStage {
     private static final String PAGE = "file:///android_asset/stage.html";
     static final String AVATAR = "canvas_avatar", COLOR = "canvas_color", SHOW_CODE = "canvas_show_code";
+    /** The Christmas edition (23 Dec 2026): the lobster's elf hat and snow, on by the phone's date. */
+    static final String CHRISTMAS = "christmas";
+
+    /** 1 to 30 December, the same dates as in stage.html. */
+    static boolean christmasSeason(java.util.Calendar c) {
+        return c.get(java.util.Calendar.MONTH) == java.util.Calendar.DECEMBER && c.get(java.util.Calendar.DAY_OF_MONTH) <= 30;
+    }
+
     /** The lobster's color, from the same list; orange by default (16 Dec 2026). */
     static final String LOBSTER_COLOR = "canvas_lobster_color", LOBSTER_DEFAULT = "#ff8800";
     // Red, then the ThinkOff colors; yellow, orange and the greens are the ThinkOff app's thinkoff_yellow,
@@ -57,6 +65,11 @@ final class CanvasStage {
             view.evaluateJavascript("stage.levels(" + java.util.Arrays.toString(levels) + "," + stepMs + ")", null);
         }
     }
+
+    private String note = "", lastNote;
+
+    /** A few words under the face: how far the page being written is. */
+    void note(String text) { note = text; }
 
     void clearTalk() {
         talk = new org.json.JSONArray();
@@ -124,7 +137,7 @@ final class CanvasStage {
             @Override public void onPageFinished(WebView w, String url) {
                 if (view == w && PAGE.equals(url)) {
                     ready = true;
-                    lastCode = lastSettings = lastTalk = null;
+                    lastCode = lastSettings = lastTalk = lastNote = null;
                     refresh();
                 }
             }
@@ -174,6 +187,7 @@ final class CanvasStage {
         String js = "stage.avatar(" + JSONObject.quote(prefs.getString(AVATAR, "hal")) + ");"
                 + "stage.color(" + JSONObject.quote(prefs.getString(COLOR, COLORS[0])) + ");"
                 + "stage.lobsterColor(" + JSONObject.quote(prefs.getString(LOBSTER_COLOR, LOBSTER_DEFAULT)) + ");"
+                + "stage.christmas('" + (prefs.getBoolean(CHRISTMAS, true) ? "auto" : "off") + "');"
                 + "stage.layout('" + layout + "');stage.showCode(" + (!faceOnly && prefs.getBoolean(SHOW_CODE, true)) + ");"
                 + "stage.full(" + faceOnly + "," + upright + ");"
                 + "stage.set(" + JSONObject.quote(state) + ");";
@@ -186,6 +200,10 @@ final class CanvasStage {
         if (!code.equals(lastCode)) {
             js += "stage.code(" + JSONObject.quote(code) + ");";
             lastCode = code;
+        }
+        if (!note.equals(lastNote)) {
+            js += "stage.note(" + JSONObject.quote(note) + ");";
+            lastNote = note;
         }
         String lines = talk.toString();
         if (!lines.equals(lastTalk)) {

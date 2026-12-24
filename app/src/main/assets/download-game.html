@@ -31,9 +31,10 @@
 <div id="dl"><span id="dltext">Downloading the model</span><div class="bar"><div class="fill" id="dlfill"></div></div></div>
 <div id="card"></div>
 <script>
-// Spark Chain: one firework per level (two on the first levels). Every spark it touches bursts and lights its
-// neighbours. Reach the level's goal to go up. Tuned with a bot that always aims at the densest cluster
-// (30 tries per level, 375x812): it clears levels 1-2 every time, levels 3 to 12 a bit under half the time (40 to 47%). Plays while the model downloads; the app calls
+// Spark Chain: one firework per level (two on the first). Every spark it touches bursts and lights its
+// neighbours. Reach the level's goal to go up. Goals tuned with a bot that waits for the densest cluster (200 tries
+// per level at 375x812, 405x896 and 750x832): it clears levels 1 to 6 about 93, 68, 56, 44, 32 and 20% of the time,
+// levels 8 to 20 10 to 32%, level 25 about one try in ten. Plays while the model downloads; the app calls
 // window.lfDownload(fraction) with the progress and window.lfReady() when the model can be used.
 const cv = document.getElementById('c'), cx = cv.getContext('2d');
 let W = 0, H = 0, dpr = 1;
@@ -45,7 +46,7 @@ function resize() {
 addEventListener('resize', resize); resize();
 
 // Holiday edition through December (or ?theme=holiday): baubles and snowflakes, falling snow, bell notes.
-const HOLIDAY = /theme=holiday/.test(location.search) || (!/theme=plain/.test(location.search) && new Date().getMonth() === 11);
+const HOLIDAY = /theme=holiday/.test(location.search) || (!/theme=plain/.test(location.search) && new Date().getMonth() === 11 && new Date().getDate() <= 30);
 const COLORS = HOLIDAY ? ['#ff3b4e', '#2fd27a', '#ffd23f', '#e8ecff', '#ff3fb4', '#41d1ff']
                        : ['#ff3fb4', '#9b5cff', '#41d1ff', '#ffd23f', '#5cffa1', '#ff7a3f'];
 const snow = HOLIDAY ? Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), s: 0.4 + Math.random() * 1.2,
@@ -55,13 +56,18 @@ const store = { get(k, d) { try { return +localStorage.getItem(k) || d; } catch 
 let best = store.get('sparkchain.best', 0);
 let level = 1, sparks = [], rings = [], rockets = [], bits = [], popped = 0, goal = 0, shots = 0, state = 'intro', chainMax = 0;
 
+// The share of the sparks to light on levels 1 to 15, then LATE.
+const GOAL = [0.38, 0.30, 0.36, 0.43, 0.50, 0.58, 0.63, 0.68, 0.71, 0.74, 0.78, 0.82, 0.84, 0.86, 0.87], LATE = 0.85;
+// Sizes follow the screen's area: by width alone, one blast covered most of an unfolded phone or an iPad.
+function scale() { return Math.min(W, H, 0.68 * Math.sqrt(W * H)); }
+
 function setup(l) {
   level = l; popped = 0; chainMax = 0; rings = []; rockets = []; bits = [];
   const n = Math.min(20 + l * 3, 70);
-  goal = Math.min(n - 2, Math.ceil(n * Math.min(0.18 + l * 0.045, 0.85)));
-  shots = l <= 2 ? 2 : 1;
-  const speed = 0.35 + Math.min(l, 12) * 0.05;
-  const r = Math.max(7, Math.min(W, H) / 48);
+  goal = Math.ceil(n * (GOAL[l - 1] || LATE));
+  shots = l === 1 ? 2 : 1;
+  const speed = 0.35 + Math.min(l, 20) * 0.05;
+  const r = Math.max(7, scale() / 48);
   sparks = Array.from({ length: n }, () => {
     const a = Math.random() * Math.PI * 2;
     return { x: r + Math.random() * (W - 2 * r), y: 150 + Math.random() * (H - 200), vx: Math.cos(a) * speed,
@@ -101,7 +107,7 @@ function pop(pitch, vol) {
 }
 
 function burst(x, y, c, chain, big) {
-  rings.push({ x, y, c, r: 0, max: Math.min(W, H) * (big ? 0.2 : Math.max(0.195 - level * 0.003, 0.13)), age: 0, chain });
+  rings.push({ x, y, c, r: 0, max: scale() * (big ? 0.2 : Math.max(0.195 - level * 0.003, 0.13)), age: 0, chain });
   for (let i = 0; i < (big ? 36 : 14); i++) {
     const a = Math.random() * Math.PI * 2, s = (big ? 3 : 1.8) * (0.4 + Math.random());
     bits.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, c });

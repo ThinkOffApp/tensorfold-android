@@ -31,7 +31,7 @@
 ---
 
 > [!NOTE]
-> **Version 0.7, Bridges (preview).** Tested on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra**.
+> **Version 0.7.2, Christmas (preview).** Developed and measured on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra**.
 > The app runs the models on the phone's GPU through Vulkan. Before the first reply it asks the model one question with
 > a known answer, and says so if the phone's GPU gets it wrong. Some phones fail that check: Galaxy S26+
 > ([#6](https://github.com/ThinkOffApp/tensorfold-android/issues/6)), OnePlus Ace 2 Pro
@@ -39,7 +39,7 @@
 > ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
 > and paste the result into an issue. It contains no chat text.
 
-**Get it:** download `LocalFrontier-0.7.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
+**Get it:** download `LocalFrontier-0.7.2.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7.2), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
 
 ## Models
 
@@ -65,6 +65,17 @@ work with Qwen4 only.
 3. **Choose a model** in the app and download it (Wi-Fi only by default; it resumes after a pause).
 4. **Optional, for Qwen4:** turn on **Fast mode** in Settings. On Snapdragon phones with the newest Hexagon NPU (v81) it reads
    prompts on the NPU; elsewhere it reads them on the GPU.
+
+### New in 0.7.2
+
+- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.7.2-control.apk` adds **Control my phone**:
+  say or type "open WhatsApp", "scroll down" or "take a photo", and the app does it in other apps. You turn on its
+  accessibility service yourself in Android's settings. Before anything that looks like
+  sending, calling, paying or deleting, it shows the action and waits for your tap. It is not in the Google Play version and does not update itself yet.
+- The lobster wears an elf hat until 30 December; Settings switches it off.
+- Coding with Canvas: the chat says how far the page is, and no longer fills with code. Longer pages fit.
+- Small models: the model's own thinking no longer slips into the answer, on the screen or aloud.
+- The download screen shows how to use the app while you wait.
 
 ### New in 0.7
 
@@ -235,7 +246,7 @@ export ANDROID_HOME=...          # Android SDK
 export ANDROID_NDK_HOME=...      # NDK 27.2
 export ZIG=...                   # Zig 0.17.0
 git clone -b android-0.6 https://github.com/ThinkOffApp/TensorFold ../TensorFold
-git -C ../TensorFold checkout a9e3f7a7b8357f000118165fce48bf8b7e7d6bed   # the commit in engine-pin.json
+git -C ../TensorFold checkout 1d11e045ae5defe2838143037de3a28ab7de0525   # the commit in engine-pin.json
 export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
 sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
 # optional, Fast mode on the NPU: needs the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
@@ -245,9 +256,10 @@ cp ../TensorFold/vulkan_m1/hmx/build/libhmx_prefill_skel.so app/src/main/jniLibs
 ./gradlew assembleGithubDebug    # app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
 
-Two flavors, one per install channel: `github` (this repository's release APK, which updates itself from the next
+Three flavors: `github` (this repository's release APK, which updates itself from the next
 GitHub release after you confirm) and `play` (Google Play, which updates through Play and never holds the
-install-packages permission).
+install-packages permission), and `control` (the GitHub app plus **Control my phone**, `./gradlew assembleControlDebug`; an
+accessibility service, only in `app/src/control`).
 
 Host checks (no phone needed):
 
