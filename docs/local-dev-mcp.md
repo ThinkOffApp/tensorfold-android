@@ -1,10 +1,11 @@
 # Local development: adbmcp + zword (IDE MCP)
 
-Canonical operator notes (pins, smoke script, env): **`brianreborn/familia`** `docs/local-dev-zword-adbmcp.md`.
+Canonical operator notes (pins, smoke script, env): **`brianreborn/familia`** `docs/local-dev-zword-adbmcp.md`.  
+**One-shot host install:** `brianreborn/code-bootstraps-llama.cpp` → `sh scripts/android-local-dev-installer.sh --tensorfold-repo "$(pwd)" --install-grok`.
 
 Host-side Android access for this repo uses **[adbmcp](https://github.com/yhuangsh/adbmcp)** (`@yhuangsh/adbmcp@0.8.0`, MIT): a thin stdio MCP over the real **`adb`** binary. Pair with **zword** on HTTP for binary work on the same machine.
 
-## Why two MCPs
+## Why two MCPs on the host
 
 | MCP | Transport | Role |
 |-----|-----------|------|
@@ -12,6 +13,10 @@ Host-side Android access for this repo uses **[adbmcp](https://github.com/yhuang
 | **zword-mcp** | HTTP `--listen 127.0.0.1:8765` | Host filesystem: analyze ELF/binaries under your store/import roots |
 
 No port conflict: adb MCP never listens on the network.
+
+## On-device MCP (in the lab app)
+
+Tensorfold already embeds **Chaquopy**. **`local://`** servers run tools from `app/src/main/python/local_mcp.py` inside the app process (same pattern as Callo’s `phone_callo`). Use **Settings → MCP servers** or host `tensorfold-phone-mcp-bootstrap.sh` with `local://python`. HTTP to a host zword URL is optional; you do not need `adb reverse` for local Python MCP.
 
 ## Environment
 
@@ -50,11 +55,13 @@ cd ~/workspace/zword
   --cors-origin http://127.0.0.1:8765
 ```
 
-Wire zword in your IDE separately (HTTP URL + bearer token). Do not fold it into the adb stdio server.
+Wire zword in your IDE or **llama-ui** separately (HTTP URL + bearer token). llama-ui on port **3000** needs matching zword `--cors-origin` (see code-bootstraps `docs/zword-cors-agents.md`) or use llama-server **MCP cors-proxy**. Do not fold zword into the adb stdio server.
+
+Installer **restricted** profile includes `run-as ` for debug app cache without **NewTermux**; opt-in **dev-full** clears prefix allowlist (`ADBMCP_PROFILE=dev-full`). **VSCodroid** Copilot harness is on-device file/terminal work; adb MCP runs on the host — see code-bootstraps `docs/vscodroid-copilot-harness.md`.
 
 ## Typical loop (this repo)
 
-1. Build: `sh scripts/gradlew-linux.sh assembleGithubDebug` (after `scripts/build-native.sh`).
+1. Build: `sh scripts/assemble-github-debug.sh` (or `--skip-native` when `jniLibs/arm64-v8a/` already has `libtensorfold_*.so` and `libhmx_prefill_skel.so`; SM8850 lab builds fail `verify-hmx-packaging.sh` without the skel).
 2. **adbmcp:** `list_devices` → `install_apk` → `push_file` / `shell` for model dir (see root `README.md` `adb push` + `chmod`).
 3. **zword:** inspect engine/native artifacts as needed.
 4. **Editor:** edit sources on disk; no agent graph required.

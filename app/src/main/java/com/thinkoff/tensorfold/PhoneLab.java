@@ -157,7 +157,7 @@ final class PhoneLab {
    log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
    profile.start();EngineBridge.reset();log("Engine reset before pass");
    if(finals==null && hidden==null && streams==null){
-    McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->{try{log("operations="+target.remote.list().size());}catch(Exception e){throw new IOException("Remote discovery failed");}});
+    McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->{try{log("operations="+target.link.list().size());}catch(Exception e){throw new IOException("Remote discovery failed");}});
     check("1/22 · MCP discovery and lookup",()->McpLab.test(this,false));
    }
    check(admission()+" · Qwen4 installation",()->{

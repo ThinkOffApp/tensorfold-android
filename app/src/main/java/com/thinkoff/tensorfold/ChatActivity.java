@@ -849,6 +849,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     public void onCreate(Bundle b) {
         super.onCreate(b);
         EngineBridge.redirectStderrForDebug(this);
+        McpSettings.consumeBootstrap(this);
 
         Window w = getWindow();
         w.setStatusBarColor(BG);
@@ -4774,14 +4775,14 @@ public final class ChatActivity extends Activity implements FaceStage {
             end.accept("MCP call blocked. Check the tool and start a new chat.");return;
         }
         new android.app.AlertDialog.Builder(this).setTitle("Allow this MCP call?")
-            .setMessage(dest.remote.getUrl()+"\n"+dest.operation.getName()+"\n\n"+args)
+            .setMessage(dest.link.getUrl()+"\n"+dest.operation.getName()+"\n\n"+args)
             .setCancelable(false).setNegativeButton("Deny",(d,w)->end.accept("MCP call denied."))
             .setPositiveButton("Send once",(d,w)->{
                 if(epoch!=turn||stoppedByUser||dest!=McpSettings.selected){end.accept("Cancelled");return;}
                 setStatus("Waiting for MCP…",MAGENTA,true);
                 mcpWorker=new Thread(()->{
                     try{
-                        String result=dest.remote.invoke(dest.operation,args);
+                        String result=dest.link.invoke(dest.operation,args);
                         onUi(()->{
                             if(epoch!=turn||destroyed)return;
                             if(stoppedByUser||dest!=McpSettings.selected){end.accept("Result discarded.");return;}

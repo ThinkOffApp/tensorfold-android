@@ -14,7 +14,7 @@ import kotlinx.serialization.json.*
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import io.ktor.client.request.header
 
-class Remote(val url:String,private val secret:String) {
+class Remote(override val url:String,private val secret:String) : McpLink {
     class Operation(val name:String,val description:String,val schema:String)
     init {
         val u=java.net.URI(url)
@@ -40,8 +40,8 @@ class Remote(val url:String,private val secret:String) {
     private suspend fun catalog(c:Client)=c.listTools().tools.map {
         Operation(it.name,it.description.orEmpty().take(500),Json.encodeToString(it.inputSchema))
     }
-    fun list()=session {catalog(it)}
-    fun invoke(op:Operation,args:String):String=session { c ->
+    override fun list()=session {catalog(it)}
+    override fun invoke(op:Operation,args:String):String=session { c ->
         val current=catalog(c).single {it.name==op.name}
         check(current.schema==op.schema)
         val obj=Json.parseToJsonElement(args).jsonObject

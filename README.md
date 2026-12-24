@@ -265,7 +265,8 @@ sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
 # container image named hexagon-cc:amd64, see the engine's vulkan_m1/hmx/build_skel.sh)
 HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
 cp ../TensorFold/vulkan_m1/hmx/build/libhmx_prefill_skel.so app/src/main/jniLibs/arm64-v8a/
-./gradlew assembleGithubDebug    # app/build/outputs/apk/github/debug/app-github-debug.apk
+sh scripts/assemble-github-debug.sh --skip-native   # Gradle + verify libhmx_prefill_skel.so is in the APK (SM8850)
+# app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
 
 Three flavors: `github` (this repository's release APK, which updates itself from the next
