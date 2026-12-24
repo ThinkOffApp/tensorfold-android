@@ -42,7 +42,7 @@ final class SensitiveAction {
             // Other names for deleting, ending or spending (review, 24 Dec 2026: "Trash" and "Discard" went without a card)
             // Not "bin" alone: in German it is "am", so every chat with "bin gleich da" would ask.
             "trash", "recycle bin", "move to bin", "empty bin", "discard", "don t save", "dont save", "clear all",
-            "clear chat", "clear history", "destroy", "overwrite", "replace", "restore", "archive", "leave", "exit group",
+            "clear chat", "clear history", "destroy", "overwrite", "replace", "restore", "archive", "leave group", "leave chat", "leave channel", "leave server", "leave family", "exit group",
             "unsubscribe", "unfriend", "cancel subscription", "cancel plan", "cancel membership", "end subscription",
             "cancel order", "cancel booking", "deactivate", "close account", "logout", "log off", "forget network",
             "forget device", "format card", "format storage", "format sd card", "withdraw", "top up", "add funds",
@@ -54,15 +54,15 @@ final class SensitiveAction {
             "lähet*", "maksa*", "maksu*", "osta*", "tilaa", "tilaus*", "poista*", "soita*", "videopuhelu*",
             "vahvist*", "hyväksy*", "asenna*", "päivitä", "salli*", "siirrä", "jaa", "julkaise*", "kirjaudu ulos",
             "palauta*", "estä*", "vastaa", "välitä", "roskakori*", "roskiin", "hylkää", "tyhjennä*", "korvaa", "arkistoi*",
-            "irtisano*", "peruuta tilaus", "peruuta varaus", "peru tilaus", "peru varaus", "poistu ryhmästä", "eroa",
-            "sulje tili", "unohda verkko", "älä tallenna", "nollaa", "alusta", "varaa", "myy", "allekirjoita", "kutsu",
+            "irtisano*", "peruuta tilaus", "peruuta varaus", "peru tilaus", "peru varaus", "poistu ryhmästä", "eroa ryhmästä",
+            "sulje tili", "unohda verkko", "älä tallenna", "nollaa", "alusta kortti", "alusta muisti*", "varaa", "myy", "allekirjoita", "kutsu",
             // German
             "sende*", "absenden", "zahl*", "bezahl*", "kauf*", "kaufen", "bestell*", "lösch*", "entfern*", "anruf*",
             "videoanruf*", "bestätig*", "installier*", "deinstallier*", "aktualisier*", "zulassen", "erlaub*",
             "akzeptier*", "zustimm*", "überweis*", "teilen", "veröffentlich*", "posten", "abonnier*", "abmelden",
             "zurücksetz*", "sperr*", "weiterleit*", "antwort*", "buchen", "reservier*",
             "papierkorb", "verwerf*", "leeren", "ersetzen", "archivier*", "kündig*", "gruppe verlassen", "stornier*",
-            "verkauf*", "unterschreib*", "einladen", "verlassen", "abo beenden", "konto schließen", "kostenlos testen",
+            "verkauf*", "unterschreib*", "einladen", "gruppe verlassen", "abo beenden", "konto schließen", "kostenlos testen",
             "ausloggen", "netzwerk vergessen", "nicht speichern", "genehmig*", "freigeb*", "formatieren", "abschicken",
             "blockier*", "überschreib*",
     };

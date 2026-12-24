@@ -257,7 +257,10 @@ public final class PhoneControlTest {
             check(!SensitiveAction.changed(button("Delete photo 1"), button("Delete photo 1"), true), "the same row after the OK: pressed");
             check(!asksTap(button("Anna · Bin gleich da"), "com.whatsapp", null), "whatsapp: a German preview with bin, no card");
             check(!asksTap(button("Sign in"), "com.example.notes", null), "Sign in, no card");
-            for (String w : new String[]{"Leave", "Don't save", "Logout", "Approve", "Start free trial", "Eroa ryhmästä", "Älä tallenna",
+            for (String w : new String[]{"Anna · I leave at 5", "Anna · Ei mitään eroa", "Anna · Aloitetaan alusta", "Anna · Habe das Haus verlassen"}) {
+                check(!asksTap(button(w), "com.whatsapp", null), "whatsapp preview, no card: " + w);
+            }
+            for (String w : new String[]{"Leave group", "Don't save", "Logout", "Approve", "Start free trial", "Eroa ryhmästä", "Älä tallenna",
                     "Nicht speichern", "Netzwerk vergessen", "Blockieren"}) {
                 check(asksTap(button(w), "com.example.notes", null), "asks before " + w);
             }
