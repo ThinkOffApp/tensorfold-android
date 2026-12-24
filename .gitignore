@@ -9,3 +9,6 @@ app/src/main/jniLibs/
 .kotlin/
 **/__pycache__/
 s26/dist/
+*.log
+.grok/
+.vscode/
