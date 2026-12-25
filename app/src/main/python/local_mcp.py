@@ -32,6 +32,23 @@ _TOOLS = (
         "description": "Application id, version, and flavor",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "describe_mcp_tool",
+        "description": "Full schema for one enabled MCP tool by provider_tool or MCP name",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"tool": {"type": "string"}},
+            "required": ["tool"],
+        },
+    },
+    {
+        "name": "list_mcp_tools",
+        "description": "Brief index of enabled MCP tools; optional provider filter (adb, termux, socket, zword, newtermux)",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"provider": {"type": "string"}},
+        },
+    },
 )
 
 

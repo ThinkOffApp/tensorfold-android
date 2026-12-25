@@ -13,12 +13,15 @@ import java.nio.file.Files;
 import java.security.KeyStore;
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
+import android.content.Context;
 import org.json.*;
 import java.util.*;
 
 final class McpSettings {
- final Activity a;
+ final Context a;
  final File dir;
+
+ private Activity activity(){return a instanceof Activity?(Activity)a:null;}
  Dialog overlay;
  static volatile Selected selected;
  static final String PREF_TOOL_DENY = "mcp_tool_deny";
@@ -36,7 +39,11 @@ final class McpSettings {
  static final class Selected {
   final List<Binding> bindings = new ArrayList<>();
  }
- McpSettings(Activity a){this.a=a;dir=new File(a.getNoBackupFilesDir(),"servers");dir.mkdirs();}
+ McpSettings(Context a){
+  this.a=a.getApplicationContext();
+  dir=new File(this.a.getNoBackupFilesDir(),"servers");
+  dir.mkdirs();
+ }
  static synchronized java.security.Key key()throws Exception{
   KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
   String id="LocalFrontier.MCP.v1";
@@ -92,10 +99,12 @@ final class McpSettings {
     refreshSuiteBlocking();
     if(bootstrapToast){
      int n=selected==null?0:selected.bindings.size();
-     a.runOnUiThread(()->notice("MCP bootstrap: "+n+" tools enabled. Start a new chat."));
+     Activity act=activity();
+     if(act!=null)act.runOnUiThread(()->notice("MCP bootstrap: "+n+" tools enabled. Start a new chat."));
     }
    }catch(Exception e){
-    a.runOnUiThread(()->notice("MCP discovery failed: "+(e.getMessage()!=null?e.getMessage():"see logcat")));
+    Activity act=activity();
+    if(act!=null)act.runOnUiThread(()->notice("MCP discovery failed: "+(e.getMessage()!=null?e.getMessage():"see logcat")));
    }
   },"mcp-suite").start();
  }
@@ -223,15 +232,17 @@ final class McpSettings {
 
  /** {@code overlay} is the Settings sheet (or other parent) so MCP dialogs appear above it. */
  void show(Dialog overlay){
+  Activity act=activity();
+  if(act==null)return;
   this.overlay=overlay;
   new Thread(()->{
    try{
     refreshSuiteBlocking();
    }catch(Exception e){
     final String msg=e.getMessage()!=null?e.getMessage():"catalog failed";
-    a.runOnUiThread(()->notice("MCP catalog: "+msg));
+    act.runOnUiThread(()->notice("MCP catalog: "+msg));
    }
-   a.runOnUiThread(()->showServerList());
+   act.runOnUiThread(()->showServerList());
   },"mcp-catalog").start();
  }
 
@@ -248,7 +259,8 @@ final class McpSettings {
  }
 
  void showDialog(AlertDialog dialog){
-  if(a.isDestroyed())return;
+  Activity act=activity();
+  if(act==null||act.isDestroyed())return;
   attachOverlay(dialog,overlay);
   dialog.show();
  }
@@ -258,7 +270,8 @@ final class McpSettings {
  }
 
  void showServerList(){
-  if(a.isDestroyed())return;
+  Activity act=activity();
+  if(act==null||act.isDestroyed())return;
   File[] files=dir.listFiles();if(files==null)files=new File[0];
   ArrayList<String> names=new ArrayList<>();
   for(File f:files)try{
@@ -272,20 +285,20 @@ final class McpSettings {
   names.add("+ Add server");
   final File[] serverFiles=files;
   // setMessage and setItems together hide the list on Android; use a hint plus ListView.
-  LinearLayout col=new LinearLayout(a);col.setOrientation(LinearLayout.VERTICAL);
+  LinearLayout col=new LinearLayout(act);col.setOrientation(LinearLayout.VERTICAL);
   if("github".equals(BuildConfig.FLAVOR)){
-   TextView hint=new TextView(a);
+   TextView hint=new TextView(act);
    hint.setText("All tools on every listed server are enabled for new chats unless you exclude a server or block tools. Deny on the approval card blocks that tool in later chats. githubDebug: python local_mcp.py / newtermux_mcp.py or HTTP urls; host mcp-bootstrap.json.");
    hint.setPadding(36,8,36,12);
    col.addView(hint);
   }
-  ScrollView scroll=new ScrollView(a);
-  int maxPx=(int)(a.getResources().getDisplayMetrics().heightPixels*0.55f);
+  ScrollView scroll=new ScrollView(act);
+  int maxPx=(int)(act.getResources().getDisplayMetrics().heightPixels*0.55f);
   scroll.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,maxPx));
   col.addView(scroll);
-  AlertDialog.Builder list=new AlertDialog.Builder(a).setTitle("MCP servers").setView(col).setNegativeButton("Close",null);
+  AlertDialog.Builder list=new AlertDialog.Builder(act).setTitle("MCP servers").setView(col).setNegativeButton("Close",null);
   AlertDialog dialog=list.create();
-  scroll.addView(actionList(a,names,position->{
+  scroll.addView(actionList(act,names,position->{
    dialog.dismiss();
    onServerListPick(serverFiles,names,position);
   }));
@@ -343,15 +356,17 @@ final class McpSettings {
  }
 
  void onServerListPick(File[] serverFiles,ArrayList<String> names,int i){
-  if(i==serverFiles.length){NewTermuxSetup.show(a,overlay);return;}
-  if(i==serverFiles.length+1){PhoneMcpServers.show(a,overlay);return;}
+  Activity act=activity();
+  if(act==null)return;
+  if(i==serverFiles.length){NewTermuxSetup.show(act,overlay);return;}
+  if(i==serverFiles.length+1){PhoneMcpServers.show(act,overlay);return;}
   if(i==serverFiles.length+2){add();return;}
   File f=serverFiles[i];
   String url;
   try{url=storedUrl(f);}catch(Exception e){notice("Unable to read server");return;}
   final String serverUrl=url;
   final boolean excluded=isServerOff(a,serverUrl);
-  showBuilt(new AlertDialog.Builder(a).setTitle(McpConfig.display(serverUrl)).setItems(
+  showBuilt(new AlertDialog.Builder(act).setTitle(McpConfig.display(serverUrl)).setItems(
    new String[]{
     excluded?"Include server in new chats":"Exclude server from new chats",
     "Allow or block tools on this server…",
@@ -375,6 +390,8 @@ final class McpSettings {
  }
 
  void manageServerTools(File f,String serverUrl){
+  Activity act=activity();
+  if(act==null)return;
   notice("Loading tools…");
   new Thread(()->{
    try{
@@ -385,7 +402,7 @@ final class McpSettings {
      titles[i]=McpApproval.shownTool(ops.get(i).getName()).text;
      allowed[i]=!isToolDenied(a,serverUrl,ops.get(i).getName());
     }
-    a.runOnUiThread(()->showBuilt(new AlertDialog.Builder(a)
+    act.runOnUiThread(()->showBuilt(new AlertDialog.Builder(act)
      .setTitle("Tools on "+McpConfig.display(serverUrl))
      .setMessage("Unchecked tools are blocked in new chats.")
      .setMultiChoiceItems(titles,allowed,(d,which,checked)->{
@@ -398,18 +415,20 @@ final class McpSettings {
       show(overlay);
      })
      .setNegativeButton("Cancel",null)));
-   }catch(Exception e){a.runOnUiThread(()->notice("Could not list tools on that server."));}
+   }catch(Exception e){act.runOnUiThread(()->notice("Could not list tools on that server."));}
   },"mcp-tools").start();
  }
  void add(){
-  LinearLayout l=new LinearLayout(a);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(36,8,36,8);
-  EditText command=new EditText(a),args=new EditText(a),url=new EditText(a),secret=new EditText(a);
+  Activity act=activity();
+  if(act==null)return;
+  LinearLayout l=new LinearLayout(act);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(36,8,36,8);
+  EditText command=new EditText(act),args=new EditText(act),url=new EditText(act),secret=new EditText(act);
   command.setHint("command (stdio), e.g. python");command.setSingleLine();
   args.setHint("args, e.g. local_mcp.py");args.setSingleLine();
   url.setHint("url (HTTP), e.g. http://host:port/mcp");url.setSingleLine();
   secret.setHint("Bearer token (optional, token only)");secret.setSingleLine();secret.setInputType(129);secret.setSaveEnabled(false);
   l.addView(command);l.addView(args);l.addView(url);l.addView(secret);
-  AlertDialog.Builder add=new AlertDialog.Builder(a).setTitle("Add MCP server").setView(l).setPositiveButton("Save",(d,w)->{
+  AlertDialog.Builder add=new AlertDialog.Builder(act).setTitle("Add MCP server").setView(l).setPositiveButton("Save",(d,w)->{
    try{
     String cmd=command.getText().toString().trim(),arg=args.getText().toString().trim(),u=url.getText().toString().trim(),tok=secret.getText().toString().trim();
     if(!cmd.isEmpty()&&!u.isEmpty()){notice("Use command or url, not both");return;}
@@ -423,7 +442,7 @@ final class McpSettings {
      saved=McpConfig.parseSpec(u,tok);
      save(saved);
     }
-    if(McpConfig.isNewTermux(saved.spec()))NewTermuxSetup.show(a,overlay);
+    if(McpConfig.isNewTermux(saved.spec()))NewTermuxSetup.show(act,overlay);
     else show(overlay);
    }catch(Exception e){notice(e.getMessage()!=null?e.getMessage():"Check command, url, and token");}
   }).setNegativeButton("Cancel",null);
@@ -545,16 +564,31 @@ final class McpSettings {
   return tools==null||tools.length()==0?0:ChatContext.tokens(tools.toString());
  }
 
+ static boolean isDiscoveryTool(Binding b){
+  if(b==null||b.link==null||!McpConfig.isInProcess(b.link.getUrl()))return false;
+  String n=b.operation.getName();
+  return "describe_mcp_tool".equals(n)||"list_mcp_tools".equals(n);
+ }
+
  /** Fits MCP schemas into {@code maxToolTokens}; round-robins across servers so one catalog does not starve the rest. */
  static JSONArray labToolsFitted(Selected s,int maxToolTokens)throws Exception{
   if(s==null||s.bindings.isEmpty()||maxToolTokens<32)return new JSONArray();
+  JSONArray out=new JSONArray();
+  int used=0;
+  for(Binding b:s.bindings){
+   if(!isDiscoveryTool(b))continue;
+   JSONObject one=toolEntry(b);
+   int cost=ChatContext.tokens(one.toString());
+   if(used+cost>maxToolTokens)break;
+   out.put(one);
+   used+=cost;
+  }
   LinkedHashMap<String,ArrayList<Binding>> byServer=new LinkedHashMap<>();
   for(Binding b:s.bindings){
+   if(isDiscoveryTool(b))continue;
    String key=b.link==null?"":b.link.getUrl();
    byServer.computeIfAbsent(key,k->new ArrayList<>()).add(b);
   }
-  JSONArray out=new JSONArray();
-  int used=0;
   ArrayList<ArrayList<Binding>> lists=new ArrayList<>(byServer.values());
   int[] at=new int[lists.size()];
   boolean progress=true;
@@ -599,7 +633,7 @@ final class McpSettings {
     kept.add(fitted.getJSONObject(i).getJSONObject("function").getString("name"));
   }catch(Exception e){return "";}
   if(kept.size()>=s.bindings.size())return "";
-  StringBuilder out=new StringBuilder("\nMCP tools enabled but not in lab_tools this turn (block unused servers in Settings, then start a new chat). Names:\n");
+  StringBuilder out=new StringBuilder("\nMCP tools not in lab_tools this turn — call local_describe_mcp_tool or local_list_mcp_tools. Names:\n");
   int used=ChatContext.tokens(out.toString());
   int listed=0;
   for(Binding b:s.bindings){

@@ -73,7 +73,7 @@ public class McpSettingsTest {
         McpSettings.PromptPlan plan = McpSettings.planLabTools(s, 600);
         Assert.assertNotNull(plan);
         Assert.assertTrue(plan.labTools.length() >= 1);
-        if (plan.omittedCount > 0) Assert.assertTrue(plan.overflow.contains("names only"));
+        if (plan.omittedCount > 0) Assert.assertTrue(plan.overflow.contains("local_describe_mcp_tool"));
     }
 
     @Test public void prompt_omitsToolIndexWhenLabToolsUsed() {

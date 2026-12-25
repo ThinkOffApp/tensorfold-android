@@ -2,6 +2,8 @@
 
 > **Unofficial S26 Inference Lab fork** · [Build and test instructions](s26/README.md). The original upstream README follows.
 
+**Fork highlights (lab / githubDebug):** on-device **MCP suite** (stdio `local_mcp` / `newtermux_mcp` plus loopback HTTP servers via NewTermux), **budget-fitted `lab_tools`** with `provider_tool` names, **`local_describe_mcp_tool` / `local_list_mcp_tools`** for tools not in prompt, **phone MCP server** toggles, and NewTermux **execute** with approval-gated calls. See [chat tools framework](docs/chat-tools-framework.md) and [local MCP](docs/local-dev-mcp.md).
+
 <p align="center">
   <img src="app/src/main/res/drawable/tensorfold_logo.png" alt="TensorFold logo" height="104">
   &nbsp;&nbsp;&nbsp;&nbsp;

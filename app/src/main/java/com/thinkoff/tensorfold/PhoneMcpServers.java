@@ -44,7 +44,7 @@ final class PhoneMcpServers {
     }
 
     /** Saved bearer token from a prior start, without generating a new one. */
-    static String optionalHttpToken(Activity activity, String pref) {
+    static String optionalHttpToken(android.content.Context activity, String pref) {
         String saved = EngineSetup.prefs(activity).getString(pref, "");
         return saved != null && saved.matches("[0-9a-f]{64}") ? saved : "";
     }

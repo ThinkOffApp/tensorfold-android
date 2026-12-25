@@ -27,7 +27,9 @@ Built-ins and connectors use **short prose** in the system message (prefill cost
 - When MCP is active, **`AgentTools.systemBlockOpenMcp`** replaces **`AgentTools.systemBlock`**: it keeps the date line and call format but omits the long built-in tool catalog; MCP names come from `lab_tools`.
 - NewTermux `execute` and phone HTTP servers stay off until **Set up NewTermux** / **Phone MCP servers** are configured.
 
-Discovery and routing: `McpSettings.matchesToolCall`, `operationForCall`, `labTools`, `labToolsFitted`, `planLabTools`. MCP **call names** are always `provider_tool` (e.g. `termux_run`, `adb_shell`); `lab_tools` uses brief `[provider]` descriptions and compact `Args:` hints. Tools that do not fit the budget are **name + arg hints** only on the system message—dispatch still uses the full suite if the model calls a name it saw there or the unprefixed MCP tool name.
+Discovery and routing: `McpSettings.matchesToolCall`, `operationForCall`, `labTools`, `labToolsFitted`, `planLabTools`. MCP **call names** are always `provider_tool` (e.g. `termux_run`, `adb_shell`); `lab_tools` uses brief `[provider]` descriptions and compact `Args:` hints.
+
+**Late discovery:** `local_describe_mcp_tool` and `local_list_mcp_tools` on `python local_mcp.py` are always fitted first when possible. If a remote tool is omitted from `lab_tools` for budget, the overflow line tells the model to call `local_describe_mcp_tool` with `tool` set to the `provider_tool` name (or unprefixed MCP name). `McpSuiteBridge` reads the live suite and returns the same compact schema used in chat.
 
 Each unapproved call uses one `McpApproval` prompt: the in-chat card, background notification, and cooldown confirm share the same renderer. Tool names, server labels, and arguments are sanitized for display (controls, bidi overrides, length). Grants still use the raw server and tool identity.
 
