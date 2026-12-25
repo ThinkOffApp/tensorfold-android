@@ -169,8 +169,12 @@ final class ConnectServer {
         long created = System.currentTimeMillis() / 1000;
         if (req.path.equals("/v1/models")) {
             if (!req.method.equals("GET")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
+            int maxCtx = EngineSetup.MAX_CTX;
             out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + modelId(app)
-                    + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\"}]}"));
+                    + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\""
+                    + ",\"context_length\":" + maxCtx + ",\"max_model_len\":" + maxCtx
+                    + ",\"capabilities\":{\"text_generation\":true,\"limits\":{\"context_window\":" + maxCtx
+                    + ",\"tools\":true}}}]}"));
             return;
         }
         if (req.path.equals("/v1/chat/completions")) {
@@ -253,6 +257,7 @@ final class ConnectServer {
         int[] pieces = {0};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
+        AtomicBoolean earlyStopped = new AtomicBoolean(false);
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
         Runnable disconnect = () -> {
             gone.set(true);
@@ -269,7 +274,7 @@ final class ConnectServer {
                     EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens);
                     if (heartbeat != null) heartbeat.start();
                 }, delta -> {
-                    if (gone.get()) return;
+                    if (gone.get() || earlyStopped.get()) return;
                     // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
                     // only the part after what was already sent is new.
                     String full = new String(delta, StandardCharsets.UTF_8);
@@ -277,6 +282,11 @@ final class ConnectServer {
                     text.setLength(0);
                     text.append(full);
                     if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
+                    if (tools.enabled() && tools.shouldStopEarly(full)) {
+                        earlyStopped.set(true);
+                        EngineBridge.stop();
+                        return;
+                    }
                     // A partial function block is not safe to dispatch or display. Hold tool-enabled
                     // replies until we know whether to emit content or a structured tool call.
                     if (stream && !tools.enabled() && !piece.isEmpty()) {
@@ -306,7 +316,7 @@ final class ConnectServer {
         served++;
         Runnable r = onServed;
         if (r != null) r.run();
-        String finish = pieces[0] >= maxTokens ? "length" : "stop";
+        String finish = (!earlyStopped.get() && pieces[0] >= maxTokens) ? "length" : "stop";
         String reply = text.toString();
         JSONObject call = tools.enabled() && finish.equals("stop") ? tools.parse(reply, stream) : null;
         if (call != null) finish = "tool_calls";
@@ -327,6 +337,7 @@ final class ConnectServer {
         if (stream) {
             events.start();
             if (call != null) {
+                out.write(ConnectHttp.event(event(id, created, "{\"role\":\"assistant\",\"content\":null}", null)));
                 out.write(ConnectHttp.event(event(id, created, call.toString(), null)));
             } else if (tools.enabled()) {
                 out.write(ConnectHttp.event(chunk(id, created, reply, null)));
