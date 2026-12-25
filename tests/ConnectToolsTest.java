@@ -90,8 +90,27 @@ public final class ConnectToolsTest {
         }
         check(ConnectTools.truncatedContent("plain text ").equals("plain text "), "preserve ordinary text");
         check(ConnectTools.hasMarkup("<function=bad>"), "malformed real call still rejected");
+        // Qwen sometimes stops after the function, omitting only the outer closing tag.
+        ConnectTools inventory = new ConnectTools(new JSONObject(
+                "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"inventory\"}}]}"));
+        String observed = "<tool_call>\n<function=inventory>\n</function>";
+        check(arguments(inventory, observed).length() == 0, "zero-argument call observed on Qwen");
+        String missingOuterClose = "<tool_call>\n" + block;
+        for (boolean stream : new boolean[]{false, true}) {
+            JSONObject recovered = tools.parse("Checking.\n" + missingOuterClose + "\n ", stream);
+            JSONObject recoveredFn = recovered.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function");
+            check(recovered.getString("content").equals("Checking.")
+                    && recoveredFn.toString().equals(fn.toString()), "preserve the complete function and its arguments");
+            for (int end = 0; end < missingOuterClose.length(); end++)
+                check(tools.parse(missingOuterClose.substring(0, end), stream) == null, "incomplete call at " + end);
+            for (String bad : new String[]{block + "</tool_", block + " extra", block + block, wrapped,
+                    block.replace("</parameter>", ""), block.replace("find-2", "unknown"),
+                    block.replace(">2<", ">two<"), block.replace("limit", "path"),
+                    "<function=find-2></function>", "<function=find-2><parameter=path>x</function>"})
+                check(tools.parse("<tool_call>" + bad, stream) == null, "invalid function without outer end: " + bad);
+        }
         for (String invalid : new String[] {"```\n" + block + "\n```", block + block, wrapped + wrapped,
-                "Checking. " + block + "\nand " + wrapped, wrapped + " trailing text", "<tool_call>" + block,
+                "Checking. " + block + "\nand " + wrapped, wrapped + " trailing text",
                 block.replace("find-2", "other"), block.replace("path", "unknown"), block.replace("limit", "path"),
                 block.replace(">2<", ">two<"), block.replace("</function>", ""), "<function=find-2></function>"})
             check(tools.parse(invalid, false) == null, "not executable: " + invalid);

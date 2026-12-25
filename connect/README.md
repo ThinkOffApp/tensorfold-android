@@ -241,6 +241,8 @@ the generated call ID. Here is an example of the next request with a locally gen
   line break at each end. Strict schemas are unsupported.
 - Text before a call appears in `content` alongside `tool_calls`. Inline code and fenced examples stay
   text. A separate call after a closed example is still recognized.
+- If generation stops normally immediately after `</function>`, Connect accepts a missing final
+  `</tool_call>` only when the entire function and its required arguments pass the usual checks.
 - At the token limit, Connect returns `finish_reason: "length"` even for required calls. It keeps the
   preceding text and omits the unfinished call. Retry with more room. Otherwise, missing required calls,
   malformed function blocks and multiple calls produce an error. Never execute reply text.

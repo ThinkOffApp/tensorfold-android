@@ -180,8 +180,11 @@ final class ConnectTools {
         String prefix = reply.substring(0, start).trim();
         String body = reply.substring(start).trim();
         if (body.startsWith("<tool_call>")) {
-            if (!body.endsWith("</tool_call>")) return null;
-            body = body.substring("<tool_call>".length(), body.length() - "</tool_call>".length()).trim();
+            // Qwen can stop immediately after </function>. Only the outer closing tag
+            // is optional. The entire remainder must still match one complete function.
+            body = body.substring("<tool_call>".length()).trim();
+            if (body.endsWith("</tool_call>"))
+                body = body.substring(0, body.length() - "</tool_call>".length()).trim();
         }
         Matcher block = BLOCK.matcher(body);
         if (!block.matches() || MARKUP.matcher(block.group(2)).find()) return null;
