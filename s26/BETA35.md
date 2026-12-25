@@ -4,6 +4,8 @@ Install over Beta 34 with `adb install -r` of the githubDebug APK. Package `com.
 
 ### What’s new
 
+- **MCP suite:** all saved servers/tools enabled by default; `lab_tools` is budget-fitted (no PromptTooLong on large suites). Tool names are `provider_tool` with compact schemas.
+- **Phone MCP servers:** toggles treat an already-listening loopback port as success (fixes EADDRINUSE after restarts). `adb shell am start -a com.thinkoff.tensorfold.PHONE_MCP_DIAG …` writes `cache/phone-mcp-diag.json`.
 - Built-in stdio server `python newtermux_mcp.py`, separable from `local_mcp.py`, with tool `execute`.
 - `execute` accepts `background` and `capture`. `capture: false` leaves the output in NewTermux.
 - **Settings → MCP servers → Set up NewTermux**. Install, command permission, external-apps dotfile, and Draw over other apps all start off.

@@ -23,7 +23,7 @@ public class McpSettingsTest {
             McpSettings.Binding b = new McpSettings.Binding();
             b.link = link;
             b.operation = new Remote.Operation(t, "d for " + t, "{\"type\":\"object\"}");
-            b.callName = t;
+            b.callName = "local_" + t;
             s.bindings.add(b);
         }
         return s;
@@ -52,8 +52,8 @@ public class McpSettingsTest {
         McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time", "app_build_info");
         JSONArray tools = McpSettings.labTools(s);
         Assert.assertEquals(2, tools.length());
-        Assert.assertEquals("get_current_time", tools.getJSONObject(0).getJSONObject("function").getString("name"));
-        Assert.assertEquals("app_build_info", tools.getJSONObject(1).getJSONObject("function").getString("name"));
+        Assert.assertEquals("local_get_current_time", tools.getJSONObject(0).getJSONObject("function").getString("name"));
+        Assert.assertEquals("local_app_build_info", tools.getJSONObject(1).getJSONObject("function").getString("name"));
     }
 
     @Test public void labToolsFitted_respectsBudget() throws Exception {

@@ -21,6 +21,7 @@ public final class LocalMcpProbe extends BroadcastReceiver {
     static final String ACTION = "com.thinkoff.tensorfold.MCP_PROBE";
     static final String NEWTERMUX_ACTION = "com.thinkoff.tensorfold.NEWTERMUX_PROBE";
     static final String SUITE_ACTION = "com.thinkoff.tensorfold.MCP_SUITE_PROBE";
+    static final String PHONE_MCP_DIAG_ACTION = "com.thinkoff.tensorfold.PHONE_MCP_DIAG";
     private static final String TAG = "LocalMcpProbe";
 
     /** Runs on a worker thread; used by adb {@code am start -a} and the broadcast receiver. */
@@ -40,6 +41,12 @@ public final class LocalMcpProbe extends BroadcastReceiver {
         final Context ctx = context;
         new Thread(() -> writeProbe(ctx.getApplicationContext(), "mcp-suite-probe.json", suiteProbeJson(ctx)),
                 "mcp-suite-probe").start();
+    }
+
+    /** NewTermux install/start prerequisites for phone HTTP MCP servers. */
+    public static void runPhoneMcpDiag(Context context) {
+        final Context app = context.getApplicationContext();
+        new Thread(() -> writeProbe(app, "phone-mcp-diag.json", phoneMcpDiagJson(app)), "phone-mcp-diag").start();
     }
 
     static JSONObject probeJson(Context app) {
@@ -162,6 +169,55 @@ public final class LocalMcpProbe extends BroadcastReceiver {
 
     private static String invokeExecute(McpLink link, Remote.Operation execute, JSONObject args) throws Exception {
         return link.invoke(execute, args.toString());
+    }
+
+    static JSONObject phoneMcpDiagJson(Context app) {
+        JSONObject out = new JSONObject();
+        try {
+            if ((app.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+                out.put("ok", false).put("error", "not debuggable");
+                return out;
+            }
+            if (!"github".equals(BuildConfig.FLAVOR)) {
+                out.put("ok", false).put("error", "flavor=" + BuildConfig.FLAVOR);
+                return out;
+            }
+            NewTermuxBridge.attach(app);
+            String blocked = NewTermuxBridge.blockedReason(app);
+            out.put("blocked", blocked == null ? JSONObject.NULL : blocked);
+            if (blocked != null) {
+                out.put("ok", false).put("error", blocked);
+                return out;
+            }
+            McpLink link = McpLinks.open(McpConfig.NEWTERMUX_SPEC, "", app);
+            Remote.Operation execute = null;
+            for (Remote.Operation o : link.list()) {
+                if ("execute".equals(o.getName())) execute = o;
+            }
+            if (execute == null) {
+                out.put("ok", false).put("error", "execute missing");
+                return out;
+            }
+            String raw = invokeExecute(link, execute, new JSONObject()
+                .put("command", "bash")
+                .put("args", new JSONArray().put("-lc").put(PhoneMcpServers.diagScript()))
+                .put("background", true)
+                .put("capture", true)
+                .put("timeout_ms", 120000));
+            out.put("run", new JSONObject(raw));
+            int code = new JSONObject(raw).optInt("exitCode", -1);
+            String merged = new JSONObject(raw).optString("stdout", "") + "\n"
+                + new JSONObject(raw).optString("stderr", "");
+            out.put("stdout", merged.trim());
+            out.put("ok", code == 0);
+            if (code != 0) out.put("error", "diag exit " + code);
+        } catch (Exception e) {
+            Log.w(TAG, "phone mcp diag failed", e);
+            try {
+                out.put("ok", false).put("error", e.toString());
+            } catch (Exception ignored) {}
+        }
+        return out;
     }
 
     static JSONObject suiteProbeJson(Context context) {

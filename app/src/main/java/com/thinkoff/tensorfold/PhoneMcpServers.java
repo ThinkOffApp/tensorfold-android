@@ -211,53 +211,56 @@ final class PhoneMcpServers {
 
     static String startSocketScript() {
         return env()
+            + httpReadyHelpers()
             + "set -e\n"
             + "mkdir -p \"$HOME/LocalFrontier-mcp\"\n"
-            + "pidfile=\"$HOME/LocalFrontier-mcp/mcp-socket.pid\"\n"
-            + "if [ -f \"$pidfile\" ] && kill -0 \"$(cat \"$pidfile\")\" 2>/dev/null; then echo already; exit 0; fi\n"
+            + waitOrStartHttp(8000, "mcp-socket", ""
+            + "command -v mcp-socket >/dev/null\n"
             + "nohup mcp-socket --transport streamable-http --host 127.0.0.1 --port 8000 --allow-private-network"
-            + " >>\"$HOME/LocalFrontier-mcp/mcp-socket.log\" 2>&1 &\n"
-            + "echo $! >\"$pidfile\"\n"
-            + "sleep 2\n"
-            + "kill -0 \"$(cat \"$pidfile\")\"\n";
+            + " >>\"$log\" 2>&1 &\n"
+            + "echo $! >\"$pidfile\"\n");
     }
 
     static String startTermuxScript() {
         return env()
+            + httpReadyHelpers()
             + "set -e\n"
             + "mkdir -p \"$HOME/LocalFrontier-mcp\"\n"
             + "export TERMUX_MCP_AUTH=on\n"
             + "export TERMUX_MCP_HOST=127.0.0.1\n"
+            + "log=\"$HOME/LocalFrontier-mcp/termux-mcp.log\"\n"
             + "pidfile=\"$HOME/LocalFrontier-mcp/termux-mcp.pid\"\n"
-            + "if [ -f \"$pidfile\" ] && kill -0 \"$(cat \"$pidfile\")\" 2>/dev/null; then termux-mcp token; exit 0; fi\n"
-            + "nohup termux-native-mcp >>\"$HOME/LocalFrontier-mcp/termux-mcp.log\" 2>&1 &\n"
+            + "if http_ready 8081; then termux-mcp token; exit 0; fi\n"
+            + "stale_pid \"$pidfile\"\n"
+            + "nohup termux-native-mcp >>\"$log\" 2>&1 &\n"
             + "echo $! >\"$pidfile\"\n"
-            + "sleep 2\n"
-            + "kill -0 \"$(cat \"$pidfile\")\"\n"
+            + "wait_http 8081 \"$pidfile\" \"$log\"\n"
             + "termux-mcp token\n";
     }
 
     static String startAdbScript(String token) {
         String safe = requireToken(token);
         return env()
+            + httpReadyHelpers()
             + "set -e\n"
             + "mkdir -p \"$HOME/LocalFrontier-mcp\"\n"
             + "serial=$(adb devices | awk 'NR>1 && $2==\"device\" {print $1; exit}')\n"
-            + "if [ -z \"$serial\" ]; then echo 'NewTermux adb has no connected device'; adb devices; exit 2; fi\n"
+            + "if [ -z \"$serial\" ]; then echo 'NewTermux adb has no connected device. In NewTermux run: adb connect 127.0.0.1:<wireless-debug-port>'; adb devices; exit 2; fi\n"
             + "export ADB_PATH=\"$PREFIX/bin/adb\"\n"
             + "export ADBMCP_ALLOWED_DEVICES=\"$serial\"\n"
             + "export ADBMCP_HTTP_TOKEN='" + safe + "'\n"
+            + "log=\"$HOME/LocalFrontier-mcp/adbmcp.log\"\n"
             + "pidfile=\"$HOME/LocalFrontier-mcp/adbmcp.pid\"\n"
-            + "if [ -f \"$pidfile\" ] && kill -0 \"$(cat \"$pidfile\")\" 2>/dev/null; then echo already; exit 0; fi\n"
-            + "nohup node \"" + ADBMCP_JS + "\" --http --host 127.0.0.1 --port 3331 >>\"$HOME/LocalFrontier-mcp/adbmcp.log\" 2>&1 &\n"
-            + "echo $! >\"$pidfile\"\n"
-            + "sleep 2\n"
-            + "kill -0 \"$(cat \"$pidfile\")\"\n";
+            + waitOrStartHttp(3331, "adbmcp", ""
+            + "test -f \"" + ADBMCP_JS + "\"\n"
+            + "nohup node \"" + ADBMCP_JS + "\" --http --host 127.0.0.1 --port 3331 >>\"$log\" 2>&1 &\n"
+            + "echo $! >\"$pidfile\"\n");
     }
 
     static String startZwordScript(String token) {
         String safe = requireToken(token);
         return env()
+            + httpReadyHelpers()
             + "set -e\n"
             + "mkdir -p \"$HOME/LocalFrontier-mcp/zword-store\"\n"
             + "root=\"$HOME/storage/documents/LocalFrontier\"\n"
@@ -266,15 +269,29 @@ final class PhoneMcpServers {
             + "umask 077\n"
             + "printf '%s\\n' '" + safe + "' >\"$tokenfile\"\n"
             + "chmod 600 \"$tokenfile\"\n"
+            + "log=\"$HOME/LocalFrontier-mcp/zword.log\"\n"
             + "pidfile=\"$HOME/LocalFrontier-mcp/zword.pid\"\n"
-            + "if [ -f \"$pidfile\" ] && kill -0 \"$(cat \"$pidfile\")\" 2>/dev/null; then echo already; exit 0; fi\n"
+            + waitOrStartHttp(8765, "zword", ""
             + "command -v zword-mcp >/dev/null\n"
+            + "export ZWORD_STATE_DIR=\"$HOME/LocalFrontier-mcp/zword-state\"\n"
+            + "mkdir -p \"$ZWORD_STATE_DIR\"\n"
             + "nohup zword-mcp --listen 127.0.0.1:8765 --http-token-file \"$tokenfile\""
             + " --store \"$HOME/LocalFrontier-mcp/zword-store\" --import-root \"$root\" --no-local-session"
-            + " >>\"$HOME/LocalFrontier-mcp/zword.log\" 2>&1 &\n"
-            + "echo $! >\"$pidfile\"\n"
-            + "sleep 2\n"
-            + "kill -0 \"$(cat \"$pidfile\")\"\n";
+            + " >>\"$log\" 2>&1 &\n"
+            + "echo $! >\"$pidfile\"\n");
+    }
+
+    /** Read-only NewTermux status for adb probes (does not start servers). */
+    static String diagScript() {
+        return env()
+            + "set +e\n"
+            + "echo bins:\n"
+            + "command -v mcp-socket; command -v termux-native-mcp; command -v node; command -v zword-mcp\n"
+            + "test -f \"" + ADBMCP_JS + "\" && echo adbmcp_js_ok || echo adbmcp_js_missing\n"
+            + "echo adb_devices:\n"
+            + "adb devices 2>&1\n"
+            + "for f in mcp-socket adbmcp zword termux-mcp; do echo --- $f.log ---; tail -8 \"$HOME/LocalFrontier-mcp/$f.log\" 2>&1; done\n"
+            + "for p in 8000 3331 8081 8765; do code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:$p/mcp 2>/dev/null); echo port_$p http_$code; done\n";
     }
 
     static String stopScript(String name) {
@@ -384,6 +401,7 @@ final class PhoneMcpServers {
             }
         }
         settings.save(url, token == null ? "" : token);
+        settings.refreshSuiteBlocking();
     }
 
     private static String savedToken(Activity activity, String pref) {
@@ -425,6 +443,45 @@ final class PhoneMcpServers {
             + "export HOME=/data/data/com.termux/files/home\n"
             + "export TMPDIR=\"$PREFIX/tmp\"\n"
             + "export PATH=\"$PREFIX/bin\"\n";
+    }
+
+    /** Loopback MCP already answering (401 is fine: server wants a token). */
+    private static String httpReadyHelpers() {
+        return "http_ready() {\n"
+            + "  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 \"http://127.0.0.1:$1/mcp\" 2>/dev/null || true)\n"
+            + "  case \"$code\" in 200|401|405|406) return 0;; esac; return 1\n"
+            + "}\n"
+            + "stale_pid() {\n"
+            + "  pf=\"$1\"\n"
+            + "  [ -f \"$pf\" ] || return 0\n"
+            + "  pid=$(cat \"$pf\" 2>/dev/null || true)\n"
+            + "  [ -n \"$pid\" ] && kill -0 \"$pid\" 2>/dev/null && return 0\n"
+            + "  rm -f \"$pf\"\n"
+            + "}\n"
+            + "wait_http() {\n"
+            + "  port=\"$1\"; pf=\"$2\"; log=\"$3\"\n"
+            + "  i=0\n"
+            + "  while [ \"$i\" -lt 30 ]; do\n"
+            + "    if http_ready \"$port\"; then return 0; fi\n"
+            + "    if [ -f \"$pf\" ] && ! kill -0 \"$(cat \"$pf\")\" 2>/dev/null; then\n"
+            + "      tail -20 \"$log\" 2>/dev/null || true\n"
+            + "      rm -f \"$pf\"\n"
+            + "      return 1\n"
+            + "    fi\n"
+            + "    i=$((i + 1)); sleep 1\n"
+            + "  done\n"
+            + "  tail -20 \"$log\" 2>/dev/null || true\n"
+            + "  return 1\n"
+            + "}\n";
+    }
+
+    private static String waitOrStartHttp(int port, String name, String startBody) {
+        return "log=\"$HOME/LocalFrontier-mcp/" + name + ".log\"\n"
+            + "pidfile=\"$HOME/LocalFrontier-mcp/" + name + ".pid\"\n"
+            + "if http_ready " + port + "; then echo already; exit 0; fi\n"
+            + "stale_pid \"$pidfile\"\n"
+            + startBody
+            + "wait_http " + port + " \"$pidfile\" \"$log\"\n";
     }
 
     private interface Action {

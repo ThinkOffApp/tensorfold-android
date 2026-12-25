@@ -26,16 +26,19 @@
                 <action android:name="com.thinkoff.tensorfold.MCP_PROBE"/>
                 <action android:name="com.thinkoff.tensorfold.NEWTERMUX_PROBE"/>
                 <action android:name="com.thinkoff.tensorfold.MCP_SUITE_PROBE"/>
+                <action android:name="com.thinkoff.tensorfold.PHONE_MCP_DIAG"/>
             </intent-filter>
         </receiver>
         <!-- adb: am start -a com.thinkoff.tensorfold.MCP_PROBE (writes cache/mcp-probe.json) -->
         <!-- adb: am start -a com.thinkoff.tensorfold.NEWTERMUX_PROBE (writes cache/newtermux-probe.json) -->
         <!-- adb: am start -a com.thinkoff.tensorfold.MCP_SUITE_PROBE (writes cache/mcp-suite-probe.json) -->
+        <!-- adb: am start -a com.thinkoff.tensorfold.PHONE_MCP_DIAG (writes cache/phone-mcp-diag.json) -->
         <activity android:name=".ChatActivity">
             <intent-filter>
                 <action android:name="com.thinkoff.tensorfold.MCP_PROBE"/>
                 <action android:name="com.thinkoff.tensorfold.NEWTERMUX_PROBE"/>
                 <action android:name="com.thinkoff.tensorfold.MCP_SUITE_PROBE"/>
+                <action android:name="com.thinkoff.tensorfold.PHONE_MCP_DIAG"/>
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>

@@ -855,6 +855,8 @@ public final class ChatActivity extends Activity implements FaceStage {
             LocalMcpProbe.runNewTermuxProbe(this, launch.getBooleanExtra("coding", false));
         } else if (launch != null && LocalMcpProbe.SUITE_ACTION.equals(launch.getAction())) {
             LocalMcpProbe.runSuiteProbe(this);
+        } else if (launch != null && LocalMcpProbe.PHONE_MCP_DIAG_ACTION.equals(launch.getAction())) {
+            LocalMcpProbe.runPhoneMcpDiag(this);
         }
         EngineBridge.redirectStderrForDebug(this);
         McpSettings.consumeBootstrap(this);
@@ -1137,6 +1139,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         if (intent != null && LocalMcpProbe.SUITE_ACTION.equals(intent.getAction())) {
             LocalMcpProbe.runSuiteProbe(this);
+            return;
+        }
+        if (intent != null && LocalMcpProbe.PHONE_MCP_DIAG_ACTION.equals(intent.getAction())) {
+            LocalMcpProbe.runPhoneMcpDiag(this);
             return;
         }
         if (handleMcpApprovalIntent(intent)) return;
