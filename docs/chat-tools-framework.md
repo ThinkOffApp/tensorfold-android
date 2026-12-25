@@ -22,9 +22,10 @@ Built-ins and connectors use **short prose** in the system message (prefill cost
 
 ## MCP (integrated remote tools)
 
-- **stdio `python local_mcp.py`** or **`python newtermux_mcp.py`** (in-process Chaquopy): one tool per chat; the model calls that tool's **real name** (`get_current_time`, `execute`, …) via `McpSettings.promptFullServer`. NewTermux `execute` stays off until **Set up NewTermux** turns its permissions on.
-- **HTTP** — zword, host servers, and the NewTermux phone servers (`mcp-socket`, `adbmcp`, `termux-mcp`): one selected tool in `lab_tools`, `McpSettings.promptFullServer`, calls use that tool's real name (`McpSettings.localLink` is false).
-- When MCP is enabled, `McpSettings.prompt` names the selected server and the one enabled tool. The addendum describes that server only: `local_mcp.py`, NewTermux `execute`, mcp-socket, adbmcp, termux-mcp, zword, or a server the user added. It does not tell the model the rest of the suite is available. Built-in chats keep the closed `AgentTools.systemBlock` list.
+- **All saved MCP servers** expose **all tools** in new chats by default (`McpSettings.buildSuite`, `lab_tools` on the system JSON). The user blocks servers or individual tools in **Settings → MCP servers**; **Deny** on an approval card blocks that tool in later chats.
+- **`McpSettings.prompt`** is the short header addendum only (servers, approval, `lab_tools`). It does **not** repeat the tool catalog; schemas live in `lab_tools` (rendered by the chat template). Use **`McpSettings.promptWithToolIndex`** only for host tests.
+- When MCP is active, **`AgentTools.systemBlockOpenMcp`** replaces **`AgentTools.systemBlock`**: it keeps the date line and call format but omits the long built-in tool catalog; MCP names come from `lab_tools`.
+- NewTermux `execute` and phone HTTP servers stay off until **Set up NewTermux** / **Phone MCP servers** are configured.
 
 Discovery and routing: `McpSettings.matchesToolCall`, `operationForCall`, `labTools`.
 

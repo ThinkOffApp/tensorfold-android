@@ -127,7 +127,7 @@ final class PhoneMcpServers {
                 throw new IllegalStateException(shortResult(result, "mcp-socket did not start"));
             }
             remember(activity, SOCKET_URL, "");
-            return "mcp-socket added. Enable one tool for a new chat.";
+            return "mcp-socket started and added to MCP catalog.";
         }, () -> stop(activity, "mcp-socket"));
 
         bind(activity, adb, syncing, paint, () -> {
@@ -138,7 +138,7 @@ final class PhoneMcpServers {
                 throw new IllegalStateException(shortResult(result, "adbmcp did not start"));
             }
             remember(activity, ADB_URL, token);
-            return "adbmcp added. Enable one tool for a new chat.";
+            return "adbmcp started and added to MCP catalog.";
         }, () -> stop(activity, "adbmcp"));
 
         bind(activity, termux, syncing, paint, () -> {
@@ -150,7 +150,7 @@ final class PhoneMcpServers {
             String token = parseToken(result.optString("stdout", ""));
             EngineSetup.prefs(activity).edit().putString(PREF_TERMUX_TOKEN, token).apply();
             remember(activity, TERMUX_URL, token);
-            return "termux-mcp added. Enable one tool for a new chat.";
+            return "termux-mcp started and added to MCP catalog.";
         }, () -> stop(activity, "termux-mcp"));
 
         bind(activity, zword, syncing, paint, () -> {
@@ -161,7 +161,7 @@ final class PhoneMcpServers {
                 throw new IllegalStateException(shortResult(result, "zword did not start"));
             }
             remember(activity, ZWORD_URL, token);
-            return "zword added. Enable one tool for a new chat.";
+            return "zword started and added to MCP catalog.";
         }, () -> stop(activity, "zword"));
 
         ScrollView scroll = new ScrollView(activity);

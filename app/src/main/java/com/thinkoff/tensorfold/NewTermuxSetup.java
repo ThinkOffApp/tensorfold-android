@@ -41,6 +41,16 @@ final class NewTermuxSetup {
     private static Activity pending;
     private static boolean pendingAllow;
     private static Runnable refresh;
+    private static android.app.Dialog settingsOverlay;
+
+    private static final String FOLDER_HELP =
+        "Android needs storage access so this app can edit NewTermux’s termux.properties.\n\n"
+        + "In the folder picker:\n"
+        + "• Open the side menu (☰) and choose Termux, or pick the home folder NewTermux already shows.\n"
+        + "• Tap Use this folder / Allow on that home folder only.\n"
+        + "• Do not choose Downloads, Documents, or SD card roots.\n\n"
+        + "That folder is NewTermux home (~). It contains a .termux directory. "
+        + "We set allow-external-apps there so LocalFrontier can run RUN_COMMAND.";
 
     private NewTermuxSetup() {}
 
@@ -50,6 +60,23 @@ final class NewTermuxSetup {
 
     static boolean externalAppsEnabled(Context c) {
         return EngineSetup.prefs(c).getBoolean(PREF_EXTERNAL, false);
+    }
+
+    /** True when ~/.termux/termux.properties has allow-external-apps = true (via saved SAF tree). */
+    static boolean externalAppsEffective(Context c) {
+        if (!externalAppsEnabled(c)) return false;
+        Uri tree = savedTree(c);
+        if (tree == null) return false;
+        try {
+            ContentResolver resolver = c.getContentResolver();
+            String homeId = DocumentsContract.getTreeDocumentId(tree);
+            String fileId = childId(childId(homeId, ".termux"), "termux.properties");
+            if (!documentExists(resolver, tree, fileId)) return false;
+            String text = readUtf8(resolver, documentUri(tree, fileId));
+            return text.contains("allow-external-apps = true");
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static boolean installed(Context c) {
@@ -82,8 +109,9 @@ final class NewTermuxSetup {
         show(activity, null);
     }
 
-    static void show(Activity activity, android.app.Dialog settingsOverlay) {
+    static void show(Activity activity, android.app.Dialog overlay) {
         NewTermuxBridge.attach(activity);
+        settingsOverlay = overlay;
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(36, 12, 36, 8);
@@ -102,12 +130,15 @@ final class NewTermuxSetup {
         external.setText("Allow external apps in NewTermux");
         box.addView(external);
 
-        Switch overlay = new Switch(activity);
-        overlay.setText("Let NewTermux come to the front");
-        box.addView(overlay);
+        Switch drawOver = new Switch(activity);
+        drawOver.setText("Let NewTermux come to the front");
+        box.addView(drawOver);
 
         TextView note = new TextView(activity);
-        note.setText("These start off. Turning one on asks for that permission. External apps is the NewTermux dotfile allow-external-apps. Draw over other apps belongs to NewTermux and is only needed to bring a visible session forward.");
+        note.setText("These start off. Turning one on asks for that permission.\n\n"
+            + "Commands: RUN_COMMAND permission so installs and MCP can start shells.\n\n"
+            + "External apps: edits ~/.termux/termux.properties (allow-external-apps). Required for any RUN_COMMAND from LocalFrontier. Turning it on opens a folder picker — grant NewTermux home, not Downloads.\n\n"
+            + "Draw over other apps: optional; only if you want NewTermux brought to the front.");
         box.addView(note);
 
         final boolean[] syncing = {false};
@@ -115,11 +146,15 @@ final class NewTermuxSetup {
             syncing[0] = true;
             boolean have = installed(activity);
             boolean granted = activity.checkSelfPermission(NewTermuxBridge.PERMISSION) == PackageManager.PERMISSION_GRANTED;
-            status.setText(have ? "NewTermux is installed." : "NewTermux is not installed.");
+            String base = have ? "NewTermux is installed." : "NewTermux is not installed.";
+            if (have && externalAppsEnabled(activity) && !externalAppsEffective(activity)) {
+                base += " allow-external-apps is not set in ~/.termux/termux.properties yet — turn External apps off and on, grant NewTermux home, or use the manual command.";
+            }
+            status.setText(base);
             install.setText(have ? "Open NewTermux" : "Install NewTermux");
             commands.setChecked(commandsEnabled(activity) && granted);
-            external.setChecked(externalAppsEnabled(activity));
-            overlay.setChecked(overlayGranted(activity));
+            external.setChecked(externalAppsEnabled(activity) || pendingAllow);
+            drawOver.setChecked(overlayGranted(activity));
             syncing[0] = false;
         };
         refresh = paint;
@@ -155,7 +190,7 @@ final class NewTermuxSetup {
             }
             applyExternal(activity, on, paint);
         });
-        overlay.setOnCheckedChangeListener((button, on) -> {
+        drawOver.setOnCheckedChangeListener((button, on) -> {
             if (syncing[0]) return;
             if (!installed(activity)) {
                 paint.run();
@@ -171,7 +206,7 @@ final class NewTermuxSetup {
             .setTitle("Set up NewTermux")
             .setView(box)
             .setNegativeButton("Close", (d, w) -> refresh = null)
-            .setOnDismissListener(d -> refresh = null)
+            .setOnDismissListener(d -> { refresh = null; settingsOverlay = null; })
             .create();
         McpSettings.attachOverlay(dialog, settingsOverlay);
         dialog.show();
@@ -194,7 +229,7 @@ final class NewTermuxSetup {
         if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
             EngineSetup.prefs(activity).edit().putBoolean(PREF_EXTERNAL, false).apply();
             if (refresh != null) refresh.run();
-            offerManual(activity, allow);
+            offerManual(activity, allow, "Folder access was not granted.");
             return;
         }
         Uri tree = data.getData();
@@ -202,11 +237,17 @@ final class NewTermuxSetup {
         try {
             activity.getContentResolver().takePersistableUriPermission(tree, flags);
         } catch (Exception ignored) {}
+        if (!looksLikeTermuxHome(activity.getContentResolver(), tree)) {
+            EngineSetup.prefs(activity).edit().putBoolean(PREF_EXTERNAL, false).apply();
+            if (refresh != null) refresh.run();
+            offerManual(activity, allow, "That folder does not look like NewTermux home. Pick the Termux home folder from the picker menu, not Downloads or Documents.");
+            return;
+        }
         EngineSetup.prefs(activity).edit().putString(PREF_TREE, tree.toString()).apply();
         if (!writeProperties(activity, tree, allow)) {
             EngineSetup.prefs(activity).edit().putBoolean(PREF_EXTERNAL, false).apply();
             if (refresh != null) refresh.run();
-            offerManual(activity, allow);
+            offerManual(activity, allow, "Could not write ~/.termux/termux.properties in the folder you chose.");
             return;
         }
         finishExternal(activity, allow);
@@ -217,13 +258,42 @@ final class NewTermuxSetup {
     }
 
     private static void applyExternal(Activity activity, boolean allow, Runnable paint) {
-        Uri tree = savedTree(activity);
-        if (tree != null && writeProperties(activity, tree, allow)) {
-            finishExternal(activity, allow);
+        if (!allow) {
+            Uri tree = savedTree(activity);
+            if (tree != null) writeProperties(activity, tree, false);
+            finishExternal(activity, false);
             paint.run();
             return;
         }
-        pendingAllow = allow;
+        Uri tree = savedTree(activity);
+        if (tree != null && writeProperties(activity, tree, true)) {
+            finishExternal(activity, true);
+            paint.run();
+            return;
+        }
+        pendingAllow = true;
+        paint.run();
+        AlertDialog explain = new AlertDialog.Builder(activity)
+            .setTitle("Grant access to NewTermux home")
+            .setMessage(FOLDER_HELP)
+            .setPositiveButton("Open folder picker", (d, w) -> openHomeTree(activity, allow, paint))
+            .setNegativeButton("Cancel", (d, w) -> {
+                pendingAllow = false;
+                EngineSetup.prefs(activity).edit().putBoolean(PREF_EXTERNAL, false).apply();
+                paint.run();
+            })
+            .setOnCancelListener(d -> {
+                pendingAllow = false;
+                EngineSetup.prefs(activity).edit().putBoolean(PREF_EXTERNAL, false).apply();
+                paint.run();
+            })
+            .create();
+        McpSettings.attachOverlay(explain, settingsOverlay);
+        explain.show();
+    }
+
+    private static void openHomeTree(Activity activity, boolean allow, Runnable paint) {
+        pendingAllow = true;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
@@ -232,9 +302,10 @@ final class NewTermuxSetup {
         try {
             activity.startActivityForResult(intent, TREE_REQUEST);
         } catch (Exception e) {
+            pendingAllow = false;
             EngineSetup.prefs(activity).edit().putBoolean(PREF_EXTERNAL, false).apply();
             paint.run();
-            offerManual(activity, allow);
+            offerManual(activity, allow, "This device could not open the folder picker.");
         }
     }
 
@@ -265,9 +336,16 @@ final class NewTermuxSetup {
             try {
                 String result = NewTermuxBridge.executeJson(
                     "{\"command\":\"termux-reload-settings\",\"args\":[],\"background\":true,\"capture\":true,\"timeout_ms\":15000}");
-                note = result.contains("\"errmsg\"") || result.contains("\"timedOut\":true")
-                    ? "Dotfile saved. Open NewTermux and run termux-reload-settings."
+                boolean bad = result.contains("\"errmsg\"")
+                    || result.contains("allow-external-apps")
+                    || result.contains("\"timedOut\":true");
+                note = bad
+                    ? "Dotfile saved but NewTermux did not reload. Run termux-reload-settings in NewTermux or re-grant home folder access."
                     : "NewTermux external apps turned " + state + ".";
+                if (allow && bad) {
+                    activity.runOnUiThread(() -> offerManual(activity, true,
+                        "NewTermux still requires allow-external-apps in termux.properties."));
+                }
             } catch (Exception e) {
                 note = "Dotfile saved. Open NewTermux and run termux-reload-settings.";
             }
@@ -280,18 +358,31 @@ final class NewTermuxSetup {
         }, "newtermux-reload").start();
     }
 
-    private static void offerManual(Activity activity, boolean allow) {
+    private static void offerManual(Activity activity, boolean allow, String reason) {
         String command = manualCommand(allow);
-        new AlertDialog.Builder(activity)
-            .setTitle("Set the NewTermux dotfile")
-            .setMessage("This app could not write NewTermux home. Run this in NewTermux:\n\n" + command)
+        AlertDialog manual = new AlertDialog.Builder(activity)
+            .setTitle("Set the NewTermux dotfile manually")
+            .setMessage(reason + "\n\n" + FOLDER_HELP + "\n\nOr run this inside NewTermux:\n\n" + command)
             .setPositiveButton("Copy and open NewTermux", (d, w) -> {
                 ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
                 if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("NewTermux setup", command));
                 openTermux(activity);
             })
             .setNegativeButton("Cancel", null)
-            .show();
+            .create();
+        McpSettings.attachOverlay(manual, settingsOverlay);
+        manual.show();
+    }
+
+    private static boolean looksLikeTermuxHome(ContentResolver resolver, Uri tree) {
+        try {
+            String homeId = DocumentsContract.getTreeDocumentId(tree);
+            if (homeId == null || homeId.isEmpty()) return false;
+            if ("home".equals(homeId) || homeId.endsWith("/home")) return true;
+            return documentExists(resolver, tree, childId(homeId, ".termux"));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static String manualCommand(boolean allow) {

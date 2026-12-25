@@ -96,6 +96,30 @@ final class AgentTools {
                 + (phoneLines == null ? "" : phoneLines);
     }
 
+    /**
+     * When MCP {@code lab_tools} lists remote tools, omit the long built-in catalog (second half of
+     * {@link #systemBlock}). Keep the date line, call format example, compact built-ins, and connectors.
+     */
+    static String systemBlockOpenMcp(Date now, boolean webSearch, String phoneLines, boolean gmail, boolean calendar,
+            boolean drive, boolean outlook, boolean slack) {
+        SimpleDateFormat day = new SimpleDateFormat("EEEE yyyy-MM-dd", Locale.US);
+        SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.US);
+        return "Today is " + day.format(now) + ", the time is " + time.format(now) + ". "
+                + "Use a tool only when the request needs one.\n"
+                + "To use a tool, reply only with a call like this:\n"
+                + "<tool_call>\n<function=set_timer>\n<parameter=minutes>\n10\n</parameter>\n</function>\n</tool_call>\n"
+                + "Built-in phone tools: set_timer, set_alarm, add_event, send_message, save_note, search_notes"
+                + (GroupEdition.OFFERED ? ", where_am_i" : "")
+                + (webSearch ? "; web_search, market_quote (online)" : "")
+                + ". MCP server tools are in lab_tools on this message — use those exact names for MCP calls.\n"
+                + (slack ? SlackCore.TOOLS : "")
+                + (gmail ? GmailCore.TOOL_LINES : "")
+                + (calendar ? CalendarCore.TOOL_LINES : "")
+                + (drive ? DriveCore.TOOL_LINES : "")
+                + (outlook ? OutlookCore.TOOL_LINES : "")
+                + (phoneLines == null ? "" : phoneLines);
+    }
+
     static final class Call {
         final String name;
         final Map<String, String> args;

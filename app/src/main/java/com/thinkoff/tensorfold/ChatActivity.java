@@ -3837,10 +3837,12 @@ public final class ChatActivity extends Activity implements FaceStage {
                 String own = htmlCanvas ? "" : ModelList.instructions(this, ModelSpec.current(this));
                 if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
                 plainFirstTurn = defaultPrompt && own.isEmpty();
-                if (tools) system = (system.isEmpty() ? "" : system + "\n") + agentToolsBlock();
+                if (!canvasMode) ensureMcpSuiteForChat();
                 enabledMcp=!canvasMode ? McpSettings.selected : null;
+                final boolean mcpSuite=enabledMcp!=null&&!enabledMcp.bindings.isEmpty();
+                if (tools) system = (system.isEmpty() ? "" : system + "\n") + agentToolsBlock(mcpSuite);
                 mcpHistory=history;
-                if(enabledMcp!=null) system+=McpSettings.prompt(enabledMcp);
+                if(mcpSuite) system+=McpSettings.prompt(enabledMcp);
                 if (!system.isEmpty()) {
                     history.put(new JSONObject().put("role", "system").put("content", system));
                 }
@@ -3963,18 +3965,37 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
         String own = ModelList.instructions(this, ModelSpec.current(this));
         if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
-        String block = (system.isEmpty() ? "" : system + "\n") + agentToolsBlock();
-        if (enabledMcp != null && enabledMcp == McpSettings.selected) block += McpSettings.prompt(enabledMcp);
+        ensureMcpSuiteForChat();
+        boolean mcpSuite = enabledMcp != null && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty();
+        String block = (system.isEmpty() ? "" : system + "\n") + agentToolsBlock(mcpSuite);
+        if (mcpSuite) block += McpSettings.prompt(enabledMcp);
         return block;
     }
 
+    /** Load all MCP server tools for new chats (default allow; user blocks in Settings). */
+    private void ensureMcpSuiteForChat() {
+        if (canvasMode || !"github".equals(BuildConfig.FLAVOR)) return;
+        if (McpSettings.selected != null && !McpSettings.selected.bindings.isEmpty()) return;
+        try {
+            new McpSettings(this).refreshSuiteBlocking();
+        } catch (Exception ignored) {}
+    }
+
     /** Timers, connectors, and phone-access lines ({@link PhoneControl#toolLines}) — same compact block everywhere. */
-    private String agentToolsBlock() {
+    private String agentToolsBlock(boolean mcpLabTools) {
         ModelSpec spec = ModelSpec.current(this);
         String phone = PhoneControl.ready(this) && spec.worksPhone() ? PhoneControl.toolLines() : "";
-        return AgentTools.systemBlock(new java.util.Date(), WebSearch.key(this) != null, phone,
-                GmailTools.usable(this), CalendarTools.usable(this), DriveTools.usable(this), OutlookTools.usable(this),
-                roomSlug == null && SlackConnection.usable(this));
+        java.util.Date now = new java.util.Date();
+        boolean web = WebSearch.key(this) != null;
+        boolean gmail = GmailTools.usable(this);
+        boolean cal = CalendarTools.usable(this);
+        boolean drive = DriveTools.usable(this);
+        boolean outlook = OutlookTools.usable(this);
+        boolean slack = roomSlug == null && SlackConnection.usable(this);
+        if (mcpLabTools) {
+            return AgentTools.systemBlockOpenMcp(now, web, phone, gmail, cal, drive, outlook, slack);
+        }
+        return AgentTools.systemBlock(now, web, phone, gmail, cal, drive, outlook, slack);
     }
 
     /** A turn whose answer is words for the chat: no page, no drawing, and no code asked for. */
@@ -4046,7 +4067,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                     + "Start a new chat for a fresh topic.", Toast.LENGTH_LONG).show();
         }
         final boolean mcpActive = (tools || depth == 0) && !canvasMode && enabledMcp != null
-                && enabledMcp == McpSettings.selected && mcpHistory == history && sent.length() > 0;
+                && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty()
+                && mcpHistory == history && sent.length() > 0;
         if (mcpActive) {
             try {
                 JSONArray copy = new JSONArray(sent.toString());
@@ -4792,20 +4814,21 @@ public final class ChatActivity extends Activity implements FaceStage {
             }catch(Exception ignored){}
             finishPhoneTurn(reply,turn);
         };
-        Remote.Operation mcpOp;
         String invokeArgs;
-        if(dest==null||dest!=McpSettings.selected||mcpHistory!=history||depth>=2||parsed.calls.size()!=1){
+        if(dest==null||dest!=McpSettings.selected||dest.bindings.isEmpty()||mcpHistory!=history||depth>=2||parsed.calls.size()!=1){
             end.accept("MCP call blocked. Check the tool and start a new chat.");return;
         }
-        try{mcpOp=McpSettings.operationForCall(dest,c.name);}catch(Exception e){mcpOp=null;}
-        if(mcpOp==null){end.accept("MCP call blocked. Unknown tool "+c.name+".");return;}
+        McpSettings.Binding binding=McpSettings.resolveBinding(dest,c.name);
+        if(binding==null||binding.operation==null){end.accept("MCP call blocked. Unknown tool "+c.name+".");return;}
+        Remote.Operation mcpOp=binding.operation;
         try{invokeArgs=new JSONObject(c.args).toString();}catch(Exception e){end.accept("MCP call blocked. Bad arguments.");return;}
         if(invokeArgs.length()>4096){end.accept("MCP call blocked. Arguments too large.");return;}
         final Remote.Operation op=mcpOp;
         final String callArgs=invokeArgs;
-        final String serverUrl=dest.link.getUrl();
+        final String serverUrl=binding.link.getUrl();
         final String toolName=op.getName();
-        Runnable runApproved=()->runMcpInvoke(reply,turn,depth,c,dest,op,callArgs,end);
+        final McpSettings.Binding mcpBinding=binding;
+        Runnable runApproved=()->runMcpInvoke(reply,turn,depth,c,mcpBinding,callArgs,end);
         if(McpSettings.isAutoApproved(this,serverUrl,toolName)){
             runApproved.run();
             return;
@@ -4900,7 +4923,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         if(pending.confirm!=null)pending.confirm.dismiss();
         dismissMcpApprovalCard(pending);
         McpApproval.cancel(this);
-        if(McpApproval.CHOICE_DENY.equals(choice)){pending.deny.run();return;}
+        if(McpApproval.CHOICE_DENY.equals(choice)){
+            McpSettings.denyTool(this,pending.prompt.server,pending.prompt.tool);
+            pending.deny.run();
+            return;
+        }
         if(McpApproval.CHOICE_ALWAYS.equals(choice))
             McpSettings.grantAutoApprove(this,pending.prompt.server,pending.prompt.tool);
         pending.allow.run();
@@ -4927,16 +4954,17 @@ public final class ChatActivity extends Activity implements FaceStage {
             ((android.view.ViewGroup)pending.card.getParent()).removeView(pending.card);
     }
 
-    private void runMcpInvoke(AssistantBubble reply,int turn,int depth,AgentTools.Call c,McpSettings.Selected dest,
-            Remote.Operation op,String callArgs,java.util.function.Consumer<String> end){
-        if(epoch!=turn||stoppedByUser||dest!=McpSettings.selected){end.accept("Cancelled");return;}
+    private void runMcpInvoke(AssistantBubble reply,int turn,int depth,AgentTools.Call c,McpSettings.Binding binding,
+            String callArgs,java.util.function.Consumer<String> end){
+        if(epoch!=turn||stoppedByUser||binding==null){end.accept("Cancelled");return;}
+        final Remote.Operation op=binding.operation;
         setStatus("Waiting for MCP…",MAGENTA,true);
         mcpWorker=new Thread(()->{
             try{
-                String result=dest.link.invoke(op,callArgs);
+                String result=binding.link.invoke(op,callArgs);
                 onUi(()->{
                     if(epoch!=turn||destroyed)return;
-                    if(stoppedByUser||dest!=McpSettings.selected){end.accept("Result discarded.");return;}
+                    if(stoppedByUser){end.accept("Result discarded.");return;}
                     try{
                         history.put(new JSONObject().put("role","assistant").put("content","").put("tool_calls",new JSONArray().put(c.toJson())));
                         history.put(new JSONObject().put("role","tool").put("content",result));

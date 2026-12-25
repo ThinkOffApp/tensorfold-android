@@ -12,8 +12,11 @@ Install over Beta 34 with `adb install -r` of the githubDebug APK. Package `com.
 ### In app
 
 1. **MCP servers → Set up NewTermux**. Leave a switch off unless you are turning that permission on.
-2. Add server command `python`, args `newtermux_mcp.py`.
-3. Enable `execute` for a new chat.
+2. Turn on **Allow this app to run NewTermux commands** and grant RUN_COMMAND when Android asks.
+3. Turn on **Allow external apps in NewTermux**. Read the short help, then in the system folder picker open the menu (☰) → **Termux** and allow **NewTermux home** (the folder that contains `.termux`). Not Downloads or Documents. This writes `allow-external-apps` in `~/.termux/termux.properties`; without it every RUN_COMMAND fails.
+4. **Phone MCP servers** installs and server toggles need steps 2–3 first.
+5. Add server command `python`, args `newtermux_mcp.py`.
+6. Enable `execute` for a new chat.
 
 ### Host checks
 

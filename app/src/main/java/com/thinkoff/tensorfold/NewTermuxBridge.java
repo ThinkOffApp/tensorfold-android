@@ -149,7 +149,10 @@ public final class NewTermuxBridge {
             return "NewTermux command permission is off. Grant it in Set up NewTermux.";
         }
         if (!NewTermuxSetup.externalAppsEnabled(ctx)) {
-            return "NewTermux external apps are off. Turn that on in Set up NewTermux.";
+            return "NewTermux external apps are off. In Set up NewTermux, turn on Allow external apps and grant folder access to NewTermux home (not Downloads). RUN_COMMAND needs allow-external-apps in ~/.termux/termux.properties.";
+        }
+        if (!NewTermuxSetup.externalAppsEffective(ctx)) {
+            return "allow-external-apps is not true in NewTermux ~/.termux/termux.properties. In Set up NewTermux, turn Allow external apps off and on, grant NewTermux home in the folder picker, then confirm with termux-reload-settings.";
         }
         return null;
     }
