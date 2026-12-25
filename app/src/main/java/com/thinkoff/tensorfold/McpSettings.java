@@ -1,5 +1,7 @@
 package com.thinkoff.tensorfold;
 import android.app.*;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.*;
 import android.security.keystore.*;
 import java.io.*;
@@ -14,6 +16,7 @@ import java.util.*;
 final class McpSettings {
  final Activity a;
  final File dir;
+ Dialog overlay;
  static volatile Selected selected;
  static final class Selected {
  McpLink link;
@@ -44,8 +47,10 @@ final class McpSettings {
  File save(String spec,String token)throws Exception{
   return save(McpConfig.parseSpec(spec,token));
  }
- File save(McpConfig.Entry e)throws Exception{
-  McpLinks.open(e.spec(),e.getToken(),a);
+ File save(McpConfig.Entry e)throws Exception{return persistEntry(e,true);}
+
+ File persistEntry(McpConfig.Entry e,boolean probe)throws Exception{
+  if(probe)McpLinks.open(e.spec(),e.getToken(),a);
   Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());
   byte[] bytes=c.doFinal(new JSONArray().put(e.toJson()).put(e.getToken()).toString().getBytes("UTF-8"));
   File outFile=new File(dir,UUID.randomUUID().toString());
@@ -98,7 +103,7 @@ final class McpSettings {
    }catch(Exception e){a.runOnUiThread(()->notice("MCP bootstrap discovery failed"));}
   },"mcp-bootstrap").start();
   if(r.getUrl().startsWith("http:")&&!local(r.getUrl()))
-   new AlertDialog.Builder(a).setTitle("Unencrypted HTTP").setMessage("People on this network could read your token, arguments and results.").setPositiveButton("Connect",(d,w)->go.run()).setNegativeButton("Cancel",null).show();
+   showBuilt(new AlertDialog.Builder(a).setTitle("Unencrypted HTTP").setMessage("People on this network could read your token, arguments and results.").setPositiveButton("Connect",(d,w)->go.run()).setNegativeButton("Cancel",null));
   else go.run();
  }
  McpLink load(File file)throws Exception{
@@ -113,12 +118,25 @@ final class McpSettings {
   return McpLinks.open(e.spec(),e.getToken(),a);
  }
 
+ McpConfig.Entry readStoredEntry(File file)throws Exception{
+  byte[] b=Files.readAllBytes(file.toPath());
+  Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,b,0,12));
+  JSONArray j=new JSONArray(new String(c.doFinal(b,12,b.length-12),"UTF-8"));
+  String token=j.optString(1,"");
+  Object first=j.get(0);
+  return first instanceof JSONObject
+    ?McpConfig.parseObject((JSONObject)first,token)
+    :McpConfig.parseSpec(j.getString(0),token);
+ }
+
+ String storedUrl(File file)throws Exception{return readStoredEntry(file).spec();}
+
  /** One saved entry per phone MCP suite server so Settings can list and expose tools. */
  void ensureSuiteCatalog()throws Exception{
   if(!"github".equals(BuildConfig.FLAVOR))return;
   dedupeSavedByUrl();
-  if(findSavedBySpec(McpConfig.BUILTIN_SPEC)==null)save(McpConfig.builtin("",null));
-  if(findSavedBySpec(McpConfig.NEWTERMUX_SPEC)==null)save(McpConfig.newTermux("",null));
+  if(findSavedBySpec(McpConfig.BUILTIN_SPEC)==null)persistEntry(McpConfig.builtin("",null),false);
+  if(findSavedBySpec(McpConfig.NEWTERMUX_SPEC)==null)persistEntry(McpConfig.newTermux("",null),false);
   ensureHttpCatalogEntry(PhoneMcpServers.SOCKET_URL,"");
   ensureHttpCatalogEntry(PhoneMcpServers.ADB_URL,PhoneMcpServers.optionalHttpToken(a,PhoneMcpServers.PREF_ADB_TOKEN));
   ensureHttpCatalogEntry(PhoneMcpServers.TERMUX_URL,PhoneMcpServers.optionalHttpToken(a,PhoneMcpServers.PREF_TERMUX_TOKEN));
@@ -127,7 +145,7 @@ final class McpSettings {
 
  void ensureHttpCatalogEntry(String url,String token)throws Exception{
   if(findSavedByUrl(url)!=null)return;
-  save(url,token==null?"":token);
+  persistEntry(McpConfig.parseSpec(url,token==null?"":token),false);
  }
 
  /** Drops duplicate encrypted entries that share the same server URL. */
@@ -137,13 +155,13 @@ final class McpSettings {
   java.util.HashMap<String,File> keep=new java.util.HashMap<>();
   for(File f:files){
    String url;
-   try{url=load(f).getUrl();}catch(Exception e){continue;}
+   try{url=storedUrl(f);}catch(Exception e){continue;}
    File prev=keep.get(url);
    if(prev==null||f.lastModified()>=prev.lastModified())keep.put(url,f);
   }
   for(File f:files){
    String url;
-   try{url=load(f).getUrl();}catch(Exception e){continue;}
+   try{url=storedUrl(f);}catch(Exception e){continue;}
    if(!f.equals(keep.get(url))&&!f.delete())f.deleteOnExit();
   }
  }
@@ -152,7 +170,7 @@ final class McpSettings {
   if(url==null)return null;
   File[] files=dir.listFiles();
   if(files==null)return null;
-  for(File f:files)if(url.equals(load(f).getUrl()))return f;
+  for(File f:files)if(url.equals(storedUrl(f)))return f;
   return null;
  }
 
@@ -160,23 +178,60 @@ final class McpSettings {
   return findSavedByUrl(McpConfig.parseSpec(spec,"").spec());
  }
 
- void show(){
-  try{ensureSuiteCatalog();}catch(Exception e){notice("MCP catalog: "+e.getMessage());}
-  File[] files=dir.listFiles();if(files==null)return;
+ void show(){show(null);}
+
+ /** {@code overlay} is the Settings sheet (or other parent) so MCP dialogs appear above it. */
+ void show(Dialog overlay){
+  this.overlay=overlay;
+  new Thread(()->{
+   try{ensureSuiteCatalog();}catch(Exception e){
+    final String msg=e.getMessage()!=null?e.getMessage():"catalog failed";
+    a.runOnUiThread(()->notice("MCP catalog: "+msg));
+   }
+   a.runOnUiThread(()->showServerList());
+  },"mcp-catalog").start();
+ }
+
+ static void attachOverlay(AlertDialog dialog,Dialog overlay){
+  if(dialog==null||overlay==null||!overlay.isShowing())return;
+  Window parent=overlay.getWindow();
+  if(parent==null)return;
+  Window window=dialog.getWindow();
+  if(window==null)return;
+  window.setType(WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG);
+  WindowManager.LayoutParams lp=window.getAttributes();
+  lp.token=parent.getDecorView().getWindowToken();
+  window.setAttributes(lp);
+ }
+
+ void showDialog(AlertDialog dialog){
+  if(a.isDestroyed())return;
+  attachOverlay(dialog,overlay);
+  dialog.show();
+ }
+
+ void showBuilt(AlertDialog.Builder builder){
+  showDialog(builder.create());
+ }
+
+ void showServerList(){
+  if(a.isDestroyed())return;
+  File[] files=dir.listFiles();if(files==null)files=new File[0];
   ArrayList<String> names=new ArrayList<>();
-  for(File f:files)try{names.add((selected!=null&&f.equals(selected.source)?"✓ ":"")+McpConfig.display(load(f).getUrl()));}catch(Exception e){names.add("Unreadable entry");}
+  for(File f:files)try{names.add((selected!=null&&f.equals(selected.source)?"✓ ":"")+McpConfig.display(storedUrl(f)));}catch(Exception e){names.add("Unreadable entry");}
   names.add("Set up NewTermux");
   names.add("Phone MCP servers");
   names.add("+ Add server");
   AlertDialog.Builder list=new AlertDialog.Builder(a).setTitle("MCP servers");
   if("github".equals(BuildConfig.FLAVOR))
    list.setMessage("githubDebug: command python, args local_mcp.py or newtermux_mcp.py. HTTP servers use a url. Phone MCP servers start from their own entry. Host scripts can push files/mcp-bootstrap.json.");
+  final File[] serverFiles=files;
   list.setItems(names.toArray(new String[0]),(d,i)->{
-   if(i==files.length){NewTermuxSetup.show(a);return;}
-   if(i==files.length+1){PhoneMcpServers.show(a);return;}
-   if(i==files.length+2){add();return;}
-   File f=files[i];
-   new AlertDialog.Builder(a).setTitle(names.get(i)).setItems(new String[]{"Enable MCP · select tool","Disable MCP","Clear auto-approve for all tools","Remove"},(x,k)->{
+   if(i==serverFiles.length){NewTermuxSetup.show(a,overlay);return;}
+   if(i==serverFiles.length+1){PhoneMcpServers.show(a,overlay);return;}
+   if(i==serverFiles.length+2){add();return;}
+   File f=serverFiles[i];
+   showBuilt(new AlertDialog.Builder(a).setTitle(names.get(i)).setItems(new String[]{"Enable MCP · select tool","Disable MCP","Clear auto-approve for all tools","Remove"},(x,k)->{
     if(k==0){try{connect(f,load(f));}catch(Exception e){notice("Unable to read server");}return;}
     if(k==1){
      if(selected!=null&&f.equals(selected.source))selected=null;
@@ -185,9 +240,11 @@ final class McpSettings {
     }
     if(k==2){clearAutoApprovals(a);notice("Cleared auto-approve for all MCP tools.");return;}
     if(k==3&&!f.delete())notice("Removal failed");
-    show();
-   }).show();
-  }).setNegativeButton("Close",null).show();
+    show(overlay);
+   }));
+  });
+  list.setNegativeButton("Close",null);
+  showBuilt(list);
  }
  void add(){
   LinearLayout l=new LinearLayout(a);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(36,8,36,8);
@@ -197,7 +254,7 @@ final class McpSettings {
   url.setHint("url (HTTP), e.g. http://host:port/mcp");url.setSingleLine();
   secret.setHint("Bearer token (optional, token only)");secret.setSingleLine();secret.setInputType(129);secret.setSaveEnabled(false);
   l.addView(command);l.addView(args);l.addView(url);l.addView(secret);
-  new AlertDialog.Builder(a).setTitle("Add MCP server").setView(l).setPositiveButton("Save",(d,w)->{
+  AlertDialog.Builder add=new AlertDialog.Builder(a).setTitle("Add MCP server").setView(l).setPositiveButton("Save",(d,w)->{
    try{
     String cmd=command.getText().toString().trim(),arg=args.getText().toString().trim(),u=url.getText().toString().trim(),tok=secret.getText().toString().trim();
     if(!cmd.isEmpty()&&!u.isEmpty()){notice("Use command or url, not both");return;}
@@ -211,10 +268,11 @@ final class McpSettings {
      saved=McpConfig.parseSpec(u,tok);
      save(saved);
     }
-    if(McpConfig.isNewTermux(saved.spec()))NewTermuxSetup.show(a);
-    else show();
+    if(McpConfig.isNewTermux(saved.spec()))NewTermuxSetup.show(a,overlay);
+    else show(overlay);
    }catch(Exception e){notice(e.getMessage()!=null?e.getMessage():"Check command, url, and token");}
-  }).setNegativeButton("Cancel",null).show();
+  }).setNegativeButton("Cancel",null);
+  showBuilt(add);
  }
  void connect(File f,McpLink r){
   Runnable go=()->{
@@ -227,16 +285,16 @@ final class McpSettings {
       if(ops.isEmpty()){notice("Server advertised no tools");return;}
       String[] titles=new String[ops.size()];
       for(int i=0;i<titles.length;i++)titles[i]=McpApproval.shownTool(ops.get(i).getName()).text;
-      new AlertDialog.Builder(a).setTitle("Enable one tool for new chats").setItems(titles,(d,i)->{
+      showBuilt(new AlertDialog.Builder(a).setTitle("Enable one tool for new chats").setItems(titles,(d,i)->{
        selected=select(f,r,ops.get(i),ops);
        notice("Enabled "+titles[i]+". Start a new chat.");
-      }).show();
+      }));
      });
     }catch(Exception e){a.runOnUiThread(()->notice("Discovery failed. Check URL, authentication and Streamable HTTP support."));}
    }).start();
   };
   if(r.getUrl().startsWith("http:")&&!local(r.getUrl()))
-   new AlertDialog.Builder(a).setTitle("Unencrypted HTTP").setMessage("People on this network could read your token, arguments and results.").setPositiveButton("Connect",(d,w)->go.run()).setNegativeButton("Cancel",null).show();
+   showBuilt(new AlertDialog.Builder(a).setTitle("Unencrypted HTTP").setMessage("People on this network could read your token, arguments and results.").setPositiveButton("Connect",(d,w)->go.run()).setNegativeButton("Cancel",null));
   else go.run();
  }
  /** In-process stdio {@code python local_mcp.py} or {@code python newtermux_mcp.py}. */

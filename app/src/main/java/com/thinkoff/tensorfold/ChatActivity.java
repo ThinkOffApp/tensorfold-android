@@ -5765,7 +5765,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         LinearLayout mcpRow = addSettingsActionRow(capCard, "MCP servers",
                 "Add a server or enable a tool for new chats. Works independently of Phone tools.",
                 "Manage", LAVENDER, false);
-        mcpRow.setOnClickListener(v -> new McpSettings(this).show());
+        mcpRow.setOnClickListener(v -> new McpSettings(this).show(dialog));
         final android.widget.Switch toolsBox = addSettingsSwitchRow(capCard,
                 "Phone tools",
                 "Timer, alarm, calendar, messages, notes (confirmed in each app; ~140 prompt tokens)",

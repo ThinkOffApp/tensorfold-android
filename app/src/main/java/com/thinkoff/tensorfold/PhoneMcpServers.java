@@ -50,6 +50,10 @@ final class PhoneMcpServers {
     }
 
     static void show(Activity activity) {
+        show(activity, null);
+    }
+
+    static void show(Activity activity, android.app.Dialog settingsOverlay) {
         NewTermuxBridge.attach(activity);
         ensureCatalog(activity);
         LinearLayout box = new LinearLayout(activity);
@@ -162,11 +166,13 @@ final class PhoneMcpServers {
 
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(box);
-        new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity)
             .setTitle("Phone MCP servers")
             .setView(scroll)
             .setNegativeButton("Close", null)
-            .show();
+            .create();
+        McpSettings.attachOverlay(dialog, settingsOverlay);
+        dialog.show();
     }
 
     static String installScript() {

@@ -79,6 +79,10 @@ final class NewTermuxSetup {
     }
 
     static void show(Activity activity) {
+        show(activity, null);
+    }
+
+    static void show(Activity activity, android.app.Dialog settingsOverlay) {
         NewTermuxBridge.attach(activity);
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -163,12 +167,14 @@ final class NewTermuxSetup {
             paint.run();
         });
 
-        new AlertDialog.Builder(activity)
+        AlertDialog dialog = new AlertDialog.Builder(activity)
             .setTitle("Set up NewTermux")
             .setView(box)
             .setNegativeButton("Close", (d, w) -> refresh = null)
             .setOnDismissListener(d -> refresh = null)
-            .show();
+            .create();
+        McpSettings.attachOverlay(dialog, settingsOverlay);
+        dialog.show();
     }
 
     static void onPermissionResult(Activity activity, int code, int[] results) {
