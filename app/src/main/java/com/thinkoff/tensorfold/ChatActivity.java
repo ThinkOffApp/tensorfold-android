@@ -840,6 +840,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         w.setNavigationBarColor(BG);
 
         applyEngineEnv(fastModeOn());
+        if (ServerMode.on(this)) ServerMode.setOn(this, true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
