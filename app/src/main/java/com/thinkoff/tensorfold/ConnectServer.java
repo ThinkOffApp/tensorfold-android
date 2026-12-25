@@ -142,8 +142,8 @@ final class ConnectServer {
             c.setSoTimeout(0);
             handle(req, out, remote ? c.getInetAddress().getHostAddress() : null);
             out.flush();
-        } catch (IOException e) {
-            Log.w(TAG, "call: " + e.getMessage());
+        } catch (IOException | RuntimeException e) {   // one bad call never closes the app
+            Log.w(TAG, "call: " + e);
         }
     }
 

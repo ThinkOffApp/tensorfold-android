@@ -63,7 +63,7 @@ final class ConnectHttp {
             matched = (b == (matched % 2 == 0 ? '\r' : '\n')) ? matched + 1 : (b == '\r' ? 1 : 0);
         }
         String[] lines = head.toString("UTF-8").split("\r\n");
-        String[] first = lines[0].split(" ");
+        String[] first = lines.length == 0 ? new String[0] : lines[0].split(" ");   // "\r\n\r\n" alone, as port scanners send
         if (first.length < 2) throw new BadRequest(400, "bad request line");
         Map<String, String> headers = new HashMap<>();
         for (int i = 1; i < lines.length; i++) {
