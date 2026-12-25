@@ -222,29 +222,45 @@ final class McpSettings {
   names.add("Set up NewTermux");
   names.add("Phone MCP servers");
   names.add("+ Add server");
-  AlertDialog.Builder list=new AlertDialog.Builder(a).setTitle("MCP servers");
-  if("github".equals(BuildConfig.FLAVOR))
-   list.setMessage("githubDebug: command python, args local_mcp.py or newtermux_mcp.py. HTTP servers use a url. Phone MCP servers start from their own entry. Host scripts can push files/mcp-bootstrap.json.");
   final File[] serverFiles=files;
-  list.setItems(names.toArray(new String[0]),(d,i)->{
-   if(i==serverFiles.length){NewTermuxSetup.show(a,overlay);return;}
-   if(i==serverFiles.length+1){PhoneMcpServers.show(a,overlay);return;}
-   if(i==serverFiles.length+2){add();return;}
-   File f=serverFiles[i];
-   showBuilt(new AlertDialog.Builder(a).setTitle(names.get(i)).setItems(new String[]{"Enable MCP · select tool","Disable MCP","Clear auto-approve for all tools","Remove"},(x,k)->{
-    if(k==0){try{connect(f,load(f));}catch(Exception e){notice("Unable to read server");}return;}
-    if(k==1){
-     if(selected!=null&&f.equals(selected.source))selected=null;
-     notice("Disabled for new chats.");
-     return;
-    }
-    if(k==2){clearAutoApprovals(a);notice("Cleared auto-approve for all MCP tools.");return;}
-    if(k==3&&!f.delete())notice("Removal failed");
-    show(overlay);
-   }));
+  // setMessage and setItems together hide the list on Android; use a hint plus ListView.
+  LinearLayout col=new LinearLayout(a);col.setOrientation(LinearLayout.VERTICAL);
+  if("github".equals(BuildConfig.FLAVOR)){
+   TextView hint=new TextView(a);
+   hint.setText("githubDebug: command python, args local_mcp.py or newtermux_mcp.py. HTTP servers use a url. Phone MCP servers start from their own entry. Host scripts can push files/mcp-bootstrap.json.");
+   hint.setPadding(36,8,36,12);
+   col.addView(hint);
+  }
+  ListView picker=new ListView(a);
+  picker.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_list_item_1,names));
+  int maxPx=(int)(a.getResources().getDisplayMetrics().heightPixels*0.55f);
+  picker.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,maxPx));
+  col.addView(picker);
+  AlertDialog.Builder list=new AlertDialog.Builder(a).setTitle("MCP servers").setView(col).setNegativeButton("Close",null);
+  AlertDialog dialog=list.create();
+  picker.setOnItemClickListener((parent,row,position,id)->{
+   dialog.dismiss();
+   onServerListPick(serverFiles,names,position);
   });
-  list.setNegativeButton("Close",null);
-  showBuilt(list);
+  showDialog(dialog);
+ }
+
+ void onServerListPick(File[] serverFiles,ArrayList<String> names,int i){
+  if(i==serverFiles.length){NewTermuxSetup.show(a,overlay);return;}
+  if(i==serverFiles.length+1){PhoneMcpServers.show(a,overlay);return;}
+  if(i==serverFiles.length+2){add();return;}
+  File f=serverFiles[i];
+  showBuilt(new AlertDialog.Builder(a).setTitle(names.get(i)).setItems(new String[]{"Enable MCP · select tool","Disable MCP","Clear auto-approve for all tools","Remove"},(x,k)->{
+   if(k==0){try{connect(f,load(f));}catch(Exception e){notice("Unable to read server");}return;}
+   if(k==1){
+    if(selected!=null&&f.equals(selected.source))selected=null;
+    notice("Disabled for new chats.");
+    return;
+   }
+   if(k==2){clearAutoApprovals(a);notice("Cleared auto-approve for all MCP tools.");return;}
+   if(k==3&&!f.delete())notice("Removal failed");
+   show(overlay);
+  }));
  }
  void add(){
   LinearLayout l=new LinearLayout(a);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(36,8,36,8);
