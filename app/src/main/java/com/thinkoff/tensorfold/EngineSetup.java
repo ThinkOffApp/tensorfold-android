@@ -11,6 +11,20 @@ import android.system.Os;
 final class EngineSetup {
     private EngineSetup() {}
 
+    static final String MODE_KEY = "qwen4_decode_mode";
+    static final String[] MODE_NAMES = {"Adaptive", "Performance", "Maximum fidelity"};
+    static final String[] MODE_VALUES = {"adaptive", "performance", "fidelity"};
+
+    static int modeIndex(String value, boolean previousBeta) {
+        for (int i=0; i<MODE_VALUES.length; i++) if (MODE_VALUES[i].equals(value)) return i;
+        return previousBeta ? 0 : 2;
+    }
+
+    static int mode(Context c) {
+        SharedPreferences settings = prefs(c);
+        return modeIndex(settings.getString(MODE_KEY,null), settings.getBoolean("beta_optimizations",true));
+    }
+
     private static final String CHAT_PREFS = "ChatActivity", MERGED = "merged_chat_prefs";
 
     /**
@@ -110,13 +124,13 @@ final class EngineSetup {
     // Canvas message failed with "Engine error" on the Fold8 (16 Dec 2026, CLI run with the same settings).
     // Since then the engine takes any limit up to the session (vk_android_chat.zig) and stops when the session is full.
     // 3072: Qwen4's Tetris in Exact mode was cut at 2048 inside its last touch handler (RedMagic, 22 Dec 2026).
-    static final int MAX_CTX = 4096, REPLY_ROOM = 2048, MAX_REPLY = 3072;
+    static final int MAX_CTX = 65536, REPLY_ROOM = 16384, MAX_REPLY = 16384;
     /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
-    private static final int PROMPT_CAP = 1792;
+    private static final int PROMPT_CAP = 49152;
 
-    /** Prompt tokens that fit next to a reply of this length (at most REPLY_ROOM counted); 64 spare for the template. */
+    /** Prompt tokens fit beside the reserved reply; keep 256 tokens for template expansion. */
     static int promptBudget(int replyTokens) {
-        return Math.min(PROMPT_CAP, MAX_CTX - Math.min(replyTokens, REPLY_ROOM)) - 64;
+        return Math.max(0, Math.min(PROMPT_CAP, MAX_CTX - Math.min(replyTokens, REPLY_ROOM)) - 256);
     }
 
     static boolean npuChipKnown() {
@@ -125,15 +139,27 @@ final class EngineSetup {
 
     private static int automaticCache = -1;
 
+    // Bound subsequent automatic allocations for this process only.
+    static synchronized void reduceAutomaticCache() {
+        automaticCache = automaticCache <= 0 ? 1024 : Math.max(512, automaticCache / 2);
+    }
+
     /** Once per run: a changed value makes the engine load again. */
     private static synchronized int automaticCacheMb(Context c) {
         if (automaticCache < 0) {
             android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
             ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
             automaticCache = automaticCacheMb(android.os.Build.MANUFACTURER, mem.totalMem >> 20, mem.availMem >> 20);
+            if (npuChipKnown() && automaticCache > 0) automaticCache = Math.min(1024, automaticCache);
             android.util.Log.i("LF-F2F", "expert cache " + automaticCache + " MB, free " + (mem.availMem >> 20) + " MB");
         }
         return automaticCache;
+    }
+
+    static final int HOT_MIB = 512;
+    static int expertBudget(int setting, boolean sharedModel, int automatic) {
+        if (setting != 0) return setting;
+        return sharedModel ? HOT_MIB : automatic;
     }
 
     /**
@@ -153,8 +179,11 @@ final class EngineSetup {
         // on its first message with 0.4.4 (report on X, 13 Dec 2026; cause not measured).
         boolean npu = fastMode && npuChipKnown();
         try {
+            EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
+            Os.setenv("TF_LF_BETA", MODE_VALUES[mode(c)], true);
             Os.setenv("TF_VK_MAX_CTX", String.valueOf(MAX_CTX), true);
             Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens), true);
+            Os.setenv("TF_VK_ENABLE_THINKING", prefs(c).getBoolean("coder_mode", false) ? "1" : "0", true);
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
             Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
             // 512-token chunks (the engine's cap). S26 Ultra bench, engine 9e9809a24, 551-token prompt, three
@@ -179,10 +208,18 @@ final class EngineSetup {
             else Os.unsetenv("TF_VK_Q2_PACK");
             // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
             // on the next turn. From olekslev's PR #1.
+            boolean sharedModel = npu && ModelSpec.current(c) == ModelSpec.QWEN4;
+            boolean competing = sharedModel && !PhoneLab.active.get() &&
+                    (ServerMode.on(c) || !ConnectGrants.packages(c).isEmpty());
+            Os.setenv("TF_LF_SLICE", competing ? "1" : "0", true);
+            Os.setenv("TF_LF_SHARED", sharedModel ? "on" : "single", true);
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
             // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android
             // closed the app in the middle of a talk (16 Dec 2026, LOW_MEMORY).
-            if (cacheMb == 0) cacheMb = automaticCacheMb(c);
+            int automatic = cacheMb == 0 && !sharedModel ? automaticCacheMb(c) : 0;
+            if (cacheMb == 0 && prefs(c).getBoolean("expert_cache_memory_saver", false) && automatic > 0)
+                automatic = Math.max(512, automatic - 1024);
+            cacheMb = expertBudget(cacheMb, sharedModel, automatic);
             if (cacheMb >= 256) Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
             else Os.unsetenv("TF_VK_CACHE_MB");
             // The NPU looks for its kernel library in the app's own native library folder first.

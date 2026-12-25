@@ -1,0 +1,26 @@
+<resources>
+    <dimen name="tool_approval_card_padding_horizontal">14dp</dimen>
+    <dimen name="tool_approval_card_padding_vertical">12dp</dimen>
+    <dimen name="tool_approval_card_corner_radius">16dp</dimen>
+    <dimen name="tool_approval_card_border">1dp</dimen>
+    <dimen name="tool_approval_title_text_size">18sp</dimen>
+    <dimen name="tool_approval_detail_text_size">14sp</dimen>
+    <dimen name="tool_approval_note_text_size">13sp</dimen>
+    <dimen name="tool_approval_detail_padding_top">6dp</dimen>
+    <dimen name="tool_approval_detail_padding_bottom">8dp</dimen>
+    <dimen name="tool_approval_note_padding_bottom">8dp</dimen>
+    <dimen name="tool_approval_dialog_inset">16dp</dimen>
+    <dimen name="tool_approval_action_row_spacing">3dp</dimen>
+    <dimen name="tool_approval_action_spacing">6dp</dimen>
+    <dimen name="local_mcp_dialog_padding_horizontal">16dp</dimen>
+    <dimen name="local_mcp_dialog_padding_top">12dp</dimen>
+    <dimen name="local_mcp_dialog_padding_bottom">8dp</dimen>
+    <dimen name="mcp_server_list_padding_horizontal">18dp</dimen>
+    <dimen name="mcp_server_list_hint_padding_vertical">8dp</dimen>
+    <dimen name="mcp_server_list_hint_padding_bottom">12dp</dimen>
+    <dimen name="mcp_server_row_padding_horizontal">16dp</dimen>
+    <dimen name="mcp_server_row_padding_vertical">14dp</dimen>
+    <dimen name="mcp_server_row_divider_height">1dp</dimen>
+    <dimen name="mcp_server_row_text_size">16sp</dimen>
+    <dimen name="mcp_server_row_chevron_text_size">18sp</dimen>
+</resources>

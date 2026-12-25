@@ -1,0 +1,392 @@
+package com.thinkoff.tensorfold;
+import android.app.*;
+import android.content.*;
+import android.os.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import org.json.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+final class PhoneLab {
+ static final AtomicBoolean active=new AtomicBoolean();
+ final Activity a;
+ final LabProfile profile;
+ final String path;
+ final File file;
+ final String runId;
+ HiddenLab hidden;
+ StreamLab streams;
+ QuickLab finals;
+ CalloTurn.Capture activeCapture;
+ String admission(){return finals!=null?"1/17":streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
+ static String dirName(String id){return ("beta31".equals(id)?"lab31-":"beta30".equals(id)?"lab30-":"beta29".equals(id)?"lab29-":"beta28".equals(id)?"lab28-":"beta27".equals(id)?"lab27-":"beta26".equals(id)?"lab26-":"beta25".equals(id)?"lab25-":"beta24".equals(id)?"lab24-":"beta23".equals(id)?"lab23-":"beta22".equals(id)?"lab22-":"beta21".equals(id)?"lab21-":"beta20".equals(id)?"lab20-":"beta19".equals(id)?"lab19-":"final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
+ AlertDialog dialog;
+ volatile boolean stop;
+ volatile CalloTurn.Signal signal=new CalloTurn.Signal();
+ int abortLayer=-1;
+ boolean sliced;
+ int failures,hmx,loads;
+ boolean installed,ready;
+ String startupDetail="";
+ PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("beta31".equals(runId)){budget=EngineSetup.HOT_MIB;finals=new QuickLab(this);}if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
+ static File last(Activity a, String runId){return new File(a.getFilesDir(),dirName(runId)+".txt");}
+ static void copy(Activity a, String runId){
+  try{
+   String report=new String(Files.readAllBytes(last(a,runId).toPath()),StandardCharsets.UTF_8);
+   if(report.length()>180000){
+    String[] chunks=new String[(report.length()+149999)/150000];
+    for(int i=0;i<chunks.length;i++)chunks[i]="Copy part "+(i+1)+" of "+chunks.length;
+    new AlertDialog.Builder(a).setTitle("Copy report in parts").setItems(chunks,(d,i)->a.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("LocalFrontier test",report.substring(i*150000,Math.min(report.length(),(i+1)*150000))))).show();
+    return;
+   }
+   a.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("LocalFrontier test",report));
+   android.widget.Toast.makeText(a,"Report copied",android.widget.Toast.LENGTH_SHORT).show();
+  }catch(Exception e){android.widget.Toast.makeText(a,"Could not copy. Use Share report.",android.widget.Toast.LENGTH_LONG).show();}
+ }
+ static File charts(Activity a,String runId){
+  if(!"beta31".equals(runId))return null;
+  File html=new File(last(a,runId).getParentFile(),"LF-beta31-performance.html");
+  return html.isFile()?html:null;
+ }
+ static void openCharts(Activity a,String runId){
+  File html=charts(a,runId);
+  if(html==null){android.widget.Toast.makeText(a,"Run Beta 31 lab first",android.widget.Toast.LENGTH_SHORT).show();return;}
+  try{
+   File copy=new File(ShareProvider.folder(a),java.util.UUID.randomUUID()+"/"+html.getName());
+   copy.getParentFile().mkdirs();
+   Files.copy(html.toPath(),copy.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+   android.net.Uri uri=ShareProvider.uriFor(a,copy);
+   a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"text/html").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+  }catch(Exception e){android.widget.Toast.makeText(a,e.toString(),android.widget.Toast.LENGTH_LONG).show();}
+ }
+ static void share(Activity a, String runId){
+  String[] opts={"Profile ZIP · report, charts, memory and timings","Performance charts (HTML)","Text report only","Copy report"};
+  new AlertDialog.Builder(a).setTitle("Share "+runId+" test results").setItems(opts,(d,w)->{
+   if(w==3)copy(a,runId);
+   else if(w==1)openCharts(a,runId);
+   else if(w==2)send(a,false,runId);
+   else send(a,true,runId);
+  }).show();
+ }
+ static void send(Activity a,boolean detailed,String runId){
+  try{
+   File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
+   dir.mkdirs();
+   String base=(runId.equals("beta31") || runId.equals("beta30") || runId.equals("beta29") || runId.equals("beta28") || runId.equals("beta27") || runId.equals("beta26") || runId.equals("beta25") || runId.equals("beta24") || runId.equals("beta23") || runId.equals("beta22") || runId.equals("beta21") || runId.equals("beta20")?"LF-":runId.equals("beta19")?"LF-":runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
+   File copy=new File(dir,base+(detailed?"-profile.zip":"-test.txt"));
+   if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
+   android.net.Uri uri=ShareProvider.uriFor(a,copy);
+   Intent i=new Intent(Intent.ACTION_SEND).setType(detailed?"application/zip":"text/plain").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+   i.setClipData(ClipData.newUri(a.getContentResolver(),"Report",uri));
+   a.startActivity(Intent.createChooser(i,"Share test report"));
+  }catch(Exception e){android.widget.Toast.makeText(a,e.toString(),android.widget.Toast.LENGTH_LONG).show();}
+ }
+ void start(){
+  if(!active.compareAndSet(false,true))return;
+  dialog=new AlertDialog.Builder(a).setTitle("LocalFrontier tests").setMessage("Preparing…").setCancelable(false).setNegativeButton("Stop",null).show();
+  dialog.getWindow().addFlags(128);
+  dialog.getButton(-2).setOnClickListener(v->{stop=true;dialog.setMessage("Stopping…");signal.cancel();});
+  new Thread(this::run,"phone-lab").start();
+ }
+ void log(String line){
+  try(FileOutputStream out=new FileOutputStream(file,true)){out.write((line+"\n").getBytes(StandardCharsets.UTF_8));}
+  catch(IOException e){throw new RuntimeException(e);}
+ }
+ interface Check {void run()throws Exception;}
+ void check(String title,Check test){
+  if(stop)return;
+  a.runOnUiThread(()->dialog.setMessage(title+"\n\nKeep this screen open. First load can take several minutes."));
+  log("\nBEGIN "+title+" "+java.time.Instant.now());
+  profile.phase(title);
+  profile.sample("start",true);
+  Trace.beginSection("LF "+title);
+  long start=SystemClock.elapsedRealtime();
+  try{test.run();log(stop?"STOPPED":"PASS");}
+  catch(Exception e){if(stop)log("STOPPED");else{failures++;log("FAIL "+android.util.Log.getStackTraceString(e));}}
+  finally{ Trace.endSection(); }
+  long end=SystemClock.elapsedRealtime();
+  profile.sample("end",true);
+  ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
+  a.getSystemService(ActivityManager.class).getMemoryInfo(mem);
+  log("elapsed_ms="+(end-start)+" available_MiB="+(mem.availMem>>20)+" pss_KiB="+Debug.getPss()+" thermal="+(Build.VERSION.SDK_INT>=29?a.getSystemService(PowerManager.class).getCurrentThermalStatus():-1));
+ }
+ ActivityManager.MemoryInfo memory(){
+  ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
+  a.getSystemService(ActivityManager.class).getMemoryInfo(mem);
+  return mem;
+ }
+ void guard()throws IOException{
+  long start=SystemClock.elapsedRealtime();
+  while(!stop && profile.thermal()>=3){
+   if(profile.thermal()>=4 || SystemClock.elapsedRealtime()-start>300000){
+    stop=true;throw new IOException("Thermal stop");
+   }
+   a.runOnUiThread(()->dialog.setMessage("Paused for Android thermal status. Waiting for the phone to cool."));
+   profile.sample("thermal_pause",false);
+   SystemClock.sleep(1000);
+  }
+  require(!stop,"stopped");
+ }
+ boolean awaitMemory()throws IOException {
+  // The smaller startup reserve applies only to the known packed, 12 GB SM8850 path.
+  ActivityManager.MemoryInfo first=memory();
+  boolean packed=EngineSetup.npuChipKnown() && (first.totalMem>>20)>=10240 &&
+      new File(path,"experts_q2.bin").length()==10360983552L;
+  LabMemory.Admission gate=new LabMemory.Admission(packed,budget);
+  long start=SystemClock.elapsedRealtime();
+  profile.phase(admission()+" · Memory admission");
+  while(!stop){
+   guard();
+   ActivityManager.MemoryInfo m=memory();
+   long free=m.availMem>>20,threshold=m.threshold>>20;
+   boolean trimmed=trim.getAndSet(false);
+   boolean admit=gate.sample(free,threshold,m.lowMemory,trimmed);
+   long elapsed=SystemClock.elapsedRealtime()-start;
+   log("ADMISSION elapsed_ms="+elapsed+" available_MiB="+free+" threshold_MiB="+threshold+
+       " low="+m.lowMemory+" trim="+trimmed+" packedS26="+packed+" minimum_MiB="+gate.minimum+
+       " stable="+gate.stable+" admitted="+admit);
+   if(admit){
+    profile.sample("admission",true);
+    return true;
+   }
+   startupDetail=free+" MiB available, "+gate.minimum+" MiB needed for "+LabMemory.Admission.SAMPLES+" consecutive samples."+
+     (m.lowMemory || trimmed?" Android reported memory pressure.":"");
+   if(elapsed>=LabMemory.Admission.WAIT_SECONDS*1000L){
+    profile.sample("admission_timeout",true);
+    return false;
+   }
+   String progress=admission()+" · Qwen4 files verified. Checking memory.\n\n"+startupDetail+
+       "\nStable samples "+gate.stable+"/"+LabMemory.Admission.SAMPLES+
+       " · Retrying for up to "+(LabMemory.Admission.WAIT_SECONDS-elapsed/1000)+" s";
+   a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(progress);});
+   SystemClock.sleep(1000);
+  }
+  return false;
+ }
+ void run(){
+  EngineBridge.bind(signal);
+  String summary="Interrupted";
+  try{
+   Files.write(file.toPath(),new byte[0]);
+   int protocol=finals!=null?31:streams!=null?17:hidden==null?15:16;
+   log("LF lab v"+protocol+" pass="+runId+" build=31 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   trim.set(false);
+   log(finals!=null?"512 MiB experts and 512 MiB shared checkpoint limit. Adaptive. Callo 0.3.2. 96 answer tokens, 192 for HumanEval. Target 50% less total time. No remote tools.":streams!=null?"Fixed 2048 MiB. Decode only. Both MTP lanes. Four policies, 256 tokens.":hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
+       "Fixed 2048 MiB. Layer 0 residuals. Calibration cases are synthetic. No remote tools.");
+   log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
+   profile.start();EngineBridge.reset();log("Engine reset before pass");
+   if(finals==null && hidden==null && streams==null){
+    McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->log("mcp_bindings="+target.bindings.size()));
+    check("1/22 · MCP discovery and lookup",()->McpLab.test(this,false));
+   }
+   check(admission()+" · Qwen4 installation",()->{
+    JSONArray files=new JSONObject(new String(read(a.getAssets().open("qwen4.manifest.json")),"UTF-8")).getJSONArray("files");
+    for(int i=0;i<files.length();i++){
+     JSONObject f=files.getJSONObject(i);
+     if(new File(path,f.getString("path")).length()!=f.getLong("size"))throw new IOException("Install Qwen4 first. Missing or incomplete "+f.getString("path"));
+    }
+    installed=true;
+   });
+   if(installed && !stop)ready=awaitMemory();
+   if(ready && !stop && finals!=null){
+    finals.run();
+   }else if(ready && !stop && streams!=null){
+    streams.run();
+   }else if(ready && !stop && hidden!=null){
+    check("2/9 · Chat state",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
+    hidden.run();
+   }else if(ready && !stop){
+    check("3/22 · Qwen4 MCP round trips",()->{
+     for(int n=0;n<3;n++){
+      guard();
+      long start=SystemClock.elapsedRealtime();
+      McpLab.test(this,true);
+      log("MCP_LIVE index="+n+" elapsed_ms="+(SystemClock.elapsedRealtime()-start));
+     }
+    });
+    check("4/22 · Uninterrupted chat",()->{chat();baseline=continued();controlReuse=lastPrefix;require(controlReuse>0,"no reuse on uninterrupted control");});
+    suite.run();
+   }else log((finals!=null?"SKIP 2–17. ":streams!=null?"SKIP 2–14. ":hidden==null?"SKIP 3–22. ":"SKIP 2–9. ")+(stop?"Stopped":installed?"Memory wait expired. "+startupDetail:"Qwen4 file check failed."));
+
+   if(profile.lastAllocation!=null) log(profile.lastAllocation);
+   log(profile.summary());
+   if(!ready){
+    summary=(stop?"Stopped":installed?"Qwen4 files verified. Memory wait expired.\n"+startupDetail+
+        "\nClose unused apps and retry.":"Qwen4 file check failed. See report.")+
+        "\nInference did not start. No routing, Hexagon or trim results.";
+   }else{
+    summary=(stop?"Stopped":"Finished")+" pass="+runId+"\nStructural failures: "+failures+
+        "\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+(finals!=null?finals.summary():streams!=null?streams.summary():hidden==null?suite.summary():hidden.summary());
+   }
+   log(summary);
+   if("beta31".equals(runId)&&summary.startsWith("Finished"))try{LabCharts.writeBeta31(file);}catch(Exception chart){log("CHART_FAIL "+chart);}
+  }catch(Exception | LinkageError e){summary=e.toString();log("FAIL "+summary);}
+  finally{
+   EngineBridge.bind(null);
+   try{EngineBridge.reset();}finally{active.set(false);}
+   final String message=summary;
+   final boolean chartsReady=charts(a,runId)!=null;
+   a.runOnUiThread(()->{if(!a.isDestroyed()){dialog.dismiss();
+    AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle("Test report").setMessage(message)
+     .setPositiveButton("Share ZIP",(d,w)->send(a,true,runId))
+     .setNegativeButton("Copy report",(d,w)->copy(a,runId));
+    if(chartsReady)b.setNeutralButton("Open charts",(d,w)->openCharts(a,runId));
+    b.show();}});
+  }
+ }
+ String tags="";
+ final FocusLab suite=new FocusLab(this);
+ int budgets,layers,dispatchStatus,replyLimit=96;
+ final java.util.BitSet layerKeys=new java.util.BitSet(80);
+ int slots,subset,hits,misses;
+ int budget=LabMemory.DEFAULT;
+ boolean shrunk;
+ String baseline;
+
+ long lastMs;
+ int lastPrefix,fallbacks,controlReuse;
+ String prior;
+ String continued()throws Exception{
+  String s=infer("[{\"role\":\"user\",\"content\":\"Reply with only the result of 17 plus 25.\"},{\"role\":\"assistant\",\"content\":"+JSONObject.quote(prior)+"},{\"role\":\"user\",\"content\":\"Add one to your previous answer. Reply with the number only.\"}]");
+  require(s.contains("43"),"expected 43");return s;
+ }
+ String chat()throws Exception{
+  String s=infer("[{\"role\":\"user\",\"content\":\"Reply with only the result of 17 plus 25.\"}]");
+  prior=s;require(s.contains("42"),"expected 42");return s;
+ }
+ static void require(boolean ok,String why)throws IOException{if(!ok)throw new IOException(why);}
+ static byte[] read(InputStream in)throws IOException{
+  try(InputStream stream=in){ByteArrayOutputStream b=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=stream.read(buf))!=-1)b.write(buf,0,n);return b.toByteArray();}
+ }
+ static final AtomicBoolean trim=new AtomicBoolean();
+ static final class Pressure extends IOException {}
+ void release(String reason){
+  profile.sample("before_release",true);
+  long before=Debug.getPss(),start=SystemClock.elapsedRealtime();
+  EngineBridge.reset();
+  long elapsed=SystemClock.elapsedRealtime()-start;
+  long after=Debug.getPss();
+  profile.sample("after_release",true);
+  log("RELEASE reason="+reason+" oldMiB="+budget+" beforeKiB="+before+" afterKiB="+after+" elapsed_ms="+elapsed);
+ }
+ void pressureCheck()throws IOException{
+  ActivityManager.MemoryInfo mem=memory();
+  boolean trimmed=trim.getAndSet(false);
+  if(trimmed || LabMemory.pressured(mem.availMem>>20,mem.threshold>>20,mem.lowMemory)){
+   log("PRESSURE available_MiB="+(mem.availMem>>20)+" threshold_MiB="+(mem.threshold>>20)+
+       " low="+mem.lowMemory+" trim="+trimmed+" seq="+profile.sequence);
+   stop=true;
+   release("pressure");
+   log("ABORT real pressure, fixed test stopped");
+   throw new Pressure();
+  }
+ }
+ long firstMs;
+ int generated,decodeMs;
+ void progress(String message){
+  a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(message+"\n\nKeep this screen open.");});
+ }
+ int poolRows,poolEntries,poolBytes,poolCap,poolEvictions;
+ String poolSource="";
+ String shared="on";
+ String decodeRow="";
+ String infer(String input)throws Exception{
+  guard();
+  pressureCheck();
+  dispatchStatus=profile.thermal();
+  layerKeys.clear();
+  String request=finals!=null ? input : TrialLab.adaptive(input,dispatchStatus);
+  String meta=tags+" requestedMiB="+budget+" cap="+replyLimit+" thermalStart="+dispatchStatus;
+  byte[][] traceData={null};
+  File stderr=new File(a.getCacheDir(),"engine-stderr.log");
+  long pos=stderr.length();lastPrefix=0;poolSource="";decodeRow="";generated=decodeMs=-1;
+  String[] result={""};long[] ttft={-1};
+  if(!input.startsWith("[{\"lab_choice\""))log("request "+input);
+  profile.sequence++;
+  if(!tags.isEmpty()){
+   final String status=profile.stage+"\n\nRequest "+profile.sequence+" · Keep this screen open";
+   a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(status);});
+  }
+  profile.sample("before",false);
+  Trace.beginSection("LF infer "+profile.sequence);
+  long start=SystemClock.elapsedRealtimeNanos();
+  try{
+   require(EngineBridge.tryGenerate(path,request,()->{EngineSetup.apply(a,true,replyLimit);
+    try{android.system.Os.setenv("TF_LF_SLICE",sliced?"1":"0",true);android.system.Os.setenv("TF_LF_SHARED",shared,true);android.system.Os.setenv("TF_LF_BETA",finals==null?"0":"adaptive",true);android.system.Os.setenv("TF_VK_CACHE_MB",Integer.toString(budget),true);}
+    catch(android.system.ErrnoException e){throw new IllegalStateException(e);}
+    LabProfile.enableTiming(true);},bytes->{
+    if(ttft[0]<0)ttft[0]=(SystemClock.elapsedRealtimeNanos()-start)/1000000;
+    if(activeCapture!=null)activeCapture.token(bytes);
+    result[0]=activeCapture==null?new String(bytes,StandardCharsets.UTF_8):activeCapture.text;
+    if(result[0].startsWith("LAB "))traceData[0]=LabProfile.keys();
+   }),"engine busy");
+  }finally{
+   long finish=SystemClock.elapsedRealtimeNanos();
+   firstMs=ttft[0];
+   lastMs=(finish-start)/1000000;
+   Trace.endSection();
+   LabProfile.enableTiming(false);
+   profile.sample("after",false);
+   profile.request(start,finish,meta);
+   profile.memory(result[0]);
+   if(result[0].startsWith("LAB "))try{profile.saveKeys(traceData[0],result[0]);}
+   catch(Exception e){log("TRACE_ERROR seq="+profile.sequence+" "+e.getMessage());}
+   if(result[0].startsWith("LAB "))log("seq="+profile.sequence+" wall_ms="+lastMs+meta+" "+result[0]);
+   else if(result[0].startsWith("CALLO ")) log("seq="+profile.sequence+" forward_ms="+lastMs+meta);
+   else log("seq="+profile.sequence+" first_callback_ms="+ttft[0]+" total_ms="+lastMs+meta+" output="+result[0]);
+   if(stderr.exists())try(FileInputStream stream=new FileInputStream(stderr)){
+    stream.getChannel().position(pos);
+    BufferedReader r=new BufferedReader(new InputStreamReader(stream,StandardCharsets.UTF_8));
+    String s;
+    while((s=r.readLine())!=null){
+     if(streams!=null && s.startsWith("LAB_STREAM ")){profile.nativeLine(s);streams.line(s);}
+     if(hidden!=null && s.startsWith("LAB_")){
+      if(s.startsWith("LAB_HIDDEN ")||s.startsWith("LAB_FRONT ")||s.startsWith("LAB_PAD ")||s.startsWith("LAB_WOUT "))profile.nativeLine(s);
+      hidden.line(s);
+     }
+     if(s.startsWith("LAB_BLOCK ")||s.startsWith("LAB_INPUT ")||s.startsWith("LAB_ROUTER "))profile.nativeLine(s);
+     if(s.startsWith("LAB_DECODE "))decodeRow=s.substring(11);
+     if(s.startsWith("LAB_LAYER ")){
+      layers++;profile.nativeLine(s);
+      int layer=ChoiceLab.field(s,"layer"),lane=ChoiceLab.field(s,"lane");
+      if(layer>=0 && layer<40 && (lane==0 || lane==1))layerKeys.set(40*lane+layer);
+     }
+     if(s.startsWith("VK_PREFILL_PROF ")||s.startsWith("LAB_ALLOC ")||s.startsWith("LAB_CHUNK "))profile.nativeLine(s);
+     if(s.startsWith("LAB_ABORT ")||s.startsWith("LAB_YIELD ")){
+      if(s.startsWith("LAB_ABORT "))abortLayer=ChoiceLab.field(s,"after_layers");
+      profile.nativeLine(s);log("seq="+profile.sequence+" "+s);
+     }
+     if(s.startsWith("LAB_POOL ")){
+      profile.nativeLine(s);
+      poolSource=s.split(" ")[1].substring("source=".length());
+      poolEntries=ChoiceLab.field(s,"entries");
+      poolBytes=ChoiceLab.field(s,"bytes");
+      poolCap=ChoiceLab.field(s,"cap");
+      poolEvictions=ChoiceLab.field(s,"evictions");
+      require(poolBytes>=0 && poolBytes<=poolCap,"checkpoint budget exceeded");
+      poolRows++;
+      log("seq="+profile.sequence+" "+s);
+     }
+     if(s.startsWith("LAB_ALLOC ")){
+      slots=ChoiceLab.field(s,"slots"); subset=ChoiceLab.field(s,"expertSubsetKiB");
+      if(finals!=null ? slots==546 && subset==546L*983052L/1024 : FocusLab.validAllocation(s,shrunk))budgets++;
+     }
+     if(s.startsWith("LAB_CHUNK hmx=1"))hmx++;
+     if(s.startsWith("VK_CHAT_WINDOW "))log(s);
+     if(s.startsWith("VK_CHAT_DONE ")){
+      hits=ChoiceLab.field(s,"hits"); misses=ChoiceLab.field(s,"misses");
+      generated=ChoiceLab.field(s,"generated");
+      decodeMs=ChoiceLab.field(s,"decode_ms");
+     }
+     if(s.startsWith("VK_CHAT_PROFILE "))lastPrefix=ChoiceLab.field(s,"prefix_reused");
+     if(s.startsWith("VK_HMX_FALLBACK_GPU"))fallbacks++;
+     if(s.startsWith("VK_ENGINE_READY"))loads++;
+     if(s.matches("^(LAB_CHUNK|VK_ENGINE_READY|VK_CHAT_PROFILE|VK_CHAT_DONE|VK_CHAT_ERROR|VK_HMX_FALLBACK_GPU) .*"))log(s);
+    }
+   }
+  }
+  pressureCheck();
+  require(!result[0].isEmpty(),"no output");return result[0];
+ }
+}

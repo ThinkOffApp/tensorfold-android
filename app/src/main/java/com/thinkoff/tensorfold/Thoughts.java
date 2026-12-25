@@ -25,6 +25,20 @@ final class Thoughts {
         return flow(t, true).trim();
     }
 
+    /** Thinking body, kept separate from assistant content in persisted history. */
+    static String reasoning(String reply) {
+        if (reply == null) return "";
+        int start = reply.indexOf(OPEN), end = start < 0 ? -1 : reply.indexOf(CLOSE, start + OPEN.length());
+        return end < 0 ? "" : reply.substring(start + OPEN.length(), end);
+    }
+
+    /** Final assistant content without the separately stored reasoning block. */
+    static String answerContent(String reply) {
+        if (reply == null) return "";
+        int start = reply.indexOf(OPEN), end = start < 0 ? -1 : reply.indexOf(CLOSE, start + OPEN.length());
+        return end < 0 ? reply : reply.substring(0, start) + reply.substring(end + CLOSE.length());
+    }
+
     /**
      * What the voice reads: every word, never a tag. It only grows while the reply comes in, because the voice cannot
      * take back what it has said (a shorter text pauses it).

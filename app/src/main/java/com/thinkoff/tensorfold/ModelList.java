@@ -48,6 +48,7 @@ final class ModelList {
     private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern HEX40 = Pattern.compile("[0-9a-f]{40}");
     private static final Pattern VERSION = Pattern.compile("[0-9]{1,6}(\\.[0-9]{1,6}){0,3}");
+    private static final Pattern APP_VERSION = Pattern.compile("^([0-9]{1,6}(?:\\.[0-9]{1,6}){0,3})(?:[-+][A-Za-z0-9.-]+)?$");
 
     static final class Bad extends Exception {
         Bad(String why) {
@@ -166,6 +167,7 @@ final class ModelList {
 
     /** Family to manifest JSON: the first entry per family this app may use (its version, an engine it has). */
     static Map<String, String> usable(List<JSONObject> entries, String appVersion, Set<String> families) {
+        appVersion = normalizeAppVersion(appVersion);
         Map<String, String> out = new LinkedHashMap<>();
         for (JSONObject e : entries) {
             String family = e.optString("family");
@@ -189,6 +191,7 @@ final class ModelList {
      * entry that is not one of the app's own repos. Same rule as ModelList.listedModel on the iPhone.
      */
     static String addedModel(List<JSONObject> entries, String appVersion, Set<String> ownRepos) {
+        appVersion = normalizeAppVersion(appVersion);
         for (JSONObject e : entries) {
             String family = e.optString("family");
             if (!family.equals("qwen4") && !family.equals("qwen4-listed")) continue;
@@ -234,6 +237,13 @@ final class ModelList {
             if (p != q) return p < q ? -1 : 1;
         }
         return 0;
+    }
+
+    /** App build labels may have beta suffixes; list minimum versions use only the numeric release. */
+    static String normalizeAppVersion(String version) {
+        if (version == null) return "0";
+        java.util.regex.Matcher m = APP_VERSION.matcher(version.trim());
+        return m.matches() ? m.group(1) : "0";
     }
 
     /**
@@ -417,7 +427,7 @@ final class ModelList {
 
     static String appVersion(Context c) {
         try {
-            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            return normalizeAppVersion(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName);
         } catch (Exception e) {
             return "0";
         }

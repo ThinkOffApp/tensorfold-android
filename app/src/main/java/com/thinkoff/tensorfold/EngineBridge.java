@@ -10,13 +10,15 @@ final class EngineBridge {
     interface Stream { void token(byte[] text); }
 
     private static final boolean loaded;
-    /** Debug builds send the engine's stderr (its error lines) to the app cache, readable with run-as. */
+    private static final String loadError;
+    private static final UnsatisfiedLinkError loadFailure;
+    private static java.io.FileDescriptor saved;
+    /** Debug builds send the engine's stderr to the cache once, readable with run-as. */
     private static boolean redirected;
 
     static synchronized void redirectStderrForDebug(android.content.Context context) {
         if (redirected || (context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
         java.io.File file = new java.io.File(context.getCacheDir(), "engine-stderr.log");
-        // Keep only this debug session. dup2 owns descriptor 2 after the source stream closes.
         try (java.io.FileOutputStream log = new java.io.FileOutputStream(file)) {
             android.system.Os.dup2(log.getFD(), 2);
             redirected = true;
@@ -25,19 +27,88 @@ final class EngineBridge {
         }
     }
 
+    static synchronized void diagnostics(android.content.Context context, boolean on) {
+        if (on == (saved != null)) return;
+        try {
+            if (!on) {
+                android.system.Os.dup2(saved, 2);
+                android.system.Os.close(saved);
+                saved = null;
+                return;
+            }
+            try (java.io.FileOutputStream stream = new java.io.FileOutputStream(
+                    new java.io.File(context.getCacheDir(), "engine-stderr.log"), true)) {
+                java.io.FileDescriptor original = android.system.Os.dup(java.io.FileDescriptor.err);
+                try {
+                    android.system.Os.dup2(stream.getFD(), 2);
+                    saved = original;
+                } finally {
+                    if (saved == null) android.system.Os.close(original);
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.w("LocalFrontier", "Unable to switch engine diagnostics", e);
+        }
+    }
+
     static {
         boolean ok = false;
+        UnsatisfiedLinkError failure = null;
         try {
             System.loadLibrary("tensorfold_chat");
+            System.loadLibrary("tensorfold_vulkan");
             ok = true;
         } catch (UnsatisfiedLinkError e) {
-            ok = false;
+            failure = e;
         }
+        loadError = failure == null ? null : failure.toString();
+        loadFailure = failure;
         loaded = ok;
     }
     private static final ReentrantLock LOCK = new ReentrantLock();
 
+    // Cancellation belongs to a request, even while Callo or the Java lock is waiting.
+    private static final Object dispatch = new Object();
+    private static final ThreadLocal<CalloTurn.Signal> scope = new ThreadLocal<>();
+    private static CalloTurn.Signal owner;
+    private static String activeModel;
+    static long offer(String model,byte[] wire){
+        synchronized(dispatch){
+            return model!=null && model.equals(activeModel)?LabProfile.offer(wire):0;
+        }
+    }
+    static CalloTurn.Signal current(){ return scope.get(); }
+    static void bind(CalloTurn.Signal signal){
+        if(signal==null)scope.remove();else scope.set(signal);
+    }
+    static void cancel(CalloTurn.Signal signal){
+        if(signal==null)return;
+        synchronized(dispatch){
+            signal.cancelled=true;
+            if(owner==signal)stop();
+        }
+    }
+    private static void check(){
+        if(current()!=null && current().is_set())throw new java.util.concurrent.CancellationException();
+    }
+    private static void enter(){
+        if(current()==null){ LOCK.lock();return; }
+        try{
+            while(true){
+                check();
+                if(LOCK.tryLock(50,java.util.concurrent.TimeUnit.MILLISECONDS))return;
+            }
+        }catch(InterruptedException ex){
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.CancellationException();
+        }
+    }
+
     static boolean ready() { return loaded; }
+    static String loadError() { return loadError; }
+    static void reportLoadFailure() {
+        if (loadFailure != null) android.util.Log.e("TensorFold", "Native engine library load failed", loadFailure);
+    }
 
     static void generate(String model, String prompt, Stream stream) {
         generate(model, prompt, null, stream);
@@ -52,8 +123,9 @@ final class EngineBridge {
         // Stop pressed while this run waited for the lock: the engine clears its stop flag when a run begins, so that
         // Stop would be lost and the run would go ahead (codexmb, 18 Dec 2026, a tester: "stop button does not work").
         int asked = stops.get();
-        LOCK.lock();
+        enter();
         try {
+            check();
             if (stops.get() != asked) return;
             if (setup != null) setup.run();
             run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
@@ -67,6 +139,7 @@ final class EngineBridge {
         if (!loaded) throw new IllegalStateException("Native engine unavailable");
         if (!LOCK.tryLock()) return false;
         try {
+            check();
             if (setup != null) setup.run();
             run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
             return true;
@@ -110,19 +183,83 @@ final class EngineBridge {
         int before = stops.get();
         LostLink lost = new LostLink();
         try {
-            generateNative(model, messages, text -> { if (!lost.holds(text)) stream.token(text); });
+            dispatchNative(model, messages, text -> { if (!lost.holds(text)) stream.token(text); });
         } catch (IllegalStateException e) {
             if (!lost.again() || stops.get() != before) throw e;
             android.util.Log.w("TensorFold", "engine link lost (" + lost.name() + "), running once more");
-            generateNative(model, messages, stream);
+            dispatchNative(model, messages, stream);
         }
+    }
+
+    private static void dispatchNative(String model,byte[] messages,Stream stream){
+        CalloTurn.Signal active=current();
+        synchronized(dispatch){
+            check();
+            LabProfile.arm();
+            owner=active;
+            activeModel=model;
+        }
+        try{
+            generateNative(model,messages,bytes->{
+                if(active==null || !active.is_set())stream.token(bytes);
+            });
+        }finally{
+            synchronized(dispatch){owner=null;activeModel=null;}
+        }
+        check();
     }
 
     static void stop() {
         stops.incrementAndGet();
         if (loaded) stopNative();
     }
-    static void reset() { if (loaded) resetNative(); }
+    private static final java.util.concurrent.atomic.AtomicBoolean releasing =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    static void releaseUnderPressure(android.app.ActivityManager manager) {
+        if (!loaded || !releasing.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            LOCK.lock();
+            try {
+                if (!PhoneLab.active.get()) {
+                    long freed = -1;
+                    try {
+                        System.loadLibrary("tensorfold_vulkan");
+                        freed = LabProfile.shrinkExperts();
+                    } catch (LinkageError unavailable) {
+                        android.util.Log.w("TensorFold", "Partial trim unavailable");
+                    }
+                    if (freed > 0) {
+                        // Keep the requested budget unchanged so the next turn can
+                        // reuse the reduced engine. Allow driver accounting to settle.
+                        android.os.SystemClock.sleep(300);
+                        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+                        manager.getMemoryInfo(m);
+                        android.util.Log.i("TensorFold", "Cache trim bytes=" + freed + " remainingMiB=" + (m.availMem >> 20));
+                        if (!LabMemory.pressured(m.availMem >> 20, m.threshold >> 20, m.lowMemory)) return;
+                    }
+                    // Unsupported, already trimmed, or still under pressure.
+                    EngineSetup.reduceAutomaticCache();
+                    resetNative();
+                }
+            } finally {
+                LOCK.unlock();
+                releasing.set(false);
+            }
+        }, "cache-release").start();
+    }
+    // The controlled drill never silently substitutes a full reset.
+    static long trimExpertsForLab() {
+        if (!PhoneLab.active.get() || !LOCK.tryLock()) return -8;
+        try { return LabProfile.shrinkExperts(); }
+        finally { LOCK.unlock(); }
+    }
+
+    static void reset() {
+        if (!loaded) return;
+        LOCK.lock();
+        try { resetNative(); }
+        finally { LOCK.unlock(); }
+    }
 
     private static native void generateNative(String model, byte[] prompt, Stream stream);
     private static native void stopNative();

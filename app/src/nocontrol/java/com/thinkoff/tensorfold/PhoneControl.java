@@ -6,9 +6,9 @@ import android.content.Context;
 import java.util.function.Consumer;
 
 /**
- * GitHub and Play builds: no phone control. This stub keeps ChatActivity the same for every flavor; the real one,
- * with its accessibility service, is only in the control flavor (src/control). Google Play may refuse an app that
- * declares an accessibility service, so the Play build must never carry it.
+ * Play builds: no phone control. This stub keeps ChatActivity the same; the real implementation, with its
+ * accessibility service, is in src/phonecontrol for the lab GitHub build and the control build. Google Play may
+ * refuse an app that declares an accessibility service, so the Play build must never carry it.
  */
 final class PhoneControl {
     private PhoneControl() {}

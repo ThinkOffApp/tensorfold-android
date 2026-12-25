@@ -1,3 +1,9 @@
+> **S26 Beta 35 · NewTermux MCP** · [Test guide](s26/BETA35.md) · [Charts vs upstream 0.7.3](s26/BETA-CHRISTMAS.md) · [Beta 31 agent](s26/BETA31.md) · previous [Beta 34](s26/BETA34.md)
+
+> **Unofficial S26 Inference Lab fork** · [Build and test instructions](s26/README.md). The original upstream README follows.
+
+**This fork keeps the LocalFrontier Android app and adds a phone-local coding and agent harness.** It includes Qwen4 coder mode, a 65,536-token model session with up to 16,384 generated tokens, lazy MCP tool discovery, provider and tool permissions, local MCP server setup in NewTermux, and an OpenAI-compatible endpoint for other Android clients. Details and setup are below.
+
 <p align="center">
   <img src="app/src/main/res/drawable/tensorfold_logo.png" alt="TensorFold logo" height="104">
   &nbsp;&nbsp;&nbsp;&nbsp;
@@ -39,7 +45,19 @@
 > ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
 > and paste the result into an issue. It contains no chat text.
 
-**Get it:** download `LocalFrontier-0.7.3.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7.3), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
+**Get the base app:** download the upstream `LocalFrontier-0.7.3.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7.3) or join the Google Play beta at [localfrontier.app](https://localfrontier.app). Those distribution builds do not include every lab feature listed here. To try this fork, [build the `githubDebug` app](#build-from-source); the current [Beta 35 test guide](s26/BETA35.md) covers its setup.
+
+## What this fork adds
+
+These features are in the `githubDebug` / lab build described in this checkout. Release-channel availability can differ.
+
+- **Qwen4 coding sessions:** 65,536-token context, up to 16,384 generated tokens, and a Coder mode that shows Qwen4 reasoning while keeping reasoning separate from the answer when chat history is reused.
+- **Agent tools:** MCP providers are discovered on demand. The initial tool set stays small; discovery returns qualified `provider__tool` names, descriptions, and JSON schemas when requested. Bare names are reliable only when globally unique.
+- **Permission controls:** approve a tool call once, always allow by tool/provider/all providers, or deny by the same scopes. Tool calls also appear as Android notifications when the app is in the background.
+- **Local MCP providers:** register or unregister baseline providers, add configured servers, and start the included upstream MCP servers inside NewTermux. The app guides NewTermux installation and permission setup.
+- **OpenAI-compatible Connect API:** other apps can call the on-device model through `/v1/chat/completions` on port 8765, including streamed replies and client-supplied tools. Connect is loopback-only by default; Server mode controls access from the local network.
+
+The fork features and provider naming rules are documented in [the chat tools framework](docs/chat-tools-framework.md) and [local MCP setup](docs/local-dev-mcp.md).
 
 ## Models
 
@@ -229,6 +247,8 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 | `app/src/main/java/com/thinkoff/tensorfold/ChatActivity.java` | Chat screen, streaming text, Stop, New chat, settings |
 | `app/src/main/java/com/thinkoff/tensorfold/EngineBridge.java` | Java side of the engine bridge |
 | `app/src/main/java/com/thinkoff/tensorfold/AgentTools.java` | On-device tools: timer, alarm, calendar event, text message, notes |
+| `docs/chat-tools-framework.md` | How built-ins, `PhoneControl`, connectors, and MCP share one parse path |
+| `app/src/control/.../PhoneControl.java` | Control flavor: phone-access tools (`toolLines` + `handles` + `run`; pattern for new integrations) |
 | `app/src/main/java/com/thinkoff/tensorfold/RichText.java` | Reply formatting: syntax-coloured code blocks, inline code, bold |
 | `app/src/main/java/com/thinkoff/tensorfold/ModelDownloader.java`, `DownloadService.java` | In-app model download: pinned revision, SHA-256 per file, resume, retries, Wi-Fi only by default, foreground service |
 | `app/src/main/java/com/thinkoff/tensorfold/DraftHeadBuilder.java` | Builds the draft head file on the phone after the download (port of the engine's `requant_mtp_nvfp4.py`, byte-identical output) |
@@ -245,29 +265,27 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 
 ### Prerequisites
 
-JDK 17 or newer, Android SDK 36, NDK 27.2, Zig 0.17.0, and an engine checkout at the commit in `engine-pin.json`.
+JDK 17 or newer, Android SDK 36, NDK 27.2, Zig 0.17.1, and an engine checkout at the commit in `engine-pin.json`.
 The NPU library for Fast mode also needs Qualcomm's Hexagon SDK (6.7, under Qualcomm's own licence) to build; without
 it the app still builds and Fast mode reads prompts on the GPU.
 
 ```sh
 export ANDROID_HOME=...          # Android SDK
 export ANDROID_NDK_HOME=...      # NDK 27.2
-export ZIG=...                   # Zig 0.17.0
+export ZIG=...                   # Zig 0.17.1
 git clone -b android-0.6 https://github.com/ThinkOffApp/TensorFold ../TensorFold
-git -C ../TensorFold checkout 1d11e045ae5defe2838143037de3a28ab7de0525   # the commit in engine-pin.json
+git -C ../TensorFold checkout a9e3f7a7b8357f000118165fce48bf8b7e7d6bed   # the commit in engine-pin.json
 export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
 sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
 # optional, Fast mode on the NPU: needs the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
 # container image named hexagon-cc:amd64, see the engine's vulkan_m1/hmx/build_skel.sh)
 HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
 cp ../TensorFold/vulkan_m1/hmx/build/libhmx_prefill_skel.so app/src/main/jniLibs/arm64-v8a/
-./gradlew assembleGithubDebug    # app/build/outputs/apk/github/debug/app-github-debug.apk
+sh scripts/assemble-github-debug.sh --skip-native   # Gradle + verify libhmx_prefill_skel.so is in the APK (SM8850)
+# app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
 
-Three flavors: `github` (this repository's release APK, which updates itself from the next
-GitHub release after you confirm) and `play` (Google Play, which updates through Play and never holds the
-install-packages permission), and `control` (the GitHub app plus **Control my phone**, `./gradlew assembleControlDebug`; an
-accessibility service, only in `app/src/control`).
+The lab build is `github` (`com.thinkoff.tensorfold.lab`): the release APK, the abliterated model list, sideload updates, and **Control my phone**. `play` is the Google Play channel and is not the lab target. `control` keeps the same phone-control sources under the older package id.
 
 Host checks (no phone needed):
 
@@ -354,3 +372,9 @@ Not covered by that licence:
 Pull requests, bug reports and suggestions are welcome. Contributions to this repository are accepted under the
 repository's licence, AGPL-3.0-only. Changes to the engine itself belong in the
 [engine repository](https://github.com/ThinkOffApp/TensorFold/tree/android-0.6).
+
+## Performance figures
+
+On a Galaxy S26 Ultra, the four model generation rates measured for the 0.6 engine are shown in [Models](#models). Qwen4-35B-A3B measured **7.8 tokens/second** in the listed run, with a **13.6 tokens/second** best run (Fast mode). These are single-device generation figures, not an end-to-end coding-agent benchmark.
+
+Fast mode prompt reading was measured at about **2× Exact mode** for long prompts in the 0.4 engine tests from 10 December 2026. Prompt-reading speed for the current engine was not remeasured for this README. Tool discovery, network round trips, approval waits, and longer coding tasks add time, so these figures do not establish an overall speedup over upstream or another agent.

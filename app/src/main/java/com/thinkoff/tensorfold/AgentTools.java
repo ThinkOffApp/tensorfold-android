@@ -96,6 +96,34 @@ final class AgentTools {
                 + (phoneLines == null ? "" : phoneLines);
     }
 
+    /**
+     * When MCP {@code lab_tools} lists remote tools, omit the long built-in catalog (second half of
+     * {@link #systemBlock}). Keep the date line, call format example, compact built-ins, and connectors.
+     */
+    static String systemBlockOpenMcp(Date now, boolean webSearch, String phoneLines, boolean gmail, boolean calendar,
+            boolean drive, boolean outlook, boolean slack) {
+        SimpleDateFormat day = new SimpleDateFormat("EEEE yyyy-MM-dd", Locale.US);
+        SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.US);
+        return "Today is " + day.format(now) + ", the time is " + time.format(now) + ". "
+                + "Use a tool only when the request needs one.\n"
+                + "To use a tool, reply only with a call like this:\n"
+                + "<tool_call>\n<function=set_timer>\n<parameter=minutes>\n10\n</parameter>\n</function>\n</tool_call>\n"
+                + "Built-in tools (name | arguments):\n"
+                + "| set_timer | minutes |\n| set_alarm | time (HH:MM) |\n"
+                + "| add_event | title, start (YYYY-MM-DD HH:MM), minutes? |\n"
+                + "| send_message | to, text (user confirms in Messages) |\n"
+                + "| save_note | text |\n| search_notes | query |"
+                + (GroupEdition.OFFERED ? "\n| where_am_i | none |" : "")
+                + (webSearch ? "\n| web_search | query |\n| market_quote | symbol |" : "")
+                + "\nMCP tools are in lab_tools. Use list_tools to list all discoverable tools or tools on one server (name); use search_tools to filter all discoverable tools by name and/or description. Call the returned exact names.\n"
+                + (slack ? SlackCore.TOOLS : "")
+                + (gmail ? GmailCore.TOOL_LINES : "")
+                + (calendar ? CalendarCore.TOOL_LINES : "")
+                + (drive ? DriveCore.TOOL_LINES : "")
+                + (outlook ? OutlookCore.TOOL_LINES : "")
+                + (phoneLines == null ? "" : phoneLines);
+    }
+
     static final class Call {
         final String name;
         final Map<String, String> args;
@@ -127,12 +155,12 @@ final class AgentTools {
     // the app as the bare <function=...> block. Both spellings are accepted, and so is "function=NAME>" without its
     // "<": with this short tool text the model wrote that in 3 of 12 test replies, the rest of the block intact.
     private static final Pattern BLOCK = Pattern.compile(
-            "(?:<tool_call>\\s*)?<?function=([A-Za-z_]+)>(.*?)(?:</function>(?:\\s*</tool(?:_call)?>)?|</tool(?:_call)?>|\\z)",
+            "(?:<tool_call>\\s*)?<?function=([A-Za-z0-9_.-]+)>(.*?)(?:</function>(?:\\s*</tool(?:_call)?>)?|</tool(?:_call)?>|\\z)",
             Pattern.DOTALL);
     // The end may also be </tool_call> alone or the end of the reply: Qwen4 on the Fold8 wrote
     // "<tool_call>\n<function=read_screen>\n</tool_call>" (18 Dec 2026). Missed, the call was hidden as one being
     // written and the chat sat on "…" for good.
-    private static final Pattern CALL_START = Pattern.compile("<tool_call>|<?function=[A-Za-z_]+>");
+    private static final Pattern CALL_START = Pattern.compile("<tool_call>|<?function=[A-Za-z0-9_.-]+>");
     private static final Pattern PARAM = Pattern.compile("<parameter=([A-Za-z_]+)>\\s*(.*?)\\s*</parameter>", Pattern.DOTALL);
 
     /**
@@ -216,7 +244,7 @@ final class AgentTools {
      * as the whole reply or (with the tag) its last part. A tester saw it as "code output" on the Duo, 20 Dec 2026.
      */
     private static final Pattern JSON_CALL = Pattern.compile(
-            "\\A(.*?)(?:<tool_call>\\s*)?(?:```(?:json)?\\s*)?\\{\\s*\"name\"\\s*:\\s*\"([a-z_]+)\"\\s*,\\s*\"(?:arguments|parameters)\"\\s*:\\s*\\{(.*?)\\}\\s*\\}"
+            "\\A(.*?)(?:<tool_call>\\s*)?(?:```(?:json)?\\s*)?\\{\\s*\"name\"\\s*:\\s*\"([A-Za-z0-9_.-]+)\"\\s*,\\s*\"(?:arguments|parameters)\"\\s*:\\s*\\{(.*?)\\}\\s*\\}"
                     + "\\s*(?:```)?\\s*(?:</tool(?:_call)?>)?\\s*\\z", Pattern.DOTALL);
 
     static Parsed jsonCall(String reply) {
@@ -245,7 +273,7 @@ final class AgentTools {
             "open_url",
             "read_screen", "tap_visual", "long_press"));
 
-    private static final Pattern INNER = Pattern.compile("^\\s*<?function=([A-Za-z_]+)>");
+    private static final Pattern INNER = Pattern.compile("^\\s*<?function=([A-Za-z0-9_.-]+)>");
 
     /** "function=tool_call>" around the real "function=open_app>": the inner name is the tool's. */
     private static final Pattern PLAIN_CALL = Pattern.compile(
