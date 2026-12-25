@@ -310,7 +310,11 @@ final class ConnectServer {
         String reply = text.toString();
         JSONObject call = tools.enabled() && finish.equals("stop") ? tools.parse(reply, stream) : null;
         if (call != null) finish = "tool_calls";
-        if (call == null && (tools.required || (tools.enabled() && ConnectTools.hasMarkup(reply)))) {
+        // A length stop is recoverable even for required calls. Never dispatch a partial
+        // block or expose it as text in either the JSON response or the buffered SSE delta.
+        if (tools.enabled() && finish.equals("length")) {
+            reply = ConnectTools.truncatedContent(reply);
+        } else if (call == null && tools.enabled() && (tools.required || ConnectTools.hasMarkup(reply))) {
             String message = "The model did not produce a valid single function call.";
             if (stream) {
                 events.start();

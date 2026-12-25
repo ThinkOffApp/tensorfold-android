@@ -71,6 +71,25 @@ public final class ConnectToolsTest {
         check(arguments(nullable, block.replace("a \"file\"", "null")).get("path") == JSONObject.NULL, "nullable string");
         check(nullable.parse(block.replace(">2<", ">false<"), false) == null, "wrong union type");
         check(!ConnectTools.hasMarkup("ordinary answer") && ConnectTools.hasMarkup("Checking. " + block), "markup detection");
+        for (String example : new String[]{"Use `<function=NAME>` here.", "``<tool_call>``",
+                "```xml\n" + wrapped + "\n```", "~~~\n" + block + "\n~~~", "```java\nhello();\n```"}) {
+            check(!ConnectTools.hasMarkup(example) && tools.parse(example, false) == null, "example stays text");
+            for (boolean stream : new boolean[]{false, true}) {
+                JSONObject after = tools.parse(example + "\n" + wrapped, stream);
+                check(after.getString("content").equals(example) && after.getJSONArray("tool_calls").length() == 1,
+                        "real call after example");
+            }
+        }
+        for (String open : new String[]{"```xml\n", "````\n```\n", "`", "~~~\n", "```\nprint(\"```\")\n"}) {
+            check(!ConnectTools.hasMarkup(open + wrapped) && tools.parse(open + wrapped, false) == null,
+                    "never dispatch an unclosed example");
+        }
+        for (String partial : new String[]{"<to", "<func", "<tool_call>\n<function=find", block, wrapped}) {
+            check(ConnectTools.truncatedContent("Checking.\n" + partial).equals("Checking."), "hide cutoff");
+            check(ConnectTools.truncatedContent(partial).isEmpty(), "no raw call at limit");
+        }
+        check(ConnectTools.truncatedContent("plain text ").equals("plain text "), "preserve ordinary text");
+        check(ConnectTools.hasMarkup("<function=bad>"), "malformed real call still rejected");
         for (String invalid : new String[] {"```\n" + block + "\n```", block + block, wrapped + wrapped,
                 "Checking. " + block + "\nand " + wrapped, wrapped + " trailing text", "<tool_call>" + block,
                 block.replace("find-2", "other"), block.replace("path", "unknown"), block.replace("limit", "path"),

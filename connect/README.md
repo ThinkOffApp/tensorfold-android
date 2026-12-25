@@ -239,8 +239,11 @@ the generated call ID. Here is an example of the next request with a locally gen
   (1–64 characters). Connect checks required names and basic types, including nullable types such as
   `["integer", "null"]`. It preserves indentation and spaces in string values, removing only one framing
   line break at each end. Strict schemas are unsupported.
-- A sentence before a call appears in `content` alongside `tool_calls`. Missing required calls, incomplete
-  function blocks and multiple calls in a single reply produce an error. Never execute reply text.
+- Text before a call appears in `content` alongside `tool_calls`. Inline code and fenced examples stay
+  text. A separate call after a closed example is still recognized.
+- At the token limit, Connect returns `finish_reason: "length"` even for required calls. It keeps the
+  preceding text and omits the unfinished call. Retry with more room. Otherwise, missing required calls,
+  malformed function blocks and multiple calls produce an error. Never execute reply text.
 - With `stream: true` and functions enabled, Connect buffers the reply until it can distinguish a complete
   call from text. It sends an SSE comment (`: waiting`) about once a second while waiting, including before
   the first token. Ignore comments. A failed write stops generation for that request. Read

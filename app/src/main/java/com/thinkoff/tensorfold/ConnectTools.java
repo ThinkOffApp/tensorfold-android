@@ -119,21 +119,72 @@ final class ConnectTools {
     private static final Pattern PARAM = Pattern.compile(
             "\\s*<parameter=(" + NAME + ")>(.*?)</parameter>", Pattern.DOTALL);
 
-    static boolean hasMarkup(String reply) { return MARKUP.matcher(reply).find(); }
+    // Only a marker outside backtick spans and fenced examples can start a call.
+    // Count delimiter runs so a shorter run inside an example cannot end it.
+    private static int markupStart(String text, boolean truncated) {
+        int width = 0;
+        char delimiter = 0;
+        boolean fenced = false;
+        for (int i = 0; i < text.length();) {
+            char c = text.charAt(i);
+            if (c == '`' || c == '~') {
+                int end = i + 1;
+                while (end < text.length() && text.charAt(end) == c) end++;
+                int run = end - i;
+                if (width == 0 && (c == '`' || run >= 3)) {
+                    delimiter = c;
+                    width = run;
+                    fenced = run >= 3 && lineStart(text, i);
+                } else if (delimiter == c && (fenced
+                        ? run >= width && lineStart(text, i) && lineEnd(text, end)
+                        : run == width)) {
+                    width = 0;
+                }
+                i = end;
+                continue;
+            }
+            if (width == 0 && c == '<') {
+                if (text.startsWith("<tool_call>", i) || text.startsWith("<function=", i)
+                        || text.startsWith("</tool_call>", i) || text.startsWith("</function>", i)) return i;
+                if (truncated && text.length() - i < "<tool_call>".length()) {
+                    String tail = text.substring(i);
+                    if ("<tool_call>".startsWith(tail) || "<function=".startsWith(tail)) return i;
+                }
+            }
+            i++;
+        }
+        return -1;
+    }
+
+    private static boolean lineStart(String text, int pos) {
+        while (pos > 0 && (text.charAt(pos - 1) == ' ' || text.charAt(pos - 1) == '\t')) pos--;
+        return pos == 0 || text.charAt(pos - 1) == '\n';
+    }
+
+    private static boolean lineEnd(String text, int pos) {
+        while (pos < text.length() && (text.charAt(pos) == ' ' || text.charAt(pos) == '\t')) pos++;
+        return pos == text.length() || text.charAt(pos) == '\n' || text.charAt(pos) == '\r';
+    }
+
+    static boolean hasMarkup(String reply) { return markupStart(reply, false) >= 0; }
+
+    static String truncatedContent(String reply) {
+        int start = markupStart(reply, true);
+        return start < 0 ? reply : reply.substring(0, start).trim();
+    }
 
     /** Build the assistant message or SSE delta, keeping any introduction outside the call. */
     JSONObject parse(String reply, boolean stream) {
-        Matcher start = MARKUP.matcher(reply);
-        if (!start.find()) return null;
-        String prefix = reply.substring(0, start.start()).trim();
-        if (prefix.contains("```") || prefix.contains("</tool_call>") || prefix.contains("</function>")) return null;
-        String body = reply.substring(start.start()).trim();
+        int start = markupStart(reply, false);
+        if (start < 0) return null;
+        String prefix = reply.substring(0, start).trim();
+        String body = reply.substring(start).trim();
         if (body.startsWith("<tool_call>")) {
             if (!body.endsWith("</tool_call>")) return null;
             body = body.substring("<tool_call>".length(), body.length() - "</tool_call>".length()).trim();
         }
         Matcher block = BLOCK.matcher(body);
-        if (!block.matches() || hasMarkup(block.group(2))) return null;
+        if (!block.matches() || MARKUP.matcher(block.group(2)).find()) return null;
         String name = block.group(1);
         JSONObject fn = functions.get(name);
         if (fn == null) return null;
