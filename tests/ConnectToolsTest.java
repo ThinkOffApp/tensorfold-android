@@ -1,0 +1,179 @@
+package com.thinkoff.tensorfold;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.HashSet;
+import java.util.Set;
+
+/** Host-side checks using Android's org.json implementation. No phone, key or model. */
+public final class ConnectToolsTest {
+    private static void check(boolean value, String label) {
+        if (!value) throw new AssertionError(label);
+    }
+
+    private static JSONObject message(String role) throws Exception {
+        return new JSONObject().put("role", role).put("content", "");
+    }
+
+    private static JSONObject arguments(ConnectTools tools, String block) throws Exception {
+        JSONObject call = tools.parse(block, false).getJSONArray("tool_calls").getJSONObject(0);
+        return new JSONObject(call.getJSONObject("function").getString("arguments"));
+    }
+
+    public static void main(String[] args) throws Exception {
+        JSONObject body = new JSONObject("""
+                {"tools":[{"type":"function","function":{"name":"find-2","description":"Find a file",
+                 "parameters":{"type":"object","properties":{"path":{"type":"string"},"limit":{"type":"integer"}},
+                 "required":["path"]}}}]}""");
+        ConnectTools tools = new ConnectTools(body);
+        JSONArray h = new JSONArray().put(message("user").put("content", "find it"));
+        JSONArray prepared = tools.prepare(h, 1728);
+        check(prepared.length() == 2 && prepared.getJSONObject(0).getString("content").contains("Find a file"),
+                "tool description reaches the system message");
+        check(!tools.required && tools.enabled(), "auto");
+        String block = "<function=find-2>\n<parameter=path>\na \"file\"\n</parameter>\n"
+                + "<parameter=limit>2</parameter>\n</function>";
+        String wrapped = "<tool_call>\n" + block + "\n</tool_call>";
+        JSONObject wire = tools.parse(wrapped, false);
+        JSONObject call = wire.getJSONArray("tool_calls").getJSONObject(0);
+        String id = call.getString("id");
+        JSONObject delta = tools.parse(block, true);
+        check(delta.isNull("content") && delta.getJSONArray("tool_calls").getJSONObject(0).getInt("index") == 0,
+                "streaming call index");
+        check(wire.getString("role").equals("assistant") && wire.isNull("content") && !call.has("index"), "non-streamed call");
+        check(!id.equals(delta.getJSONArray("tool_calls").getJSONObject(0).getString("id")), "fresh ids");
+        JSONObject fn = call.getJSONObject("function");
+        check(fn.get("arguments") instanceof String, "wire arguments");
+        JSONObject parsed = new JSONObject(fn.getString("arguments"));
+        check(parsed.get("limit") instanceof Number && parsed.getString("path").equals("a \"file\""), "types");
+        for (boolean stream : new boolean[]{true, false}) {
+            JSONObject prose = tools.parse("I will check.\n" + wrapped, stream);
+            check(prose.getString("content").equals("I will check.") && prose.getJSONArray("tool_calls").length() == 1,
+                    "prose before call");
+        }
+        check(arguments(tools, block.replace("\na \"file\"\n", "    return x  ")).getString("path").equals("    return x  "),
+                "inline indentation");
+        for (String value : new String[]{"    return x  ", "\n\tline 1\n  line 2\n", "  ", "", "null"}) {
+            for (String newline : new String[]{"\n", "\r\n"}) {
+                String indented = block.replace("\na \"file\"\n", newline + value + newline);
+                check(arguments(tools, indented).getString("path").equals(value), "preserve whitespace");
+            }
+        }
+        check(tools.parse(block.replace(">2<", ">null<"), false) == null, "non-nullable integer");
+        JSONObject nullableBody = new JSONObject(body.toString());
+        JSONObject props = nullableBody.getJSONArray("tools").getJSONObject(0).getJSONObject("function")
+                .getJSONObject("parameters").getJSONObject("properties");
+        props.getJSONObject("limit").put("type", new JSONArray().put("integer").put("null"));
+        props.getJSONObject("path").put("type", new JSONArray().put("null").put("string"));
+        ConnectTools nullable = new ConnectTools(nullableBody);
+        check(arguments(nullable, block).get("limit") instanceof Number, "nullable integer");
+        check(arguments(nullable, block.replace(">2<", ">null<")).get("limit") == JSONObject.NULL, "explicit null");
+        check(arguments(nullable, block.replace("a \"file\"", "null")).get("path") == JSONObject.NULL, "nullable string");
+        check(nullable.parse(block.replace(">2<", ">false<"), false) == null, "wrong union type");
+        check(!ConnectTools.hasMarkup("ordinary answer") && ConnectTools.hasMarkup("Checking. " + block), "markup detection");
+        for (String example : new String[]{"Use `<function=NAME>` here.", "``<tool_call>``",
+                "```xml\n" + wrapped + "\n```", "~~~\n" + block + "\n~~~", "```java\nhello();\n```"}) {
+            check(!ConnectTools.hasMarkup(example) && tools.parse(example, false) == null, "example stays text");
+            for (boolean stream : new boolean[]{false, true}) {
+                JSONObject after = tools.parse(example + "\n" + wrapped, stream);
+                check(after.getString("content").equals(example) && after.getJSONArray("tool_calls").length() == 1,
+                        "real call after example");
+            }
+        }
+        for (String open : new String[]{"```xml\n", "````\n```\n", "`", "~~~\n", "```\nprint(\"```\")\n"}) {
+            check(!ConnectTools.hasMarkup(open + wrapped) && tools.parse(open + wrapped, false) == null,
+                    "never dispatch an unclosed example");
+        }
+        for (String partial : new String[]{"<to", "<func", "<tool_call>\n<function=find", block, wrapped}) {
+            check(ConnectTools.truncatedContent("Checking.\n" + partial).equals("Checking."), "hide cutoff");
+            check(ConnectTools.truncatedContent(partial).isEmpty(), "no raw call at limit");
+        }
+        check(ConnectTools.truncatedContent("plain text ").equals("plain text "), "preserve ordinary text");
+        check(ConnectTools.hasMarkup("<function=bad>"), "malformed real call still rejected");
+        // A backtick or ~~~ that closes nothing on its line is ordinary text, not the start of an example.
+        for (String prose : new String[]{"The literal starts with a ` (backtick).", "bash: looking for matching ``'",
+                "Run `echo \\`date\\`` first.", "Let me check~~~", "One ` here.\n\n```sh\nls\n```"}) {
+            for (boolean stream : new boolean[]{false, true}) {
+                JSONObject after = tools.parse(prose + "\n" + wrapped, stream);
+                check(after != null && after.getString("content").equals(prose)
+                        && after.getJSONArray("tool_calls").length() == 1, "call after: " + prose);
+            }
+            check(ConnectTools.truncatedContent(prose + "\n<tool_call>\n<function=find").equals(prose), "cut after: " + prose);
+        }
+        // It must not turn an example into a call either.
+        for (String open : new String[]{"One ` here:\n\n```sh\necho ` x\n", "- ```js\n  a='```'\n  "})
+            check(!ConnectTools.hasMarkup(open + wrapped) && tools.parse(open + wrapped, false) == null, "open fence: " + open);
+        check(tools.parse("One ` here.\n<tool_call>\n<function=find-2>\n<parameter=path>\nOne ` there:\n" + wrapped,
+                false) == null, "call inside the text of an unfinished call");
+        check(tools.parse(wrapped.substring("<tool_call>\n<".length()) + "\n" + wrapped, false) == null,
+                "second call after a malformed first one");
+        for (String closer : new String[]{"The **</function>** tag ends it.", "Three lines.\n</tool_call>"})
+            check(!ConnectTools.hasMarkup(closer) && ConnectTools.truncatedContent(closer).equals(closer), "closing tag is text");
+        // In a list, a tilde fence follows the list marker. Only a real fence can close it.
+        for (String marker : new String[]{"- ", "* ", "+ ", "1. ", "23) "}) {
+            String pad = " ".repeat(marker.length());
+            String example = marker + "~~~xml\n" + pad + wrapped.replace("\n", "\n" + pad);
+            check(!ConnectTools.hasMarkup(example) && tools.parse(example, false) == null, "list example: " + marker);
+            String closed = example + "\n" + pad + "~~~";
+            check(tools.parse(closed + "\n" + wrapped, false).getString("content").equals(closed),
+                    "call after list example: " + marker);
+            check(ConnectTools.truncatedContent(closed + "\n<tool_call>").equals(closed), "cut after list example");
+        }
+        // Qwen sometimes stops after the function, omitting only the outer closing tag.
+        ConnectTools inventory = new ConnectTools(new JSONObject(
+                "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"inventory\"}}]}"));
+        String observed = "<tool_call>\n<function=inventory>\n</function>";
+        check(arguments(inventory, observed).length() == 0, "zero-argument call observed on Qwen");
+        String missingOuterClose = "<tool_call>\n" + block;
+        for (boolean stream : new boolean[]{false, true}) {
+            JSONObject recovered = tools.parse("Checking.\n" + missingOuterClose + "\n ", stream);
+            JSONObject recoveredFn = recovered.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function");
+            check(recovered.getString("content").equals("Checking.")
+                    && recoveredFn.toString().equals(fn.toString()), "preserve the complete function and its arguments");
+            for (int end = 0; end < missingOuterClose.length(); end++)
+                check(tools.parse(missingOuterClose.substring(0, end), stream) == null, "incomplete call at " + end);
+            for (String bad : new String[]{block + "</tool_", block + " extra", block + block, wrapped,
+                    block.replace("</parameter>", ""), block.replace("find-2", "unknown"),
+                    block.replace(">2<", ">two<"), block.replace("limit", "path"),
+                    "<function=find-2></function>", "<function=find-2><parameter=path>x</function>"})
+                check(tools.parse("<tool_call>" + bad, stream) == null, "invalid function without outer end: " + bad);
+        }
+        for (String invalid : new String[] {"```\n" + block + "\n```", block + block, wrapped + wrapped,
+                "Checking. " + block + "\nand " + wrapped, wrapped + " trailing text",
+                block.replace("find-2", "other"), block.replace("path", "unknown"), block.replace("limit", "path"),
+                block.replace(">2<", ">two<"), block.replace("</function>", ""), "<function=find-2></function>"})
+            check(tools.parse(invalid, false) == null, "not executable: " + invalid);
+
+        Set<String> pending = new HashSet<>();
+        JSONObject assistant = message("assistant");
+        try {
+            tools.prepare(new JSONArray().put(message("user").put("content", "y".repeat(2000))), 300);
+            throw new AssertionError("oversized turn accepted");
+        } catch (IllegalArgumentException expected) {}
+        ConnectTools.history(message("assistant").put("tool_calls", new JSONArray().put(call)), assistant, pending);
+        check(assistant.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function")
+                .getJSONObject("arguments").getInt("limit") == 2, "template arguments");
+        check(pending.contains(id), "pending");
+        try {
+            ConnectTools.history(message("tool").put("tool_call_id", "wrong"), message("tool"), pending);
+            throw new AssertionError("unmatched result accepted");
+        } catch (IllegalArgumentException expected) {}
+        JSONObject result = message("tool").put("content", "ok");
+        ConnectTools.history(message("tool").put("tool_call_id", id), result, pending);
+        check(pending.isEmpty() && result.getString("tool_call_id").equals(id), "result linked");
+        try {
+            ConnectTools.history(message("tool").put("tool_call_id", id), result, pending);
+            throw new AssertionError("replayed result accepted");
+        } catch (IllegalArgumentException expected) {}
+        check(!new ConnectTools(body.put("tool_choice", "none")).enabled(), "disabled");
+        check(new ConnectTools(body.put("tool_choice", "required")).required, "required");
+        JSONObject named = new JSONObject().put("type", "function").put("function", new JSONObject().put("name", "find-2"));
+        check(new ConnectTools(body.put("tool_choice", named)).required, "named");
+        named.getJSONObject("function").put("name", "other");
+        try {
+            new ConnectTools(body);
+            throw new AssertionError("undeclared named choice accepted");
+        } catch (IllegalArgumentException expected) {}
+        System.out.println("ConnectToolsTest ok");
+    }
+}

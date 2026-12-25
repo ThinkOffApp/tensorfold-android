@@ -12,6 +12,8 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.RejectedExecutionException;
@@ -181,17 +183,21 @@ final class ConnectServer {
 
     private void chat(ConnectHttp.Request req, OutputStream out, String pkg, long created) throws IOException {
         JSONArray messages = new JSONArray();
+        JSONArray sent;
         int maxTokens;
         boolean stream;
+        ConnectTools tools;
         try {
             JSONObject body = new JSONObject(req.bodyText());
+            tools = new ConnectTools(body);
+            Set<String> pending = new HashSet<>();
             JSONArray raw = body.getJSONArray("messages");
             if (raw.length() == 0) throw new IllegalArgumentException("messages must be a non-empty array.");
             for (int i = 0; i < raw.length(); i++) {
                 JSONObject m = raw.getJSONObject(i);
                 String role = m.getString("role");
                 if (role.equals("developer")) role = "system";
-                if (!role.equals("system") && !role.equals("user") && !role.equals("assistant")) continue;
+                if (!role.equals("system") && !role.equals("user") && !role.equals("assistant") && !role.equals("tool")) continue;
                 Object content = m.opt("content");
                 String text;
                 if (content instanceof String) {
@@ -209,13 +215,21 @@ final class ConnectServer {
                 } else {
                     text = "";
                 }
-                messages.put(new JSONObject().put("role", role).put("content", text));
+                JSONObject message = new JSONObject().put("role", role).put("content", text);
+                ConnectTools.history(m, message, pending);
+                messages.put(message);
             }
-            if (messages.length() == 0 || !"user".equals(messages.getJSONObject(messages.length() - 1).getString("role")))
-                throw new IllegalArgumentException("The last message must be from the user.");
+            String last = messages.length() == 0 ? "" : messages.getJSONObject(messages.length() - 1).getString("role");
+            if (!pending.isEmpty()) throw new IllegalArgumentException("Missing tool results.");
+            if (!"user".equals(last) && !"tool".equals(last))
+                throw new IllegalArgumentException("Expected a user message or a tool result.");
             int asked = body.has("max_completion_tokens") ? body.getInt("max_completion_tokens") : body.optInt("max_tokens", DEFAULT_REPLY_TOKENS);
             maxTokens = Math.max(1, Math.min(asked, MAX_REPLY_TOKENS));
             stream = body.optBoolean("stream", false);
+            // The short-chat cap would discard much of the room needed for function schemas.
+            // For tool requests reserve the requested reply and the usual 64 template tokens.
+            int budget = tools.enabled() ? EngineSetup.MAX_CTX - maxTokens - 64 : EngineSetup.promptBudget(maxTokens);
+            sent = tools.prepare(messages, budget);
         } catch (Exception e) {
             out.write(ConnectHttp.error(400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage()));
             return;
@@ -234,45 +248,53 @@ final class ConnectServer {
                     "Open LocalFrontier and ask one question first, so it can check this phone's GPU."));
             return;
         }
-        JSONArray sent = ChatContext.fit(messages, EngineSetup.promptBudget(maxTokens));
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         StringBuilder text = new StringBuilder();
         int[] pieces = {0};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
+        Runnable disconnect = () -> {
+            gone.set(true);
+            EngineBridge.stop();
+        };
+        ConnectHttp.Heartbeat heartbeat = stream && tools.enabled() ? new ConnectHttp.Heartbeat(events, disconnect) : null;
         Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
         final int replyTokens = maxTokens;
         boolean ran = false;
         String failed = null;
         try {
             ran = EngineBridge.tryGenerate(model, sent.toString(),
-                () -> EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens), delta -> {
-            if (gone.get()) return;
-            // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
-            // only the part after what was already sent is new.
-            String full = new String(delta, StandardCharsets.UTF_8);
-            String piece = full.startsWith(text.toString()) ? full.substring(text.length()) : "";
-            text.setLength(0);
-            text.append(full);
-            if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
-            if (stream && !piece.isEmpty()) {
-                try {
-                    events.start();
-                    out.write(ConnectHttp.event(chunk(id, created, piece, null)));
-                    out.flush();
-                } catch (IOException e) {
-                    gone.set(true);   // the caller closed the connection: stop answering
-                    EngineBridge.stop();
-                    return;
-                }
-            }
-        });
+                () -> {
+                    EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens);
+                    if (heartbeat != null) heartbeat.start();
+                }, delta -> {
+                    if (gone.get()) return;
+                    // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
+                    // only the part after what was already sent is new.
+                    String full = new String(delta, StandardCharsets.UTF_8);
+                    String piece = full.startsWith(text.toString()) ? full.substring(text.length()) : "";
+                    text.setLength(0);
+                    text.append(full);
+                    if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
+                    // A partial function block is not safe to dispatch or display. Hold tool-enabled
+                    // replies until we know whether to emit content or a structured tool call.
+                    if (stream && !tools.enabled() && !piece.isEmpty()) {
+                        try {
+                            events.start();
+                            out.write(ConnectHttp.event(chunk(id, created, piece, null)));
+                            out.flush();
+                        } catch (IOException e) {
+                            disconnect.run();
+                        }
+                    }
+                }, heartbeat == null ? null : heartbeat::finish);
         } catch (RuntimeException e) {
             // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
             Log.w(TAG, "engine: " + e.getMessage());
             failed = "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
         }
+        if (heartbeat != null) heartbeat.awaitWriter();
         if (gone.get()) return;
         if (!ran) {
             String message = failed != null ? failed : "The model is answering another question. Try again in a moment.";
@@ -285,22 +307,50 @@ final class ConnectServer {
         Runnable r = onServed;
         if (r != null) r.run();
         String finish = pieces[0] >= maxTokens ? "length" : "stop";
+        String reply = text.toString();
+        JSONObject call = tools.enabled() && finish.equals("stop") ? tools.parse(reply, stream) : null;
+        if (call != null) finish = "tool_calls";
+        // A length stop is recoverable even for required calls. Never dispatch a partial
+        // block or expose it as text in either the JSON response or the buffered SSE delta.
+        if (tools.enabled() && finish.equals("length")) {
+            reply = ConnectTools.truncatedContent(reply);
+        } else if (call == null && tools.enabled() && (tools.required || ConnectTools.hasMarkup(reply))) {
+            String message = "The model did not produce a valid single function call.";
+            if (stream) {
+                events.start();
+                events.fail(message);
+            } else {
+                out.write(ConnectHttp.error(500, "server_error", message));
+            }
+            return;
+        }
         if (stream) {
             events.start();
+            if (call != null) {
+                out.write(ConnectHttp.event(event(id, created, call.toString(), null)));
+            } else if (tools.enabled()) {
+                out.write(ConnectHttp.event(chunk(id, created, reply, null)));
+            }
             out.write(ConnectHttp.event(chunk(id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {
+            String message = call != null ? call.toString()
+                    : "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(reply) + "}";
             String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
-                    + "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(text.toString())
-                    + "},\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
+                    + "\",\"choices\":[{\"index\":0,\"message\":" + message + ",\"finish_reason\":\"" + finish
+                    + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
         }
         Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
     }
 
     private String chunk(String id, long created, String delta, String finish) {
+        return event(id, created, delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}", finish);
+    }
+
+    private String event(String id, long created, String delta, String finish) {
         return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + modelId(app)
-                + "\",\"choices\":[{\"index\":0,\"delta\":" + (delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}")
+                + "\",\"choices\":[{\"index\":0,\"delta\":" + delta
                 + ",\"finish_reason\":" + (finish == null ? "null" : "\"" + finish + "\"") + "}]}";
     }
 }

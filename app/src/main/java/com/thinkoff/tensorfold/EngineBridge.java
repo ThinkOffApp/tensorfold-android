@@ -63,7 +63,7 @@ final class EngineBridge {
     }
 
     /** Like generate, but returns false at once when another generation is running. */
-    static boolean tryGenerate(String model, String prompt, Runnable setup, Stream stream) {
+    static boolean tryGenerate(String model, String prompt, Runnable setup, Stream stream, Runnable cleanup) {
         if (!loaded) throw new IllegalStateException("Native engine unavailable");
         if (!LOCK.tryLock()) return false;
         try {
@@ -71,7 +71,12 @@ final class EngineBridge {
             run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
             return true;
         } finally {
-            LOCK.unlock();
+            // Disarm this request's disconnect handler before another caller can own the engine.
+            try {
+                if (cleanup != null) cleanup.run();
+            } finally {
+                LOCK.unlock();
+            }
         }
     }
 
