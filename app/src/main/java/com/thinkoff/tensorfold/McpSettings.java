@@ -526,15 +526,108 @@ final class McpSettings {
   return out.toString();
  }
 
+ /** Extra headroom for chat-template expansion around {@code lab_tools} (Connect uses the same idea). */
+ static final int MCP_TOOL_TEMPLATE_MARGIN=96;
+ /** Room left for the system line, tool prose, and at least one user turn after MCP schemas. */
+ static final int MCP_MIN_MESSAGE_ROOM=256;
+
+ /** What chat sends this turn: fitted schemas plus optional name-only overflow. */
+ static final class PromptPlan{
+  final JSONArray labTools;
+  final String overflow;
+  final int tokenReserve;
+  final int omittedCount;
+  PromptPlan(JSONArray labTools,String overflow,int tokenReserve,int omittedCount){
+   this.labTools=labTools;this.overflow=overflow;this.tokenReserve=tokenReserve;this.omittedCount=omittedCount;
+  }
+ }
+
+ static int labToolsTokens(JSONArray tools){
+  return tools==null||tools.length()==0?0:ChatContext.tokens(tools.toString());
+ }
+
+ /** Fits MCP schemas into {@code maxToolTokens}; round-robins across servers so one catalog does not starve the rest. */
+ static JSONArray labToolsFitted(Selected s,int maxToolTokens)throws Exception{
+  if(s==null||s.bindings.isEmpty()||maxToolTokens<32)return new JSONArray();
+  LinkedHashMap<String,ArrayList<Binding>> byServer=new LinkedHashMap<>();
+  for(Binding b:s.bindings){
+   String key=b.link==null?"":b.link.getUrl();
+   byServer.computeIfAbsent(key,k->new ArrayList<>()).add(b);
+  }
+  JSONArray out=new JSONArray();
+  int used=0;
+  ArrayList<ArrayList<Binding>> lists=new ArrayList<>(byServer.values());
+  int[] at=new int[lists.size()];
+  boolean progress=true;
+  while(progress){
+   progress=false;
+   for(int i=0;i<lists.size();i++){
+    ArrayList<Binding> list=lists.get(i);
+    if(at[i]>=list.size())continue;
+    JSONObject one=toolEntry(list.get(at[i]));
+    int cost=ChatContext.tokens(one.toString());
+    if(used+cost>maxToolTokens)continue;
+    out.put(one);
+    used+=cost;
+    at[i]++;
+    progress=true;
+   }
+  }
+  return out;
+ }
+
+ static PromptPlan planLabTools(Selected s,int promptBudget)throws Exception{
+  if(s==null||s.bindings.isEmpty())
+   return new PromptPlan(new JSONArray(),"",0,0);
+  int maxTool=promptBudget-MCP_MIN_MESSAGE_ROOM-MCP_TOOL_TEMPLATE_MARGIN;
+  JSONArray fitted=labToolsFitted(s,Math.max(32,maxTool));
+  if(fitted.length()==0)return null;
+  int toolTok=labToolsTokens(fitted);
+  int overflowBudget=Math.max(0,Math.min(400,
+      (promptBudget-toolTok-MCP_TOOL_TEMPLATE_MARGIN-MCP_MIN_MESSAGE_ROOM)/2));
+  String overflow=promptOmittedNames(s,fitted,overflowBudget);
+  int overflowTok=overflow.isEmpty()?0:ChatContext.tokens(overflow);
+  int omitted=s.bindings.size()-fitted.length();
+  return new PromptPlan(fitted,overflow,toolTok+MCP_TOOL_TEMPLATE_MARGIN+overflowTok,omitted);
+ }
+
+ /** Compact name list for bindings not given full schemas in {@code lab_tools} this turn. */
+ static String promptOmittedNames(Selected s,JSONArray fitted,int maxTokens){
+  if(s==null||fitted==null||maxTokens<16)return "";
+  HashSet<String> kept=new HashSet<>();
+  try{
+   for(int i=0;i<fitted.length();i++)
+    kept.add(fitted.getJSONObject(i).getJSONObject("function").getString("name"));
+  }catch(Exception e){return "";}
+  if(kept.size()>=s.bindings.size())return "";
+  StringBuilder out=new StringBuilder("\nMCP tools enabled but not in lab_tools this turn (names only; block servers in Settings to free room): ");
+  int used=ChatContext.tokens(out.toString());
+  int listed=0;
+  for(Binding b:s.bindings){
+   if(kept.contains(b.callName))continue;
+   String piece=McpApproval.shownTool(b.callName).text+", ";
+   int cost=ChatContext.tokens(piece);
+   if(used+cost>maxTokens)break;
+   out.append(piece);
+   used+=cost;
+   listed++;
+  }
+  int left=s.bindings.size()-kept.size()-listed;
+  if(left>0)out.append("+").append(left).append(" more.");
+  return out.append("\n").toString();
+ }
+
+ static JSONObject toolEntry(Binding b)throws Exception{
+  JSONObject fn=new JSONObject().put("name",b.callName)
+      .put("description",McpApproval.sanitize(b.operation.getDescription(),160,false).text)
+      .put("parameters",new JSONObject(b.operation.getSchema()));
+  return new JSONObject().put("type","function").put("function",fn);
+ }
+
  static JSONArray labTools(Selected s)throws Exception{
   JSONArray arr=new JSONArray();
   if(s==null)return arr;
-  for(Binding b:s.bindings){
-   JSONObject fn=new JSONObject().put("name",b.callName)
-       .put("description",McpApproval.sanitize(b.operation.getDescription(),160,false).text)
-       .put("parameters",new JSONObject(b.operation.getSchema()));
-   arr.put(new JSONObject().put("type","function").put("function",fn));
-  }
+  for(Binding b:s.bindings)arr.put(toolEntry(b));
   return arr;
  }
 

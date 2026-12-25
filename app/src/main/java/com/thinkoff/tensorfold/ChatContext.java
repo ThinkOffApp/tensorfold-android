@@ -15,6 +15,8 @@ final class ChatContext {
         String text = m.optString("content");
         JSONArray calls = m.optJSONArray("tool_calls");
         if (calls != null) text += calls.toString();
+        JSONArray tools = m.optJSONArray("lab_tools");
+        if (tools != null) text += tools.toString();
         return tokens(text) + 8;
     }
 

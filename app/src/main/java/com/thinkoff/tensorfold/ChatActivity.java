@@ -4059,21 +4059,57 @@ public final class ChatActivity extends Activity implements FaceStage {
             } catch (JSONException ignored) {
             }
         }
-        keptFrom = ChatContext.keepFrom(withNotes, EngineSetup.promptBudget(replyTokens), keptFrom);
+        final int promptBudget = EngineSetup.promptBudget(replyTokens);
+        final boolean mcpTurn = (tools || depth == 0) && !canvasMode && enabledMcp != null
+                && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty()
+                && mcpHistory == history;
+        McpSettings.PromptPlan mcpPlan = null;
+        int messageBudget = promptBudget;
+        if (mcpTurn) {
+            try {
+                mcpPlan = McpSettings.planLabTools(enabledMcp, promptBudget);
+            } catch (Exception planFailed) {
+                android.util.Log.w("TensorFold", "mcp prompt plan failed", planFailed);
+            }
+            if (mcpPlan == null || mcpPlan.labTools.length() == 0) {
+                reply.spinner.setVisibility(View.GONE);
+                reply.body.setTextColor(DOT_ERROR);
+                reply.body.setTypeface(null, Typeface.NORMAL);
+                reply.body.setText("MCP tools do not fit in this chat's context. Turn off a server in Settings → MCP servers, or start a new chat.");
+                setStatus("MCP tools too large for context", DOT_ERROR, false);
+                getPreferences(0).edit().putBoolean("turn_active", false).apply();
+                updateActionButton();
+                updateVoiceButton(voice.active());
+                updateNewChatButton();
+                return;
+            }
+            messageBudget = promptBudget - mcpPlan.tokenReserve;
+            if (messageBudget < 128) messageBudget = 128;
+        }
+        keptFrom = ChatContext.keepFrom(withNotes, messageBudget, keptFrom);
         JSONArray sent = ChatContext.from(withNotes, keptFrom);
         if (sent.length() < withNotes.length() && !contextTrimNoted) {
             contextTrimNoted = true;
             Toast.makeText(this, "This chat is longer than the model's memory: it now remembers only the newest part. "
                     + "Start a new chat for a fresh topic.", Toast.LENGTH_LONG).show();
         }
-        final boolean mcpActive = (tools || depth == 0) && !canvasMode && enabledMcp != null
-                && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty()
-                && mcpHistory == history && sent.length() > 0;
-        if (mcpActive) {
+        final boolean mcpActive = mcpTurn && sent.length() > 0;
+        if (mcpActive && mcpPlan != null) {
             try {
                 JSONArray copy = new JSONArray(sent.toString());
-                copy.getJSONObject(0).put("lab_tools", McpSettings.labTools(enabledMcp));
-                sent=copy;
+                JSONObject systemOut = copy.optJSONObject(0);
+                if (systemOut != null && "system".equals(systemOut.optString("role"))) {
+                    if (mcpPlan.overflow != null && !mcpPlan.overflow.isEmpty()) {
+                        systemOut.put("content", systemOut.optString("content") + mcpPlan.overflow);
+                    }
+                    systemOut.put("lab_tools", mcpPlan.labTools);
+                    copy.put(0, systemOut);
+                }
+                sent = copy;
+                if (mcpPlan.omittedCount > 0) {
+                    android.util.Log.i("TensorFold", "mcp: " + mcpPlan.labTools.length() + " tools in lab_tools, "
+                            + mcpPlan.omittedCount + " names only, about " + mcpPlan.tokenReserve + " tok reserved");
+                }
             } catch (Exception ignored) {}
         }
         final String formatted = sent.toString();
@@ -4307,10 +4343,14 @@ public final class ChatActivity extends Activity implements FaceStage {
                 onUi(() -> {
                     if(signal.is_set())return;
                     settleText();
+                    String detail = e.getMessage();
+                    String shown = detail != null && detail.contains("generation failed")
+                            ? "The prompt is too long for the on-device model. Start a new chat or turn off MCP servers you are not using."
+                            : "Engine error: " + detail;
                     reply.body.setTextColor(DOT_ERROR);
                     reply.body.setTypeface(null, Typeface.NORMAL);
-                    reply.body.setText("Engine error: " + e.getMessage());
-                    setStatus("Engine error: " + e.getMessage(), DOT_ERROR, false);
+                    reply.body.setText(shown);
+                    setStatus(shown, DOT_ERROR, false);
                 });
             } finally {
                 EngineBridge.bind(null);

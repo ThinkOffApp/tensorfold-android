@@ -56,6 +56,26 @@ public class McpSettingsTest {
         Assert.assertEquals("app_build_info", tools.getJSONObject(1).getJSONObject("function").getString("name"));
     }
 
+    @Test public void labToolsFitted_respectsBudget() throws Exception {
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time", "app_build_info");
+        JSONArray solo = new JSONArray().put(McpSettings.toolEntry(s.bindings.get(0)));
+        int oneCost = McpSettings.labToolsTokens(solo);
+        JSONArray tight = McpSettings.labToolsFitted(s, oneCost);
+        Assert.assertEquals(1, tight.length());
+        Assert.assertTrue(McpSettings.labToolsTokens(tight) <= oneCost);
+        JSONArray full = McpSettings.labToolsFitted(s, oneCost * 4);
+        Assert.assertEquals(2, full.length());
+    }
+
+    @Test public void planLabTools_omitsOverflowNamesWhenTight() throws Exception {
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time", "app_build_info");
+        s.bindings.add(suite(PhoneMcpServers.ADB_URL, "list_devices").bindings.get(0));
+        McpSettings.PromptPlan plan = McpSettings.planLabTools(s, 600);
+        Assert.assertNotNull(plan);
+        Assert.assertTrue(plan.labTools.length() >= 1);
+        if (plan.omittedCount > 0) Assert.assertTrue(plan.overflow.contains("names only"));
+    }
+
     @Test public void prompt_omitsToolIndexWhenLabToolsUsed() {
         McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time");
         String chat = McpSettings.prompt(s);

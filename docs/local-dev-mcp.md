@@ -29,7 +29,7 @@ Tensorfold already embeds **Chaquopy**. On-device MCP uses the same config shape
 
 `adbmcp` starts only when NewTermux `adb devices` lists a device. The host wireless connection is a different adb server. Use **Settings → MCP servers** or host `tensorfold-phone-mcp-bootstrap.sh`. Bootstrap accepts `mcpServers` (and VS Code’s `servers`). HTTP to a host zword URL is optional; you do not need `adb reverse` for local Python MCP.
 
-**System prompts:** see `docs/chat-tools-framework.md`. All cataloged servers contribute tools to `lab_tools`; `McpSettings.prompt` is a short header only (no duplicate tool list). Built-in `AgentTools.systemBlockOpenMcp` drops the long phone-tool catalog while MCP is on.
+**System prompts:** see `docs/chat-tools-framework.md`. The full suite is always dispatchable; `McpSettings.planLabTools` fits schemas into `lab_tools` under the on-device prompt budget (extra names go in a short overflow line). `McpSettings.prompt` is a header only (no duplicate tool list). Built-in `AgentTools.systemBlockOpenMcp` drops the long phone-tool catalog while MCP is on.
 
 **Settings catalog:** opening **MCP servers** registers the built-in stdio servers and the four phone HTTP URLs. Every tool is enabled unless the user excludes a server or blocks tools on that server. Debug probe: `adb shell am start -a com.thinkoff.tensorfold.MCP_SUITE_PROBE -n com.thinkoff.tensorfold.lab/com.thinkoff.tensorfold.ChatActivity` then `run-as` `cache/mcp-suite-probe.json`.
 
