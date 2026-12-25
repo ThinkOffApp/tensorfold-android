@@ -5,7 +5,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -17,6 +21,7 @@ final class ConnectTools {
     private static final String NAME = "[a-zA-Z0-9_-]{1,64}";
     private final Map<String, JSONObject> functions = new LinkedHashMap<>();
     final boolean required;
+    final String forcedName;
 
     ConnectTools(JSONObject body) throws JSONException {
         JSONArray tools = body.isNull("tools") ? new JSONArray() : body.getJSONArray("tools");
@@ -27,6 +32,7 @@ final class ConnectTools {
         } else if (!"none".equals(choice) && !"auto".equals(choice) && !"required".equals(choice)) {
             throw new IllegalArgumentException("Unsupported tool_choice.");
         }
+        forcedName = forced;
         required = forced != null || "required".equals(choice);
         if ("none".equals(choice)) return;
         for (int i = 0; i < tools.length(); i++) {
@@ -82,21 +88,17 @@ final class ConnectTools {
         if (calls.length() > 0) message.put("tool_calls", calls);
     }
 
-    // The JNI entry point accepts messages only. Supply the function signatures in the system
-    // message, using the same function/parameter format as Qwen's template and the in-app chat.
+    // The JNI entry point accepts messages only. Supply tool definitions using a concrete XML
+    // example and compact deterministic schema lines (for prefix-cache stability across turns).
     JSONArray prepare(JSONArray messages, int budget) throws JSONException {
         if (!enabled()) return ChatContext.fit(messages, budget);
-        StringBuilder prompt = new StringBuilder(required ? "Call one function." :
-                "Call one function only when needed. After a result, answer directly if possible.");
-        prompt.append("\nTo call a function, reply only in this format, omitting parameters you don't need:\n")
-                .append("<tool_call>\n<function=NAME>\n<parameter=KEY>\nVALUE\n</parameter>\n</function>\n</tool_call>\n")
-                .append("Available functions:\n");
-        for (JSONObject fn : functions.values()) prompt.append(fn).append('\n');
+        String prompt = buildToolInstructions();
         JSONObject first = messages.getJSONObject(0);
         if ("system".equals(first.getString("role"))) {
-            first.put("content", first.getString("content") + "\n" + prompt);
+            String existing = first.getString("content");
+            first.put("content", existing.isEmpty() ? prompt : existing + "\n\n" + prompt);
         } else {
-            JSONArray withSystem = new JSONArray().put(new JSONObject().put("role", "system").put("content", prompt.toString()));
+            JSONArray withSystem = new JSONArray().put(new JSONObject().put("role", "system").put("content", prompt));
             for (int i = 0; i < messages.length(); i++) withSystem.put(messages.get(i));
             messages = withSystem;
         }
@@ -109,6 +111,179 @@ final class ConnectTools {
                     "System prompt, tools and latest turn exceed the prompt budget. Send fewer tools or shorter results.");
         }
         return sent;
+    }
+
+    private String buildToolInstructions() {
+        String directive;
+        if (forcedName != null) {
+            directive = "You MUST call only the " + forcedName + " tool. Reply only with that tool call.";
+        } else if (required) {
+            directive = "You MUST call at least one tool below. Reply only with tool call(s).";
+        } else {
+            directive = "Call a tool only when needed; otherwise answer normally. "
+                    + "After a result, answer directly if possible. "
+                    + "When calling a tool, emit the <tool_call> immediately with no preamble.";
+        }
+        boolean hasParams = false;
+        for (JSONObject fn : functions.values()) {
+            JSONObject schema = fn.optJSONObject("parameters");
+            JSONObject props = schema == null ? null : schema.optJSONObject("properties");
+            if (props != null && props.length() > 0) {
+                hasParams = true;
+                break;
+            }
+        }
+        boolean compact = functions.size() > 12;
+        StringBuilder out = new StringBuilder(directive);
+        if (hasParams) {
+            out.append("\nTo call a tool, reply in this XML format (example only; use only tools listed below):\n")
+                    .append("<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>\n")
+                    .append("Use exact tool and parameter names from Available tools")
+                    .append(compact ? " (* = required)" : "")
+                    .append(". Omit <parameter=...> tags for zero-argument tools. "
+                            + "Pass JSON values for integer, number, boolean, array, and object parameters.\n")
+                    .append("Available tools:");
+        } else {
+            out.append("\nTo call a tool, reply in this XML format (example only; use only tools listed below):\n")
+                    .append("<tool_call>\n<function=check_status>\n</function>\n</tool_call>\n")
+                    .append("Use only the exact tool name from Available tools.\n")
+                    .append("Available tools:");
+        }
+        for (JSONObject fn : functions.values()) {
+            out.append('\n').append(compact ? formatCompact(fn) : formatDetailed(fn));
+        }
+        return out.toString();
+    }
+
+    private static List<String> sortedParamNames(JSONObject props, Set<String> req) {
+        List<String> names = new ArrayList<>();
+        JSONArray arr = props.names();
+        if (arr != null) for (int i = 0; i < arr.length(); i++) names.add(arr.optString(i));
+        names.sort((a, b) -> {
+            boolean ra = req.contains(a), rb = req.contains(b);
+            return ra != rb ? (ra ? -1 : 1) : a.compareTo(b);
+        });
+        return names;
+    }
+
+    private static Set<String> requiredSet(JSONObject schema) {
+        Set<String> req = new HashSet<>();
+        JSONArray arr = schema == null ? null : schema.optJSONArray("required");
+        if (arr != null) for (int i = 0; i < arr.length(); i++) req.add(arr.optString(i));
+        return req;
+    }
+
+    private static String formatCompact(JSONObject fn) {
+        String name = fn.optString("name");
+        JSONObject schema = fn.optJSONObject("parameters");
+        JSONObject props = schema == null ? null : schema.optJSONObject("properties");
+        StringBuilder sig = new StringBuilder(name).append('(');
+        if (props != null && props.length() > 0) {
+            Set<String> req = requiredSet(schema);
+            List<String> names = sortedParamNames(props, req);
+            for (int i = 0; i < names.size(); i++) {
+                if (i > 0) sig.append(", ");
+                String k = names.get(i);
+                JSONObject ps = props.optJSONObject(k);
+                sig.append(k).append(':').append(compactType(ps, 0));
+                if (req.contains(k)) sig.append('*');
+            }
+        }
+        sig.append(')');
+        String desc = fn.optString("description", "").trim().replace('\n', ' ');
+        if (!desc.isEmpty()) {
+            if (desc.length() > 100) desc = desc.substring(0, 97) + "...";
+            return "- " + sig + ": " + desc;
+        }
+        return "- " + sig;
+    }
+
+    private static String formatDetailed(JSONObject fn) {
+        String name = fn.optString("name");
+        String desc = fn.optString("description", "").trim();
+        String header = desc.isEmpty() ? "- " + name : "- " + name + ": " + desc;
+        JSONObject schema = fn.optJSONObject("parameters");
+        JSONObject props = schema == null ? null : schema.optJSONObject("properties");
+        if (props == null || props.length() == 0) return header + " (no parameters)";
+        Set<String> req = requiredSet(schema);
+        List<String> names = sortedParamNames(props, req);
+        StringBuilder out = new StringBuilder(header);
+        for (String k : names) {
+            JSONObject ps = props.optJSONObject(k);
+            out.append("\n  - ").append(k).append(": ").append(compactType(ps, 0))
+                    .append(req.contains(k) ? " (required)" : " (optional)");
+            String pd = ps == null ? "" : ps.optString("description", "").trim();
+            if (!pd.isEmpty()) out.append(" — ").append(pd);
+        }
+        return out.toString();
+    }
+
+    private static String compactType(JSONObject schema, int depth) {
+        if (schema == null) return "any";
+        JSONArray enums = schema.optJSONArray("enum");
+        if (enums != null && enums.length() > 0) {
+            StringBuilder b = new StringBuilder("enum[");
+            for (int i = 0; i < enums.length(); i++) {
+                if (i > 0) b.append('|');
+                Object v = enums.opt(i);
+                b.append(v instanceof String ? (String) v : String.valueOf(v));
+            }
+            return b.append(']').toString();
+        }
+        Object rawType = schema.opt("type");
+        if (rawType instanceof String) {
+            String t = (String) rawType;
+            if ("array".equals(t)) {
+                JSONObject items = depth < 2 ? schema.optJSONObject("items") : null;
+                return items != null ? "array<" + compactType(items, depth + 1) + ">" : "array";
+            }
+            if ("object".equals(t)) {
+                JSONObject props = depth < 2 ? schema.optJSONObject("properties") : null;
+                if (props != null && props.length() > 0) {
+                    List<String> keys = new ArrayList<>();
+                    JSONArray names = props.names();
+                    if (names != null) for (int i = 0; i < names.length(); i++) keys.add(names.optString(i));
+                    Collections.sort(keys);
+                    StringBuilder b = new StringBuilder("object{");
+                    for (int i = 0; i < keys.size(); i++) {
+                        if (i > 0) b.append(", ");
+                        String k = keys.get(i);
+                        b.append(k).append(':').append(compactType(props.optJSONObject(k), depth + 1));
+                    }
+                    return b.append('}').toString();
+                }
+                return "object";
+            }
+            return t;
+        }
+        if (rawType instanceof JSONArray) {
+            JSONArray ts = (JSONArray) rawType;
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < ts.length(); i++) {
+                if (ts.opt(i) instanceof String) {
+                    if (b.length() > 0) b.append('|');
+                    b.append(ts.optString(i));
+                }
+            }
+            if (b.length() > 0) return b.toString();
+        }
+        for (String uk : new String[]{"anyOf", "oneOf"}) {
+            JSONArray branches = schema.optJSONArray(uk);
+            if (branches == null || branches.length() == 0) continue;
+            Set<String> seen = new HashSet<>();
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < branches.length(); i++) {
+                JSONObject br = branches.optJSONObject(i);
+                if (br == null) continue;
+                String lbl = compactType(br, depth + 1);
+                if (seen.add(lbl)) {
+                    if (b.length() > 0) b.append('|');
+                    b.append(lbl);
+                }
+            }
+            if (b.length() > 0) return b.toString();
+        }
+        return "any";
     }
 
     // TensorFold can strip the special tool_call tokens. Accept a sentence before a single
@@ -187,6 +362,26 @@ final class ConnectTools {
     }
 
     static boolean hasMarkup(String reply) { return markupStart(reply, false, false) >= 0; }
+
+    /**
+     * Returns true once reply contains a complete valid tool call (outside code fences and inline code)
+     * closed by {@code </tool_call>} or {@code </function>}, so generation can stop immediately instead
+     * of emitting trailing prose or hallucinated {@code <tool_result>} blocks.
+     */
+    boolean shouldStopEarly(String reply) {
+        if (reply == null || reply.isEmpty()) return false;
+        int start = markupStart(reply, false, true);
+        if (start < 0) return false;
+        int closeEnd = reply.indexOf("</tool_call>", start);
+        if (closeEnd >= 0) {
+            return parse(reply.substring(0, closeEnd + "</tool_call>".length()), false) != null;
+        }
+        int fnClose = reply.indexOf("</function>", start);
+        if (fnClose >= 0) {
+            return parse(reply.substring(0, fnClose + "</function>".length()), false) != null;
+        }
+        return false;
+    }
 
     static String truncatedContent(String reply) {
         int start = markupStart(reply, true, false);

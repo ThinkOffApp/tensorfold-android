@@ -174,6 +174,40 @@ public final class ConnectToolsTest {
             new ConnectTools(body);
             throw new AssertionError("undeclared named choice accepted");
         } catch (IllegalArgumentException expected) {}
+        // Compact deterministic 48-tool prompt & early stop checks.
+        JSONArray many = new JSONArray();
+        for (int i = 0; i < 48; i++) {
+            many.put(new JSONObject().put("type", "function").put("function",
+                    new JSONObject().put("name", "tool_" + i)
+                            .put("description", "Do action " + i + " with coordinates and options.")
+                            .put("parameters", new JSONObject().put("type", "object")
+                                    .put("properties", new JSONObject()
+                                            .put("z", new JSONObject().put("type", "integer"))
+                                            .put("a", new JSONObject().put("type", "string")))
+                                    .put("required", new JSONArray().put("z")))));
+        }
+        ConnectTools tools48 = new ConnectTools(new JSONObject().put("tools", many));
+        JSONArray prep48 = tools48.prepare(new JSONArray().put(message("user").put("content", "Go.")), 3000);
+        String sys48 = prep48.getJSONObject(0).getString("content");
+        check(ChatContext.estimate(prep48.getJSONObject(0)) < 2500, "compact 48 tools < 2500 est tokens");
+        check(sys48.contains("<function=get_weather>"), "concrete XML example");
+        check(!sys48.contains("PARAM_NAME") && !sys48.contains("<function=NAME>"), "no placeholder example");
+        check(sys48.indexOf("a:string") > sys48.indexOf("z:integer*"), "required params sorted before optional");
+
+        ConnectTools oneTool = new ConnectTools(new JSONObject("""
+                {"tools":[{"type":"function","function":{"name":"find-2","description":"Find",
+                 "parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}]}"""));
+        check(oneTool.shouldStopEarly("<tool_call><function=find-2><parameter=path>a</parameter></function></tool_call>"),
+                "early stop on closed tool_call");
+        check(oneTool.shouldStopEarly("<tool_call><function=find-2><parameter=path>a</parameter></function>"),
+                "early stop on closed function");
+        check(!oneTool.shouldStopEarly("```xml\n<tool_call><function=find-2><parameter=path>a</parameter></function></tool_call>\n```"),
+                "no early stop on fenced example");
+        check(!oneTool.shouldStopEarly("<tool_call><function=find-2><parameter=path>a"),
+                "no early stop on incomplete call");
+        check(!oneTool.shouldStopEarly("<tool_call><function=find-2><parameter=path>doc </tool_call> end</parameter></function></tool_call>"),
+                "no early stop when closer appears inside value");
+
         System.out.println("ConnectToolsTest ok");
     }
 }
