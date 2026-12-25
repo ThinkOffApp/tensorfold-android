@@ -28,7 +28,7 @@ This unofficial Android research fork is based on ThinkOffApp/tensorfold-android
 
 ## Build from this fork
 
-Start in the repository root. Use JDK 21, Android SDK 36, NDK r27c and Zig 0.17.0. Set ANDROID_NDK_HOME and ZIG as described in the upstream README. On Linux set NDK_HOST_TAG=linux-x86_64. Use a dedicated, clean engine checkout for the overlay.
+Start in the repository root. Use JDK 21, Android SDK 36, NDK r27c and Zig 0.17.1. Set ANDROID_NDK_HOME and ZIG as described in the upstream README. On Linux set NDK_HOST_TAG=linux-x86_64. Use a dedicated, clean engine checkout for the overlay.
 
 ```sh
 git clone --branch android-0.6 https://github.com/ThinkOffApp/TensorFold.git ../s26-engine

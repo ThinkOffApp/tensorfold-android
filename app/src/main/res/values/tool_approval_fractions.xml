@@ -1,0 +1,4 @@
+<resources>
+    <fraction name="tool_approval_body_max_height">28%</fraction>
+    <fraction name="mcp_server_list_max_height">55%</fraction>
+</resources>

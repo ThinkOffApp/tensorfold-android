@@ -124,13 +124,13 @@ final class EngineSetup {
     // Canvas message failed with "Engine error" on the Fold8 (16 Dec 2026, CLI run with the same settings).
     // Since then the engine takes any limit up to the session (vk_android_chat.zig) and stops when the session is full.
     // 3072: Qwen4's Tetris in Exact mode was cut at 2048 inside its last touch handler (RedMagic, 22 Dec 2026).
-    static final int MAX_CTX = 16384, REPLY_ROOM = 2048, MAX_REPLY = 3072;
+    static final int MAX_CTX = 65536, REPLY_ROOM = 16384, MAX_REPLY = 16384;
     /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
-    private static final int PROMPT_CAP = 8192;
+    private static final int PROMPT_CAP = 49152;
 
-    /** Prompt tokens that fit next to a reply of this length (at most REPLY_ROOM counted); 64 spare for the template. */
+    /** Prompt tokens fit beside the reserved reply; keep 256 tokens for template expansion. */
     static int promptBudget(int replyTokens) {
-        return Math.min(PROMPT_CAP, MAX_CTX - Math.min(replyTokens, REPLY_ROOM)) - 64;
+        return Math.max(0, Math.min(PROMPT_CAP, MAX_CTX - Math.min(replyTokens, REPLY_ROOM)) - 256);
     }
 
     static boolean npuChipKnown() {
@@ -183,6 +183,7 @@ final class EngineSetup {
             Os.setenv("TF_LF_BETA", MODE_VALUES[mode(c)], true);
             Os.setenv("TF_VK_MAX_CTX", String.valueOf(MAX_CTX), true);
             Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens), true);
+            Os.setenv("TF_VK_ENABLE_THINKING", prefs(c).getBoolean("coder_mode", false) ? "1" : "0", true);
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
             Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
             // 512-token chunks (the engine's cap). S26 Ultra bench, engine 9e9809a24, 551-token prompt, three
@@ -215,7 +216,10 @@ final class EngineSetup {
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
             // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android
             // closed the app in the middle of a talk (16 Dec 2026, LOW_MEMORY).
-            cacheMb = expertBudget(cacheMb, sharedModel, cacheMb == 0 && !sharedModel ? automaticCacheMb(c) : 0);
+            int automatic = cacheMb == 0 && !sharedModel ? automaticCacheMb(c) : 0;
+            if (cacheMb == 0 && prefs(c).getBoolean("expert_cache_memory_saver", false) && automatic > 0)
+                automatic = Math.max(512, automatic - 1024);
+            cacheMb = expertBudget(cacheMb, sharedModel, automatic);
             if (cacheMb >= 256) Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
             else Os.unsetenv("TF_VK_CACHE_MB");
             // The NPU looks for its kernel library in the app's own native library folder first.

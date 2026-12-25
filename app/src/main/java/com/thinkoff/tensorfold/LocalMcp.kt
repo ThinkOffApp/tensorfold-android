@@ -51,8 +51,9 @@ class LocalMcp(override val url: String, private val ctx: Context) : McpLink {
     override fun invoke(op: Remote.Operation, args: String): String {
         if (moduleName == "local_mcp") {
             when (op.name) {
-                "describe_mcp_tool" -> return McpSuiteBridge.describeMcpTool(ctx, args)
-                "list_mcp_tools" -> return McpSuiteBridge.listMcpTools(ctx, args)
+                "list_servers" -> return McpSuiteBridge.listServers(ctx)
+                "list_tools" -> return McpSuiteBridge.listTools(ctx, args)
+                "search_tools" -> return McpSuiteBridge.searchTools(ctx, args)
             }
         }
         val current = list().single { it.name == op.name }

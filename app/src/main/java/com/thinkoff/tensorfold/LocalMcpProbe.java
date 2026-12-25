@@ -10,6 +10,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.LinkedHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -43,10 +44,10 @@ public final class LocalMcpProbe extends BroadcastReceiver {
                 "mcp-suite-probe").start();
     }
 
-    /** NewTermux install/start prerequisites for phone HTTP MCP servers. */
-    public static void runPhoneMcpDiag(Context context) {
+    /** NewTermux install/start prerequisites for local HTTP MCP servers. */
+    public static void runLocalMcpDiag(Context context) {
         final Context app = context.getApplicationContext();
-        new Thread(() -> writeProbe(app, "phone-mcp-diag.json", phoneMcpDiagJson(app)), "phone-mcp-diag").start();
+        new Thread(() -> writeProbe(app, "phone-mcp-diag.json", localMcpDiagJson(app)), "phone-mcp-diag").start();
     }
 
     static JSONObject probeJson(Context app) {
@@ -171,7 +172,7 @@ public final class LocalMcpProbe extends BroadcastReceiver {
         return link.invoke(execute, args.toString());
     }
 
-    static JSONObject phoneMcpDiagJson(Context app) {
+    static JSONObject localMcpDiagJson(Context app) {
         JSONObject out = new JSONObject();
         try {
             if ((app.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
@@ -200,7 +201,7 @@ public final class LocalMcpProbe extends BroadcastReceiver {
             }
             String raw = invokeExecute(link, execute, new JSONObject()
                 .put("command", "bash")
-                .put("args", new JSONArray().put("-lc").put(PhoneMcpServers.diagScript()))
+                .put("args", new JSONArray().put("-lc").put(LocalMcpServers.diagScript()))
                 .put("background", true)
                 .put("capture", true)
                 .put("timeout_ms", 120000));
@@ -237,52 +238,46 @@ public final class LocalMcpProbe extends BroadcastReceiver {
                 return out;
             }
             Activity activity = (Activity) context;
-            PhoneMcpServers.ensureCatalog(activity);
             McpSettings settings = new McpSettings(activity);
-            File dir = settings.dir;
-            File[] files = dir.listFiles();
             JSONArray servers = new JSONArray();
-            int listed = 0;
             int discovered = 0;
-            if (files != null) {
-                for (File file : files) {
-                    JSONObject row = new JSONObject();
-                    try {
-                        McpLink link = settings.load(file);
-                        String url = link.getUrl();
-                        row.put("url", url);
-                        row.put("display", McpConfig.display(url));
-                        listed++;
-                        List<Remote.Operation> ops = link.list();
-                        JSONArray names = new JSONArray();
-                        int cap = Math.min(ops.size(), 8);
-                        for (int i = 0; i < cap; i++) names.put(ops.get(i).getName());
-                        row.put("toolCount", ops.size());
-                        row.put("toolsSample", names);
-                        row.put("ok", ops.size() > 0);
-                        if (ops.size() > 0) discovered++;
-                    } catch (Exception e) {
-                        row.put("ok", false).put("error", e.toString());
-                    }
-                    servers.put(row);
+            settings.refreshSuiteBlocking();
+            McpSettings.Selected suite = McpSettings.selected;
+            LinkedHashMap<String, JSONObject> rows = new LinkedHashMap<>();
+            for (McpSettings.Binding binding : suite.bindings) {
+                JSONObject row = rows.get(binding.serverName);
+                if (row == null) {
+                    row = new JSONObject().put("name", binding.serverName).put("toolCount", 0)
+                            .put("toolsSample", new JSONArray()).put("ok", true);
+                    rows.put(binding.serverName, row);
                 }
+                row.put("toolCount", row.optInt("toolCount") + 1);
+                if (row.getJSONArray("toolsSample").length() < 8)
+                    row.getJSONArray("toolsSample").put(binding.operation.getName());
             }
+            for (JSONObject row : rows.values()) { servers.put(row); discovered++; }
             out.put("servers", servers);
-            out.put("savedCount", listed);
+            out.put("liveProviderCount", servers.length());
+            out.put("liveToolCount", suite.bindings.size());
             out.put("discoveredCount", discovered);
-            boolean builtinOk = false;
-            boolean newtermuxOk = false;
-            for (int i = 0; i < servers.length(); i++) {
-                JSONObject row = servers.getJSONObject(i);
-                if (!row.optBoolean("ok")) continue;
-                String display = row.optString("display", "");
-                int count = row.optInt("toolCount", 0);
-                if (display.contains("local_mcp.py") && count >= 3) builtinOk = true;
-                if (display.contains("newtermux_mcp.py") && count >= 1) newtermuxOk = true;
+            out.put("internalNewTermuxBridgeExposed", false);
+            McpLink local = McpLinks.open(McpConfig.BUILTIN_SPEC, "", activity);
+            JSONObject discovery = new JSONObject();
+            for (Remote.Operation op : local.list()) {
+                if ("list_servers".equals(op.getName()))
+                    discovery.put("list_servers", new JSONObject(local.invoke(op, "{}")));
+                else if ("list_tools".equals(op.getName()))
+                    discovery.put("list_tools", new JSONObject(local.invoke(op, "{}")));
+                else if ("search_tools".equals(op.getName()))
+                    discovery.put("search_tools", new JSONObject(local.invoke(op, "{\"name\":\"socket__*\"}")));
             }
-            out.put("builtinLocalOk", builtinOk);
-            out.put("builtinNewTermuxOk", newtermuxOk);
-            out.put("ok", listed >= 6 && builtinOk && newtermuxOk);
+            out.put("discoveryQueries", discovery);
+            out.put("discoveryQueriesOk", discovery.has("list_servers") && discovery.has("list_tools")
+                    && discovery.has("search_tools"));
+            JSONArray searches = discovery.optJSONObject("search_tools") == null ? new JSONArray()
+                    : discovery.getJSONObject("search_tools").optJSONArray("tools");
+            out.put("socketSearchCount", searches == null ? 0 : searches.length());
+            out.put("ok", discovery.has("list_servers") && discovery.has("list_tools") && discovery.has("search_tools"));
         } catch (Exception e) {
             Log.w(TAG, "suite probe failed", e);
             try {

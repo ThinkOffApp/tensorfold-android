@@ -15,6 +15,8 @@ public class AgentRpcTest {
         AgentRpc rpc=new AgentRpc(body);
         assertEquals(CalloTurn.MAIN,rpc.policy());
         assertTrue(rpc.messages.getJSONObject(0).has("lab_tools"));
+        assertEquals(2,rpc.tools.length());
+        assertEquals(1,rpc.clientTools.length());
         assertEquals(0,rpc.calls(CALL,true).getJSONObject(0).getInt("index"));
         JSONArray calls=rpc.calls(CALL,false);
         assertFalse(calls.getJSONObject(0).has("index"));
@@ -27,6 +29,22 @@ public class AgentRpcTest {
         assertEquals(3,follow.messages.getJSONObject(1).getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getJSONObject("arguments").getInt("limit"));
         body.getJSONArray("messages").getJSONObject(2).put("tool_call_id","wrong");
         try{new AgentRpc(body);fail();}catch(IllegalArgumentException expected){}
+    }
+    @Test public void discoveryIsInternalAndRealCallKeepsClientName()throws Exception{
+        AgentRpc rpc=new AgentRpc(request());
+        String discover="<tool_call><function=list_tools></function></tool_call>";
+        JSONArray internal=rpc.calls(discover,false);
+        assertTrue(rpc.internalDiscovery(internal));
+        assertTrue(rpc.runDiscovery("list_tools",new JSONObject()).contains("test-1"));
+        JSONArray actual=rpc.calls(CALL,false);
+        assertFalse(rpc.internalDiscovery(actual));
+        assertEquals("test-1",actual.getJSONObject(0).getJSONObject("function").getString("name"));
+    }
+    @Test public void reasoningBeforeToolCallDoesNotHideCall()throws Exception{
+        AgentRpc rpc=new AgentRpc(request());
+        JSONArray calls=rpc.calls("<think>Inspecting the request and choosing the test tool.</think>"+CALL,false);
+        assertNotNull(calls);
+        assertEquals("test-1",calls.getJSONObject(0).getJSONObject("function").getString("name"));
     }
     @Test public void rejectUnsafe()throws Exception{
         AgentRpc rpc=new AgentRpc(request());

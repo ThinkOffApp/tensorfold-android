@@ -35,7 +35,7 @@ final class ConnectServer {
         return m == ModelSpec.QWEN4 ? QWEN4_ID : m.id;
     }
     /** A caller may ask for replies up to the engine's limit; the prompt is fitted next to it (EngineSetup). */
-    static final int DEFAULT_REPLY_TOKENS = 768, MAX_REPLY_TOKENS = EngineSetup.REPLY_ROOM;
+    static final int DEFAULT_REPLY_TOKENS = EngineSetup.MAX_REPLY, MAX_REPLY_TOKENS = EngineSetup.MAX_REPLY;
     private static final String TAG = "TFConnect";
 
     private final Context app;
@@ -311,7 +311,25 @@ final class ConnectServer {
                 ran=true;
             }else{
                 try(CalloTurn.Agent lease=qwen?new CalloTurn.Agent(app,sent.toString()):null){
-                    ran=EngineBridge.tryGenerate(model,sent.toString(),setup,sink);
+                    for(int discovery=0;discovery<=4;discovery++){
+                        text.setLength(0);pieces[0]=0;firstPieceNs[0]=0;
+                        ran=EngineBridge.tryGenerate(model,sent.toString(),setup,sink);
+                        if(!ran)break;
+                        JSONArray generated=rpc.calls(text.toString(),false);
+                        if(!rpc.internalDiscovery(generated))break;
+                        JSONObject call=generated.getJSONObject(0);
+                        String toolName=call.getJSONObject("function").getString("name");
+                        JSONObject args=new JSONObject(call.getJSONObject("function").getString("arguments"));
+                        String result=rpc.runDiscovery(toolName,args);
+                        String reasoning=Thoughts.reasoning(text.toString());
+                        JSONObject assistantTurn=new JSONObject().put("role","assistant").put("content","").put("tool_calls",generated);
+                        if(!reasoning.isEmpty())assistantTurn.put("reasoning_content",reasoning);
+                        sent.put(assistantTurn);
+                        sent.put(new JSONObject().put("role","tool").put("tool_call_id",call.getString("id")).put("content",result));
+                        sent=ChatContext.fit(sent,room);
+                        if(buffered&&sent.length()>0)sent.getJSONObject(0).put("lab_tools",rpc.tools);
+                        if(discovery==4){text.setLength(0);text.append("Tool discovery limit reached. Please use the discovered tool or ask a narrower question.");pieces[0]=0;}
+                    }
                 }
             }
         } catch (Exception | LinkageError e) {

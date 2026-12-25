@@ -22,7 +22,7 @@ pub fn renderMode(a: std.mem.Allocator, io: std.Io, dir: []const u8, json: []con
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const temp = arena.allocator();
-    const messages = try std.json.parseFromSlice(std.json.Value, temp, json, .{ .allocate = .alloc_always });
+    var messages = try std.json.parseFromSlice(std.json.Value, temp, json, .{ .allocate = .alloc_always });
     if (messages.value != .array) return error.InvalidChatMessages;
     const text = blk: {
         for ([_][]const u8{ "chat_template.jinja", "tokenizer-compat/chat_template.jinja" }) |name| {
@@ -44,6 +44,17 @@ pub fn renderMode(a: std.mem.Allocator, io: std.Io, dir: []const u8, json: []con
     if (std.mem.indexOf(u8, text, "Thinking effort level") != null)
         try context.put(temp, "reasoning_effort", .{ .string = "none" });
     var tools: std.json.Value = .null;
+    // Qwen4 reasoning is kept separate in app history. Reconstruct its explicit control-token frame only
+    // at prompt rendering so reasoning can never be replayed as ordinary assistant prose.
+    for (messages.value.array.items) |*message| {
+        if (message.* != .object or !std.mem.eql(u8, message.object.get("role").?.string, "assistant")) continue;
+        const reasoning = message.object.get("reasoning_content") orelse continue;
+        if (reasoning != .string or reasoning.string.len == 0) continue;
+        const content = message.object.get("content") orelse .{ .string = "" };
+        if (content != .string) continue;
+        const marked = try std.fmt.allocPrint(temp, "<think>{s}</think>{s}", .{ reasoning.string, content.string });
+        try message.object.put(temp, "content", .{ .string = marked });
+    }
     if (messages.value.array.items.len > 0) {
         const first = messages.value.array.items[0];
         if (first == .object) tools = first.object.get("lab_tools") orelse .null;

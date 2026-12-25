@@ -34,6 +34,7 @@ public class McpConfigTest {
         Assert.assertTrue(entries.get(0).isStdio() || entries.get(1).isStdio());
         boolean sawHttp = false;
         for (McpConfig.Entry e : entries) {
+            Assert.assertTrue(e.getName().matches("[a-z0-9]+"));
             if (!e.isStdio()) {
                 sawHttp = true;
                 Assert.assertEquals("abc", e.getToken());
@@ -41,6 +42,12 @@ public class McpConfigTest {
             Assert.assertEquals("get_current_time", e.getEnableTool());
         }
         Assert.assertTrue(sawHttp);
+    }
+
+    @Test public void serverNamesAreCanonicalAndRestricted() {
+        Assert.assertEquals("mcpserver2", McpConfig.validatedName("McpServer2"));
+        try { McpConfig.validatedName("my-server"); Assert.fail("special characters must be rejected"); }
+        catch (IllegalArgumentException expected) { }
     }
 
     @Test public void legacyUrlAliasesStillOpenBuiltin() {

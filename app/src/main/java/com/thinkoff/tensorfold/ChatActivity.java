@@ -826,7 +826,7 @@ public final class ChatActivity extends Activity implements FaceStage {
      * 678, 892, exactly 1024 and more than 1024 tokens, and a tap game on the Mac took 1446. 2048 was not enough
      * either when the model thought out loud first: a fireworks page was cut off at 2048 (S26, 14 Dec 2026).
      */
-    static final int CHAT_REPLY_TOKENS = 768, CANVAS_REPLY_TOKENS = EngineSetup.MAX_REPLY;
+    static final int CHAT_REPLY_TOKENS = EngineSetup.MAX_REPLY, CANVAS_REPLY_TOKENS = EngineSetup.MAX_REPLY;
 
     private void applyEngineEnv(boolean fastMode) {
         EngineSetup.apply(this, fastMode, canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS);
@@ -848,6 +848,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
+        ServerMode.ensureStarted(this);
         Intent launch = getIntent();
         if (launch != null && LocalMcpProbe.ACTION.equals(launch.getAction())) {
             LocalMcpProbe.runProbe(this);
@@ -856,7 +857,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         } else if (launch != null && LocalMcpProbe.SUITE_ACTION.equals(launch.getAction())) {
             LocalMcpProbe.runSuiteProbe(this);
         } else if (launch != null && LocalMcpProbe.PHONE_MCP_DIAG_ACTION.equals(launch.getAction())) {
-            LocalMcpProbe.runPhoneMcpDiag(this);
+            LocalMcpProbe.runLocalMcpDiag(this);
         }
         EngineBridge.redirectStderrForDebug(this);
         McpSettings.consumeBootstrap(this);
@@ -1112,7 +1113,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         showUnfinishedDriverTest();
         showEngineStartCrash();
         simulatorGame(getIntent());
-        handleMcpApprovalIntent(getIntent());
+        handleToolApprovalIntent(getIntent());
         roomsLink(getIntent());
         watchOffline();
         watchThermal();
@@ -1142,10 +1143,10 @@ public final class ChatActivity extends Activity implements FaceStage {
             return;
         }
         if (intent != null && LocalMcpProbe.PHONE_MCP_DIAG_ACTION.equals(intent.getAction())) {
-            LocalMcpProbe.runPhoneMcpDiag(this);
+            LocalMcpProbe.runLocalMcpDiag(this);
             return;
         }
-        if (handleMcpApprovalIntent(intent)) return;
+        if (handleToolApprovalIntent(intent)) return;
         if (Outlook.handleIntent(this, intent)) return;
         roomsLink(intent);
     }
@@ -2528,7 +2529,11 @@ public final class ChatActivity extends Activity implements FaceStage {
                     msg.setText(err);
                 }
             } else {
-                msg.setText(err);
+                EngineBridge.reportLoadFailure();
+                String loadError = EngineBridge.loadError();
+                msg.setText("Native engine unavailable"
+                        + (loadError == null ? "" : ":\n" + loadError)
+                        + "\n\nModel check: " + err);
                 TextView retry = new TextView(this);
                 retry.setText("Retry Check");
                 retry.setTextSize(13);
@@ -2545,7 +2550,10 @@ public final class ChatActivity extends Activity implements FaceStage {
             cardLp.bottomMargin = dp(12);
             errorCardContainer.addView(card, cardLp);
 
-            setStatus(canDownload ? "Model not downloaded yet" : "Engine library unavailable", canDownload ? HOTPINK : DOT_ERROR, false);
+            String loadError = EngineBridge.loadError();
+            setStatus(canDownload ? "Model not downloaded yet"
+                    : (loadError == null ? "Engine library unavailable" : loadError),
+                    canDownload ? HOTPINK : DOT_ERROR, false);
             return false;
         }
         setStatus("Ready · " + modeLabel() + " · on-device", DOT_READY, false);
@@ -4022,6 +4030,18 @@ public final class ChatActivity extends Activity implements FaceStage {
     /** The words of this turn's "search Gmail for ..." when the app runs the search itself. */
     private String gmailWords;
 
+    private JSONObject historyAssistant(String reply, boolean thinking) throws JSONException {
+        JSONObject message = new JSONObject().put("role", "assistant");
+        String reasoning = thinking ? Thoughts.reasoning(reply) : "";
+        if (!reasoning.isEmpty()) {
+            message.put("content", Thoughts.answerContent(reply));
+            message.put("reasoning_content", reasoning);
+        } else {
+            message.put("content", reply);
+        }
+        return message;
+    }
+
     /**
      * One model turn on the history. With tools on, a reply that calls a tool runs it, and a lookup (the notes)
      * starts one more turn so the model can answer from the result; at most two such turns follow a question.
@@ -4183,7 +4203,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         uiHandler.postDelayed(elapsedTicker, 300);
 
         final String modelPath = ModelSpec.current(this).path(this);
-        final boolean mayThink = !ModelSpec.current(this).isQwen4();   // see Thoughts
+        // Qwen4 coder mode deliberately shows its reasoning, but it must still be split from assistant content
+        // before history is sent back. Otherwise the visible <think> trace becomes ordinary assistant prose.
+        final boolean mayThink = !ModelSpec.current(this).isQwen4()
+                || getPreferences(0).getBoolean("coder_mode", false);   // see Thoughts
 
         worker.execute(() -> {
             EngineBridge.bind(signal);
@@ -4246,7 +4269,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                     // Thoughts written in front of the answer ("The user just said hello...") are neither shown nor
                     // spoken (a tester on the S26, 19 Dec 2026).
                     String seen = mayThink ? Thoughts.answer(text, false) : text;
-                    String shown = (tools || mcpActive) ? Musing.strip(AgentTools.visible(seen)) : seen;
+                    String shown = getPreferences(0).getBoolean("coder_mode", false) && mayThink ? text
+                            : (tools || mcpActive) ? Musing.strip(AgentTools.visible(seen)) : seen;
                     // The model answered with strokes anyway: it is a drawing, drawn on the Canvas, never read out.
                     if (sketchWhat == null && !turnPhone && Sketch.looksLikeDrawing(text)) {
                         sketchWhat = turnSketchBefore != null ? turnSketchBefore : "the drawing";
@@ -4346,13 +4370,12 @@ public final class ChatActivity extends Activity implements FaceStage {
                 });
             } catch (Throwable e) {
                 if(signal.is_set())return;
+                android.util.Log.e("TensorFold", "generation failed", e);
                 onUi(() -> {
                     if(signal.is_set())return;
                     settleText();
                     String detail = e.getMessage();
-                    String shown = detail != null && detail.contains("generation failed")
-                            ? "The prompt is too long for the on-device model. Start a new chat or turn off MCP servers you are not using."
-                            : "Engine error: " + detail;
+                    String shown = detail == null ? e.toString() : detail;
                     reply.body.setTextColor(DOT_ERROR);
                     reply.body.setTypeface(null, Typeface.NORMAL);
                     reply.body.setText(shown);
@@ -4393,7 +4416,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                         AgentTools.Parsed parsed = (tools || mcpActive) && !stoppedByUser ? AgentTools.parse(seen) : null;
                         boolean remoteCall = mcpActive && parsed != null && !parsed.calls.isEmpty()
                                 && McpSettings.matchesToolCall(enabledMcp, parsed.calls.get(0).name);
-                        String display = tools ? Musing.orWhole(AgentTools.visible(seen)) : seen;
+                        String display = getPreferences(0).getBoolean("coder_mode", false) && mayThink ? fullReply
+                                : tools ? Musing.orWhole(AgentTools.visible(seen)) : seen;
                         // What the voice has already begun to read, the thinking included.
                         final String told = mayThink && tools ? AgentTools.visible(spoken) : null;
                         if (display.isEmpty() && tools) display = "…";
@@ -4412,7 +4436,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 // chat template writes past tool calls the same way). Its prompt plus this reply is what
                                 // the engine has read, and it reuses that next run only if the chat starts with exactly
                                 // those tokens; a call rebuilt from its parts did not match (Fold8, 21 Dec 2026).
-                                history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
+                                history.put(historyAssistant(fullReply, getPreferences(0).getBoolean("coder_mode", false) && mayThink));
                                 StringBuilder lines = new StringBuilder(parsed.text);
                                 StringBuilder said = new StringBuilder(told == null ? parsed.text : told);
                                 boolean repeated = false, ranHere = false;
@@ -4476,7 +4500,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 reply.body.setText(styled(display));
                                 spoken = said.toString();
                             } else {
-                                history.put(new JSONObject().put("role", "assistant").put("content", fullReply));
+                                history.put(historyAssistant(fullReply, getPreferences(0).getBoolean("coder_mode", false) && mayThink));
                                 if (tools) spoken = Musing.strip(told != null ? told : parsed == null ? AgentTools.visible(fullReply) : parsed.text, true);
                                 if (parsed != null && depth < 2 && askedTool != null && chainCalls.isEmpty()) {
                                     android.util.Log.i("TensorFold", "reply without the " + askedTool + " call: " + BridgesCore.markupShape(fullReply));
@@ -4875,38 +4899,42 @@ public final class ChatActivity extends Activity implements FaceStage {
         final String toolName=op.getName();
         final McpSettings.Binding mcpBinding=binding;
         Runnable runApproved=()->runMcpInvoke(reply,turn,depth,c,mcpBinding,callArgs,end);
+        if(McpSettings.isToolDenied(this,serverUrl,toolName)){
+            end.accept("MCP call denied by a saved tool permission rule.");
+            return;
+        }
         if(McpSettings.isAutoApproved(this,serverUrl,toolName)){
             runApproved.run();
             return;
         }
-        showMcpApprovalCard(reply,serverUrl,toolName,callArgs,runApproved,()->end.accept("MCP call denied."));
+        showToolApprovalCard(reply,serverUrl,toolName,callArgs,runApproved,()->end.accept("MCP call denied."));
     }
 
-    private static final class PendingMcpApproval {
+    private static final class PendingToolApproval {
         final int token;
         final long shownAt;
-        final McpApproval.Prompt prompt;
+        final ToolApproval.Prompt prompt;
         final Runnable allow;
         final Runnable deny;
         View card;
         android.app.Dialog confirm;
         long confirmShownAt;
         long notifShownAt;
-        PendingMcpApproval(int token,long shownAt,McpApproval.Prompt prompt,Runnable allow,Runnable deny){
+        PendingToolApproval(int token,long shownAt,ToolApproval.Prompt prompt,Runnable allow,Runnable deny){
             this.token=token;this.shownAt=shownAt;this.prompt=prompt;this.allow=allow;this.deny=deny;
         }
     }
-    private PendingMcpApproval pendingMcpApproval;
-    private int mcpApprovalSeq;
+    private PendingToolApproval pendingToolApproval;
+    private int toolApprovalSeq;
 
-    private void showMcpApprovalCard(AssistantBubble reply,String server,String tool,String args,Runnable allow,Runnable deny){
-        dismissMcpApprovalCard();
-        final int token=++mcpApprovalSeq;
+    private void showToolApprovalCard(AssistantBubble reply,String server,String tool,String args,Runnable allow,Runnable deny){
+        dismissToolApprovalCard();
+        final int token=++toolApprovalSeq;
         final long shownAt=android.os.SystemClock.elapsedRealtime();
-        McpApproval.Prompt prompt=new McpApproval.Prompt(server,tool,args);
-        pendingMcpApproval=new PendingMcpApproval(token,shownAt,prompt,allow,deny);
+        ToolApproval.Prompt prompt=new ToolApproval.Prompt(server,tool,args);
+        pendingToolApproval=new PendingToolApproval(token,shownAt,prompt,allow,deny);
         setStatus("Waiting for MCP approval…",MAGENTA,true);
-        View box=McpApproval.card(this,prompt,null,(choice,clickAt)->chooseMcpApproval(token,choice,clickAt,false));
+        View box=ToolApproval.card(this,prompt,null,(choice,clickAt)->chooseToolApproval(token,choice,clickAt,false));
         // The reply bubble wraps its text. A tool call leaves only "…", so a
         // match-parent approval card would collapse to that width and hide the actions.
         widenBubbleForApproval(reply);
@@ -4914,9 +4942,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                 LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);
         boxLp.topMargin=dp(8);
         reply.card.addView(box,boxLp);
-        pendingMcpApproval.card=box;
+        pendingToolApproval.card=box;
         scrollToBottom(true);
-        if(!hasWindowFocus())showMcpApprovalNotificationIfNeeded();
+        if(!hasWindowFocus())showToolApprovalNotificationIfNeeded();
     }
 
     private void widenBubbleForApproval(AssistantBubble reply){
@@ -4932,70 +4960,86 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
     }
 
-    private boolean handleMcpApprovalIntent(Intent intent){
-        if(intent==null||!McpApproval.ACTION.equals(intent.getAction()))return false;
-        int token=intent.getIntExtra(McpApproval.EXTRA_TOKEN,-1);
-        String choice=intent.getStringExtra(McpApproval.EXTRA_CHOICE);
+    private boolean handleToolApprovalIntent(Intent intent){
+        if(intent==null||!ToolApproval.ACTION.equals(intent.getAction()))return false;
+        int token=intent.getIntExtra(ToolApproval.EXTRA_TOKEN,-1);
+        String choice=intent.getStringExtra(ToolApproval.EXTRA_CHOICE);
         intent.setAction(null);
-        if(choice==null||pendingMcpApproval==null||pendingMcpApproval.token!=token)return true;
-        chooseMcpApproval(token,choice,android.os.SystemClock.elapsedRealtime(),false,true);
+        if(choice==null||pendingToolApproval==null||pendingToolApproval.token!=token)return true;
+        chooseToolApproval(token,choice,android.os.SystemClock.elapsedRealtime(),false,true);
         return true;
     }
 
-    private void chooseMcpApproval(int token,String choice,long clickAt,boolean fromConfirm){
-        chooseMcpApproval(token,choice,clickAt,fromConfirm,false);
+    private void chooseToolApproval(int token,String choice,long clickAt,boolean fromConfirm){
+        chooseToolApproval(token,choice,clickAt,fromConfirm,false);
     }
 
-    private void chooseMcpApproval(int token,String choice,long clickAt,boolean fromConfirm,boolean fromNotification){
-        PendingMcpApproval pending=pendingMcpApproval;
+    private void chooseToolApproval(int token,String choice,long clickAt,boolean fromConfirm,boolean fromNotification){
+        PendingToolApproval pending=pendingToolApproval;
         if(pending==null||pending.token!=token)return;
         long shown=fromConfirm?pending.confirmShownAt
             :fromNotification&&pending.notifShownAt!=0?pending.notifShownAt:pending.shownAt;
-        if(McpApproval.probablyAccidental(shown,clickAt)){
+        if(ToolApproval.probablyAccidental(shown,clickAt)){
             if(fromConfirm)return; // same 500 ms cooldown: ignore the early confirm tap
             if(pending.confirm!=null&&pending.confirm.isShowing())return;
             pending.confirmShownAt=android.os.SystemClock.elapsedRealtime();
-            pending.confirm=McpApproval.confirm(this,pending.prompt,
-                (next,at)->chooseMcpApproval(token,next,at,true));
+            pending.confirm=ToolApproval.confirm(this,pending.prompt,
+                (next,at)->chooseToolApproval(token,next,at,true));
             return;
         }
-        finishMcpApproval(token,choice);
+        finishToolApproval(token,choice);
     }
 
-    private void finishMcpApproval(int token,String choice){
-        PendingMcpApproval pending=pendingMcpApproval;
+    private void finishToolApproval(int token,String choice){
+        PendingToolApproval pending=pendingToolApproval;
         if(pending==null||pending.token!=token)return;
-        pendingMcpApproval=null;
+        pendingToolApproval=null;
         if(pending.confirm!=null)pending.confirm.dismiss();
-        dismissMcpApprovalCard(pending);
-        McpApproval.cancel(this);
-        if(McpApproval.CHOICE_DENY.equals(choice)){
-            McpSettings.denyTool(this,pending.prompt.server,pending.prompt.tool);
+        dismissToolApprovalCard(pending);
+        ToolApproval.cancel(this);
+        if(ToolApproval.CHOICE_DENY.equals(choice)){
             pending.deny.run();
             return;
         }
-        if(McpApproval.CHOICE_ALWAYS.equals(choice))
+        if(ToolApproval.CHOICE_ALWAYS.equals(choice)||ToolApproval.CHOICE_ALWAYS_TOOL.equals(choice))
             McpSettings.grantAutoApprove(this,pending.prompt.server,pending.prompt.tool);
+        else if(ToolApproval.CHOICE_ALWAYS_PROVIDER.equals(choice))
+            McpSettings.grantProviderAutoApprove(this,pending.prompt.server);
+        else if(ToolApproval.CHOICE_ALWAYS_ALL.equals(choice))
+            McpSettings.grantAllAutoApprove(this);
+        else if(ToolApproval.CHOICE_DENY_TOOL.equals(choice)){
+            McpSettings.denyTool(this,pending.prompt.server,pending.prompt.tool);
+            pending.deny.run();
+            return;
+        } else if(ToolApproval.CHOICE_DENY_PROVIDER.equals(choice)){
+            McpSettings.denyProvider(this,pending.prompt.server);
+            pending.deny.run();
+            return;
+        } else if(ToolApproval.CHOICE_DENY_ALL.equals(choice)){
+            McpSettings.denyAll(this);
+            pending.deny.run();
+            return;
+        }
         pending.allow.run();
     }
 
-    private void showMcpApprovalNotificationIfNeeded(){
-        PendingMcpApproval pending=pendingMcpApproval;
+    private void showToolApprovalNotificationIfNeeded(){
+        PendingToolApproval pending=pendingToolApproval;
         if(pending==null)return;
-        if(McpApproval.post(this,pending.token,pending.prompt))
+        if(ToolApproval.post(this,pending.token,pending.prompt))
             pending.notifShownAt=android.os.SystemClock.elapsedRealtime();
     }
 
-    private void dismissMcpApprovalCard(){
-        if(pendingMcpApproval!=null){
-            if(pendingMcpApproval.confirm!=null)pendingMcpApproval.confirm.dismiss();
-            dismissMcpApprovalCard(pendingMcpApproval);
+    private void dismissToolApprovalCard(){
+        if(pendingToolApproval!=null){
+            if(pendingToolApproval.confirm!=null)pendingToolApproval.confirm.dismiss();
+            dismissToolApprovalCard(pendingToolApproval);
         }
-        pendingMcpApproval=null;
-        McpApproval.cancel(this);
+        pendingToolApproval=null;
+        ToolApproval.cancel(this);
     }
 
-    private void dismissMcpApprovalCard(PendingMcpApproval pending){
+    private void dismissToolApprovalCard(PendingToolApproval pending){
         if(pending!=null&&pending.card!=null&&pending.card.getParent() instanceof android.view.ViewGroup)
             ((android.view.ViewGroup)pending.card.getParent()).removeView(pending.card);
     }
@@ -5792,6 +5836,11 @@ public final class ChatActivity extends Activity implements FaceStage {
                 "Faster replies with a possible loss of accuracy.",
                 fastModeOn(), true);
 
+        final android.widget.Switch coderBox = addSettingsSwitchRow(modelCard,
+                "Coder mode",
+                "Enables Qwen4 thinking for coding tasks and shows the reasoning in chat.",
+                getPreferences(0).getBoolean("coder_mode", false), true);
+
         final android.widget.Switch packBox = addSettingsSwitchRow(tuning,
                 "Packed experts",
                 "10.4 GB contiguous file for faster Fast Mode (needs 12 GB free; off deletes it)",
@@ -5830,6 +5879,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         cacheRow.addView(cacheText);
         cacheRow.addView(cacheEdit);
         tuning.addView(cacheRow);
+        final android.widget.Switch memorySaverBox = addSettingsSwitchRow(tuning,
+                "Memory Saver",
+                "In Auto mode, keep about 1 GiB fewer experts cached (minimum 512 MiB).",
+                getPreferences(0).getBoolean("expert_cache_memory_saver", false), true);
         fields.addView(modelCard);
 
         // ── SECTION 2: CAPABILITIES & CONNECT ────────────────────────────────
@@ -5839,7 +5892,18 @@ public final class ChatActivity extends Activity implements FaceStage {
         LinearLayout mcpRow = addSettingsActionRow(capCard, "MCP servers",
                 "Add a server or enable a tool for new chats. Works independently of Phone tools.",
                 "Manage", LAVENDER, false);
-        mcpRow.setOnClickListener(v -> new McpSettings(this).show(dialog));
+        View.OnClickListener openMcp = v -> new McpSettings(this).show(dialog);
+        mcpRow.setClickable(true);
+        mcpRow.setFocusable(true);
+        mcpRow.setOnClickListener(openMcp);
+        // Keep the title, summary, and Manage affordance tappable too. Some Android skins dispatch
+        // the hit to a child view instead of the custom row container.
+        for (int i = 0; i < mcpRow.getChildCount(); i++) {
+            View child = mcpRow.getChildAt(i);
+            child.setClickable(true);
+            child.setFocusable(true);
+            child.setOnClickListener(openMcp);
+        }
         final android.widget.Switch toolsBox = addSettingsSwitchRow(capCard,
                 "Phone tools",
                 "Timer, alarm, calendar, messages, notes (confirmed in each app; ~140 prompt tokens)",
@@ -6421,6 +6485,9 @@ public final class ChatActivity extends Activity implements FaceStage {
             // The model's tool list names web_search only while a key is saved.
             chatChanged |= hadWebKey != (WebSearch.key(this) != null) && toolsBox.isChecked();
             boolean cacheChanged = cacheMb != prev.getInt("expert_cache_mb", 0);
+            boolean memorySaverChanged = memorySaverBox.isChecked()
+                    != prev.getBoolean("expert_cache_memory_saver", false);
+            boolean coderChanged = coderBox.isChecked() != prev.getBoolean("coder_mode", false);
             getPreferences(0).edit()
                     .putBoolean(CalloTurn.PREF, calloBox.isChecked())
                     .putBoolean(CalloTurn.REASON, reasonBox.isChecked())
@@ -6428,7 +6495,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                     .putString("system_text", system.getText().toString())
                     .putInt("voice_silence_ms", ms)
                     .putBoolean("fast_mode_q2", fastMode)
+                    .putBoolean("coder_mode", coderBox.isChecked())
                     .putInt("expert_cache_mb", cacheMb)
+                    .putBoolean("expert_cache_memory_saver", memorySaverBox.isChecked())
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
                     .apply();
             voice.silenceMillis(ms);
@@ -6479,7 +6548,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (faceToFace != null) faceToFace.refresh();
             if (welcomeSpec != null) welcomeSpec.setText(welcomeSpecText());
             // A new cache size keeps the chat: the engine reloads with it on the next turn.
-            if (cacheChanged && !chatChanged) applyEngineEnv(fastMode);
+            if ((cacheChanged || memorySaverChanged || coderChanged) && !chatChanged) applyEngineEnv(fastMode);
             if (chatChanged) {
                 applyEngineEnv(fastMode);
                 clearChat();
@@ -6531,7 +6600,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         Premium.start(this);
         PhoneControl.chatShown();
         if (voice != null) voice.foreground();
-        if (pendingMcpApproval != null) McpApproval.cancel(this);
+        if (pendingToolApproval != null) ToolApproval.cancel(this);
         NewTermuxSetup.onResume(this);
         if (!busy && messages.getChildCount() == 0) {
             refreshModelCheck();
@@ -6543,7 +6612,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     public void onPause() {
         if (voice != null) voice.background();
         if (canvasWebView != null) canvasWebView.onPause();
-        showMcpApprovalNotificationIfNeeded();
+        showToolApprovalNotificationIfNeeded();
         super.onPause();
     }
 

@@ -10,7 +10,7 @@ pub const State = struct {
     bank: u32 = 0,
     mtp: u32 = 0,
     tail: [2]u32 = undefined,
-    ids: [4096]u32 = undefined,
+    ids: [65536]u32 = undefined,
     len: u32 = 0,
 
     pub fn free(self: *State) void {

@@ -1,16 +1,19 @@
-# 16k session profile (S26 lab experiment)
+# 64k session profile (S26 lab experiment)
 
-`EngineSetup.MAX_CTX` raised from **4096** to **16384**; `PROMPT_CAP` from **1792** to **8192**. The engine still exposes `TF_VK_MAX_CTX`; hard prefill cap is **session − 256** tokens ( **16128** at 16k).
+`EngineSetup.MAX_CTX` is **65536**, `PROMPT_CAP` is **49152**, and chat/Connect replies default to **16384**. Java budgets at most 48896 prompt tokens with the full reply reserve and a 256-token template margin. Native `TF_VK_MAX_CTX`, reply validation, and prefix token tracking support 65536. This source profile still needs an Android build and device runtime validation.
 
-## App-side budgets (typical chat, 768 reply tokens)
+## App-side budgets (16k reply reserve)
 
-| | 4k (Beta 35 ship) | 16k (this experiment) |
+| | 4k (old profile) | 16k (intermediate profile) | 64k (current source) |
 |--|-------------------|------------------------|
-| Session | 4096 | 16384 |
-| `promptBudget(768)` | ~1728 | ~8152 |
-| MCP `lab_tools` + history planning | tight | much larger |
+| Session | 4096 | 16384 | 65536 |
+| Prompt cap | 1792 | 8192 | 49152 |
+| `promptBudget(16384)` | ~1728 | ~8152 | 48896 |
+| MCP prompt schemas | Full fitted list | Full fitted list | Two discovery tools, then lazy results |
 
-**Risk:** KV and activation memory scale with session length. At 4096, S26 PSS was already ~5.4 GB with Qwen4; 16k may OOM or slow prefill — measure before shipping.
+**Memory estimate:** Qwen4’s sparse-attention KV allocation grows by roughly 1.03 GiB from 16k to 64k, before transient prefill buffers. Auto expert caching is unchanged by default. Memory Saver reduces the automatic expert budget by 1024 MiB, floored at 512 MiB; an explicit cache value overrides it. Measure PSS and prefill on each target device before shipping.
+
+**History fitting:** `ChatContext.keepFrom` keeps complete recent turns, targets 60% of the prompt budget to avoid sliding one turn per request, and preserves the system message. It does not summarize. ConnectServer trims whole turns through `ChatContext.fit`. Keep these policies unchanged as context grows.
 
 ## Reproduce on device
 
@@ -26,14 +29,17 @@ adb $ADB logcat -d -s TensorFold | tail -20
 
 Look for `prompt:` lines in logcat and **TOTAL PSS** in `dumpsys meminfo`. Engine stderr (`run-as` `cache/engine-stderr.log`) should **not** show `PromptTooLong` on a new chat with full MCP suite.
 
-## S26 snapshot (2026-12-25, githubDebug after install)
+## Historical 4k snapshot (2026-12-24, githubDebug)
 
 | Phase | TOTAL PSS |
 |-------|-----------|
 | App open, model not yet loaded | ~78 MB |
-| After prior 4k sessions (logcat) | GPU check + reply ~386 tok at 6.7 tok/s |
+| Engine ready | `max_ctx=4096` |
+| Tool listing failure | `PromptTooLong` with 59 schemas fitted (about 7864 estimated tokens reserved) |
 
-MCP suite probe (`MCP_SUITE_PROBE`) still reports all six servers OK. **Full 16k Qwen4 prefill PSS** needs one new chat turn after this build; compare `dumpsys meminfo` before/after first reply and watch for OOM in `engine-stderr.log`.
+That APK was assembled with `--skip-native`, so it retained the old 4k native library and the engine also capped `TF_VK_MAX_CTX` at 4096. The historical full-schema prompt failed with `PromptTooLong`; lazy discovery now removes that catalog cost from initial prefill. The current checkout still needs a native build and 64k device profile; do not treat a `--skip-native` install as a 64k test.
+
+After building from the pinned engine checkout, install the APK and confirm `VK_ENGINE_READY ... max_ctx=65536` in `engine-stderr.log` before measuring memory or tool discovery. Exercise a long coding request through both chat and ConnectServer, check a 16k reply budget, and inspect PSS/prefill latency.
 
 ## Rollback
 

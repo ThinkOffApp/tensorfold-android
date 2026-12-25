@@ -74,8 +74,17 @@ final class ServerMode {
 
     static void setOn(Context c, boolean on) {
         prefs(c).edit().putBoolean("on", on).apply();
-        Intent i = new Intent(c, ServerModeService.class).setAction(on ? ACTION_START : ACTION_STOP);
-        if (on && Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+        startService(c, on);
+    }
+
+    /** Restore the foreground listener after Android or a package update stopped the process. */
+    static void ensureStarted(Context c) {
+        if (on(c)) startService(c, true);
+    }
+
+    private static void startService(Context c, boolean start) {
+        Intent i = new Intent(c, ServerModeService.class).setAction(start ? ACTION_START : ACTION_STOP);
+        if (start && Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
         else c.startService(i);
     }
 

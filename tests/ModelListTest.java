@@ -127,6 +127,8 @@ public final class ModelListTest {
                 && got.getString("repo").equals("someone/Other-Qwen4") && got.getString("instructions").equals("Say what is known."), "the added model");
         check(ModelDownloader.parseManifest(got.toString()).files.size() == 26, "and it is a manifest");
         check(ModelList.addedModel(added, "0.4.9", own) == null, "older app");
+        check("0.7.3".equals(ModelList.normalizeAppVersion("0.7.3-beta35")), "beta app version uses its release version");
+        check(ModelList.addedModel(added, "0.7.3-beta35", own) != null, "beta build accepts its compatible Qwen4 list entry");
         check(ModelList.addedModel(bundled, "0.5.1", Set.of("RadixArk/Qwen4-35B-A3B-NVFP4")) == null, "the app's own list adds nothing");
         check(refused(list(1, entry("other", "qwen4", "0.5", new JSONObject(qwen).put("instructions", "a".repeat(4001)).toString()))), "too many words");
         check(ModelList.checkAddress("  example.org/models.json\n").equals("https://example.org/models.json"), "https is added");

@@ -5,7 +5,7 @@ Install over Beta 34 with `adb install -r` of the githubDebug APK. Package `com.
 ### What’s new
 
 - **MCP suite:** all saved servers/tools enabled by default; `lab_tools` is budget-fitted (no PromptTooLong on large suites). Tool names are `provider_tool` with compact schemas. **`local_describe_mcp_tool`** / **`local_list_mcp_tools`** resolve the rest of the suite at runtime.
-- **Phone MCP servers:** toggles treat an already-listening loopback port as success (fixes EADDRINUSE after restarts). `adb shell am start -a com.thinkoff.tensorfold.PHONE_MCP_DIAG …` writes `cache/phone-mcp-diag.json`.
+- **Local MCP servers:** toggles treat an already-listening loopback port as success (fixes EADDRINUSE after restarts). `adb shell am start -a com.thinkoff.tensorfold.PHONE_MCP_DIAG …` writes `cache/phone-mcp-diag.json`.
 - Built-in stdio server `python newtermux_mcp.py`, separable from `local_mcp.py`, with tool `execute`.
 - `execute` accepts `background` and `capture`. `capture: false` leaves the output in NewTermux.
 - **Settings → MCP servers → Set up NewTermux**. Install, command permission, external-apps dotfile, and Draw over other apps all start off.
@@ -16,7 +16,7 @@ Install over Beta 34 with `adb install -r` of the githubDebug APK. Package `com.
 1. **MCP servers → Set up NewTermux**. Leave a switch off unless you are turning that permission on.
 2. Turn on **Allow this app to run NewTermux commands** and grant RUN_COMMAND when Android asks.
 3. Turn on **Allow external apps in NewTermux**. Read the short help, then in the system folder picker open the menu (☰) → **Termux** and allow **NewTermux home** (the folder that contains `.termux`). Not Downloads or Documents. This writes `allow-external-apps` in `~/.termux/termux.properties`; without it every RUN_COMMAND fails.
-4. **Phone MCP servers** installs and server toggles need steps 2–3 first.
+4. **Local MCP servers** installs and server toggles need steps 2–3 first.
 5. Add server command `python`, args `newtermux_mcp.py`.
 6. Enable `execute` for a new chat.
 

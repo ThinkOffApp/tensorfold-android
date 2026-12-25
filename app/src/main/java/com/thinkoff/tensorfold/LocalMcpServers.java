@@ -14,15 +14,21 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Starts the existing phone MCP servers inside NewTermux and saves their HTTP urls.
+ * Starts the existing local MCP servers inside NewTermux and saves their HTTP urls.
  * The servers themselves are upstream packages. This class only installs, starts,
  * and stops them after the user turns that switch on. Every switch starts off.
  */
-final class PhoneMcpServers {
-    static final String SOCKET_URL = "http://127.0.0.1:8000/mcp";
-    static final String TERMUX_URL = "http://127.0.0.1:8081/mcp";
-    static final String ADB_URL = "http://127.0.0.1:3331/mcp";
-    static final String ZWORD_URL = "http://127.0.0.1:8765/mcp";
+final class LocalMcpServers {
+    static final int SOCKET_PORT = 8766, ADB_PORT = 8767, TERMUX_PORT = 8768, ZWORD_PORT = 8769;
+    static final String SOCKET_URL = "http://127.0.0.1:" + SOCKET_PORT + "/mcp";
+    static final String TERMUX_URL = "http://127.0.0.1:" + TERMUX_PORT + "/mcp";
+    static final String ADB_URL = "http://127.0.0.1:" + ADB_PORT + "/mcp";
+    static final String LEGACY_SOCKET_URL = "http://127.0.0.1:8000/mcp";
+    static final String LEGACY_TERMUX_URL = "http://127.0.0.1:8081/mcp";
+    static final String LEGACY_ADB_URL = "http://127.0.0.1:3331/mcp";
+    static final String LEGACY_ZWORD_URL = "http://127.0.0.1:8765/mcp";
+    static final String LEGACY_ZWORD_URL_2 = "http://127.0.0.1:8766/mcp";
+    static final String ZWORD_URL = "http://127.0.0.1:" + ZWORD_PORT + "/mcp";
     static final String MCP_SOCKET_COMMIT = "219988634497fb682f4fcb41fa5c458e75c0cdee";
     static final String TERMUX_MCP_VERSION = "0.15.0";
     static final String ADBMCP_VERSION = "0.8.0";
@@ -35,7 +41,7 @@ final class PhoneMcpServers {
     private static final int ZWORD_TIMEOUT_MS = 60 * 60 * 1000;
     private static final int START_TIMEOUT_MS = 45000;
 
-    private PhoneMcpServers() {}
+    private LocalMcpServers() {}
 
     static void ensureCatalog(Activity activity) {
         try {
@@ -58,7 +64,10 @@ final class PhoneMcpServers {
         ensureCatalog(activity);
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(36, 12, 36, 8);
+        box.setPadding(activity.getResources().getDimensionPixelSize(R.dimen.local_mcp_dialog_padding_horizontal),
+                activity.getResources().getDimensionPixelSize(R.dimen.local_mcp_dialog_padding_top),
+                activity.getResources().getDimensionPixelSize(R.dimen.local_mcp_dialog_padding_horizontal),
+                activity.getResources().getDimensionPixelSize(R.dimen.local_mcp_dialog_padding_bottom));
 
         TextView status = new TextView(activity);
         box.addView(status);
@@ -71,23 +80,33 @@ final class PhoneMcpServers {
         installZword.setText("Install zword");
         box.addView(installZword);
 
-        Switch socket = serverSwitch(activity, "mcp-socket on 127.0.0.1:8000");
-        Switch adb = serverSwitch(activity, "adbmcp on 127.0.0.1:3331");
-        Switch termux = serverSwitch(activity, "termux-mcp on 127.0.0.1:8081");
-        Switch zword = serverSwitch(activity, "zword on 127.0.0.1:8765");
+        Button getNewTermux = new Button(activity);
+        getNewTermux.setText("Get NewTermux APK");
+        getNewTermux.setOnClickListener(v -> guideNewTermuxInstall(activity));
+        box.addView(getNewTermux);
+
+        Button configureTermux = new Button(activity);
+        configureTermux.setText("Configure NewTermux permissions");
+        configureTermux.setOnClickListener(v -> NewTermuxSetup.show(activity, settingsOverlay));
+        box.addView(configureTermux);
+
+        Switch socket = serverSwitch(activity, "mcp-socket on 127.0.0.1:" + SOCKET_PORT);
+        Switch adb = serverSwitch(activity, "adbmcp on 127.0.0.1:" + ADB_PORT);
+        Switch termux = serverSwitch(activity, "termux-mcp on 127.0.0.1:" + TERMUX_PORT);
+        Switch zword = serverSwitch(activity, "zword on 127.0.0.1:" + ZWORD_PORT);
         box.addView(socket);
         box.addView(adb);
         box.addView(termux);
         box.addView(zword);
 
         TextView note = new TextView(activity);
-        note.setText("These start off. Install writes the upstream packages into NewTermux. "
+        note.setText("Port allocation: Connect/OpenAI API 8765; MCP servers 8766 mcp-socket, 8767 adbmcp, 8768 termux-mcp, 8769 zword.\n\n"
+            + "These start off. Install writes the upstream packages into NewTermux. "
             + "mcp-socket is cinit/mcp-socket, started with private-network access so local addresses work. "
             + "adbmcp is @yhuangsh/adbmcp, started with Node because the npm launcher expects /usr/bin/env. "
             + "termux-mcp is termuxgpt/termux-mcp 0.15.0, AGPL, started as termux-native-mcp with its token required. "
             + "zword is brianreborn/zword, built in NewTermux and served on loopback with a token. "
             + "Its import root is Documents/LocalFrontier when NewTermux storage can see that folder. "
-            + "NewTermux command permission stays in Set up NewTermux. "
             + "adbmcp can start only after NewTermux adb lists a device.");
         box.addView(note);
 
@@ -102,13 +121,13 @@ final class PhoneMcpServers {
         };
         paint.run();
 
-        install.setOnClickListener(v -> runUserAction(activity, "Installing phone MCP servers…", () -> {
+        install.setOnClickListener(v -> runUserAction(activity, "Installing local MCP servers…", () -> {
             requireCommands(activity);
             JSONObject result = run(installScript(), INSTALL_TIMEOUT_MS);
             if (result.optInt("exitCode", -1) != 0) {
                 throw new IllegalStateException(shortResult(result, "Install failed"));
             }
-            return "Phone MCP servers installed in NewTermux.";
+            return "Local MCP servers installed in NewTermux.";
         }, paint));
 
         installZword.setOnClickListener(v -> runUserAction(activity, "Installing zword in NewTermux…", () -> {
@@ -120,7 +139,7 @@ final class PhoneMcpServers {
             return "zword installed in NewTermux.";
         }, paint));
 
-        bind(activity, socket, syncing, paint, () -> {
+        bind(activity, status, socket, syncing, paint, () -> {
             requireCommands(activity);
             JSONObject result = run(startSocketScript(), START_TIMEOUT_MS);
             if (result.optInt("exitCode", -1) != 0) {
@@ -130,7 +149,7 @@ final class PhoneMcpServers {
             return "mcp-socket started and added to MCP catalog.";
         }, () -> stop(activity, "mcp-socket"));
 
-        bind(activity, adb, syncing, paint, () -> {
+        bind(activity, status, adb, syncing, paint, () -> {
             requireCommands(activity);
             String token = savedToken(activity, PREF_ADB_TOKEN);
             JSONObject result = run(startAdbScript(token), START_TIMEOUT_MS);
@@ -141,7 +160,7 @@ final class PhoneMcpServers {
             return "adbmcp started and added to MCP catalog.";
         }, () -> stop(activity, "adbmcp"));
 
-        bind(activity, termux, syncing, paint, () -> {
+        bind(activity, status, termux, syncing, paint, () -> {
             requireCommands(activity);
             JSONObject result = run(startTermuxScript(), START_TIMEOUT_MS);
             if (result.optInt("exitCode", -1) != 0) {
@@ -153,7 +172,7 @@ final class PhoneMcpServers {
             return "termux-mcp started and added to MCP catalog.";
         }, () -> stop(activity, "termux-mcp"));
 
-        bind(activity, zword, syncing, paint, () -> {
+        bind(activity, status, zword, syncing, paint, () -> {
             requireCommands(activity);
             String token = savedToken(activity, PREF_ZWORD_TOKEN);
             JSONObject result = run(startZwordScript(token), START_TIMEOUT_MS);
@@ -161,13 +180,14 @@ final class PhoneMcpServers {
                 throw new IllegalStateException(shortResult(result, "zword did not start"));
             }
             remember(activity, ZWORD_URL, token);
+            ServerMode.ensureStarted(activity);
             return "zword started and added to MCP catalog.";
         }, () -> stop(activity, "zword"));
 
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(box);
         AlertDialog dialog = new AlertDialog.Builder(activity)
-            .setTitle("Phone MCP servers")
+            .setTitle("Local MCP servers")
             .setView(scroll)
             .setNegativeButton("Close", null)
             .create();
@@ -214,9 +234,9 @@ final class PhoneMcpServers {
             + httpReadyHelpers()
             + "set -e\n"
             + "mkdir -p \"$HOME/LocalFrontier-mcp\"\n"
-            + waitOrStartHttp(8000, "mcp-socket", ""
+            + waitOrStartHttp(SOCKET_PORT, "mcp-socket", ""
             + "command -v mcp-socket >/dev/null\n"
-            + "nohup mcp-socket --transport streamable-http --host 127.0.0.1 --port 8000 --allow-private-network"
+            + "nohup mcp-socket --transport streamable-http --host 127.0.0.1 --port " + SOCKET_PORT + " --allow-private-network"
             + " >>\"$log\" 2>&1 &\n"
             + "echo $! >\"$pidfile\"\n");
     }
@@ -230,11 +250,11 @@ final class PhoneMcpServers {
             + "export TERMUX_MCP_HOST=127.0.0.1\n"
             + "log=\"$HOME/LocalFrontier-mcp/termux-mcp.log\"\n"
             + "pidfile=\"$HOME/LocalFrontier-mcp/termux-mcp.pid\"\n"
-            + "if http_ready 8081; then termux-mcp token; exit 0; fi\n"
+            + "if http_ready " + TERMUX_PORT + "; then termux-mcp token; exit 0; fi\n"
             + "stale_pid \"$pidfile\"\n"
             + "nohup termux-native-mcp >>\"$log\" 2>&1 &\n"
             + "echo $! >\"$pidfile\"\n"
-            + "wait_http 8081 \"$pidfile\" \"$log\"\n"
+            + "wait_http " + TERMUX_PORT + " \"$pidfile\" \"$log\"\n"
             + "termux-mcp token\n";
     }
 
@@ -251,9 +271,9 @@ final class PhoneMcpServers {
             + "export ADBMCP_HTTP_TOKEN='" + safe + "'\n"
             + "log=\"$HOME/LocalFrontier-mcp/adbmcp.log\"\n"
             + "pidfile=\"$HOME/LocalFrontier-mcp/adbmcp.pid\"\n"
-            + waitOrStartHttp(3331, "adbmcp", ""
+            + waitOrStartHttp(ADB_PORT, "adbmcp", ""
             + "test -f \"" + ADBMCP_JS + "\"\n"
-            + "nohup node \"" + ADBMCP_JS + "\" --http --host 127.0.0.1 --port 3331 >>\"$log\" 2>&1 &\n"
+            + "nohup node \"" + ADBMCP_JS + "\" --http --host 127.0.0.1 --port " + ADB_PORT + " >>\"$log\" 2>&1 &\n"
             + "echo $! >\"$pidfile\"\n");
     }
 
@@ -271,11 +291,21 @@ final class PhoneMcpServers {
             + "chmod 600 \"$tokenfile\"\n"
             + "log=\"$HOME/LocalFrontier-mcp/zword.log\"\n"
             + "pidfile=\"$HOME/LocalFrontier-mcp/zword.pid\"\n"
-            + waitOrStartHttp(8765, "zword", ""
+            // Older builds put zword on Connect's API port. A stale pid file may point at its replacement, so
+            // identify the old listener by executable and exact bind address before starting the new instance.
+            + "if [ -r \"$pidfile\" ]; then old_pid=$(cat \"$pidfile\"); case \"$old_pid\" in ''|*[!0-9]*) ;; *) "
+            + "if [ -r \"/proc/$old_pid/cmdline\" ] && tr '\\000' ' ' <\"/proc/$old_pid/cmdline\" | grep -q 'zword-mcp'; then "
+            + "kill \"$old_pid\" 2>/dev/null || true; sleep 1; fi ;; esac; fi\n"
+            + "old_pids=$(ps -A -o pid=,comm=,args= | awk '$2 ~ /zword-mcp/ && $0 ~ /--listen 127[.]0[.]0[.]1:8765/ {print $1}')\n"
+            + "for old_pid in $old_pids; do case \"$old_pid\" in ''|*[!0-9]*) continue ;; esac; "
+            + "kill \"$old_pid\" 2>/dev/null || true; i=0; "
+            + "while kill -0 \"$old_pid\" 2>/dev/null && [ \"$i\" -lt 10 ]; do sleep 0.2; i=$((i+1)); done; "
+            + "if kill -0 \"$old_pid\" 2>/dev/null; then echo \"could not stop legacy zword PID $old_pid\" >&2; exit 1; fi; done\n"
+            + waitOrStartHttp(ZWORD_PORT, "zword", ""
             + "command -v zword-mcp >/dev/null\n"
             + "export ZWORD_STATE_DIR=\"$HOME/LocalFrontier-mcp/zword-state\"\n"
             + "mkdir -p \"$ZWORD_STATE_DIR\"\n"
-            + "nohup zword-mcp --listen 127.0.0.1:8765 --http-token-file \"$tokenfile\""
+            + "nohup zword-mcp --listen 127.0.0.1:" + ZWORD_PORT + " --http-token-file \"$tokenfile\""
             + " --store \"$HOME/LocalFrontier-mcp/zword-store\" --import-root \"$root\" --no-local-session"
             + " >>\"$log\" 2>&1 &\n"
             + "echo $! >\"$pidfile\"\n");
@@ -291,12 +321,13 @@ final class PhoneMcpServers {
             + "echo adb_devices:\n"
             + "adb devices 2>&1\n"
             + "for f in mcp-socket adbmcp zword termux-mcp; do echo --- $f.log ---; tail -8 \"$HOME/LocalFrontier-mcp/$f.log\" 2>&1; done\n"
-            + "for p in 8000 3331 8081 8765; do code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:$p/mcp 2>/dev/null); echo port_$p http_$code; done\n";
+            + "for p in " + SOCKET_PORT + " " + ADB_PORT + " " + TERMUX_PORT + " " + ZWORD_PORT + "; do code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:$p/mcp 2>/dev/null); echo port_$p http_$code; done\n"
+            + "code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8765/health 2>/dev/null); echo connect_api_http_$code\n";
     }
 
     static String stopScript(String name) {
         if (!"mcp-socket".equals(name) && !"adbmcp".equals(name) && !"termux-mcp".equals(name) && !"zword".equals(name)) {
-            throw new IllegalArgumentException("unknown phone MCP server");
+            throw new IllegalArgumentException("unknown local MCP server");
         }
         return env()
             + "pidfile=\"$HOME/LocalFrontier-mcp/" + name + ".pid\"\n"
@@ -325,17 +356,46 @@ final class PhoneMcpServers {
         return toggle;
     }
 
-    private static void bind(Activity activity, Switch toggle, boolean[] syncing, Runnable paint,
+    private static void guideNewTermuxInstall(Activity activity) {
+        android.content.Intent release = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(NewTermuxSetup.INSTALL_URL));
+        android.content.pm.ResolveInfo resolved = activity.getPackageManager().resolveActivity(release, 0);
+        String browserPackage = resolved == null || resolved.activityInfo == null
+                ? null : resolved.activityInfo.packageName;
+        String browser = resolved == null || resolved.loadLabel(activity.getPackageManager()) == null
+                ? "the browser you choose" : resolved.loadLabel(activity.getPackageManager()).toString();
+        String message = "The release page will open in " + browser + ". Download the arm64 APK there. "
+                + "If Android blocks installation, allow " + browser + " to install unknown apps, then open the APK from Downloads.";
+        AlertDialog.Builder guide = new AlertDialog.Builder(activity).setTitle("Install NewTermux")
+                .setMessage(message).setNegativeButton("Cancel", null)
+                .setPositiveButton("Open releases", (d, w) -> activity.startActivity(release));
+        if (browserPackage != null && android.os.Build.VERSION.SDK_INT >= 26) {
+            guide.setNeutralButton("Browser install setting", (d, w) -> {
+                android.content.Intent settings = new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + browserPackage));
+                activity.startActivity(settings);
+            });
+        }
+        guide.show();
+    }
+
+    private static void bind(Activity activity, TextView status, Switch toggle, boolean[] syncing, Runnable paint,
             Action start, Action stop) {
         toggle.setOnCheckedChangeListener((button, on) -> {
             if (syncing[0]) return;
             toggle.setEnabled(false);
+            String label = toggle.getText().toString();
+            status.setText((on ? "Starting " : "Stopping ") + label + "… NewTermux is working; this may take a moment.");
+            Toast.makeText(activity, (on ? "Starting " : "Stopping ") + label + "…", Toast.LENGTH_SHORT).show();
             new Thread(() -> {
                 String message;
+                boolean succeeded = true;
                 try {
                     message = on ? start.run() : stop.run();
                 } catch (Exception e) {
-                    message = e.getMessage() == null ? "Phone MCP server failed" : e.getMessage();
+                    succeeded = false;
+                    message = e.getMessage() == null ? "Local MCP server failed" : e.getMessage();
                     activity.runOnUiThread(() -> {
                         syncing[0] = true;
                         toggle.setChecked(false);
@@ -343,9 +403,11 @@ final class PhoneMcpServers {
                     });
                 }
                 String text = message;
+                boolean ok = succeeded;
                 activity.runOnUiThread(() -> {
                     toggle.setEnabled(true);
                     paint.run();
+                    status.setText(ok ? text : "Could not change " + label + ": " + text);
                     Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
                 });
             }, "phone-mcp").start();
@@ -359,7 +421,7 @@ final class PhoneMcpServers {
             try {
                 message = action.run();
             } catch (Exception e) {
-                message = e.getMessage() == null ? "Phone MCP install failed" : e.getMessage();
+                message = e.getMessage() == null ? "Local MCP install failed" : e.getMessage();
             }
             String text = message;
             activity.runOnUiThread(() -> {
@@ -418,7 +480,7 @@ final class PhoneMcpServers {
 
     private static String requireToken(String token) {
         if (token == null || !token.matches("[0-9a-f]{64}")) {
-            throw new IllegalArgumentException("phone MCP token is invalid");
+            throw new IllegalArgumentException("local MCP token is invalid");
         }
         return token;
     }

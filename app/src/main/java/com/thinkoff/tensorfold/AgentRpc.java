@@ -6,7 +6,7 @@ import java.util.regex.*;
 
 /** Translate client-owned functions. This adapter has no access to phone tools or MCP credentials. */
 final class AgentRpc {
-    final JSONArray messages=new JSONArray(), tools=new JSONArray();
+    final JSONArray messages=new JSONArray(), tools=new JSONArray(), clientTools=new JSONArray();
     final Map<String,JSONObject> schemas=new LinkedHashMap<>();
     String prompt="",literal="";
     boolean history;
@@ -21,11 +21,13 @@ final class AgentRpc {
             for(int i=0;i<list.length();i++){
                 JSONObject tool=list.getJSONObject(i),fn=tool.getJSONObject("function");
                 String name=fn.getString("name");
-                require("function".equals(tool.getString("type")) && name.matches("[a-zA-Z0-9_-]{1,64}") && !schemas.containsKey(name),"Invalid or duplicate function.");
+                require("function".equals(tool.getString("type")) && name.matches("[a-zA-Z0-9_-]{1,64}")
+                        && !name.equals("list_tools") && !name.equals("search_tools") && !schemas.containsKey(name),"Invalid or duplicate function.");
                 JSONObject schema=fn.optJSONObject("parameters");
                 schemas.put(name,schema==null?new JSONObject():schema);
-                tools.put(tool);
+                clientTools.put(tool);
             }
+            if (clientTools.length() > 0) { tools.put(discoveryTool("list_tools")); tools.put(discoveryTool("search_tools")); }
         }
         Set<String> pending=new HashSet<>();
         JSONArray raw=body.getJSONArray("messages");
@@ -48,6 +50,10 @@ final class AgentRpc {
             }else if(content instanceof String)text.append(content);
             else require(m.isNull("content") && role.equals("assistant"),"Missing text.");
             JSONObject msg=new JSONObject().put("role",role).put("content",text.toString());
+            // Keep reasoning in its own field. The prompt renderer adds the explicit Qwen <think> frame;
+            // never flatten this extension into assistant prose.
+            if(role.equals("assistant") && m.opt("reasoning_content") instanceof String)
+                msg.put("reasoning_content",m.getString("reasoning_content"));
             if(role.equals("user"))prompt=text.toString();
             if(role.equals("tool")){
                 String id=m.getString("tool_call_id");
@@ -80,18 +86,21 @@ final class AgentRpc {
         if(tools.length()>0 && p!=LiveAnswer.LOCAL && p!=LiveAnswer.PATCH && p!=CalloTurn.CALLO)return CalloTurn.MAIN;
         return p;
     }
-    static final Pattern CALL=Pattern.compile("(?s)<tool_call>\\s*<function=([\\w-]+)>(.*?)</function>\\s*</tool_call>");
+    static final Pattern CALL=Pattern.compile("(?s)<tool_call>\\s*<function=([A-Za-z0-9_.-]+)>(.*?)</function>\\s*</tool_call>");
     static final Pattern ARG=Pattern.compile("(?s)<parameter=([\\w.-]+)>(.*?)</parameter>");
     // Only complete, declared function calls. Malformed output remains inert text.
     JSONArray calls(String answer,boolean stream){
         JSONArray calls=new JSONArray();
         try{
+            answer=Thoughts.answer(answer,true);
             Matcher m=CALL.matcher(answer);
             int at=0;
             while(m.find()){
                 if(!answer.substring(at,m.start()).trim().isEmpty())return null;
                 String name=m.group(1),body=m.group(2);
                 JSONObject schema=schemas.get(name);
+                if(schema==null && name.equals("list_tools"))schema=discoverySchema("list_tools");
+                if(schema==null && name.equals("search_tools"))schema=discoverySchema("search_tools");
                 if(schema==null)return null;
                 JSONObject props=schema.optJSONObject("properties"),args=new JSONObject();
                 Matcher p=ARG.matcher(body);
@@ -123,5 +132,66 @@ final class AgentRpc {
             }
             return calls.length()>0 && answer.substring(at).trim().isEmpty()?calls:null;
         }catch(Exception malformed){return null;}
+    }
+
+    boolean internalDiscovery(JSONArray calls) throws Exception {
+        if(calls==null||calls.length()!=1)return false;
+        String n=calls.getJSONObject(0).getJSONObject("function").getString("name");
+        return n.equals("list_tools")||n.equals("search_tools");
+    }
+
+    String runDiscovery(String name, JSONObject args) throws Exception {
+        StringBuilder out=new StringBuilder(name.equals("list_tools")?"Client MCP tools:\n":"Matching client MCP tools:\n");
+        int count=0;
+        for(int i=0;i<clientTools.length();i++){
+            JSONObject fn=clientTools.getJSONObject(i).getJSONObject("function");
+            String tool=fn.getString("name"), desc=fn.optString("description","");
+            String server=serverName(tool);
+            if(name.equals("list_tools")){
+                String selected=args.optString("name","").trim();
+                if(!selected.isEmpty()&&!selected.equalsIgnoreCase(server))continue;
+            }else{
+                String nf=args.optString("name","").trim(), df=args.optString("description","").trim();
+                if(!nf.isEmpty()&&!glob(nf,tool))continue;
+                if(!df.isEmpty()&&!glob(df,desc))continue;
+            }
+            JSONObject schema=fn.optJSONObject("parameters");
+            JSONObject props=schema==null?null:schema.optJSONObject("properties");
+            JSONArray req=schema==null?null:schema.optJSONArray("required");
+            java.util.HashSet<String> needed=new java.util.HashSet<>();
+            if(req!=null)for(int k=0;k<req.length();k++)needed.add(req.getString(k));
+            out.append("- ").append(tool).append("\n  fields: ");
+            if(props==null||props.length()==0)out.append("none");
+            else{boolean first=true;for(java.util.Iterator<String> it=props.keys();it.hasNext();){String key=it.next();if(!first)out.append(", ");first=false;out.append(key);if(needed.contains(key))out.append(" (required)");}}
+            out.append("\n  description: ").append(desc.replace('\n',' ').replace('\r',' ')).append('\n');
+            count++;
+        }
+        if(count==0)out.append("No tools matched.\n");
+        return out.toString();
+    }
+
+    private static String serverName(String tool){
+        int namespaceEnd=tool.indexOf("__");
+        if(namespaceEnd>0)return tool.substring(0,namespaceEnd);
+        return "client";
+    }
+    private static boolean glob(String glob,String value){
+        StringBuilder p=new StringBuilder("(?i)^\\Q");
+        for(int i=0;i<glob.length();i++){char c=glob.charAt(i);if(c=='*')p.append("\\E.*\\Q");else if(c=='?')p.append("\\E.\\Q");else p.append(c);}
+        p.append("\\E$");return value.matches(p.toString());
+    }
+    private static JSONObject discoverySchema(String name){
+        try{
+            JSONObject props=new JSONObject();
+            if(name.equals("list_tools"))props.put("name",new JSONObject().put("type","string"));
+            else props.put("name",new JSONObject().put("type","string")).put("description",new JSONObject().put("type","string"));
+            return new JSONObject().put("type","object").put("properties",props);
+        }catch(Exception impossible){throw new AssertionError(impossible);}
+    }
+    private static JSONObject discoveryTool(String name){
+        try{return new JSONObject().put("type","function").put("function",new JSONObject().put("name",name)
+            .put("description",name.equals("list_tools")?"List available MCP tools, optionally by MCP server name":"Search MCP tools with case-insensitive glob patterns")
+            .put("parameters",discoverySchema(name)));}
+        catch(Exception impossible){throw new AssertionError(impossible);}
     }
 }

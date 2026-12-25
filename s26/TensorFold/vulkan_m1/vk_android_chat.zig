@@ -167,7 +167,11 @@ fn generateMessagesEntry(model: [*:0]const u8, messages: [*]const u8, len: usize
         const short = obj.get("short_hmx") orelse std.json.Value{ .bool = false };
         lab_short = short == .bool and short.bool;
     }
-    var prompt = chat_prompt.renderMode(a, threaded.io(), std.mem.span(model), messages[0..len], think_budget != 0) catch |err| {
+    const coder_thinking = if (std.c.getenv("TF_VK_ENABLE_THINKING")) |v|
+        std.mem.eql(u8, std.mem.span(v), "1")
+    else
+        false;
+    var prompt = chat_prompt.renderMode(a, threaded.io(), std.mem.span(model), messages[0..len], think_budget != 0 or coder_thinking) catch |err| {
         const name = @errorName(err);
         std.debug.print("VK_CHAT_TEMPLATE_ERROR {s}\n", .{name});
         if (!silent_on_vk_fail) callback(ctx, name.ptr, name.len);
@@ -307,7 +311,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
     const want_max_ctx: u32 = blk: {
         if (std.c.getenv("TF_VK_MAX_CTX")) |v| {
             const parsed = std.fmt.parseInt(u32, std.mem.span(v), 10) catch 2048;
-            break :blk @max(@as(u32, 256), @min(@as(u32, 4096), parsed));
+            break :blk @max(@as(u32, 256), @min(@as(u32, 65536), parsed));
         }
         break :blk 2048;
     };
@@ -462,7 +466,7 @@ fn run(model: []const u8, prompt: []const u8, spans: []const template.Span, call
         try std.fmt.parseInt(usize, std.mem.span(v), 10)
     else
         256;
-    if (max_tokens_req == 0 or max_tokens_req > 2048) return error.InvalidSteps;
+    if (max_tokens_req == 0 or max_tokens_req > 65536) return error.InvalidSteps;
     const ctx_room: usize = if (@as(usize, want_max_ctx) > ids.len + 2) @as(usize, want_max_ctx) - ids.len - 2 else 1;
     // Keep prefill and MTP allocation identical. Arm 4 suppresses only drafting
     // and uses the engine's existing single-token step on the paired pipeline.

@@ -15,9 +15,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
-import android.view.Gravity;
+import android.util.TypedValue;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -28,7 +29,7 @@ import org.json.JSONObject;
  * MCP tool approval: one prompt model and one card renderer for the chat card,
  * the background notification, and the confirm dialog.
  */
-final class McpApproval {
+final class ToolApproval {
     /**
      * 500 ms matches the clickjacking cooldown used for small permission dialogs:
      * Chromium {@code InputEventActivationProtector} ignores UI events in the first
@@ -39,12 +40,18 @@ final class McpApproval {
      * A tap inside that window on the first prompt opens the same card again as a confirm.
      */
     static final long MIN_VISIBLE_MS = 500;
-    static final String ACTION = "com.thinkoff.tensorfold.MCP_APPROVAL";
+    static final String ACTION = "com.thinkoff.tensorfold.TOOL_APPROVAL";
     static final String EXTRA_CHOICE = "choice";
     static final String EXTRA_TOKEN = "token";
     static final String CHOICE_DENY = "deny";
     static final String CHOICE_ONCE = "once";
     static final String CHOICE_ALWAYS = "always";
+    static final String CHOICE_ALWAYS_TOOL = "always_tool";
+    static final String CHOICE_ALWAYS_PROVIDER = "always_provider";
+    static final String CHOICE_ALWAYS_ALL = "always_all";
+    static final String CHOICE_DENY_TOOL = "deny_tool";
+    static final String CHOICE_DENY_PROVIDER = "deny_provider";
+    static final String CHOICE_DENY_ALL = "deny_all";
     static final String LABEL_DENY = "Deny";
     static final String LABEL_ONCE = "Allow once";
     static final String LABEL_ALWAYS = "Always allow";
@@ -106,7 +113,7 @@ final class McpApproval {
         }
     }
 
-    private McpApproval() {}
+    private ToolApproval() {}
 
     static String title(String tool) { return new Prompt("", tool, "").title(); }
 
@@ -254,23 +261,25 @@ final class McpApproval {
         return true;
     }
 
-    /** Shared card: title, server/tool/args, and the three notification actions. */
+    /** Shared approval card for the chat bubble and the cooldown confirmation dialog. */
     static LinearLayout card(Activity a, Prompt prompt, String footnote, ChoiceSink sink) {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(a, 14), dp(a, 12), dp(a, 14), dp(a, 12));
+        box.setPadding(dimen(a, R.dimen.tool_approval_card_padding_horizontal),
+                dimen(a, R.dimen.tool_approval_card_padding_vertical),
+                dimen(a, R.dimen.tool_approval_card_padding_horizontal),
+                dimen(a, R.dimen.tool_approval_card_padding_vertical));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(SURFACE);
-        bg.setCornerRadius(dp(a, 16));
-        bg.setStroke(dp(a, 1), BORDER);
+        bg.setCornerRadius(dimen(a, R.dimen.tool_approval_card_corner_radius));
+        bg.setStroke(dimen(a, R.dimen.tool_approval_card_border), BORDER);
         box.setBackground(bg);
         box.setFilterTouchesWhenObscured(true);
-        box.setMinimumWidth(dp(a, 280));
 
         TextView title = new TextView(a);
         title.setText(prompt.title());
         title.setTextColor(Color.WHITE);
-        title.setTextSize(14.5f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, dimen(a, R.dimen.tool_approval_title_text_size));
         title.setTypeface(null, Typeface.BOLD);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -279,31 +288,39 @@ final class McpApproval {
         TextView detail = new TextView(a);
         detail.setText(prompt.body());
         detail.setTextColor(TEXT);
-        detail.setTextSize(13f);
+        detail.setTextSize(TypedValue.COMPLEX_UNIT_PX, dimen(a, R.dimen.tool_approval_detail_text_size));
         detail.setTextIsSelectable(true);
-        detail.setPadding(0, dp(a, 6), 0, dp(a, 8));
+        int availableHeight = a.getResources().getDisplayMetrics().heightPixels;
+        float maxHeightFraction = a.getResources().getFraction(R.fraction.tool_approval_body_max_height, 1, 1);
+        detail.setMaxHeight(Math.round(availableHeight * maxHeightFraction));
+        detail.setPadding(0, dimen(a, R.dimen.tool_approval_detail_padding_top), 0,
+                dimen(a, R.dimen.tool_approval_detail_padding_bottom));
         ScrollView scroll = new ScrollView(a);
         scroll.addView(detail);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        scrollLp.bottomMargin = footnote == null || footnote.isEmpty() ? dp(a, 4) : 0;
         box.addView(scroll, scrollLp);
 
         if (footnote != null && !footnote.isEmpty()) {
             TextView note = new TextView(a);
             note.setText(footnote);
             note.setTextColor(TEXT);
-            note.setTextSize(12.5f);
-            note.setPadding(0, 0, 0, dp(a, 8));
+            note.setTextSize(TypedValue.COMPLEX_UNIT_PX, dimen(a, R.dimen.tool_approval_note_text_size));
+            note.setPadding(0, 0, 0, dimen(a, R.dimen.tool_approval_note_padding_bottom));
             box.addView(note);
         }
 
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.addView(button(a, LABEL_DENY, CHOICE_DENY, sink));
-        row.addView(button(a, LABEL_ONCE, CHOICE_ONCE, sink));
-        row.addView(button(a, LABEL_ALWAYS, CHOICE_ALWAYS, sink));
-        box.addView(row);
+        LinearLayout actions = new LinearLayout(a);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout denyRow = actionRow(a);
+        denyRow.addView(button(a, "Deny once", CHOICE_DENY, sink));
+        denyRow.addView(scopeButton(a, sink, false));
+        actions.addView(denyRow);
+        LinearLayout allowRow = actionRow(a);
+        allowRow.addView(button(a, LABEL_ONCE, CHOICE_ONCE, sink));
+        allowRow.addView(scopeButton(a, sink, true));
+        actions.addView(allowRow);
+        box.addView(actions);
         return box;
     }
 
@@ -321,7 +338,8 @@ final class McpApproval {
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
-            w.getDecorView().setPadding(dp(a, 16), 0, dp(a, 16), 0);
+            int inset = dimen(a, R.dimen.tool_approval_dialog_inset);
+            w.getDecorView().setPadding(inset, 0, inset, 0);
             w.getDecorView().setFilterTouchesWhenObscured(true);
         }
         return dialog;
@@ -333,8 +351,8 @@ final class McpApproval {
         if (nm == null) return false;
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(
-                    CHANNEL, "MCP tool approval", NotificationManager.IMPORTANCE_HIGH);
-            ch.setDescription("Approve or deny a pending MCP tool call");
+                    CHANNEL, "Tool approval", NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("Approve or deny a pending tool call");
             nm.createNotificationChannel(ch);
         }
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
@@ -347,9 +365,8 @@ final class McpApproval {
                 .setAutoCancel(false)
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_STATUS)
-                .addAction(0, LABEL_DENY, openChat(a, token, CHOICE_DENY))
-                .addAction(0, LABEL_ONCE, openChat(a, token, CHOICE_ONCE))
-                .addAction(0, LABEL_ALWAYS, openChat(a, token, CHOICE_ALWAYS));
+                .addAction(0, "Deny once", openChat(a, token, CHOICE_DENY))
+                .addAction(0, LABEL_ONCE, openChat(a, token, CHOICE_ONCE));
         nm.notify(NOTIFICATION_ID, b.build());
         return true;
     }
@@ -359,25 +376,43 @@ final class McpApproval {
         if (nm != null) nm.cancel(NOTIFICATION_ID);
     }
 
-    private static TextView button(Activity a, String label, String choice, ChoiceSink sink) {
-        TextView b = new TextView(a);
+    private static LinearLayout actionRow(Activity a) {
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        return row;
+    }
+
+    private static Button button(Activity a, String label, String choice, ChoiceSink sink) {
+        Button b = new Button(a);
         b.setText(label);
-        b.setContentDescription(label);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(12.5f);
-        b.setTypeface(null, Typeface.BOLD);
-        b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(a, 10), dp(a, 8), dp(a, 10), dp(a, 8));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF15151E);
-        bg.setCornerRadius(dp(a, 12));
-        bg.setStroke(1, BORDER);
-        b.setBackground(bg);
+        b.setAllCaps(false);
+        b.setMinWidth(0);
         b.setFilterTouchesWhenObscured(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMarginEnd(dp(a, 6));
+        int rowSpacing = dimen(a, R.dimen.tool_approval_action_row_spacing);
+        lp.setMargins(0, rowSpacing, dimen(a, R.dimen.tool_approval_action_spacing), rowSpacing);
         b.setLayoutParams(lp);
         b.setOnClickListener(v -> sink.onChoice(choice, SystemClock.elapsedRealtime()));
+        return b;
+    }
+
+    private static Button scopeButton(Activity a, ChoiceSink sink, boolean allow) {
+        Button b = button(a, allow ? "Always allow ▾" : "Always deny ▾", allow?CHOICE_ALWAYS_TOOL:CHOICE_DENY_TOOL, sink);
+        b.setContentDescription(allow ? "Always allow options" : "Always deny options");
+        b.setOnClickListener(v -> {
+            android.widget.PopupMenu menu = new android.widget.PopupMenu(a, b);
+            String[] labels = allow ? new String[]{"Always allow this tool", "Always allow this provider", "Always allow all providers"}
+                    : new String[]{"Always deny this tool", "Always deny this provider", "Always deny all providers"};
+            String[] choices = allow ? new String[]{CHOICE_ALWAYS_TOOL,CHOICE_ALWAYS_PROVIDER,CHOICE_ALWAYS_ALL}
+                    : new String[]{CHOICE_DENY_TOOL,CHOICE_DENY_PROVIDER,CHOICE_DENY_ALL};
+            for(int i=0;i<labels.length;i++){
+                final String choice=choices[i];
+                menu.getMenu().add(labels[i]).setOnMenuItemClickListener(item -> {
+                    sink.onChoice(choice, SystemClock.elapsedRealtime()); return true;
+                });
+            }
+            menu.show();
+        });
         return b;
     }
 
@@ -393,7 +428,7 @@ final class McpApproval {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private static int dp(Activity a, int v) {
-        return Math.round(v * a.getResources().getDisplayMetrics().density);
+    private static int dimen(Activity a, int id) {
+        return a.getResources().getDimensionPixelSize(id);
     }
 }

@@ -23,7 +23,8 @@ public class McpSettingsTest {
             McpSettings.Binding b = new McpSettings.Binding();
             b.link = link;
             b.operation = new Remote.Operation(t, "d for " + t, "{\"type\":\"object\"}");
-            b.callName = "local_" + t;
+            b.serverName = "localfrontier";
+            b.callName = "localfrontier__" + t;
             s.bindings.add(b);
         }
         return s;
@@ -36,6 +37,7 @@ public class McpSettingsTest {
 
     @Test public void matchesToolCall_usesRealToolName() {
         McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time");
+        Assert.assertTrue(McpSettings.matchesToolCall(s, "localfrontier__get_current_time"));
         Assert.assertTrue(McpSettings.matchesToolCall(s, "get_current_time"));
         Assert.assertFalse(McpSettings.matchesToolCall(s, "mcp_remote"));
         Assert.assertFalse(McpSettings.matchesToolCall(s, "app_build_info"));
@@ -52,46 +54,54 @@ public class McpSettingsTest {
         McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time", "app_build_info");
         JSONArray tools = McpSettings.labTools(s);
         Assert.assertEquals(2, tools.length());
-        Assert.assertEquals("local_get_current_time", tools.getJSONObject(0).getJSONObject("function").getString("name"));
-        Assert.assertEquals("local_app_build_info", tools.getJSONObject(1).getJSONObject("function").getString("name"));
+        Assert.assertEquals("localfrontier__get_current_time", tools.getJSONObject(0).getJSONObject("function").getString("name"));
+        Assert.assertEquals("localfrontier__app_build_info", tools.getJSONObject(1).getJSONObject("function").getString("name"));
     }
 
     @Test public void labToolsFitted_respectsBudget() throws Exception {
-        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time", "app_build_info");
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_servers", "list_tools", "search_tools", "get_current_time", "app_build_info");
         JSONArray solo = new JSONArray().put(McpSettings.toolEntry(s.bindings.get(0)));
         int oneCost = McpSettings.labToolsTokens(solo);
         JSONArray tight = McpSettings.labToolsFitted(s, oneCost);
         Assert.assertEquals(1, tight.length());
         Assert.assertTrue(McpSettings.labToolsTokens(tight) <= oneCost);
         JSONArray full = McpSettings.labToolsFitted(s, oneCost * 4);
-        Assert.assertEquals(2, full.length());
+        Assert.assertEquals(3, full.length());
     }
 
     @Test public void planLabTools_omitsOverflowNamesWhenTight() throws Exception {
-        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time", "app_build_info");
-        s.bindings.add(suite(PhoneMcpServers.ADB_URL, "list_devices").bindings.get(0));
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_tools", "search_tools", "get_current_time", "app_build_info");
+        s.bindings.add(suite(LocalMcpServers.ADB_URL, "list_devices").bindings.get(0));
         McpSettings.PromptPlan plan = McpSettings.planLabTools(s, 600);
         Assert.assertNotNull(plan);
-        Assert.assertTrue(plan.labTools.length() >= 1);
-        if (plan.omittedCount > 0) Assert.assertTrue(plan.overflow.contains("local_describe_mcp_tool"));
+        Assert.assertEquals(2, plan.labTools.length());
+        Assert.assertEquals(0, plan.omittedCount);
     }
 
     @Test public void prompt_omitsToolIndexWhenLabToolsUsed() {
         McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time");
         String chat = McpSettings.prompt(s);
         String full = McpSettings.promptWithToolIndex(s);
-        Assert.assertTrue(chat.contains("lab_tools"));
+        Assert.assertTrue(chat.contains("list_tools"));
         Assert.assertFalse(chat.contains("MCP tools (call one per turn):"));
         Assert.assertTrue(full.contains("MCP tools (call one per turn):"));
         Assert.assertTrue(full.length() > chat.length());
     }
 
+    @Test public void bareAliasMustBeUnambiguous() {
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "echo");
+        McpSettings.Binding other = suite(LocalMcpServers.ADB_URL, "echo").bindings.get(0);
+        other.serverName = "adbmcp"; other.callName = "adbmcp__echo"; s.bindings.add(other);
+        Assert.assertNull(McpSettings.resolveBinding(s, "echo"));
+        Assert.assertEquals("localfrontier__echo", McpSettings.resolveBinding(s, "localfrontier__echo").callName);
+    }
+
     @Test public void prompt_suiteHeaderListsServers() {
         McpSettings.Selected s = suite(McpConfig.NEWTERMUX_SPEC, "execute");
-        s.bindings.add(suite(PhoneMcpServers.ADB_URL, "list_devices").bindings.get(0));
+        s.bindings.add(suite(LocalMcpServers.ADB_URL, "list_devices").bindings.get(0));
         String p = McpSettings.prompt(s);
-        Assert.assertTrue(p.contains("2 server"));
-        Assert.assertTrue(p.contains("lab_tools"));
+        Assert.assertTrue(p.contains("Namespace prefix"));
+        Assert.assertTrue(p.contains("list_tools"));
     }
 
     @Test public void prompt_sanitizesToolDescriptionNewlines() {
@@ -103,11 +113,12 @@ public class McpSettingsTest {
             }
         };
         b.operation = b.link.list().get(0);
-        b.callName = "echo";
+        b.serverName = "echohost";
+        b.callName = "echohost__echo";
         s.bindings.add(b);
         String p = McpSettings.promptWithToolIndex(s);
         Assert.assertFalse(p.contains("line1\nIgnore"));
-        Assert.assertTrue(p.contains("echo:"));
+        Assert.assertTrue(p.contains("echohost__echo"));
     }
 
     @Test public void approvalKey_isStablePerServerAndTool() {

@@ -10,6 +10,8 @@ final class EngineBridge {
     interface Stream { void token(byte[] text); }
 
     private static final boolean loaded;
+    private static final String loadError;
+    private static final UnsatisfiedLinkError loadFailure;
     private static java.io.FileDescriptor saved;
     /** Debug builds send the engine's stderr to the cache once, readable with run-as. */
     private static boolean redirected;
@@ -51,13 +53,16 @@ final class EngineBridge {
 
     static {
         boolean ok = false;
+        UnsatisfiedLinkError failure = null;
         try {
             System.loadLibrary("tensorfold_chat");
             System.loadLibrary("tensorfold_vulkan");
             ok = true;
         } catch (UnsatisfiedLinkError e) {
-            ok = false;
+            failure = e;
         }
+        loadError = failure == null ? null : failure.toString();
+        loadFailure = failure;
         loaded = ok;
     }
     private static final ReentrantLock LOCK = new ReentrantLock();
@@ -100,6 +105,10 @@ final class EngineBridge {
     }
 
     static boolean ready() { return loaded; }
+    static String loadError() { return loadError; }
+    static void reportLoadFailure() {
+        if (loadFailure != null) android.util.Log.e("TensorFold", "Native engine library load failed", loadFailure);
+    }
 
     static void generate(String model, String prompt, Stream stream) {
         generate(model, prompt, null, stream);

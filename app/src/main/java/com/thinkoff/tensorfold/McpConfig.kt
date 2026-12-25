@@ -6,7 +6,7 @@ import org.json.JSONObject
 /**
  * MCP server config in the shape used by Claude, Cursor, Grok, and MCP Inspector:
  * stdio `{command, args}` or HTTP `{url}` (optional bearer token / Authorization header).
- * The phone runs the built-in stdio servers in-process; other commands are rejected.
+ * The app runs the built-in stdio servers in-process; other commands are rejected.
  */
 object McpConfig {
     const val BUILTIN_COMMAND = "python"
@@ -22,6 +22,7 @@ object McpConfig {
         val url: String?,
         val token: String,
         val enableTool: String?,
+        val name: String? = null,
     ) {
         fun isStdio(): Boolean = !command.isNullOrBlank()
 
@@ -37,6 +38,7 @@ object McpConfig {
             } else {
                 o.put("url", url)
             }
+            if (!name.isNullOrBlank()) o.put("name", name)
             if (!enableTool.isNullOrBlank()) o.put("enableTool", enableTool)
             return o
         }
@@ -96,6 +98,7 @@ object McpConfig {
     @JvmStatic
     fun parseObject(o: JSONObject, fallbackToken: String): Entry {
         val enable = o.optString("enableTool", "").ifBlank { null }
+        val name = o.optString("name", "").ifBlank { null }?.let(::validatedName)
         val token = tokenFrom(o, fallbackToken)
         val command = o.optString("command", "").trim()
         val url = o.optString("url", "").trim()
@@ -103,17 +106,17 @@ object McpConfig {
         if (command.isNotEmpty() || type == "stdio") {
             require(command.isNotEmpty()) { "stdio MCP needs command" }
             val args = readArgs(o.opt("args"))
-            return Entry(command, args, null, token, enable).also { requireRunnable(it) }
+            return Entry(command, args, null, token, enable, name).also { requireRunnable(it) }
         }
         require(url.isNotEmpty()) { "MCP server needs command or url" }
-        legacyInProcess(url, token, enable)?.let { return it }
+        legacyInProcess(url, token, enable)?.let { return it.copy(name = name) }
         if (isInProcess(url)) {
-            return if (isNewTermux(url)) newTermux(token, enable) else builtin(token, enable)
+            return (if (isNewTermux(url)) newTermux(token, enable) else builtin(token, enable)).copy(name = name)
         }
         require(url.startsWith("http://") || url.startsWith("https://")) {
             "HTTP MCP url must start with http:// or https://"
         }
-        return Entry(null, emptyList(), url, token, enable)
+            return Entry(null, emptyList(), url, token, enable, name)
     }
 
     /** Accepts mcpServers / servers maps, a single entry, or a legacy array of {url, token}. */
@@ -132,16 +135,26 @@ object McpConfig {
         val map = root.optJSONObject("mcpServers") ?: root.optJSONObject("servers")
         if (map != null) {
             val enable = root.optString("enableTool", "").ifBlank { null }
+            val seen = HashSet<String>()
             return buildList {
                 val keys = map.keys()
                 while (keys.hasNext()) {
                     val name = keys.next()
+                    val canonical = validatedName(name)
+                    require(seen.add(canonical)) { "MCP names must be unique, ignoring case." }
                     val e = parseObject(map.getJSONObject(name), "")
-                    add(if (e.enableTool == null && enable != null) e.copy(enableTool = enable) else e)
+                    add(e.copy(name = canonical, enableTool = e.enableTool ?: enable))
                 }
             }
         }
         return listOf(parseObject(root, root.optString("token", "")))
+    }
+
+    @JvmStatic
+    fun validatedName(value: String): String {
+        val name = value.trim().lowercase()
+        require(name.matches(Regex("[a-z0-9]{1,32}"))) { "MCP name must use 1–32 letters or digits." }
+        return name
     }
 
     @JvmStatic

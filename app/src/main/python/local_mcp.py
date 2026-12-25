@@ -30,23 +30,27 @@ _TOOLS = (
     {
         "name": "app_build_info",
         "description": "Application id, version, and flavor",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "list_servers",
+        "description": "List configured MCP servers with namespace prefixes, descriptions, and discoverable tool counts",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
-        "name": "describe_mcp_tool",
-        "description": "Full schema for one enabled MCP tool by provider_tool or MCP name",
+        "name": "list_tools",
+        "description": "List every available MCP tool, or list tools from one MCP server by its configured name",
         "inputSchema": {
             "type": "object",
-            "properties": {"tool": {"type": "string"}},
-            "required": ["tool"],
+            "properties": {"name": {"type": "string", "description": "Optional configured MCP server name"}},
         },
     },
     {
-        "name": "list_mcp_tools",
-        "description": "Brief index of enabled MCP tools; optional provider filter (adb, termux, socket, zword, newtermux)",
+        "name": "search_tools",
+        "description": "Search enabled MCP tools by case-insensitive glob patterns for tool name and description",
         "inputSchema": {
             "type": "object",
-            "properties": {"provider": {"type": "string"}},
+            "properties": {"name": {"type": "string"}, "description": {"type": "string"}},
         },
     },
 )
