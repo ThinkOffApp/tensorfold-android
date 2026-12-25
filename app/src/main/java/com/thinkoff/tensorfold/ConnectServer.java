@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -70,9 +71,9 @@ final class ConnectServer {
 
     private ConnectServer(Context c) { app = c.getApplicationContext(); }
 
-    // One generation plus capacity for health checks and short requests. Never queue open sockets.
+    // Bounded FIFO queue plus capacity for health checks and short requests.
     private static final ThreadPoolExecutor CALLS = new ThreadPoolExecutor(
-            0, 8, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> new Thread(r, "tf-connect-call"));
+            0, 12, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> new Thread(r, "tf-connect-call"));
 
     synchronized boolean running() { return socket != null && !socket.isClosed(); }
 
@@ -253,10 +254,14 @@ final class ConnectServer {
         int[] pieces = {0};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
+        AtomicLong activeRunId = new AtomicLong(0);
+        Thread reqThread = Thread.currentThread();
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
         Runnable disconnect = () -> {
             gone.set(true);
-            EngineBridge.stop();
+            long rid = activeRunId.get();
+            if (rid != 0) EngineBridge.stopRun(rid);
+            else reqThread.interrupt();
         };
         ConnectHttp.Heartbeat heartbeat = stream && tools.enabled() ? new ConnectHttp.Heartbeat(events, disconnect) : null;
         Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
@@ -264,7 +269,7 @@ final class ConnectServer {
         boolean ran = false;
         String failed = null;
         try {
-            ran = EngineBridge.tryGenerate(model, sent.toString(),
+            ran = EngineBridge.generateQueued(model, sent.toString(),
                 () -> {
                     EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens);
                     if (heartbeat != null) heartbeat.start();
@@ -288,7 +293,7 @@ final class ConnectServer {
                             disconnect.run();
                         }
                     }
-                }, heartbeat == null ? null : heartbeat::finish);
+                }, heartbeat == null ? null : heartbeat::finish, gone, activeRunId);
         } catch (RuntimeException e) {
             // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
             Log.w(TAG, "engine: " + e.getMessage());
@@ -297,7 +302,7 @@ final class ConnectServer {
         if (heartbeat != null) heartbeat.awaitWriter();
         if (gone.get()) return;
         if (!ran) {
-            String message = failed != null ? failed : "The model is answering another question. Try again in a moment.";
+            String message = failed != null ? failed : "The server queue is full. Try again in a moment.";
             if (stream) events.fail(message);
             else out.write(ConnectHttp.error(503, "server_error", message));
             return;

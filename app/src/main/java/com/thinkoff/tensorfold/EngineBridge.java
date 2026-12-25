@@ -35,7 +35,11 @@ final class EngineBridge {
         }
         loaded = ok;
     }
-    private static final ReentrantLock LOCK = new ReentrantLock();
+    private static final ReentrantLock LOCK = new ReentrantLock(true);
+    static final int MAX_QUEUE = 8;
+    private static final java.util.concurrent.atomic.AtomicInteger WAITING = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicLong RUN_SEQ = new java.util.concurrent.atomic.AtomicLong();
+    private static volatile long activeRunId;
 
     static boolean ready() { return loaded; }
 
@@ -78,6 +82,56 @@ final class EngineBridge {
                 LOCK.unlock();
             }
         }
+    }
+
+    /**
+     * Waits fairly in a bounded FIFO queue (up to MAX_QUEUE waiting callers) for the engine lock.
+     * Records this run's ID into runIdOut (if non-null) so stopRun() cancels only this run without
+     * touching a waiting in-app chat turn. Returns false when the queue is full or cancelled while waiting.
+     */
+    static boolean generateQueued(
+            String model, String prompt, Runnable setup, Stream stream, Runnable cleanup,
+            java.util.concurrent.atomic.AtomicBoolean cancelled,
+            java.util.concurrent.atomic.AtomicLong runIdOut) {
+        if (!loaded) throw new IllegalStateException("Native engine unavailable");
+        if (!LOCK.tryLock()) {
+            if (WAITING.incrementAndGet() > MAX_QUEUE) {
+                WAITING.decrementAndGet();
+                return false;
+            }
+            try {
+                LOCK.lockInterruptibly();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            } finally {
+                WAITING.decrementAndGet();
+            }
+        }
+        long id = 0;
+        try {
+            if (cancelled != null && cancelled.get()) return false;
+            id = RUN_SEQ.incrementAndGet();
+            activeRunId = id;
+            if (runIdOut != null) runIdOut.set(id);
+            if (setup != null) setup.run();
+            run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
+            return true;
+        } finally {
+            if (id != 0 && activeRunId == id) activeRunId = 0;
+            if (runIdOut != null && id != 0) runIdOut.compareAndSet(id, 0);
+            // Disarm this request's disconnect handler before another caller can own the engine.
+            try {
+                if (cleanup != null) cleanup.run();
+            } finally {
+                LOCK.unlock();
+            }
+        }
+    }
+
+    /** Stops only the specified Connect run if it is still active; does not cancel a waiting chat turn. */
+    static void stopRun(long runId) {
+        if (runId != 0 && activeRunId == runId && loaded) stopNative();
     }
 
     /**
