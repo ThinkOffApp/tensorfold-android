@@ -6,12 +6,26 @@
 set -eu
 : "${TENSORFOLD_ENGINE_DIR:?Set TENSORFOLD_ENGINE_DIR to a TensorFold checkout at the commit in engine-pin.json}"
 : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to the Android NDK directory (27.2 is the tested one)}"
-: "${ZIG:?Set ZIG to a Zig 0.17.0 executable}"
+: "${ZIG:?Set ZIG to the pinned Zig 0.17.1 executable}"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 PIN=$(sed -n 's/.*"commit": *"\([0-9a-f]*\)".*/\1/p' "$ROOT/engine-pin.json")
 HEAD=$(git -C "$TENSORFOLD_ENGINE_DIR" rev-parse HEAD)
 if [ "$HEAD" != "$PIN" ] && [ "${TF_ALLOW_UNPINNED:-0}" != 1 ]; then
   echo "engine checkout is at $HEAD, engine-pin.json says $PIN (set TF_ALLOW_UNPINNED=1 to build anyway)" >&2
+  exit 1
+fi
+ENGINE_PATCH="$ROOT/patches/engine/model-file-map.patch"
+if [ ! -f "$ENGINE_PATCH" ]; then
+  echo "build-native: missing required engine patch $ENGINE_PATCH" >&2
+  exit 1
+fi
+if git -C "$TENSORFOLD_ENGINE_DIR" apply --reverse --check "$ENGINE_PATCH" >/dev/null 2>&1; then
+  echo "build-native: model-files.tsv resolver already present"
+elif git -C "$TENSORFOLD_ENGINE_DIR" apply --check "$ENGINE_PATCH" >/dev/null 2>&1; then
+  git -C "$TENSORFOLD_ENGINE_DIR" apply "$ENGINE_PATCH"
+  echo "build-native: applied model-files.tsv resolver"
+else
+  echo "build-native: engine source does not match the model-files.tsv patch; update patches/engine/model-file-map.patch for this engine pin" >&2
   exit 1
 fi
 VK_OUT_DIR=${VK_OUT_DIR:-$ROOT/.native}

@@ -37,6 +37,7 @@
     <application
         android:label="LocalFrontier Beta"
         android:theme="@android:style/Theme.Material.NoActionBar"
+        android:manageSpaceActivity=".StorageCleanupActivity"
         android:usesCleartextTraffic="true"
         android:allowBackup="false">
         <uses-native-library android:name="libcdsprpc.so" android:required="false"/>
@@ -66,6 +67,10 @@
                 <data android:scheme="localfrontier" android:host="outlook"/>
             </intent-filter>
         </activity>
+        <activity
+            android:name=".StorageCleanupActivity"
+            android:exported="false"
+            android:label="Clean up storage"/>
         <!-- TensorFold Connect: other apps on this phone ask for access here, then bind the service to use the API. -->
         <activity
             android:name=".ConnectAccessActivity"

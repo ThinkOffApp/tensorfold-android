@@ -8,6 +8,7 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
     namespace 'com.thinkoff.tensorfold'
     compileSdk 36
+    ndkVersion '27.2.12479018'
     buildFeatures { buildConfig = true }
     def slackId = (project.findProperty('SLACK_CLIENT_ID') ?: System.getenv('SLACK_CLIENT_ID') ?: '').trim()
     if (slackId && !(slackId ==~ /[0-9]+\.[0-9]+/)) throw new GradleException('Invalid Slack client ID')

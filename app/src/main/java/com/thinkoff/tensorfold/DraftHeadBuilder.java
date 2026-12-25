@@ -75,8 +75,8 @@ final class DraftHeadBuilder {
 
     static boolean build(File modelDir, File outDir, String sourceName, Progress progress) throws Exception {
         JSONObject idx = readJson(new File(modelDir, "model.safetensors.index.json")).getJSONObject("weight_map");
-        File shGu = new File(modelDir, idx.getString(K_GU));
-        File shDn = new File(modelDir, idx.getString(K_DN));
+        File shGu = ModelStore.resolveNamedFile(modelDir, idx.getString(K_GU));
+        File shDn = ModelStore.resolveNamedFile(modelDir, idx.getString(K_DN));
         Header hGu = readHeader(shGu);
         Header hDn = readHeader(shDn);
         JSONObject iGu = hGu.json.getJSONObject(K_GU);

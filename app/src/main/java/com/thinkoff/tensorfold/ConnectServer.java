@@ -235,7 +235,7 @@ final class ConnectServer {
             JSONObject body = new JSONObject(req.bodyText());
             rpc=new AgentRpc(body);
             int asked = body.has("max_completion_tokens") ? body.getInt("max_completion_tokens") : body.optInt("max_tokens", DEFAULT_REPLY_TOKENS);
-            maxTokens = Math.max(1, Math.min(asked, MAX_REPLY_TOKENS));
+            maxTokens = EngineSetup.replyLimit(app, Math.max(1, Math.min(asked, MAX_REPLY_TOKENS)));
             stream = body.optBoolean("stream", false);
         } catch (Exception e) {
             out.write(ConnectHttp.error(400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage()));
@@ -257,7 +257,7 @@ final class ConnectServer {
         }
         boolean qwen=ModelSpec.current(app)==ModelSpec.QWEN4;
         boolean buffered=rpc.tools.length()>0;
-        int room=EngineSetup.promptBudget(maxTokens)-(buffered?ChatContext.tokens(rpc.tools.toString()):0);
+        int room=EngineSetup.promptBudget(app,maxTokens)-(buffered?ChatContext.tokens(rpc.tools.toString()):0);
         if((buffered || rpc.history) && (!qwen || room<128)){
             out.write(ConnectHttp.error(400,"invalid_request_error","Function tools require Qwen4 and a tool list that fits the context."));
             return;

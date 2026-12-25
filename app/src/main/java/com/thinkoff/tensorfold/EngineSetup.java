@@ -120,17 +120,52 @@ final class EngineSetup {
      * 5,415,595 KB with a 4096-token session against 5,488,030 KB with 2048 (13 Dec 2026, logs read). Speed with the
      * larger session is not measured yet.
      */
-    // The engine refuses a reply limit over 2048 (VK_CHAT_ERROR InvalidSteps), so Canvas asks for 2048: with 4096 every
-    // Canvas message failed with "Engine error" on the Fold8 (16 Dec 2026, CLI run with the same settings).
-    // Since then the engine takes any limit up to the session (vk_android_chat.zig) and stops when the session is full.
-    // 3072: Qwen4's Tetris in Exact mode was cut at 2048 inside its last touch handler (RedMagic, 22 Dec 2026).
+    // Coding mode uses the full 64K session. The native Android entry point accepts reply limits up to
+    // this 16K room; the native and Java caps are kept in the same source-controlled contract.
     static final int MAX_CTX = 65536, REPLY_ROOM = 16384, MAX_REPLY = 16384;
     /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
     private static final int PROMPT_CAP = 49152;
 
+    static final String DENSE_CONTEXT_PREF = "dense_context_tokens";
+    static final int DEFAULT_DENSE_CONTEXT = 4096;
+    static final int[] DENSE_CONTEXT_CHOICES = {4096, 16384, 32768};
+    static final String[] DENSE_CONTEXT_LABELS = {"4K · current", "16K", "32K"};
+
+    static int denseContextIndex(int tokens) {
+        for (int i = 0; i < DENSE_CONTEXT_CHOICES.length; i++)
+            if (DENSE_CONTEXT_CHOICES[i] == tokens) return i;
+        return 0;
+    }
+
+    static int denseContextTokens(Context c) {
+        int saved = prefs(c).getInt(DENSE_CONTEXT_PREF, DEFAULT_DENSE_CONTEXT);
+        return DENSE_CONTEXT_CHOICES[denseContextIndex(saved)];
+    }
+
+    static int contextTokens(Context c) {
+        return ModelSpec.current(c).usesDenseContext() ? denseContextTokens(c) : MAX_CTX;
+    }
+
+    /** Dense trials reserve one quarter of their selected context for the answer, capped by the normal reply limit. */
+    static int replyLimit(Context c, int requested) {
+        return replyLimitFor(ModelSpec.current(c).usesDenseContext(), contextTokens(c), requested);
+    }
+
+    static int replyLimitFor(boolean dense, int context, int requested) {
+        int ceiling = dense ? Math.min(MAX_REPLY, Math.max(256, context / 4)) : MAX_REPLY;
+        return Math.max(1, Math.min(requested, ceiling));
+    }
+
     /** Prompt tokens fit beside the reserved reply; keep 256 tokens for template expansion. */
-    static int promptBudget(int replyTokens) {
-        return Math.max(0, Math.min(PROMPT_CAP, MAX_CTX - Math.min(replyTokens, REPLY_ROOM)) - 256);
+    static int promptBudget(Context c, int replyTokens) {
+        int context = contextTokens(c);
+        int replyRoom = ModelSpec.current(c).usesDenseContext() ? Math.min(MAX_REPLY, Math.max(256, context / 4)) : REPLY_ROOM;
+        return promptBudgetFor(context, replyTokens, replyRoom);
+    }
+
+    static int promptBudgetFor(int context, int replyTokens, int replyRoom) {
+        int requested = Math.max(1, Math.min(replyTokens, replyRoom));
+        return Math.max(0, Math.min(PROMPT_CAP, context - requested) - 256);
     }
 
     static boolean npuChipKnown() {
@@ -182,7 +217,12 @@ final class EngineSetup {
             EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
             Os.setenv("TF_LF_BETA", MODE_VALUES[mode(c)], true);
             Os.setenv("TF_VK_MAX_CTX", String.valueOf(MAX_CTX), true);
-            Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens), true);
+            ModelSpec current = ModelSpec.current(c);
+            if (current.usesDenseContext())
+                Os.setenv("TF_VK_DENSE_MAX_CTX", String.valueOf(denseContextTokens(c)), true);
+            else
+                Os.unsetenv("TF_VK_DENSE_MAX_CTX");
+            Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(replyLimit(c, maxTokens)), true);
             Os.setenv("TF_VK_ENABLE_THINKING", prefs(c).getBoolean("coder_mode", false) ? "1" : "0", true);
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
             Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);

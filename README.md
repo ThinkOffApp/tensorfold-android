@@ -4,6 +4,8 @@
 
 **This fork keeps the LocalFrontier Android app and adds a phone-local coding and agent harness.** It includes Qwen4 coder mode, a 65,536-token model session with up to 16,384 generated tokens, lazy MCP tool discovery, provider and tool permissions, local MCP server setup in NewTermux, and an OpenAI-compatible endpoint for other Android clients. Details and setup are below.
 
+**Context limitation:** the 65,536-token session and 16,384-token reply limits apply to the Qwen4 Android engine. The separate dense-model Vulkan engine currently caps context at 4,096 tokens; its KV and RoPE buffers are allocated for that context size. Dense-model context is not raised by Qwen4 coder settings.
+
 <p align="center">
   <img src="app/src/main/res/drawable/tensorfold_logo.png" alt="TensorFold logo" height="104">
   &nbsp;&nbsp;&nbsp;&nbsp;
@@ -52,6 +54,7 @@
 These features are in the `githubDebug` / lab build described in this checkout. Release-channel availability can differ.
 
 - **Qwen4 coding sessions:** 65,536-token context, up to 16,384 generated tokens, and a Coder mode that shows Qwen4 reasoning while keeping reasoning separate from the answer when chat history is reused.
+- **Managed Qwen4 storage:** the existing `model/` and `model-listed/` folders keep their configs and indexes; identical shards are stored once by SHA-256 and size. Each folder has an editable `model-files.tsv` map, with confirmed migration from older shard locations and a visual cleanup screen.
 - **Agent tools:** MCP providers are discovered on demand. The initial tool set stays small; discovery returns qualified `provider__tool` names, descriptions, and JSON schemas when requested. Bare names are reliable only when globally unique.
 - **Permission controls:** approve a tool call once, always allow by tool/provider/all providers, or deny by the same scopes. Tool calls also appear as Android notifications when the app is in the background.
 - **Local MCP providers:** register or unregister baseline providers, add configured servers, and start the included upstream MCP servers inside NewTermux. The app guides NewTermux installation and permission setup.
@@ -314,10 +317,22 @@ Open the app, choose a model and tap **Download**. The steps below are for Qwen4
 
 After that the app runs fully offline.
 
+The Qwen4 folders remain in place for their config, tokenizer and safetensors index. Checkpoint shards move to
+`Android/data/<applicationId>/files/model-store/sha256/`; a shard with the same SHA-256 and size is stored only once
+and can serve both Qwen4 variants. On upgrade, the app asks before moving shard files from the older `model/` and
+`model-listed/` locations, verifies each move, and keeps the original usable if the user chooses **Later**. The app's
+**Clean up storage** screen shows model storage use and reclaimable files, and Android's per-app **Manage space** entry
+opens that same screen.
+
+For a Qwen4 folder, `model-files.tsv` maps each logical shard name to its SHA-256, size and absolute physical path.
+Advanced users can move a shard to another location readable by the app and update its `physical_path` entry; keep the
+logical name, hash and size unchanged. The app preserves valid manual mappings when it updates the manifest map.
+
 ### From a computer
 
 The app reads the model from its own files folder on the phone:
-`Android/data/com.thinkoff.tensorfold/files/model/`.
+`Android/data/<applicationId>/files/model/`. The `githubDebug` build uses `com.thinkoff.tensorfold.lab`; the Play
+build uses `app.localfrontier.android`. The app reads its actual storage path from Android at runtime.
 
 1. Download the model from [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) on a computer.
 2. Optionally make the draft head file on the computer with the engine's script (Python 3 with NumPy); otherwise
@@ -331,7 +346,7 @@ The app reads the model from its own files folder on the phone:
    until it is made readable:
 
    ```sh
-   adb shell chmod -R o+rX /sdcard/Android/data/com.thinkoff.tensorfold/files/model
+   adb shell chmod -R o+rX /sdcard/Android/data/com.thinkoff.tensorfold.lab/files/model
    ```
 
    Run this again after every copy or model update. Without it the app reports that the model folder cannot be read.

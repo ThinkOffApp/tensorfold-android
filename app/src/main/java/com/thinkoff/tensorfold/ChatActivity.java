@@ -2172,6 +2172,10 @@ public final class ChatActivity extends Activity implements FaceStage {
                 .show();
     }
 
+    private void showModelStorageCleanup(ModelSpec keep) {
+        StorageCleanupActivity.open(this, keep);
+    }
+
     private String checkModelFiles() {
         if (!EngineBridge.ready()) {
             return "Native Vulkan engine library is not packaged in this build.";
@@ -2335,9 +2339,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                     long avail = downloader.availableBytes();
                     String info = mf.name + " · " + ModelDownloader.formatBytes(mf.totalBytes)
                             + " · Free: " + ModelDownloader.formatBytes(avail)
-                            + "\nResumable download from Hugging Face (" + mf.licenseName + "), SHA-256 verified.";
-                    long copy = downloader.copyableBytes();
-                    if (copy > 0) info += "\n" + ModelDownloader.formatBytes(copy) + " of it is copied from a model already on this phone.";
+                            + "\nResumable download from Hugging Face (" + mf.licenseName + "), SHA-256 verified."
+                            + (ModelSpec.current(this).isQwen4() ? "\nMatching Qwen4 shards reuse the managed stored copy." : "");
                     msg.setText(info);
 
                     ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -2391,6 +2394,17 @@ public final class ChatActivity extends Activity implements FaceStage {
                     btnRow.addView(recheckBtn, rcLp);
 
                     card.addView(btnRow);
+
+                    TextView cleanup = new TextView(this);
+                    cleanup.setText("Clean up storage");
+                    cleanup.setTextSize(12.5f);
+                    cleanup.setTypeface(null, Typeface.BOLD);
+                    cleanup.setTextColor(LAVENDER);
+                    cleanup.setGravity(Gravity.CENTER);
+                    cleanup.setPadding(dp(14), dp(10), dp(14), dp(10));
+                    cleanup.setVisibility(View.GONE);
+                    cleanup.setOnClickListener(v -> showModelStorageCleanup(ModelSpec.current(this)));
+                    card.addView(cleanup);
 
                     // A first start need not mean the largest model: the selector has smaller ones.
                     TextView otherBtn = new TextView(this);
@@ -2473,6 +2487,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                                     guide.setVisibility(View.GONE);
                                     dlDetail.setText("Error: " + errMsg);
                                     dlDetail.setTextColor(DOT_ERROR);
+                                    cleanup.setVisibility(errMsg.toLowerCase(java.util.Locale.ROOT).contains("storage")
+                                            ? View.VISIBLE : View.GONE);
                                     setStatus("Download error — tap Retry", DOT_ERROR, false);
                                 });
                             }
@@ -2947,7 +2963,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             splitDivider.setVisibility(View.VISIBLE);
             canvasPane.setVisibility(View.VISIBLE);
             try {
-                Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(CANVAS_REPLY_TOKENS), true);
+                Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(EngineSetup.replyLimit(this, CANVAS_REPLY_TOKENS)), true);
             } catch (Exception ignored) {}
             setStatus(stacked() ? "Canvas on (page on top, chat below)" : "Canvas on (chat left, page right)", HOTPINK, false);
         } else {
@@ -2957,7 +2973,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             splitDivider.setVisibility(View.GONE);
             canvasPane.setVisibility(View.GONE);
             try {
-                Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(CHAT_REPLY_TOKENS), true);
+                Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(EngineSetup.replyLimit(this, CHAT_REPLY_TOKENS)), true);
             } catch (Exception ignored) {}
             setStatus("Ready · " + modeLabel() + " · on-device", DOT_READY, false);
         }
@@ -4049,7 +4065,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void generate(final AssistantBubble reply, final int depth, final boolean tools) {
         // The session holds the prompt and the reply together (EngineSetup.promptBudget): a long chat is sent as its
         // newest turns that fit, and the whole chat stays saved and on screen.
-        int replyTokens = canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS;
+        int replyTokens = EngineSetup.replyLimit(this, canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS);
         JSONArray withNotes = history;
         JSONObject asked = turnNotesAt >= 0 ? history.optJSONObject(turnNotesAt) : null;
         if (asked != null && (!turnNotes.isEmpty() || !turnHint.isEmpty())) {
@@ -4085,7 +4101,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             } catch (JSONException ignored) {
             }
         }
-        final int promptBudget = EngineSetup.promptBudget(replyTokens);
+        final int promptBudget = EngineSetup.promptBudget(this, replyTokens);
         final boolean mcpTurn = (tools || depth == 0) && !canvasMode && enabledMcp != null
                 && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty()
                 && mcpHistory == history;
@@ -5827,6 +5843,22 @@ public final class ChatActivity extends Activity implements FaceStage {
                 ModelSpec.current(this).label, Color.WHITE, false);
         modelRow.setOnClickListener(v -> showModelSwitcher());
 
+        final int initialDenseContext = EngineSetup.denseContextTokens(this);
+        final int[] selectedDenseContext = {initialDenseContext};
+        if (ModelSpec.current(this).usesDenseContext()) {
+            LinearLayout denseContextRow = addSettingsActionRow(modelCard, "Dense model context",
+                    "Longer context uses more memory. Available memory is checked before loading.",
+                    EngineSetup.DENSE_CONTEXT_LABELS[EngineSetup.denseContextIndex(initialDenseContext)], Color.WHITE, true);
+            denseContextRow.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                    .setTitle("Dense model context")
+                    .setSingleChoiceItems(EngineSetup.DENSE_CONTEXT_LABELS,
+                            EngineSetup.denseContextIndex(selectedDenseContext[0]), (picker, i) -> {
+                                selectedDenseContext[0] = EngineSetup.DENSE_CONTEXT_CHOICES[i];
+                                ((TextView) denseContextRow.getChildAt(1)).setText(EngineSetup.DENSE_CONTEXT_LABELS[i]);
+                                picker.dismiss();
+                            }).setNegativeButton("Cancel", null).show());
+        }
+
         LinearLayout listRow = addSettingsActionRow(modelCard, "Model list address", "Add a model from someone else's list",
                 ModelList.addedAddress(this) == null ? "None" : "Added", Color.WHITE, true);
         listRow.setOnClickListener(v -> showModelListAddress(listRow));
@@ -6474,6 +6506,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             // Only a change the model sees (instructions, mode, tools) starts a new chat; saving the dialog
             // unchanged or with only a new silence time keeps the conversation and its Canvas page.
             android.content.SharedPreferences prev = getPreferences(0);
+            boolean denseContextChanged = selectedDenseContext[0] != initialDenseContext;
             boolean chatChanged = selectedMode[0] != initialMode || !system.getText().toString().equals(systemInstruction())
                     || fastMode != prev.getBoolean("fast_mode_q2", true)
                     || toolsBox.isChecked() != prev.getBoolean(AgentTools.PREF, true)
@@ -6496,6 +6529,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     .putInt("voice_silence_ms", ms)
                     .putBoolean("fast_mode_q2", fastMode)
                     .putBoolean("coder_mode", coderBox.isChecked())
+                    .putInt(EngineSetup.DENSE_CONTEXT_PREF, selectedDenseContext[0])
                     .putInt("expert_cache_mb", cacheMb)
                     .putBoolean("expert_cache_memory_saver", memorySaverBox.isChecked())
                     .putBoolean(AgentTools.PREF, toolsBox.isChecked())
@@ -6548,7 +6582,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (faceToFace != null) faceToFace.refresh();
             if (welcomeSpec != null) welcomeSpec.setText(welcomeSpecText());
             // A new cache size keeps the chat: the engine reloads with it on the next turn.
-            if ((cacheChanged || memorySaverChanged || coderChanged) && !chatChanged) applyEngineEnv(fastMode);
+            if ((cacheChanged || memorySaverChanged || coderChanged || denseContextChanged) && !chatChanged) applyEngineEnv(fastMode);
             if (chatChanged) {
                 applyEngineEnv(fastMode);
                 clearChat();
@@ -6602,6 +6636,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (voice != null) voice.foreground();
         if (pendingToolApproval != null) ToolApproval.cancel(this);
         NewTermuxSetup.onResume(this);
+        StorageCleanupActivity.promptLegacyMigration(this);
         if (!busy && messages.getChildCount() == 0) {
             refreshModelCheck();
             fillStarters();   // Today's starter follows the date

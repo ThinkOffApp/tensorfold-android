@@ -217,6 +217,7 @@ final class ModelDownloader {
     private final Manifest manifest;
     private final File destDir;
     private final Context appContext;
+    private final ModelSpec spec;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private Thread worker;
@@ -224,6 +225,7 @@ final class ModelDownloader {
     private volatile HttpURLConnection activeConn;
 
     private static final java.util.Map<String, ModelDownloader> instances = new java.util.HashMap<>();
+    private static final AtomicBoolean qwenStoreBusy = new AtomicBoolean(false);
 
     /** One downloader per model and process, shared by the activity (progress) and DownloadService (the work). */
     static synchronized ModelDownloader get(Context ctx) throws Exception {
@@ -251,8 +253,13 @@ final class ModelDownloader {
         return true;
     }
 
+    static synchronized boolean qwenStoreBusy() {
+        return qwenStoreBusy.get();
+    }
+
     ModelDownloader(Context ctx, ModelSpec spec) throws Exception {
         this.appContext = ctx.getApplicationContext();
+        this.spec = spec;
         this.manifest = loadManifest(ctx, spec);
         this.destDir = spec.dir(appContext);
         this.draftHead = spec.isQwen4();
@@ -364,11 +371,11 @@ final class ModelDownloader {
     long currentDownloadedBytes() {
         long done = 0;
         for (ManifestFile f : manifest.files) {
-            File target = new File(destDir, f.path);
+            File target = ModelStore.target(destDir, spec, f);
             if (target.isFile() && target.length() == f.size) {
                 done += f.size;
             } else {
-                File part = new File(destDir, f.path + ".part");
+                File part = ModelStore.part(target);
                 if (part.isFile()) {
                     done += Math.min(part.length(), f.size);
                 }
@@ -378,7 +385,9 @@ final class ModelDownloader {
     }
 
     long availableBytes() {
-        File probe = destDir.exists() ? destDir : destDir.getParentFile();
+        File probe = ModelStore.usesSharedStore(spec) ? ModelStore.storageDir(appContext)
+                : (destDir.exists() ? destDir : destDir.getParentFile());
+        if (probe != null && !probe.exists()) probe = probe.getParentFile();
         if (probe == null || !probe.exists()) return -1;
         StatFs stat = new StatFs(probe.getAbsolutePath());
         return stat.getAvailableBytes();
@@ -398,12 +407,18 @@ final class ModelDownloader {
 
     void start(Listener listener) {
         if (!running.compareAndSet(false, true)) return;
+        if (spec.isQwen4() && !qwenStoreBusy.compareAndSet(false, true)) {
+            running.set(false);
+            listener.onError("Another Qwen4 download is using the shared model store. Let it finish or pause it first.");
+            return;
+        }
         cancelled.set(false);
         worker = new Thread(() -> {
             try {
                 runDownload(listener);
             } finally {
                 running.set(false);
+                if (spec.isQwen4()) qwenStoreBusy.set(false);
             }
         }, "tf-model-dl");
         worker.start();
@@ -417,18 +432,19 @@ final class ModelDownloader {
             }
             long rem = remainingBytes();
             if (draftHead && !DraftHeadBuilder.present(destDir)) rem += DraftHeadBuilder.expectedSize();
+            long additional = rem;
             long avail = availableBytes();
-            if (avail >= 0 && rem + SAFETY_MARGIN_BYTES > avail) {
+            if (avail >= 0 && additional + SAFETY_MARGIN_BYTES > avail) {
                 listener.onError(String.format(Locale.US,
-                        "Not enough storage: need %s free (+1 GB margin), only %s available.",
-                        formatBytes(rem), formatBytes(avail)));
+                        "Not enough storage: need %s additional plus 1 GB margin; %s available.",
+                        formatBytes(additional), formatBytes(avail)));
                 return;
             }
 
             long completedBeforeCurrent = 0;
             // Pre-sum already finished files
             for (ManifestFile f : manifest.files) {
-                File target = new File(destDir, f.path);
+                File target = ModelStore.target(destDir, spec, f);
                 if (target.isFile() && target.length() == f.size) {
                     completedBeforeCurrent += f.size;
                 }
@@ -442,7 +458,7 @@ final class ModelDownloader {
                     return;
                 }
                 ManifestFile f = manifest.files.get(i);
-                File target = new File(destDir, f.path);
+                File target = ModelStore.target(destDir, spec, f);
                 if (target.isFile() && target.length() == f.size) {
                     if (!f.sourced() || f.sha256.equals(mark.getProperty(f.path))) continue;
                     // Same name and size as the file it replaces: hash it once, keep it if it is the new one.
@@ -471,7 +487,7 @@ final class ModelDownloader {
                     return;
                 }
 
-                File part = new File(destDir, f.path + ".part");
+                File part = ModelStore.part(target);
                 if (part.isFile() && part.length() > f.size) {
                     part.delete();
                 }
@@ -480,7 +496,6 @@ final class ModelDownloader {
                 int mismatches = 0;
                 for (int attempt = 0; !verified; attempt++) {
                     try {
-                        if (attempt == 0) copyFromOtherModel(f, part, completedBeforeCurrent, i + 1, totalFiles, listener);
                         String net = part.length() == f.size ? null : networkProblem(appContext);
                         if (net != null) throw new IOException(net);
                         downloadSingleFile(f, part, completedBeforeCurrent, i + 1, totalFiles, listener);
@@ -546,6 +561,9 @@ final class ModelDownloader {
                 }
             }
 
+            // Checkpoint shards live in the shared content store; the native loader opens them through this map.
+            ModelStore.writeMapFromManifest(destDir, manifest);
+
             // Materialize manifest copies (e.g. tokenizer-compat/tokenizer.json -> tokenizer.json)
             for (ManifestCopy c : manifest.copies) {
                 File src = new File(destDir, c.from);
@@ -602,65 +620,14 @@ final class ModelDownloader {
         }
     }
 
-    /** The same file (by SHA-256 and size) in another model on this phone, or null. */
-    private File otherCopy(ManifestFile f) {
-        for (ModelSpec s : ModelSpec.offered(appContext)) {
-            File dir = s.dir(appContext);
-            if (dir == null || dir.equals(destDir)) continue;
-            try {
-                java.util.Properties mark = readMark(dir);
-                for (ManifestFile o : loadManifest(appContext, s).files) {
-                    File have = new File(dir, o.path);
-                    if (o.sha256.equals(f.sha256) && o.size == f.size && have.isFile() && have.length() == f.size
-                            && (!o.sourced() || o.sha256.equals(mark.getProperty(o.path)))) return have;
-                }
-            } catch (Exception ignored) {
-                // No manifest for that model: nothing to take from it.
-            }
-        }
-        return null;
+    /** Bytes in the other Qwen4 variant that are not referenced by the model being downloaded. */
+    static long variantOnlyBytes(Context context, ModelSpec keep, ModelSpec remove) {
+        return ModelStore.variantOnlyBytes(context, keep, remove);
     }
 
-    /** Bytes still to come that another model on this phone has: copied, not downloaded. */
-    long copyableBytes() {
-        long n = 0;
-        for (ManifestFile f : manifest.files) {
-            if (new File(destDir, f.path).length() != f.size && !new File(destDir, f.path + ".part").exists()
-                    && otherCopy(f) != null) n += f.size;
-        }
-        return n;
-    }
-
-    /** Takes a file from another model on the phone when it has the same one. The SHA-256 check follows as for a download. */
-    private void copyFromOtherModel(ManifestFile f, File part, long baseCompleted, int fileIdx, int fileCount,
-                                    Listener listener) throws IOException {
-        if (part.exists()) return;
-        File from = otherCopy(f);
-        if (from == null) return;
-        long written = 0;
-        long lastMs = System.currentTimeMillis();
-        long lastBytes = 0;
-        byte[] buf = new byte[1024 * 1024];
-        boolean done = false;
-        try (InputStream in = new FileInputStream(from); OutputStream out = new FileOutputStream(part)) {
-            int n;
-            while ((n = in.read(buf)) != -1 && !cancelled.get()) {
-                DownloadPolicy.checkChunk(f.size, written, n);
-                out.write(buf, 0, n);
-                written += n;
-                long now = System.currentTimeMillis();
-                if (now - lastMs >= 400) {
-                    listener.onProgress(baseCompleted + written, manifest.totalBytes, fileIdx, fileCount, f.path,
-                            ((written - lastBytes) / 1048576.0) / ((now - lastMs) / 1000.0), "Copying from this phone");
-                    lastMs = now;
-                    lastBytes = written;
-                }
-            }
-            done = written == f.size;
-        } finally {
-            // Half a copy would be taken for half a download; it is quicker to copy again.
-            if (!done) part.delete();
-        }
+    /** Removes only files unique by hash and size to remove; shared shards remain linked/in place. */
+    static long deleteVariantOnlyFiles(Context context, ModelSpec keep, ModelSpec remove) {
+        return ModelStore.deleteVariantOnlyFiles(context, keep, remove);
     }
 
     /** One for the whole download, so the speed does not start over with every file. */

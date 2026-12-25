@@ -1,7 +1,7 @@
 {
-  "repository": "https://github.com/ThinkOffApp/TensorFold",
-  "branch": "android-0.6",
-  "commit": "a9e3f7a7b8357f000118165fce48bf8b7e7d6bed",
+  "repository": "https://github.com/brianreborn/TensorFold",
+  "branch": "codex/android-0.6-memory-context",
+  "commit": "64e4a9baf661ce118a9a747bcbddad8f196958e3",
   "zig_version": "0.17.1",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_android_lib.sh)",
