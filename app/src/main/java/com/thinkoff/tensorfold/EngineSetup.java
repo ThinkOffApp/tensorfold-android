@@ -124,9 +124,9 @@ final class EngineSetup {
     // Canvas message failed with "Engine error" on the Fold8 (16 Dec 2026, CLI run with the same settings).
     // Since then the engine takes any limit up to the session (vk_android_chat.zig) and stops when the session is full.
     // 3072: Qwen4's Tetris in Exact mode was cut at 2048 inside its last touch handler (RedMagic, 22 Dec 2026).
-    static final int MAX_CTX = 4096, REPLY_ROOM = 2048, MAX_REPLY = 3072;
+    static final int MAX_CTX = 16384, REPLY_ROOM = 2048, MAX_REPLY = 3072;
     /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
-    private static final int PROMPT_CAP = 1792;
+    private static final int PROMPT_CAP = 8192;
 
     /** Prompt tokens that fit next to a reply of this length (at most REPLY_ROOM counted); 64 spare for the template. */
     static int promptBudget(int replyTokens) {
