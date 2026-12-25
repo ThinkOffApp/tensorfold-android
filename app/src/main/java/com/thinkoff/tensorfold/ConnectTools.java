@@ -119,33 +119,28 @@ final class ConnectTools {
     private static final Pattern PARAM = Pattern.compile(
             "\\s*<parameter=(" + NAME + ")>(.*?)</parameter>", Pattern.DOTALL);
 
-    // Only a marker outside backtick spans and fenced examples can start a call.
-    // Count delimiter runs so a shorter run inside an example cannot end it.
-    private static int markupStart(String text, boolean truncated) {
-        int width = 0;
-        char delimiter = 0;
-        boolean fenced = false;
+    // A call can start only outside inline code and fences. Inline code must close on its line,
+    // otherwise its backtick is ordinary text. Everything after an unclosed fence stays text.
+    private static int markupStart(String text, boolean truncated, boolean closers) {
         for (int i = 0; i < text.length();) {
             char c = text.charAt(i);
             if (c == '`' || c == '~') {
                 int end = i + 1;
                 while (end < text.length() && text.charAt(end) == c) end++;
-                int run = end - i;
-                if (width == 0 && (c == '`' || run >= 3)) {
-                    delimiter = c;
-                    width = run;
-                    fenced = run >= 3 && lineStart(text, i);
-                } else if (delimiter == c && (fenced
-                        ? run >= width && lineStart(text, i) && lineEnd(text, end)
-                        : run == width)) {
-                    width = 0;
+                int run = end - i, line = text.indexOf('\n', end);
+                int close = c == '`' ? close(text, end, line < 0 ? text.length() : line, c, run, false) : -1;
+                boolean fence = close < 0 && run >= 3 && (c == '`' || lineStart(text, i));
+                boolean quoted = close < 0 && c == '`' && (text.startsWith("<tool_call>", end) || text.startsWith("<function=", end));
+                if (fence || quoted) {
+                    close = close(text, end, text.length(), c, run, fence);
+                    if (close < 0) return -1;
                 }
-                i = end;
+                i = close < 0 ? end : close;
                 continue;
             }
-            if (width == 0 && c == '<') {
+            if (c == '<') {
                 if (text.startsWith("<tool_call>", i) || text.startsWith("<function=", i)
-                        || text.startsWith("</tool_call>", i) || text.startsWith("</function>", i)) return i;
+                        || closers && (text.startsWith("</tool_call>", i) || text.startsWith("</function>", i))) return i;
                 if (truncated && text.length() - i < "<tool_call>".length()) {
                     String tail = text.substring(i);
                     if ("<tool_call>".startsWith(tail) || "<function=".startsWith(tail)) return i;
@@ -156,8 +151,20 @@ final class ConnectTools {
         return -1;
     }
 
+    /** The end of the closing run, or -1. */
+    private static int close(String text, int from, int to, char c, int width, boolean fenced) {
+        for (int i = from; i < to;) {
+            if (text.charAt(i) != c) { i++; continue; }
+            int end = i + 1;
+            while (end < to && text.charAt(end) == c) end++;
+            if (fenced ? end - i >= width && lineStart(text, i) && lineEnd(text, end) : end - i == width) return end;
+            i = end;
+        }
+        return -1;
+    }
+
     private static boolean lineStart(String text, int pos) {
-        while (pos > 0 && (text.charAt(pos - 1) == ' ' || text.charAt(pos - 1) == '\t')) pos--;
+        while (pos > 0 && " \t>".indexOf(text.charAt(pos - 1)) >= 0) pos--;
         return pos == 0 || text.charAt(pos - 1) == '\n';
     }
 
@@ -166,16 +173,16 @@ final class ConnectTools {
         return pos == text.length() || text.charAt(pos) == '\n' || text.charAt(pos) == '\r';
     }
 
-    static boolean hasMarkup(String reply) { return markupStart(reply, false) >= 0; }
+    static boolean hasMarkup(String reply) { return markupStart(reply, false, false) >= 0; }
 
     static String truncatedContent(String reply) {
-        int start = markupStart(reply, true);
+        int start = markupStart(reply, true, false);
         return start < 0 ? reply : reply.substring(0, start).trim();
     }
 
     /** Build the assistant message or SSE delta, keeping any introduction outside the call. */
     JSONObject parse(String reply, boolean stream) {
-        int start = markupStart(reply, false);
+        int start = markupStart(reply, false, true);
         if (start < 0) return null;
         String prefix = reply.substring(0, start).trim();
         String body = reply.substring(start).trim();

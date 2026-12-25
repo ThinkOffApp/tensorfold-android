@@ -90,6 +90,25 @@ public final class ConnectToolsTest {
         }
         check(ConnectTools.truncatedContent("plain text ").equals("plain text "), "preserve ordinary text");
         check(ConnectTools.hasMarkup("<function=bad>"), "malformed real call still rejected");
+        // A backtick or ~~~ that closes nothing on its line is ordinary text, not the start of an example.
+        for (String prose : new String[]{"The literal starts with a ` (backtick).", "bash: looking for matching ``'",
+                "Run `echo \\`date\\`` first.", "Let me check~~~", "One ` here.\n\n```sh\nls\n```"}) {
+            for (boolean stream : new boolean[]{false, true}) {
+                JSONObject after = tools.parse(prose + "\n" + wrapped, stream);
+                check(after != null && after.getString("content").equals(prose)
+                        && after.getJSONArray("tool_calls").length() == 1, "call after: " + prose);
+            }
+            check(ConnectTools.truncatedContent(prose + "\n<tool_call>\n<function=find").equals(prose), "cut after: " + prose);
+        }
+        // It must not turn an example into a call either.
+        for (String open : new String[]{"One ` here:\n\n```sh\necho ` x\n", "- ```js\n  a='```'\n  "})
+            check(!ConnectTools.hasMarkup(open + wrapped) && tools.parse(open + wrapped, false) == null, "open fence: " + open);
+        check(tools.parse("One ` here.\n<tool_call>\n<function=find-2>\n<parameter=path>\nOne ` there:\n" + wrapped,
+                false) == null, "call inside the text of an unfinished call");
+        check(tools.parse(wrapped.substring("<tool_call>\n<".length()) + "\n" + wrapped, false) == null,
+                "second call after a malformed first one");
+        for (String closer : new String[]{"The **</function>** tag ends it.", "Three lines.\n</tool_call>"})
+            check(!ConnectTools.hasMarkup(closer) && ConnectTools.truncatedContent(closer).equals(closer), "closing tag is text");
         // Qwen sometimes stops after the function, omitting only the outer closing tag.
         ConnectTools inventory = new ConnectTools(new JSONObject(
                 "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"inventory\"}}]}"));
