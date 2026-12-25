@@ -22,7 +22,7 @@ Tiers: adbmcp stdio tools + shell guardrails, zword `adb reverse`, local probe, 
 ### In app
 
 1. Cold start after bootstrap: toast **MCP bootstrap: enabled get_current_time**.
-2. **+ New** → ask for UTC time via `mcp_remote` → approve **SEND ONCE**.
+2. **+ New** → ask for UTC time via `mcp_remote` → **Allow once** or **Allow always**.
 3. **Settings → Diagnostics → Do the test** (Beta 31 lab) for full regression; share profile ZIP or **Open performance charts**.
 
 See [BETA31.md](BETA31.md) for agent/LAN API setup. Fork vs upstream: [BETA-CHRISTMAS.md](BETA-CHRISTMAS.md).

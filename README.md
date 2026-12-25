@@ -1,4 +1,4 @@
-> **[S26 Beta 33 · Christmas APK](https://raw.githubusercontent.com/brianreborn/tensorfold-android/downloads-beta33/S26-Beta33.apk)** · [SHA256](https://github.com/brianreborn/tensorfold-android/blob/downloads-beta33/SHA256SUMS) · [Test guide](s26/BETA33.md) · [Charts vs upstream 0.7.3](s26/BETA-CHRISTMAS.md) · [Beta 31 agent](s26/BETA31.md)
+> **S26 Beta 35 · NewTermux MCP** · [Test guide](s26/BETA35.md) · [Charts vs upstream 0.7.3](s26/BETA-CHRISTMAS.md) · [Beta 31 agent](s26/BETA31.md) · previous [Beta 34](s26/BETA34.md)
 
 > **Unofficial S26 Inference Lab fork** · [Build and test instructions](s26/README.md). The original upstream README follows.
 
@@ -271,10 +271,7 @@ sh scripts/assemble-github-debug.sh --skip-native   # Gradle + verify libhmx_pre
 # app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
 
-Three flavors: `github` (this repository's release APK, which updates itself from the next
-GitHub release after you confirm) and `play` (Google Play, which updates through Play and never holds the
-install-packages permission), and `control` (the GitHub app plus **Control my phone**, `./gradlew assembleControlDebug`; an
-accessibility service, only in `app/src/control`).
+The lab build is `github` (`com.thinkoff.tensorfold.lab`): the release APK, the abliterated model list, sideload updates, and **Control my phone**. `play` is the Google Play channel and is not the lab target. `control` keeps the same phone-control sources under the older package id.
 
 Host checks (no phone needed):
 

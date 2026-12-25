@@ -16,8 +16,8 @@ import java.util.function.Consumer;
  * rule and the confirm gate), shown as a short line, done by PhoneControlService, and answered with the new screen.
  *
  * Off by default: the user turns it on in the app's Settings and then allows the service in Android's Accessibility
- * settings. The app never turns the accessibility service on itself. The GitHub and Play builds have a stub of this
- * class (src/nocontrol) and no service.
+ * settings. The app never turns the accessibility service on itself. The Play build has a stub of this class
+ * (src/nocontrol) and no service. The lab GitHub build and the control build share this implementation.
  */
 final class PhoneControl {
     private PhoneControl() {}

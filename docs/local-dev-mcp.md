@@ -16,9 +16,22 @@ No port conflict: adb MCP never listens on the network.
 
 ## On-device MCP (in the lab app)
 
-Tensorfold already embeds **Chaquopy**. **`local://`** servers run tools from `app/src/main/python/local_mcp.py` inside the app process (same pattern as Callo’s `phone_callo`). Use **Settings → MCP servers** or host `tensorfold-phone-mcp-bootstrap.sh` with `local://python`. HTTP to a host zword URL is optional; you do not need `adb reverse` for local Python MCP.
+Tensorfold already embeds **Chaquopy**. On-device MCP uses the same config shape as Claude, Cursor, Grok, and MCP Inspector: a stdio server is **`command`** + **`args`**, an HTTP server is **`url`**. The built-in phone servers are `{"command":"python","args":["local_mcp.py"]}` and `{"command":"python","args":["newtermux_mcp.py"]}`. They run in-process from `app/src/main/python/` (same pattern as Callo’s `phone_callo`). `newtermux_mcp.py` is separable and can also run as stdio. It exposes `execute` with `background` and `capture`. NewTermux permissions start off and are requested only from **MCP servers → Set up NewTermux**.
 
-**System prompts:** see `docs/chat-tools-framework.md`. **`local://`** → `mcp_remote` wrapper; **HTTP** → real tool names and an addendum that the server may do more than built-in phone tools.
+**MCP servers → Phone MCP servers** installs and starts three existing servers inside NewTermux. Each switch starts off. The app does not reimplement them.
+
+| Server | Upstream | URL |
+|-----|-----|-----|
+| socket | [cinit/mcp-socket](https://github.com/cinit/mcp-socket) `2199886`, `--allow-private-network` | `http://127.0.0.1:8000/mcp` |
+| adb | [`@yhuangsh/adbmcp@0.8.0`](https://github.com/yhuangsh/adbmcp) `--http` | `http://127.0.0.1:3331/mcp` |
+| Termux | [termuxgpt/termux-mcp](https://github.com/termuxgpt/termux-mcp) `0.15.0` `termux-native-mcp` | `http://127.0.0.1:8081/mcp` |
+| zword | [brianreborn/zword](https://github.com/brianreborn/zword) `30b3688` `zword-mcp --listen` | `http://127.0.0.1:8765/mcp` |
+
+`adbmcp` starts only when NewTermux `adb devices` lists a device. The host wireless connection is a different adb server. Use **Settings → MCP servers** or host `tensorfold-phone-mcp-bootstrap.sh`. Bootstrap accepts `mcpServers` (and VS Code’s `servers`). HTTP to a host zword URL is optional; you do not need `adb reverse` for local Python MCP.
+
+**System prompts:** see `docs/chat-tools-framework.md`. Every server (built-in stdio and HTTP) uses the **real tool name** in prompts and `lab_tools`. The addendum names the server the user enabled and the one selected tool. It does not describe the other phone MCP servers.
+
+**Settings catalog:** opening **MCP servers** registers the built-in stdio servers (`python local_mcp.py`, `python newtermux_mcp.py`) and the four phone HTTP URLs from **Phone MCP servers**. Pick a server → **Enable MCP · select tool** to list that server's tools (one enabled per chat). Debug probe: `adb shell am start -a com.thinkoff.tensorfold.MCP_SUITE_PROBE -n com.thinkoff.tensorfold.lab/com.thinkoff.tensorfold.ChatActivity` then `run-as` `cache/mcp-suite-probe.json`.
 
 ## Environment
 
@@ -71,7 +84,7 @@ sh ~/workspace/code-bootstraps-llama.cpp-v1.0.0/scripts/mcp-stack-verify.sh --sk
 ```
 
 - **adbmcp**: `adbmcp-android-dev-validate.sh` (shell prefixes, `run-as`).
-- **local://**: `tensorfold-local-mcp-probe.sh` — `adb broadcast` → `cache/mcp-probe.json` (no Rooms / + New UI).
+- **stdio python**: `tensorfold-local-mcp-probe.sh` — `adb` `MCP_PROBE` → `cache/mcp-probe.json` (no Rooms / + New UI).
 - **zword**: `zword-adb-reverse-verify.sh` — host listener + `adb reverse` when device has `curl`.
 
 Full chat UI path: `mcp-stack-verify.sh` without `--skip-ui` (taps **+ New**, not ‹ Rooms).

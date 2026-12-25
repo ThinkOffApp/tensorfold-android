@@ -12,11 +12,11 @@ interface McpLink {
 object McpLinks {
     @JvmStatic
     fun open(url: String, secret: String, app: Context?): McpLink {
-        val u = url.trim()
-        if (u.startsWith("local://")) {
-            val ctx = app ?: throw IllegalArgumentException("local MCP needs application context")
-            return LocalMcp(u, ctx)
+        val entry = McpConfig.parseSpec(url, secret)
+        if (entry.isStdio()) {
+            val ctx = app ?: throw IllegalArgumentException("in-process MCP needs application context")
+            return LocalMcp(entry.spec(), ctx)
         }
-        return Remote(u, secret)
+        return Remote(entry.url!!, secret.ifEmpty { entry.token })
     }
 }

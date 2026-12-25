@@ -1,5 +1,6 @@
 package com.thinkoff.tensorfold;
 
+import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -18,12 +19,27 @@ import org.json.JSONObject;
  */
 public final class LocalMcpProbe extends BroadcastReceiver {
     static final String ACTION = "com.thinkoff.tensorfold.MCP_PROBE";
+    static final String NEWTERMUX_ACTION = "com.thinkoff.tensorfold.NEWTERMUX_PROBE";
+    static final String SUITE_ACTION = "com.thinkoff.tensorfold.MCP_SUITE_PROBE";
     private static final String TAG = "LocalMcpProbe";
 
     /** Runs on a worker thread; used by adb {@code am start -a} and the broadcast receiver. */
     public static void runProbe(Context context) {
         final Context app = context.getApplicationContext();
-        new Thread(() -> writeProbe(app, probeJson(app)), "mcp-probe").start();
+        new Thread(() -> writeProbe(app, "mcp-probe.json", probeJson(app)), "mcp-probe").start();
+    }
+
+    /** githubDebug NewTermux MCP probe. {@code coding} runs real compile-and-run checks. */
+    public static void runNewTermuxProbe(Context context, boolean coding) {
+        final Context app = context.getApplicationContext();
+        new Thread(() -> writeProbe(app, "newtermux-probe.json", newTermuxProbeJson(app, coding)), "newtermux-probe").start();
+    }
+
+    /** Lists tools from every saved MCP server (built-in stdio + phone HTTP suite). */
+    public static void runSuiteProbe(Context context) {
+        final Context ctx = context;
+        new Thread(() -> writeProbe(ctx.getApplicationContext(), "mcp-suite-probe.json", suiteProbeJson(ctx)),
+                "mcp-suite-probe").start();
     }
 
     static JSONObject probeJson(Context app) {
@@ -34,7 +50,7 @@ public final class LocalMcpProbe extends BroadcastReceiver {
             } else if (!"github".equals(BuildConfig.FLAVOR)) {
                 out.put("ok", false).put("error", "flavor=" + BuildConfig.FLAVOR);
             } else {
-                McpLink link = McpLinks.open("local://python", "", app);
+                McpLink link = McpLinks.open(McpConfig.BUILTIN_SPEC, "", app);
                 List<Remote.Operation> ops = link.list();
                 JSONArray names = new JSONArray();
                 for (Remote.Operation o : ops) names.put(o.getName());
@@ -70,9 +86,163 @@ public final class LocalMcpProbe extends BroadcastReceiver {
         return out;
     }
 
-    static void writeProbe(Context app, JSONObject out) {
+    static JSONObject newTermuxProbeJson(Context app, boolean coding) {
+        JSONObject out = new JSONObject();
         try {
-            File f = new File(app.getCacheDir(), "mcp-probe.json");
+            if ((app.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+                out.put("ok", false).put("error", "not debuggable");
+                return out;
+            }
+            if (!"github".equals(BuildConfig.FLAVOR)) {
+                out.put("ok", false).put("error", "flavor=" + BuildConfig.FLAVOR);
+                return out;
+            }
+            McpLink link = McpLinks.open(McpConfig.NEWTERMUX_SPEC, "", app);
+            List<Remote.Operation> ops = link.list();
+            JSONArray names = new JSONArray();
+            Remote.Operation execute = null;
+            for (Remote.Operation o : ops) {
+                names.put(o.getName());
+                if ("execute".equals(o.getName())) execute = o;
+            }
+            out.put("tools", names);
+            out.put("commandsEnabled", NewTermuxSetup.commandsEnabled(app));
+            out.put("externalAppsEnabled", NewTermuxSetup.externalAppsEnabled(app));
+            if (execute == null) {
+                out.put("ok", false).put("error", "execute missing");
+                return out;
+            }
+            String blocked = NewTermuxBridge.blockedReason(app);
+            if (blocked != null) {
+                out.put("blocked", blocked);
+                out.put("ok", !coding);
+                if (coding) out.put("error", blocked);
+                return out;
+            }
+            JSONObject calls = new JSONObject();
+            calls.put("python", invokeExecute(link, execute, new JSONObject()
+                .put("command", "python")
+                .put("args", new JSONArray().put("-c").put("print('newtermux-python-ok')"))
+                .put("background", true)
+                .put("capture", true)
+                .put("timeout_ms", 30000)));
+            calls.put("visible", invokeExecute(link, execute, new JSONObject()
+                .put("command", "python")
+                .put("args", new JSONArray().put("-c").put("print('newtermux-visible-ok')"))
+                .put("background", false)
+                .put("capture", false)));
+            if (coding) {
+                String script = "mkdir -p \"$HOME/localfrontier-probe\" && "
+                    + "printf '%s\\n' '#include <stdio.h>' 'int main(void){puts(\"newtermux-clang-ok\");return 0;}' "
+                    + "> \"$HOME/localfrontier-probe/hello.c\" && "
+                    + "clang \"$HOME/localfrontier-probe/hello.c\" -o \"$HOME/localfrontier-probe/hello\" && "
+                    + "\"$HOME/localfrontier-probe/hello\"";
+                calls.put("clang", invokeExecute(link, execute, new JSONObject()
+                    .put("command", "bash")
+                    .put("args", new JSONArray().put("-lc").put(script))
+                    .put("background", true)
+                    .put("capture", true)
+                    .put("timeout_ms", 120000)));
+            }
+            out.put("calls", calls);
+            boolean pythonOk = calls.getString("python").contains("newtermux-python-ok");
+            boolean visibleOk = calls.getString("visible").contains("\"started\":true")
+                || calls.getString("visible").contains("\"capture\":false");
+            boolean clangOk = !coding || calls.getString("clang").contains("newtermux-clang-ok");
+            out.put("ok", pythonOk && visibleOk && clangOk);
+            if (!out.getBoolean("ok")) out.put("error", "coding check failed");
+        } catch (Exception e) {
+            Log.w(TAG, "newtermux probe failed", e);
+            try {
+                out.put("ok", false).put("error", e.toString());
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    private static String invokeExecute(McpLink link, Remote.Operation execute, JSONObject args) throws Exception {
+        return link.invoke(execute, args.toString());
+    }
+
+    static JSONObject suiteProbeJson(Context context) {
+        JSONObject out = new JSONObject();
+        try {
+            Context app = context.getApplicationContext();
+            if ((app.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+                out.put("ok", false).put("error", "not debuggable");
+                return out;
+            }
+            if (!"github".equals(BuildConfig.FLAVOR)) {
+                out.put("ok", false).put("error", "flavor=" + BuildConfig.FLAVOR);
+                return out;
+            }
+            if (!(context instanceof Activity)) {
+                out.put("ok", false).put("error", "suite probe needs activity context");
+                return out;
+            }
+            Activity activity = (Activity) context;
+            PhoneMcpServers.ensureCatalog(activity);
+            McpSettings settings = new McpSettings(activity);
+            File dir = settings.dir;
+            File[] files = dir.listFiles();
+            JSONArray servers = new JSONArray();
+            int listed = 0;
+            int discovered = 0;
+            if (files != null) {
+                for (File file : files) {
+                    JSONObject row = new JSONObject();
+                    try {
+                        McpLink link = settings.load(file);
+                        String url = link.getUrl();
+                        row.put("url", url);
+                        row.put("display", McpConfig.display(url));
+                        listed++;
+                        List<Remote.Operation> ops = link.list();
+                        JSONArray names = new JSONArray();
+                        int cap = Math.min(ops.size(), 8);
+                        for (int i = 0; i < cap; i++) names.put(ops.get(i).getName());
+                        row.put("toolCount", ops.size());
+                        row.put("toolsSample", names);
+                        row.put("ok", ops.size() > 0);
+                        if (ops.size() > 0) discovered++;
+                    } catch (Exception e) {
+                        row.put("ok", false).put("error", e.toString());
+                    }
+                    servers.put(row);
+                }
+            }
+            out.put("servers", servers);
+            out.put("savedCount", listed);
+            out.put("discoveredCount", discovered);
+            boolean builtinOk = false;
+            boolean newtermuxOk = false;
+            for (int i = 0; i < servers.length(); i++) {
+                JSONObject row = servers.getJSONObject(i);
+                if (!row.optBoolean("ok")) continue;
+                String display = row.optString("display", "");
+                int count = row.optInt("toolCount", 0);
+                if (display.contains("local_mcp.py") && count >= 3) builtinOk = true;
+                if (display.contains("newtermux_mcp.py") && count >= 1) newtermuxOk = true;
+            }
+            out.put("builtinLocalOk", builtinOk);
+            out.put("builtinNewTermuxOk", newtermuxOk);
+            out.put("ok", listed >= 6 && builtinOk && newtermuxOk);
+        } catch (Exception e) {
+            Log.w(TAG, "suite probe failed", e);
+            try {
+                out.put("ok", false).put("error", e.toString());
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    static void writeProbe(Context app, JSONObject out) {
+        writeProbe(app, "mcp-probe.json", out);
+    }
+
+    static void writeProbe(Context app, String name, JSONObject out) {
+        try {
+            File f = new File(app.getCacheDir(), name);
             try (FileOutputStream stream = new FileOutputStream(f)) {
                 stream.write(out.toString(2).getBytes(StandardCharsets.UTF_8));
             }
@@ -84,10 +254,16 @@ public final class LocalMcpProbe extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null || !ACTION.equals(intent.getAction())) return;
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!ACTION.equals(action) && !NEWTERMUX_ACTION.equals(action) && !SUITE_ACTION.equals(action)) return;
+        final boolean coding = intent.getBooleanExtra("coding", false);
         final PendingResult pending = goAsync();
         new Thread(() -> {
-            writeProbe(context.getApplicationContext(), probeJson(context.getApplicationContext()));
+            Context app = context.getApplicationContext();
+            if (NEWTERMUX_ACTION.equals(action)) writeProbe(app, "newtermux-probe.json", newTermuxProbeJson(app, coding));
+            else if (SUITE_ACTION.equals(action)) writeProbe(app, "mcp-suite-probe.json", suiteProbeJson(context));
+            else writeProbe(app, "mcp-probe.json", probeJson(app));
             pending.finish();
         }, "mcp-probe-rcv").start();
     }

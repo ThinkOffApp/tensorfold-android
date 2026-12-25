@@ -22,8 +22,8 @@ ANDROID_JAR="${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"
   app/src/main/java/com/thinkoff/tensorfold/LostLink.java tests/LostLinkTest.java \
   app/src/main/java/com/thinkoff/tensorfold/SystemText.java tests/SystemTextTest.java \
   app/src/main/java/com/thinkoff/tensorfold/Sketch.java app/src/main/java/com/thinkoff/tensorfold/StoryPath.java tests/SketchTest.java app/src/main/java/com/thinkoff/tensorfold/FingerDraw.java \
-  app/src/control/java/com/thinkoff/tensorfold/ScreenNode.java app/src/control/java/com/thinkoff/tensorfold/ScreenDump.java app/src/control/java/com/thinkoff/tensorfold/SensitiveAction.java app/src/control/java/com/thinkoff/tensorfold/VisionGroundingCore.java \
-  app/src/control/java/com/thinkoff/tensorfold/PhonePlan.java app/src/control/java/com/thinkoff/tensorfold/PhoneLoop.java app/src/control/java/com/thinkoff/tensorfold/DirectCommand.java app/src/control/java/com/thinkoff/tensorfold/QuickAction.java \
+  app/src/phonecontrol/java/com/thinkoff/tensorfold/ScreenNode.java app/src/phonecontrol/java/com/thinkoff/tensorfold/ScreenDump.java app/src/phonecontrol/java/com/thinkoff/tensorfold/SensitiveAction.java app/src/phonecontrol/java/com/thinkoff/tensorfold/VisionGroundingCore.java \
+  app/src/phonecontrol/java/com/thinkoff/tensorfold/PhonePlan.java app/src/phonecontrol/java/com/thinkoff/tensorfold/PhoneLoop.java app/src/phonecontrol/java/com/thinkoff/tensorfold/DirectCommand.java app/src/phonecontrol/java/com/thinkoff/tensorfold/QuickAction.java \
   tests/PhoneControlTest.java tests/VisionGroundingTest.java tests/DirectCommandTest.java
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.SpeechTextTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.MusingTest

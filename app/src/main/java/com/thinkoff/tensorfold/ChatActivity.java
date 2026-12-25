@@ -851,6 +851,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         Intent launch = getIntent();
         if (launch != null && LocalMcpProbe.ACTION.equals(launch.getAction())) {
             LocalMcpProbe.runProbe(this);
+        } else if (launch != null && LocalMcpProbe.NEWTERMUX_ACTION.equals(launch.getAction())) {
+            LocalMcpProbe.runNewTermuxProbe(this, launch.getBooleanExtra("coding", false));
+        } else if (launch != null && LocalMcpProbe.SUITE_ACTION.equals(launch.getAction())) {
+            LocalMcpProbe.runSuiteProbe(this);
         }
         EngineBridge.redirectStderrForDebug(this);
         McpSettings.consumeBootstrap(this);
@@ -1106,6 +1110,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         showUnfinishedDriverTest();
         showEngineStartCrash();
         simulatorGame(getIntent());
+        handleMcpApprovalIntent(getIntent());
         roomsLink(getIntent());
         watchOffline();
         watchThermal();
@@ -1126,6 +1131,15 @@ public final class ChatActivity extends Activity implements FaceStage {
             LocalMcpProbe.runProbe(this);
             return;
         }
+        if (intent != null && LocalMcpProbe.NEWTERMUX_ACTION.equals(intent.getAction())) {
+            LocalMcpProbe.runNewTermuxProbe(this, intent.getBooleanExtra("coding", false));
+            return;
+        }
+        if (intent != null && LocalMcpProbe.SUITE_ACTION.equals(intent.getAction())) {
+            LocalMcpProbe.runSuiteProbe(this);
+            return;
+        }
+        if (handleMcpApprovalIntent(intent)) return;
         if (Outlook.handleIntent(this, intent)) return;
         roomsLink(intent);
     }
@@ -3949,7 +3963,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
         String own = ModelList.instructions(this, ModelSpec.current(this));
         if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
-        return (system.isEmpty() ? "" : system + "\n") + agentToolsBlock();
+        String block = (system.isEmpty() ? "" : system + "\n") + agentToolsBlock();
+        if (enabledMcp != null && enabledMcp == McpSettings.selected) block += McpSettings.prompt(enabledMcp);
+        return block;
     }
 
     /** Timers, connectors, and phone-access lines ({@link PhoneControl#toolLines}) — same compact block everywhere. */
@@ -4767,7 +4783,6 @@ public final class ChatActivity extends Activity implements FaceStage {
         if(epoch!=turn)return;
         McpSettings.Selected dest=enabledMcp;
         AgentTools.Call c=parsed.calls.get(0);
-        String args=c.args.get("arguments");
         java.util.function.Consumer<String> end=msg->{
             if(epoch!=turn)return;
             reply.body.setText(msg);
@@ -4782,47 +4797,160 @@ public final class ChatActivity extends Activity implements FaceStage {
         if(dest==null||dest!=McpSettings.selected||mcpHistory!=history||depth>=2||parsed.calls.size()!=1){
             end.accept("MCP call blocked. Check the tool and start a new chat.");return;
         }
-        if(!McpSettings.localLink(dest)){
-            try{mcpOp=McpSettings.operationForCall(dest,c.name);}catch(Exception e){mcpOp=null;}
-            if(mcpOp==null){end.accept("MCP call blocked. Unknown tool "+c.name+".");return;}
-            try{invokeArgs=new JSONObject(c.args).toString();}catch(Exception e){end.accept("MCP call blocked. Bad arguments.");return;}
-            if(invokeArgs.length()>4096){end.accept("MCP call blocked. Arguments too large.");return;}
-        }else if(!"mcp_remote".equals(c.name)||args==null||args.length()>4096||c.args.size()!=1||
-           !raw.trim().matches("(?s)<tool_call>\\s*<function=mcp_remote>\\s*<parameter=arguments>\\s*[^<]*</parameter>\\s*</function>\\s*</tool_call>")){
-            end.accept("MCP call blocked. Check the tool and start a new chat.");return;
-        }else{
-            mcpOp=dest.operation;
-            invokeArgs=args;
-        }
+        try{mcpOp=McpSettings.operationForCall(dest,c.name);}catch(Exception e){mcpOp=null;}
+        if(mcpOp==null){end.accept("MCP call blocked. Unknown tool "+c.name+".");return;}
+        try{invokeArgs=new JSONObject(c.args).toString();}catch(Exception e){end.accept("MCP call blocked. Bad arguments.");return;}
+        if(invokeArgs.length()>4096){end.accept("MCP call blocked. Arguments too large.");return;}
         final Remote.Operation op=mcpOp;
         final String callArgs=invokeArgs;
-        new android.app.AlertDialog.Builder(this).setTitle("Allow this MCP call?")
-            .setMessage(dest.link.getUrl()+"\n"+op.getName()+"\n\n"+callArgs)
-            .setCancelable(false).setNegativeButton("Deny",(d,w)->end.accept("MCP call denied."))
-            .setPositiveButton("Send once",(d,w)->{
-                if(epoch!=turn||stoppedByUser||dest!=McpSettings.selected){end.accept("Cancelled");return;}
-                setStatus("Waiting for MCP…",MAGENTA,true);
-                mcpWorker=new Thread(()->{
+        final String serverUrl=dest.link.getUrl();
+        final String toolName=op.getName();
+        Runnable runApproved=()->runMcpInvoke(reply,turn,depth,c,dest,op,callArgs,end);
+        if(McpSettings.isAutoApproved(this,serverUrl,toolName)){
+            runApproved.run();
+            return;
+        }
+        showMcpApprovalCard(reply,serverUrl,toolName,callArgs,runApproved,()->end.accept("MCP call denied."));
+    }
+
+    private static final class PendingMcpApproval {
+        final int token;
+        final long shownAt;
+        final McpApproval.Prompt prompt;
+        final Runnable allow;
+        final Runnable deny;
+        View card;
+        android.app.Dialog confirm;
+        long confirmShownAt;
+        long notifShownAt;
+        PendingMcpApproval(int token,long shownAt,McpApproval.Prompt prompt,Runnable allow,Runnable deny){
+            this.token=token;this.shownAt=shownAt;this.prompt=prompt;this.allow=allow;this.deny=deny;
+        }
+    }
+    private PendingMcpApproval pendingMcpApproval;
+    private int mcpApprovalSeq;
+
+    private void showMcpApprovalCard(AssistantBubble reply,String server,String tool,String args,Runnable allow,Runnable deny){
+        dismissMcpApprovalCard();
+        final int token=++mcpApprovalSeq;
+        final long shownAt=android.os.SystemClock.elapsedRealtime();
+        McpApproval.Prompt prompt=new McpApproval.Prompt(server,tool,args);
+        pendingMcpApproval=new PendingMcpApproval(token,shownAt,prompt,allow,deny);
+        setStatus("Waiting for MCP approval…",MAGENTA,true);
+        View box=McpApproval.card(this,prompt,null,(choice,clickAt)->chooseMcpApproval(token,choice,clickAt,false));
+        // The reply bubble wraps its text. A tool call leaves only "…", so a
+        // match-parent approval card would collapse to that width and hide the actions.
+        widenBubbleForApproval(reply);
+        LinearLayout.LayoutParams boxLp=new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);
+        boxLp.topMargin=dp(8);
+        reply.card.addView(box,boxLp);
+        pendingMcpApproval.card=box;
+        scrollToBottom(true);
+        if(!hasWindowFocus())showMcpApprovalNotificationIfNeeded();
+    }
+
+    private void widenBubbleForApproval(AssistantBubble reply){
+        android.view.ViewGroup.LayoutParams cardLp=reply.card.getLayoutParams();
+        if(cardLp!=null){
+            cardLp.width=LinearLayout.LayoutParams.MATCH_PARENT;
+            reply.card.setLayoutParams(cardLp);
+        }
+        android.view.ViewGroup.LayoutParams bodyLp=reply.body.getLayoutParams();
+        if(bodyLp!=null){
+            bodyLp.width=LinearLayout.LayoutParams.MATCH_PARENT;
+            reply.body.setLayoutParams(bodyLp);
+        }
+    }
+
+    private boolean handleMcpApprovalIntent(Intent intent){
+        if(intent==null||!McpApproval.ACTION.equals(intent.getAction()))return false;
+        int token=intent.getIntExtra(McpApproval.EXTRA_TOKEN,-1);
+        String choice=intent.getStringExtra(McpApproval.EXTRA_CHOICE);
+        intent.setAction(null);
+        if(choice==null||pendingMcpApproval==null||pendingMcpApproval.token!=token)return true;
+        chooseMcpApproval(token,choice,android.os.SystemClock.elapsedRealtime(),false,true);
+        return true;
+    }
+
+    private void chooseMcpApproval(int token,String choice,long clickAt,boolean fromConfirm){
+        chooseMcpApproval(token,choice,clickAt,fromConfirm,false);
+    }
+
+    private void chooseMcpApproval(int token,String choice,long clickAt,boolean fromConfirm,boolean fromNotification){
+        PendingMcpApproval pending=pendingMcpApproval;
+        if(pending==null||pending.token!=token)return;
+        long shown=fromConfirm?pending.confirmShownAt
+            :fromNotification&&pending.notifShownAt!=0?pending.notifShownAt:pending.shownAt;
+        if(McpApproval.probablyAccidental(shown,clickAt)){
+            if(fromConfirm)return; // same 500 ms cooldown: ignore the early confirm tap
+            if(pending.confirm!=null&&pending.confirm.isShowing())return;
+            pending.confirmShownAt=android.os.SystemClock.elapsedRealtime();
+            pending.confirm=McpApproval.confirm(this,pending.prompt,
+                (next,at)->chooseMcpApproval(token,next,at,true));
+            return;
+        }
+        finishMcpApproval(token,choice);
+    }
+
+    private void finishMcpApproval(int token,String choice){
+        PendingMcpApproval pending=pendingMcpApproval;
+        if(pending==null||pending.token!=token)return;
+        pendingMcpApproval=null;
+        if(pending.confirm!=null)pending.confirm.dismiss();
+        dismissMcpApprovalCard(pending);
+        McpApproval.cancel(this);
+        if(McpApproval.CHOICE_DENY.equals(choice)){pending.deny.run();return;}
+        if(McpApproval.CHOICE_ALWAYS.equals(choice))
+            McpSettings.grantAutoApprove(this,pending.prompt.server,pending.prompt.tool);
+        pending.allow.run();
+    }
+
+    private void showMcpApprovalNotificationIfNeeded(){
+        PendingMcpApproval pending=pendingMcpApproval;
+        if(pending==null)return;
+        if(McpApproval.post(this,pending.token,pending.prompt))
+            pending.notifShownAt=android.os.SystemClock.elapsedRealtime();
+    }
+
+    private void dismissMcpApprovalCard(){
+        if(pendingMcpApproval!=null){
+            if(pendingMcpApproval.confirm!=null)pendingMcpApproval.confirm.dismiss();
+            dismissMcpApprovalCard(pendingMcpApproval);
+        }
+        pendingMcpApproval=null;
+        McpApproval.cancel(this);
+    }
+
+    private void dismissMcpApprovalCard(PendingMcpApproval pending){
+        if(pending!=null&&pending.card!=null&&pending.card.getParent() instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup)pending.card.getParent()).removeView(pending.card);
+    }
+
+    private void runMcpInvoke(AssistantBubble reply,int turn,int depth,AgentTools.Call c,McpSettings.Selected dest,
+            Remote.Operation op,String callArgs,java.util.function.Consumer<String> end){
+        if(epoch!=turn||stoppedByUser||dest!=McpSettings.selected){end.accept("Cancelled");return;}
+        setStatus("Waiting for MCP…",MAGENTA,true);
+        mcpWorker=new Thread(()->{
+            try{
+                String result=dest.link.invoke(op,callArgs);
+                onUi(()->{
+                    if(epoch!=turn||destroyed)return;
+                    if(stoppedByUser||dest!=McpSettings.selected){end.accept("Result discarded.");return;}
                     try{
-                        String result=dest.link.invoke(op,callArgs);
-                        onUi(()->{
-                            if(epoch!=turn||destroyed)return;
-                            if(stoppedByUser||dest!=McpSettings.selected){end.accept("Result discarded.");return;}
-                            try{
-                                history.put(new JSONObject().put("role","assistant").put("content","").put("tool_calls",new JSONArray().put(c.toJson())));
-                                history.put(new JSONObject().put("role","tool").put("content",result));
-                                String label="MCP · "+op.getName();
-                                reply.body.setText(label);
-                                bubbles.put(new JSONObject().put("role","assistant").put("text",label));
-                                busy=false;
-                                generate(addAssistantBubble(),depth+1,false);
-                            }catch(Exception e){end.accept("Could not display MCP result.");}
-                        });
-                    }catch(Exception e){onUi(()->end.accept("MCP interrupted or failed. Check server before retrying."));}
-                    finally{mcpWorker=null;}
-                },"mcp-call");
-                mcpWorker.start();
-            }).show();
+                        history.put(new JSONObject().put("role","assistant").put("content","").put("tool_calls",new JSONArray().put(c.toJson())));
+                        history.put(new JSONObject().put("role","tool").put("content",result));
+                        String label="MCP · "+op.getName();
+                        reply.body.setText(label);
+                        bubbles.put(new JSONObject().put("role","assistant").put("text",label));
+                        busy=false;
+                        generate(addAssistantBubble(),depth+1,false);
+                    }catch(Exception e){end.accept("Could not display MCP result.");}
+                });
+            }catch(Exception e){onUi(()->end.accept("MCP interrupted or failed. Check server before retrying."));}
+            finally{mcpWorker=null;}
+        },"mcp-call");
+        mcpWorker.start();
     }
 
     private void finishPhoneTurn(AssistantBubble reply, int turn) {
@@ -6304,6 +6432,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         super.onActivityResult(requestCode, resultCode, data);
         ChannelUpdates.onActivityResult(this, requestCode, resultCode);
         Gmail.onActivityResult(this, requestCode, resultCode, data);
+        NewTermuxSetup.onActivityResult(this, requestCode, resultCode, data);
     }
 
     @Override
@@ -6328,6 +6457,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         Premium.start(this);
         PhoneControl.chatShown();
         if (voice != null) voice.foreground();
+        if (pendingMcpApproval != null) McpApproval.cancel(this);
+        NewTermuxSetup.onResume(this);
         if (!busy && messages.getChildCount() == 0) {
             refreshModelCheck();
             fillStarters();   // Today's starter follows the date
@@ -6338,6 +6469,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     public void onPause() {
         if (voice != null) voice.background();
         if (canvasWebView != null) canvasWebView.onPause();
+        showMcpApprovalNotificationIfNeeded();
         super.onPause();
     }
 
@@ -6350,6 +6482,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             voice.permissionResult(results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
         }
         PairingSheet.onPermissionResult(code, results);
+        NewTermuxSetup.onPermissionResult(this, code, results);
     }
 
     @Override

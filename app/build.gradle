@@ -18,8 +18,8 @@ android {
         minSdk 28
         buildConfigField 'String', 'SLACK_CLIENT_ID', '"' + slackId + '"'
         targetSdk 36
-        versionCode 47
-        versionName '0.7.3-beta33'
+        versionCode 49
+        versionName '0.7.3-beta35'
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -63,15 +63,19 @@ android {
             dimension 'channel'
             applicationId 'app.localfrontier.android'
         }
-        // The GitHub app plus "Control my phone" (preview): an accessibility service that reads the screen and acts in
-        // other apps when the user asks. All of it is in src/control; the other two get the stub in src/nocontrol.
+        // Same phone-control sources as the lab GitHub build. Kept so an older control package id can still be built.
         control {
             dimension 'channel'
             applicationId 'com.thinkoff.tensorfold'
         }
     }
     sourceSets {
-        github.java.srcDirs += 'src/nocontrol/java'
+        // Lab and control carry "Control my phone". Play stays on the stub: Play may refuse an accessibility service.
+        github.java.srcDirs += 'src/phonecontrol/java'
+        github.res.srcDirs += 'src/phonecontrol/res'
+        github.jniLibs.srcDirs += 'src/control/jniLibs'
+        control.java.srcDirs += 'src/phonecontrol/java'
+        control.res.srcDirs += 'src/phonecontrol/res'
         play.java.srcDirs += 'src/nocontrol/java'
         // src/nocontrol and src/nogroup hold the empty stand-ins for parts that are not in this release.
         main.java.srcDirs += 'src/nogroup/java'

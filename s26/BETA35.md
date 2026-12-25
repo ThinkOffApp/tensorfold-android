@@ -1,0 +1,31 @@
+## LocalFrontier Beta 35 · NewTermux MCP
+
+Install over Beta 34 with `adb install -r` of the githubDebug APK. Package `com.thinkoff.tensorfold.lab`, version **0.7.3-beta35** (code 49). Model weights are unchanged.
+
+### What’s new
+
+- Built-in stdio server `python newtermux_mcp.py`, separable from `local_mcp.py`, with tool `execute`.
+- `execute` accepts `background` and `capture`. `capture: false` leaves the output in NewTermux.
+- **Settings → MCP servers → Set up NewTermux**. Install, command permission, external-apps dotfile, and Draw over other apps all start off.
+- NewTermux itself is not modified.
+
+### In app
+
+1. **MCP servers → Set up NewTermux**. Leave a switch off unless you are turning that permission on.
+2. Add server command `python`, args `newtermux_mcp.py`.
+3. Enable `execute` for a new chat.
+
+### Host checks
+
+```sh
+adb shell am start -a com.thinkoff.tensorfold.NEWTERMUX_PROBE -n com.thinkoff.tensorfold.lab/com.thinkoff.tensorfold.ChatActivity
+adb shell am start -a com.thinkoff.tensorfold.NEWTERMUX_PROBE --ez coding true -n com.thinkoff.tensorfold.lab/com.thinkoff.tensorfold.ChatActivity
+```
+
+The coding probe runs Python and compiles a C program with NewTermux `clang`. VSCodroid stays a separate standalone test in `Documents/vscodroid-standalone`.
+
+### Open items
+
+- Landscape chat with the keyboard open can hide the send control. The keyboard shows **DONE**, and a typed prompt can sit unsent. Portrait chat is the path for this beta. Landscape send is still open.
+
+See [BETA34.md](BETA34.md) and [BETA-CHRISTMAS.md](BETA-CHRISTMAS.md).

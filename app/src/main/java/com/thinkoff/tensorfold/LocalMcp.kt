@@ -7,10 +7,12 @@ import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** In-process MCP through Chaquopy [local_mcp] (same contract as [Remote]). */
+/** In-process MCP through a built-in Chaquopy module (same contract as [Remote]). */
 class LocalMcp(override val url: String, private val ctx: Context) : McpLink {
+    private val moduleName = McpConfig.inProcessModule(url)
+
     init {
-        require(url.startsWith("local://")) { "bad local MCP url" }
+        require(McpConfig.isInProcess(url)) { "bad in-process MCP command: $url" }
     }
 
     private val module: PyObject by lazy {
@@ -18,7 +20,8 @@ class LocalMcp(override val url: String, private val ctx: Context) : McpLink {
             if (!Python.isStarted()) {
                 Python.start(AndroidPlatform(ctx.applicationContext))
             }
-            val py = Python.getInstance().getModule("local_mcp")
+            NewTermuxBridge.attach(ctx)
+            val py = Python.getInstance().getModule(moduleName)
             val meta = JSONObject()
                 .put("applicationId", BuildConfig.APPLICATION_ID)
                 .put("versionName", BuildConfig.VERSION_NAME)
@@ -48,7 +51,8 @@ class LocalMcp(override val url: String, private val ctx: Context) : McpLink {
     override fun invoke(op: Remote.Operation, args: String): String {
         val current = list().single { it.name == op.name }
         check(current.schema == op.schema)
-        return module.callAttr("call_tool", op.name, args).toString().take(6000)
+        val limit = if (moduleName == McpConfig.NEWTERMUX_MODULE) 100_000 else 6000
+        return module.callAttr("call_tool", op.name, args).toString().take(limit)
     }
 
     private companion object {
