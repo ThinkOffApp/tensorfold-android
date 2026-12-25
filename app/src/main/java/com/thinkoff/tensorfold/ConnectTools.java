@@ -129,7 +129,7 @@ final class ConnectTools {
                 while (end < text.length() && text.charAt(end) == c) end++;
                 int run = end - i, line = text.indexOf('\n', end);
                 int close = c == '`' ? close(text, end, line < 0 ? text.length() : line, c, run, false) : -1;
-                boolean fence = close < 0 && run >= 3 && (c == '`' || lineStart(text, i));
+                boolean fence = close < 0 && run >= 3 && (c == '`' || lineStart(text, i) || afterListMarker(text, i));
                 boolean quoted = close < 0 && c == '`' && (text.startsWith("<tool_call>", end) || text.startsWith("<function=", end));
                 if (fence || quoted) {
                     close = close(text, end, text.length(), c, run, fence);
@@ -161,6 +161,19 @@ final class ConnectTools {
             i = end;
         }
         return -1;
+    }
+
+    // A list marker may introduce a tilde fence, but must not close an existing one.
+    private static boolean afterListMarker(String text, int pos) {
+        int end = pos;
+        while (end > 0 && (text.charAt(end - 1) == ' ' || text.charAt(end - 1) == '\t')) end--;
+        if (end == pos || end == 0) return false;
+        char marker = text.charAt(--end);
+        if ("-*+".indexOf(marker) >= 0) return lineStart(text, end);
+        if (marker != '.' && marker != ')') return false;
+        int start = end;
+        while (start > 0 && text.charAt(start - 1) >= '0' && text.charAt(start - 1) <= '9') start--;
+        return start < end && end - start <= 9 && lineStart(text, start);
     }
 
     private static boolean lineStart(String text, int pos) {

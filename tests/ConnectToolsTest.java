@@ -109,6 +109,16 @@ public final class ConnectToolsTest {
                 "second call after a malformed first one");
         for (String closer : new String[]{"The **</function>** tag ends it.", "Three lines.\n</tool_call>"})
             check(!ConnectTools.hasMarkup(closer) && ConnectTools.truncatedContent(closer).equals(closer), "closing tag is text");
+        // In a list, a tilde fence follows the list marker. Only a real fence can close it.
+        for (String marker : new String[]{"- ", "* ", "+ ", "1. ", "23) "}) {
+            String pad = " ".repeat(marker.length());
+            String example = marker + "~~~xml\n" + pad + wrapped.replace("\n", "\n" + pad);
+            check(!ConnectTools.hasMarkup(example) && tools.parse(example, false) == null, "list example: " + marker);
+            String closed = example + "\n" + pad + "~~~";
+            check(tools.parse(closed + "\n" + wrapped, false).getString("content").equals(closed),
+                    "call after list example: " + marker);
+            check(ConnectTools.truncatedContent(closed + "\n<tool_call>").equals(closed), "cut after list example");
+        }
         // Qwen sometimes stops after the function, omitting only the outer closing tag.
         ConnectTools inventory = new ConnectTools(new JSONObject(
                 "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"inventory\"}}]}"));
