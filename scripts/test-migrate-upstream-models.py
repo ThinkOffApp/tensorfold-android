@@ -22,9 +22,9 @@ class Migration(unittest.TestCase):
         self.script = """
 am() { echo 0; }
 ps() { echo "$RUNNING"; }
-run-as() { shift; "$@"; }
+run_as() { shift; "$@"; }
 sync() { :; }
-""" + SCRIPT.replace("base=/sdcard/Android/data", 'base="$FIXTURE"')
+""" + SCRIPT.replace("base=/sdcard/Android/data", 'base="$FIXTURE"').replace("run-as", "run_as")
         assert "/sdcard/" not in self.script
 
     def invoke(self, *args, fail=False, running=""):
