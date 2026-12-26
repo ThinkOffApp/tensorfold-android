@@ -276,16 +276,18 @@ final class ConnectServer {
         final int replyTokens = maxTokens;
         boolean ran = false;
         String failed = null;
+        ConnectReply reply = new ConnectReply();
         EngineBridge.Stream sink=delta -> {
             if (gone.get()) return;
             // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
             // only the part after what was already sent is new.
             String full = new String(delta, StandardCharsets.UTF_8);
-            String piece = full.startsWith(text.toString()) ? full.substring(text.length()) : "";
             text.setLength(0);
             text.append(full);
             if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
-            if (stream && !buffered && !piece.isEmpty()) {
+            if (stream && !buffered) {
+                String piece = reply.delta(full, false);
+                if (piece == null) return;
                 try {
                     events.start();
                     out.write(ConnectHttp.event(chunk(id, created, piece, null)));
@@ -353,18 +355,14 @@ final class ConnectServer {
         if(calls!=null)finish="tool_calls";
         if (stream) {
             events.start();
-            if (buffered) {
-                String delta = calls == null
-                        ? "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(text.toString()) + "}"
-                        : "{\"role\":\"assistant\",\"tool_calls\":" + calls + "}";
-                out.write(ConnectHttp.event(chunk(id, created, null, null).replace("\"delta\":{}", "\"delta\":" + delta)));
-            }
+            String delta = buffered ? ConnectReply.message(text.toString(), calls) : reply.delta(text.toString(), true);
+            if (delta != null) out.write(ConnectHttp.event(chunk(id, created, delta, null)));
             out.write(ConnectHttp.event(chunk(id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {
             String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
-                    + "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" + (calls==null?ConnectHttp.quote(text.toString()):"null,\"tool_calls\":"+calls)
-                    + "},\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
+                    + "\",\"choices\":[{\"index\":0,\"message\":" + ConnectReply.message(text.toString(), calls)
+                    + ",\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
         }
         Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
@@ -372,7 +370,7 @@ final class ConnectServer {
 
     private String chunk(String id, long created, String delta, String finish) {
         return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + modelId(app)
-                + "\",\"choices\":[{\"index\":0,\"delta\":" + (delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}")
+                + "\",\"choices\":[{\"index\":0,\"delta\":" + (delta == null ? "{}" : delta)
                 + ",\"finish_reason\":" + (finish == null ? "null" : "\"" + finish + "\"") + "}]}";
     }
 }
