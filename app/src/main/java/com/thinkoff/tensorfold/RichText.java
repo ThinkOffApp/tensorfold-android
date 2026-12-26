@@ -81,7 +81,8 @@ final class RichText {
                 }
             } else if (c == '*' && s.startsWith("**", i)) {
                 int e = s.indexOf("**", i + 2);
-                if (e > i + 2 && s.substring(i + 2, e).indexOf('\n') < 0) {
+                if (e > i + 2 && !Character.isWhitespace(s.charAt(i + 2))
+                        && !Character.isWhitespace(s.charAt(e - 1)) && s.substring(i + 2, e).indexOf('\n') < 0) {
                     int st = out.length();
                     out.append(s, i + 2, e);
                     runs.add(new Run(st, out.length(), Kind.BOLD));

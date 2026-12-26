@@ -10,6 +10,16 @@ final class AgentRpc {
     final Map<String,JSONObject> schemas=new LinkedHashMap<>();
     String prompt="",literal="";
     boolean history;
+    private String listName, searchName;
+
+    private String unusedName(String name) {
+        while (schemas.containsKey(name)) name = "_" + name;
+        return name;
+    }
+
+    boolean lookup(String name) {
+        return name.equals(listName) || name.equals(searchName);
+    }
     static void require(boolean ok,String reason){
         if(!ok)throw new IllegalArgumentException(reason);
     }
@@ -22,12 +32,17 @@ final class AgentRpc {
                 JSONObject tool=list.getJSONObject(i),fn=tool.getJSONObject("function");
                 String name=fn.getString("name");
                 require("function".equals(tool.getString("type")) && name.matches("[a-zA-Z0-9_-]{1,64}")
-                        && !name.equals("list_tools") && !name.equals("search_tools") && !schemas.containsKey(name),"Invalid or duplicate function.");
+                        && !schemas.containsKey(name),"Invalid or duplicate function.");
                 JSONObject schema=fn.optJSONObject("parameters");
                 schemas.put(name,schema==null?new JSONObject():schema);
                 clientTools.put(tool);
             }
-            if (clientTools.length() > 0) { tools.put(discoveryTool("list_tools")); tools.put(discoveryTool("search_tools")); }
+            if (clientTools.length() > 0) {
+                listName = unusedName("list_tools");
+                searchName = unusedName("search_tools");
+                tools.put(discoveryTool(listName));
+                tools.put(discoveryTool(searchName));
+            }
         }
         Set<String> pending=new HashSet<>();
         JSONArray raw=body.getJSONArray("messages");
@@ -79,6 +94,11 @@ final class AgentRpc {
         require(messages.length()>0 && pending.isEmpty() && Arrays.asList("user","tool").contains(messages.getJSONObject(messages.length()-1).getString("role")),"End with user text or matched tool results.");
     }
     JSONArray request(int promptBudget, boolean thinking) throws JSONException {
+        if (listName != null && ChatContext.tokens(clientTools.toString()) <= ToolDiscovery.resultBudget(promptBudget)) {
+            while (tools.length() > 0) tools.remove(tools.length() - 1);
+            for (int i = 0; i < clientTools.length(); i++) tools.put(clientTools.getJSONObject(i));
+            listName = searchName = null;
+        }
         int reserve = tools.length() == 0 ? 0 : ChatContext.tokens(tools.toString());
         require(promptBudget - reserve >= 128, "No room for tools.");
         return ChatContext.request(ChatContext.fit(messages, promptBudget - reserve), tools, thinking);
@@ -104,8 +124,8 @@ final class AgentRpc {
                 if(!answer.substring(at,m.start()).trim().isEmpty())return null;
                 String name=m.group(1),body=m.group(2);
                 JSONObject schema=schemas.get(name);
-                if(schema==null && name.equals("list_tools"))schema=discoverySchema("list_tools");
-                if(schema==null && name.equals("search_tools"))schema=discoverySchema("search_tools");
+                if(schema==null && name.equals(listName))schema=discoverySchema(name);
+                if(schema==null && name.equals(searchName))schema=discoverySchema(name);
                 if(schema==null)return null;
                 JSONObject props=schema.optJSONObject("properties"),args=new JSONObject();
                 Matcher p=ARG.matcher(body);
@@ -139,10 +159,23 @@ final class AgentRpc {
         }catch(Exception malformed){return null;}
     }
 
+    String correction() throws JSONException {
+        StringBuilder hint = new StringBuilder("Return complete tool calls using these functions and required arguments:");
+        for (int i = 0; i < tools.length(); i++) {
+            JSONObject fn = tools.getJSONObject(i).getJSONObject("function");
+            JSONObject params = fn.optJSONObject("parameters");
+            hint.append("\n").append(fn.getString("name")).append(" required ")
+                    .append(params == null ? "[]" : params.optString("required", "[]"));
+        }
+        return hint.toString();
+    }
+
     boolean internalDiscovery(JSONArray calls) throws Exception {
-        if(calls==null||calls.length()!=1)return false;
-        String n=calls.getJSONObject(0).getJSONObject("function").getString("name");
-        return n.equals("list_tools")||n.equals("search_tools");
+        if (calls == null) return false;
+        for (int i = 0; i < calls.length(); i++) {
+            if (lookup(calls.getJSONObject(i).getJSONObject("function").getString("name"))) return true;
+        }
+        return false;
     }
 
     String runDiscovery(String name, JSONObject args, int promptBudget) throws Exception {
@@ -152,7 +185,7 @@ final class AgentRpc {
             JSONObject fn=clientTools.getJSONObject(i).getJSONObject("function");
             String tool=fn.getString("name"), desc=fn.optString("description","");
             String server=serverName(tool);
-            if(name.equals("list_tools")){
+            if(name.equals(listName)){
                 String selected=args.optString("name","").trim();
                 if(!selected.isEmpty()&&!selected.equalsIgnoreCase(server))continue;
             }else{
@@ -164,7 +197,7 @@ final class AgentRpc {
                     .put("input_schema", schemas.get(tool)));
             matches.put(tool, clientTools.getJSONObject(i));
         }
-        String result = ToolDiscovery.forModel(ToolDiscovery.searchResult(rows, args), promptBudget);
+        String result = ToolDiscovery.forModel(ToolDiscovery.searchResult(rows, args, searchName), promptBudget, searchName);
         ToolDiscovery.activate(tools, result, ToolDiscovery.resultBudget(promptBudget), matches::get);
         return result;
     }
@@ -179,17 +212,17 @@ final class AgentRpc {
         for(int i=0;i<glob.length();i++){char c=glob.charAt(i);if(c=='*')p.append("\\E.*\\Q");else if(c=='?')p.append("\\E.\\Q");else p.append(c);}
         p.append("\\E$");return value.matches(p.toString());
     }
-    private static JSONObject discoverySchema(String name){
+    private JSONObject discoverySchema(String name){
         try{
             JSONObject props=new JSONObject();
-            if(name.equals("list_tools"))props.put("name",new JSONObject().put("type","string"));
+            if(name.equals(listName))props.put("name",new JSONObject().put("type","string"));
             else props.put("name",new JSONObject().put("type","string")).put("description",new JSONObject().put("type","string"));
             return new JSONObject().put("type","object").put("properties",props);
         }catch(Exception impossible){throw new AssertionError(impossible);}
     }
-    private static JSONObject discoveryTool(String name){
+    private JSONObject discoveryTool(String name){
         try{return new JSONObject().put("type","function").put("function",new JSONObject().put("name",name)
-            .put("description",name.equals("list_tools")?"List available functions, optionally by provider name":"Find a function and see its arguments. Use name alone for a known function. The optional description filter must also match if supplied. Use * for any text and ? for one character. Case is ignored.")
+            .put("description",name.equals(listName)?"List available functions, optionally by provider name":"Find a function and see its arguments. Use name alone for a known function. The optional description filter must also match if supplied. Use * for any text and ? for one character. Case is ignored.")
             .put("parameters",discoverySchema(name)));}
         catch(Exception impossible){throw new AssertionError(impossible);}
     }

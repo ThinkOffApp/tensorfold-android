@@ -312,25 +312,57 @@ final class ConnectServer {
                 ran=true;
             }else{
                 try(CalloTurn.Agent lease=qwen?new CalloTurn.Agent(app,sent.toString()):null){
-                    for(int discovery=0;discovery<=4;discovery++){
+                    boolean corrected = false;
+                    int remaining = 4;
+                    while (true) {
                         text.setLength(0);pieces[0]=0;firstPieceNs[0]=0;
                         ran=EngineBridge.tryGenerate(model,sent.toString(),setup,sink);
                         if(!ran)break;
                         JSONArray generated=rpc.calls(text.toString(),false);
+                        String visible = Thoughts.answerContent(text.toString());
+                        if (buffered && generated == null && pieces[0] < maxTokens
+                                && (visible.contains("<tool_call") || visible.contains("<function="))) {
+                            if (corrected) {
+                                text.setLength(0);
+                                text.append("Tool call rejected after retry. ").append(rpc.correction());
+                                pieces[0] = 0;
+                                break;
+                            }
+                            corrected = true;
+                            rpc.messages.put(new JSONObject().put("role", "user").put("content", rpc.correction()));
+                            sent = rpc.request(room, thinking);
+                            continue;
+                        }
                         if(!rpc.internalDiscovery(generated))break;
-                        JSONObject call=generated.getJSONObject(0);
-                        String toolName=call.getJSONObject("function").getString("name");
-                        JSONObject args=new JSONObject(call.getJSONObject("function").getString("arguments"));
-                        String result=rpc.runDiscovery(toolName,args,room);
+                        JSONArray lookups = new JSONArray();
+                        for (int i = 0; i < generated.length(); i++) {
+                            JSONObject call = generated.getJSONObject(i);
+                            JSONObject fn = call.getJSONObject("function");
+                            if (!rpc.lookup(fn.getString("name"))) continue;
+                            fn.put("arguments", new JSONObject(fn.getString("arguments")));
+                            lookups.put(call);
+                        }
+                        if (lookups.length() > remaining) {
+                            text.setLength(0);
+                            text.append("Tool discovery limit reached. Please ask a narrower question.");
+                            pieces[0] = 0;
+                            break;
+                        }
+                        remaining -= lookups.length();
                         String reasoning=Thoughts.reasoning(text.toString());
                         // Wire calls use JSON strings. Qwen's template requires a JSON object.
-                        call.getJSONObject("function").put("arguments",args);
-                        JSONObject assistantTurn=new JSONObject().put("role","assistant").put("content","").put("tool_calls",generated);
+
+                        JSONObject assistantTurn=new JSONObject().put("role","assistant").put("content","").put("tool_calls",lookups);
                         if(!reasoning.isEmpty())assistantTurn.put("reasoning_content",reasoning);
                         rpc.messages.put(assistantTurn);
-                        rpc.messages.put(new JSONObject().put("role","tool").put("tool_call_id",call.getString("id")).put("content",result));
+                        for (int i = 0; i < lookups.length(); i++) {
+                            JSONObject call = lookups.getJSONObject(i);
+                            JSONObject fn = call.getJSONObject("function");
+                            String result = rpc.runDiscovery(fn.getString("name"), fn.getJSONObject("arguments"), room);
+                            rpc.messages.put(new JSONObject().put("role","tool")
+                                    .put("tool_call_id",call.getString("id")).put("content",result));
+                        }
                         sent=rpc.request(room,thinking);
-                        if(discovery==4){text.setLength(0);text.append("Tool discovery limit reached. Please use the discovered tool or ask a narrower question.");pieces[0]=0;}
                     }
                 }
             }

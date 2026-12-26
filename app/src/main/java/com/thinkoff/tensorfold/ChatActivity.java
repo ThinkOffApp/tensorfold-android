@@ -4675,6 +4675,21 @@ public final class ChatActivity extends Activity implements FaceStage {
                         setStatus("Stopped",DOT_READY,false);
                     } else if (success[0]) {
                         String fullReply = answer.toString();
+                        if (coder) {
+                            boolean onlyThought = spoken.trim().isEmpty() && !Thoughts.reasoning(fullReply).trim().isEmpty();
+                            android.util.Log.i("TensorFold", "closingThought=" + fullReply.contains("</think>")
+                                    + " end=" + (loopCut[0] ? "loop guard" : "generation returned")
+                                    + " reasoningOnly=" + onlyThought);
+                            if (onlyThought && !loopCut[0] && !stoppedByUser && !retryWithoutThinking
+                                    && depth < 2 && epoch == turn) {
+                                settleText();
+                                reply.body.setText("No answer after thinking. Retrying without thinking…");
+                                retryWithoutThinking = true;
+                                busy = false;
+                                generate(addAssistantBubble(), depth + 1, tools);
+                                return;
+                            }
+                        }
                         // The chat keeps the reply as the model wrote it; the screen gets it without the thinking.
                         final String seen = coder ? Thoughts.answerContent(fullReply)
                                 : mayThink ? Thoughts.answer(fullReply, true) : fullReply;
@@ -5209,6 +5224,13 @@ public final class ChatActivity extends Activity implements FaceStage {
             setStatus("Tool call stopped", DOT_ERROR, false);
             voice.generationFinished("", false);
         };
+        if (parsed.calls.size() > 1) {
+            StringBuilder blocked = new StringBuilder("Only one MCP call is allowed per turn.");
+            for (AgentTools.Call attempt : parsed.calls)
+                blocked.append("\nBlocked: ").append(attempt.name).append(" ").append(attempt.args);
+            end.accept(blocked.toString());
+            return;
+        }
         if(dest==null||dest!=McpSettings.selected||dest.bindings.isEmpty()||mcpHistory!=history||parsed.calls.size()!=1){
             end.accept("MCP call blocked. Check the tool and start a new chat.");return;
         }
