@@ -22,7 +22,12 @@ public class SystemTextTest {
         String coder = SystemText.resolve(chat, "Qwen4", labels,
                 model -> SystemText.defaultInstruction(model, "this phone", true),
                 model -> SystemText.defaultInstruction(model, "this phone", false));
-        Assert.assertEquals(SystemText.defaultInstruction("Qwen4", "this phone", true), coder);
+        String coderDefault = SystemText.defaultInstruction("Qwen4", "this phone", true);
+        Assert.assertEquals(coderDefault, coder);
+        String chatAgain = SystemText.resolve(coder, "Qwen4", labels,
+                model -> SystemText.defaultInstruction(model, "this phone", false),
+                model -> SystemText.defaultInstruction(model, "this phone", true));
+        Assert.assertEquals(chat, chatAgain);
 
         String custom = "You are my careful coding partner. Include the reasoning summary I asked for.";
         String preserved = SystemText.resolve(custom, "Qwen4", labels,

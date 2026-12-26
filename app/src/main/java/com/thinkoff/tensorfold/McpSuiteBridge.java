@@ -16,7 +16,7 @@ final class McpSuiteBridge {
             servers.put(new JSONObject().put("name", provider.name)
                     .put("namespace_prefix", provider.namespace + "__")
                     .put("description", provider.description)
-                    .put("active", provider.active)
+                    .put("enabled", provider.active)
                     .put("tool_count", provider.toolCount == null ? JSONObject.NULL : provider.toolCount));
         }
         result.put("servers", servers);

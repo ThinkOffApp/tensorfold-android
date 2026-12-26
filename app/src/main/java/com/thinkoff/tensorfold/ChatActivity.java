@@ -5919,7 +5919,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
         final android.widget.Switch coderBox = addSettingsSwitchRow(modelCard,
                 "Coder mode",
-                "Enables Qwen4 thinking for coding tasks and shows the reasoning in chat.",
+                "Uses a compact coding prompt, enables Qwen4 thinking, and shows the reasoning in chat.",
                 getPreferences(0).getBoolean("coder_mode", false), true);
 
         final android.widget.Switch packBox = addSettingsSwitchRow(tuning,

@@ -34,7 +34,7 @@ _TOOLS = (
     },
     {
         "name": "list_servers",
-        "description": "List registered MCP providers with names, namespace prefixes, descriptions, active status, and distinct tool-name counts observed so far; a null count means no tool list has been recorded",
+        "description": "List registered MCP providers with names, namespace prefixes, descriptions, enabled status, and distinct tool-name counts observed so far; a null count means no tool list has been recorded",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {

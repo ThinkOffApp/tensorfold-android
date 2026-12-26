@@ -42,7 +42,7 @@ public class McpSuiteBridgeTest {
         Assert.assertTrue(hasAdb);
         Assert.assertEquals(3, servers.getJSONArray("servers").length());
         Assert.assertEquals(4, servers.getJSONArray("servers").getJSONObject(2).getInt("tool_count"));
-        Assert.assertFalse(servers.getJSONArray("servers").getJSONObject(2).getBoolean("active"));
+        Assert.assertFalse(servers.getJSONArray("servers").getJSONObject(2).getBoolean("enabled"));
         Assert.assertEquals(0, new JSONObject(McpSuiteBridge.listTools(new android.app.Application(),
                 "{\"name\":\"example/denied-tools\"}")).getJSONArray("tools").length());
     }
