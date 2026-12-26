@@ -9,10 +9,11 @@ import org.json.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class PhoneLab {
+ static final String DEVELOPMENT_PACKAGE = "com.thinkoff.tensorfold.lab";
  static final AtomicBoolean active=new AtomicBoolean();
  final Activity a;
  final LabProfile profile;
- final String path;
+ String path;
  final File file;
  final String runId;
  HiddenLab hidden;
@@ -29,7 +30,29 @@ final class PhoneLab {
  int failures,hmx,loads;
  boolean installed,ready;
  String startupDetail="";
- PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if("beta31".equals(runId)){budget=EngineSetup.HOT_MIB;finals=new QuickLab(this);}if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);path=ModelSpec.QWEN4.path(a);file=last(a,runId);}
+ boolean developmentBuild(){return DEVELOPMENT_PACKAGE.equals(BuildConfig.APPLICATION_ID);}
+ PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if(developmentBuild()){budget=EngineSetup.HOT_MIB;finals=new QuickLab(this);}if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);ModelSpec selected=ModelSpec.current(a);path=selected.isQwen4()?selected.path(a):ModelSpec.QWEN4.path(a);file=last(a,runId);}
+
+ /** The lab accepts either the bundled Qwen4 or the separately listed/abliterated Qwen4. */
+ private void selectInstalledQwen4() {
+  String selected = path;
+  String listed = ModelSpec.QWEN4_ADDED.path(a);
+  if (hasShard(selected) || !hasShard(listed)) return;
+  path = listed;
+ }
+
+ private boolean hasShard(String dir) {
+  return dir != null && new File(dir, "model-00001-of-00011.safetensors").isFile();
+ }
+
+ private JSONArray qwenManifest() throws Exception {
+  selectInstalledQwen4();
+  if (path.equals(ModelSpec.QWEN4_ADDED.path(a))) {
+   File manifest = new File(a.getFilesDir(), "model-list/kept/qwen4-listed.manifest.json");
+   if (manifest.isFile()) return new JSONObject(new String(Files.readAllBytes(manifest.toPath()), StandardCharsets.UTF_8)).getJSONArray("files");
+  }
+  return new JSONObject(new String(read(a.getAssets().open("qwen4.manifest.json")), StandardCharsets.UTF_8)).getJSONArray("files");
+ }
  static File last(Activity a, String runId){return new File(a.getFilesDir(),dirName(runId)+".txt");}
  static void copy(Activity a, String runId){
   try{
@@ -45,7 +68,7 @@ final class PhoneLab {
   }catch(Exception e){android.widget.Toast.makeText(a,"Could not copy. Use Share report.",android.widget.Toast.LENGTH_LONG).show();}
  }
  static File charts(Activity a,String runId){
-  if(!"beta31".equals(runId))return null;
+  if(!DEVELOPMENT_PACKAGE.equals(BuildConfig.APPLICATION_ID))return null;
   File html=new File(last(a,runId).getParentFile(),"LF-beta31-performance.html");
   return html.isFile()?html:null;
  }
@@ -181,7 +204,7 @@ final class PhoneLab {
     check("1/22 · MCP discovery and lookup",()->McpLab.test(this,false));
    }
    check(admission()+" · Qwen4 installation",()->{
-    JSONArray files=new JSONObject(new String(read(a.getAssets().open("qwen4.manifest.json")),"UTF-8")).getJSONArray("files");
+    JSONArray files=qwenManifest();
     for(int i=0;i<files.length();i++){
      JSONObject f=files.getJSONObject(i);
      if(new File(path,f.getString("path")).length()!=f.getLong("size"))throw new IOException("Install Qwen4 first. Missing or incomplete "+f.getString("path"));
@@ -220,7 +243,7 @@ final class PhoneLab {
         "\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+(finals!=null?finals.summary():streams!=null?streams.summary():hidden==null?suite.summary():hidden.summary());
    }
    log(summary);
-   if("beta31".equals(runId)&&summary.startsWith("Finished"))try{LabCharts.writeBeta31(file);}catch(Exception chart){log("CHART_FAIL "+chart);}
+   if(developmentBuild()&&summary.startsWith("Finished"))try{LabCharts.writeBeta31(file);}catch(Exception chart){log("CHART_FAIL "+chart);}
   }catch(Exception | LinkageError e){summary=e.toString();log("FAIL "+summary);}
   finally{
    EngineBridge.bind(null);
