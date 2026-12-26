@@ -43,7 +43,8 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 
 - **Shared Qwen4 storage.** Stock and listed variants in this app reuse identical weight shards by hash and size. Confirm migration before files move. Editable `model-files.tsv` maps keep each variant's logical filenames independent.
 - **Storage cleanup** shows usage, shared files and reclaimable space. Review unused shards and rebuilt expert files before removal. Open cleanup from the download flow or Android's **Manage space**.
-- **Callo quick answers** can handle eligible questions, test output and simple decisions. Optional Callo reasoning gives uncertain decisions a second pass. With coder mode enabled, a notice explains why some replies can skip Qwen4 thinking.
+- **Callo quick answers** can handle eligible questions, test output and simple decisions. Optional Callo reasoning gives uncertain decisions a second pass. Open **Advanced settings → Callo tuning** to adjust confidence, retry budgets and the input limit for a second pass. With coder mode enabled, a notice explains why some replies can skip Qwen4 thinking.
+- **Development lab** compares three strategies on the same phone. Turn on **Diagnostics**, choose **Do the test** and review the active settings before starting. Track elapsed time, available memory and thermal status, then open charts or share a ZIP. See the [test guide](s26/BETA35.md#development-lab).
 - **Tuning and diagnostics.** Choose Adaptive, Performance or Maximum fidelity decoding, adjust the expert cache or use memory saver. Supported dense models have separate 4K, 16K and 32K context trials. On-device diagnostics include coding tests, profile exports and [comparison charts](s26/BETA-CHRISTMAS.md).
 
 ### Everyday use
@@ -431,7 +432,7 @@ repository's licence, AGPL-3.0-only. Changes to the engine itself belong in the
 
 ### Galaxy S26+ · 26 December 2026
 
-**One on-device lab run** used Qwen4 in Fast mode with Adaptive decoding, a 512 MiB expert cache and a 512 MiB shared checkpoint limit. The log identifies the test as `pass=beta31 build=31` on an SM-S947U. All rows are **comparison arms within that one build**, including the labels “Beta 26” and “Beta 31”. This run did not benchmark the Beta 35 APK or an upstream APK.
+**One on-device lab run** used Qwen4 in Fast mode with Adaptive decoding, a 512 MiB expert cache and a 512 MiB shared checkpoint limit. The Galaxy S26+ (SM-S947U) had Beta 35 installed (version code 49). The lab still printed a fixed `build=31` label. “Beta 26” and “Beta 31” below identify strategies tested **inside that same APK**. This run predates the new Callo tuning controls. No separate upstream APK was timed.
 
 Times are totals per arm across the same tasks. Percentages compare elapsed time with the Agent arm in the same table.
 

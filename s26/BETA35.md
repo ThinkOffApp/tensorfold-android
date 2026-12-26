@@ -33,6 +33,15 @@ adb shell am start -a com.thinkoff.tensorfold.NEWTERMUX_PROBE --ez coding true -
 
 The coding probe runs Python and compiles a C program with NewTermux `clang`. VSCodroid stays a separate standalone test in `Documents/vscodroid-standalone`.
 
+### Development lab
+
+1. In **Settings → Advanced settings**, open **Callo tuning**. The defaults accept general choices at 75% and patches at 65%. A valid decision also needs at least 50% combined probability on A, B and C.
+2. Adaptive reasoning retries an uncertain choice once below 90%, or when the first pass abstains. Calculations and patches use an 8-token retry for inputs up to 224 tokens. Multiple-choice and yes/no retries use 16 tokens.
+3. Turn on **Diagnostics → Do the test**. Review the displayed settings. **Start test** uses those values for this run. Use **Save** in Settings to retain them for chat. The lab also includes fixed comparison and budget trials.
+4. Keep the screen open. The lab checks the selected Qwen4 variant first, then the other variant if needed. It verifies manifest sizes and shard mappings before loading. A packed expert cache alone cannot replace the original checkpoint.
+5. Compare runs on the same model revision with similar starting thermal status and charging conditions. The lab pauses at severe thermal status and stops at critical status or after five minutes of continuous severe heat.
+6. Open the charts or share the profile ZIP. Keep a copy before another run replaces the current development report. Earlier numbered reports remain available. Review diagnostic logs for private information before sharing.
+
 ### Open items
 
 - Landscape chat with the keyboard open can hide the send control. The keyboard shows **DONE**, and a typed prompt can sit unsent. Portrait chat is the path for this beta. Landscape send is still open.
