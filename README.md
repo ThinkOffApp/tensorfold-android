@@ -53,7 +53,7 @@
 
 These features are in the `githubDebug` / lab build described in this checkout. Release-channel availability can differ.
 
-- **Qwen4 coding sessions:** 65,536-token context, up to 16,384 generated tokens, and a Coder mode that shows Qwen4 reasoning while keeping reasoning separate from the answer when chat history is reused.
+- **Qwen4 coding sessions:** 65,536-token context, up to 16,384 generated tokens, and a Coder mode with a compact coding prompt and visible Qwen4 reasoning kept separate from answer text in reused chat history.
 - **Managed Qwen4 storage:** the existing `model/` and `model-listed/` folders keep their configs and indexes; identical shards are stored once by SHA-256 and size. Each folder has an editable `model-files.tsv` map, with confirmed migration from older shard locations and a visual cleanup screen.
 - **Agent tools:** the Markdown prompt starts with `list_servers`, `list_tools`, and `search_tools`. MCP providers and schemas are demand-loaded; each result includes the fully qualified `namespace__tool` name and a bare name only when globally unique. `list_tools` accepts a provider Name or namespace prefix. No available tools is a supported configuration.
 - **Permission controls:** approve a tool call once, always allow by tool/provider/all providers, or deny by the same scopes. Tool calls also appear as Android notifications when the app is in the background.

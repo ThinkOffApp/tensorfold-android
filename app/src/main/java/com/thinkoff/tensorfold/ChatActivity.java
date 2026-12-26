@@ -91,11 +91,17 @@ public final class ChatActivity extends Activity implements FaceStage {
     private String systemInstruction() {
         java.util.ArrayList<String> labels = new java.util.ArrayList<>();
         for (ModelSpec m : ModelSpec.all()) labels.add(m.label);
+        boolean coder = ModelSpec.current(this).isQwen4() && getPreferences(0).getBoolean("coder_mode", false);
         return SystemText.resolve(getPreferences(0).getString("system_text", null), ModelSpec.current(this).label, labels,
-                this::defaultSystemInstruction);
+                model -> defaultSystemInstruction(model, coder), model -> defaultSystemInstruction(model, !coder));
     }
 
     private String defaultSystemInstruction(String model) {
+        boolean coder = ModelSpec.current(this).isQwen4() && getPreferences(0).getBoolean("coder_mode", false);
+        return defaultSystemInstruction(model, coder);
+    }
+
+    private String defaultSystemInstruction(String model, boolean coder) {
         String name = null;
         try {
             name = android.provider.Settings.Global.getString(getContentResolver(), "device_name");
@@ -106,8 +112,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             name = mod.toLowerCase().startsWith(mfg.toLowerCase()) ? mod : (mfg + " " + mod).trim();
         }
         String dev = (name == null || name.trim().isEmpty()) ? "this phone" : ("this phone (" + name.trim() + ")");
-        return "You are " + model + " running fully offline on " + dev
-                + " on its own GPU with the TensorFold engine. No internet and no cloud are used. Keep replies to one or two short sentences.";
+        return SystemText.defaultInstruction(model, dev, coder);
     }
 
     private SpeechLoop voice;
@@ -6551,9 +6556,11 @@ public final class ChatActivity extends Activity implements FaceStage {
             // unchanged or with only a new silence time keeps the conversation and its Canvas page.
             android.content.SharedPreferences prev = getPreferences(0);
             boolean denseContextChanged = selectedDenseContext[0] != initialDenseContext;
+            boolean coderChanged = coderBox.isChecked() != prev.getBoolean("coder_mode", false);
             boolean chatChanged = selectedMode[0] != initialMode || !system.getText().toString().equals(systemInstruction())
                     || fastMode != prev.getBoolean("fast_mode_q2", true)
                     || toolsBox.isChecked() != prev.getBoolean(AgentTools.PREF, true)
+                    || coderChanged
                     || (phoneBox != null && phoneBox.isChecked() != PhoneControl.enabled(this));
             String newWebKey = webKeyField.getText().toString().trim();
             if (webRemove.isChecked()) WebSearch.removeKeys(this);
@@ -6564,7 +6571,6 @@ public final class ChatActivity extends Activity implements FaceStage {
             boolean cacheChanged = cacheMb != prev.getInt("expert_cache_mb", 0);
             boolean memorySaverChanged = memorySaverBox.isChecked()
                     != prev.getBoolean("expert_cache_memory_saver", false);
-            boolean coderChanged = coderBox.isChecked() != prev.getBoolean("coder_mode", false);
             getPreferences(0).edit()
                     .putBoolean(CalloTurn.PREF, calloBox.isChecked())
                     .putBoolean(CalloTurn.REASON, reasonBox.isChecked())

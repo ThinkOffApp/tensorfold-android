@@ -8,6 +8,7 @@ Install over Beta 34 with `adb install -r` of the githubDebug APK. Package `com.
 - **Provider visibility and no-tools mode:** disabled or fully denied providers remain in `list_servers`, while their tools are absent from `list_tools` and `search_tools`. Counts retain distinct names seen across tool lists; `?` means none recorded and `0` means a recorded empty list. The global **Tools** switch can turn off built-in and MCP tools together.
 - **Saved chat recovery:** reopening a chat that contains the MCP catalog restores its live provider bindings, so tool calls do not fall through to the unknown-tool path after restart.
 - **Text handoff:** `ACTION_SEND` puts shared plain text in the composer. `com.thinkoff.tensorfold.extra.DO_SUBMIT=true` submits the text for automated testing.
+- **Qwen4 Coder mode:** uses a shorter coding-focused default system prompt and enables visible thinking. User-written system prompts remain intact; changing the mode starts a fresh chat.
 - **Local MCP servers:** toggles treat an already-listening loopback port as success (fixes EADDRINUSE after restarts). `adb shell am start -a com.thinkoff.tensorfold.PHONE_MCP_DIAG …` writes `cache/phone-mcp-diag.json`.
 - Built-in stdio server `python newtermux_mcp.py`, separable from `local_mcp.py`, with tool `execute`.
 - `execute` accepts `background` and `capture`. `capture: false` leaves the output in NewTermux.
