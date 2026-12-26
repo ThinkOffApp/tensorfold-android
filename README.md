@@ -42,6 +42,7 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 ### Manage models and performance
 
 - **Shared Qwen4 storage.** Stock and listed variants in this app reuse identical weight shards by hash and size. Confirm migration before files move. Editable `model-files.tsv` maps keep each variant's logical filenames independent.
+- **Moving from upstream?** [Preview, copy or move installed models over ADB](#bring-models-from-upstream) without downloading the weights again.
 - **Storage cleanup** shows usage, shared files and reclaimable space. Review unused shards and rebuilt expert files before removal. Open cleanup from the download flow or Android's **Manage space**.
 - **Callo quick answers** can handle eligible questions, test output and simple decisions. Optional Callo reasoning gives uncertain decisions a second pass. Open **Advanced settings → Callo tuning** to adjust confidence, retry budgets and the input limit for a second pass. With coder mode enabled, a notice explains why some replies can skip Qwen4 thinking.
 - **Development lab** compares three strategies on the same phone. Turn on **Diagnostics**, choose **Do the test** and review the active settings before starting. Track elapsed time, available memory and thermal status, then open charts or share a ZIP. See the [test guide](s26/BETA35.md#development-lab).
@@ -367,6 +368,26 @@ opens that same screen.
 For a Qwen4 folder, `model-files.tsv` maps each logical shard name to its SHA-256, size and absolute physical path.
 Advanced users can move a shard to another location readable by the app and update its `physical_path` entry; keep the
 logical name, hash and size unchanged. The app preserves valid manual mappings when it updates the manifest map.
+
+### Bring models from upstream
+
+Install the lab APK alongside upstream and open it once. **Keep upstream installed** until you have verified the migration. From the repository root, preview the [migration script](scripts/migrate-upstream-models.sh) on the primary Android profile. Use `play` for Google Play or `github` for the upstream GitHub APK. Replace `SERIAL` with the device from `adb devices`.
+
+```sh
+adb -s SERIAL shell sh -s -- play < scripts/migrate-upstream-models.sh
+```
+
+Finish downloads and force stop both apps. Choose **one** transfer mode. Copy keeps upstream usable and needs room for a second copy. Move removes each source file after byte comparison and a read-access check as the debug app. It needs temporary space for the largest file.
+
+```sh
+adb -s SERIAL shell sh -s -- play --copy < scripts/migrate-upstream-models.sh
+# Or, to retire the upstream installation
+adb -s SERIAL shell sh -s -- play --move < scripts/migrate-upstream-models.sh
+```
+
+The script transfers the six supported model folders, including nested files and built weights. It skips chats and app settings and stops on occupied destination folders or existing source shard maps. If interrupted, leave both apps closed and repeat the same command. Each folder stays staged in the lab app's storage until complete. **Uninstalling either app during a move can lose files.**
+
+Re-add any custom model list in the fork. Use **Check installed model** and try a prompt before uninstalling upstream. For Qwen4, confirm **Organize your Qwen4 storage** or use **Clean up storage → Move old Qwen4 shard files** to share matching shards.
 
 ### From a computer
 
