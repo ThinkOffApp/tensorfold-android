@@ -274,6 +274,44 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     /**
+     * In Server Mode, run the one-time GPU self-check automatically on launch (or when Server Mode is turned on)
+     * so remote Connect requests work after an install/update without first sending a manual chat prompt.
+     */
+    private void maybeAutoGpuSelfCheck() {
+        if (busy || destroyed || !ServerMode.on(this)) return;
+        if (getPreferences(0).getString(gpuCheckKey(), null) != null || EngineSetup.gpuChecked(this)) return;
+        if (checkModelFiles() != null) return;
+        final String modelPath = ModelSpec.current(this).path(this);
+        busy = true;
+        stoppedByUser = false;
+        updateActionButton();
+        updateVoiceButton(false);
+        updateNewChatButton();
+        worker.execute(() -> {
+            Boolean gpuOk = null;
+            try {
+                gpuOk = gpuSelfCheck(modelPath);
+            } finally {
+                final Boolean result = gpuOk;
+                onUi(() -> {
+                    busy = false;
+                    if (result == null) {
+                        setStatus("Stopped", DOT_READY, false);
+                    } else if (!result) {
+                        setStatus("GPU not supported yet", DOT_ERROR, false);
+                    } else {
+                        if (EngineSetup.gpuChecked(this)) modelLoadedOnce = true;
+                        setStatus("Ready", DOT_READY, false);
+                    }
+                    updateActionButton();
+                    updateVoiceButton(voice.active());
+                    updateNewChatButton();
+                });
+            }
+        });
+    }
+
+    /**
      * Crash marker for the GPU engine's start (14 Dec 2026: on a Snapdragon 695 the app closed on every question,
      * because the native engine took the whole process down inside the self-check, which then ran again on the next
      * question). Written and synced before the engine starts on the GPU, deleted when the call returns; a marker
@@ -1085,6 +1123,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         updateVoiceButton(false);
         showUnfinishedDriverTest();
         showEngineStartCrash();
+        if (!getIntent().getBooleanExtra("tf_sim_game", false)) maybeAutoGpuSelfCheck();
         simulatorGame(getIntent());
         roomsLink(getIntent());
         watchOffline();
@@ -5990,6 +6029,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                         requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
                     }
                     showServerInfo();
+                    maybeAutoGpuSelfCheck();
                 }
             }
             boolean f2fOn = f2fBox.isChecked();
