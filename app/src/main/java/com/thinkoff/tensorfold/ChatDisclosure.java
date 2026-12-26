@@ -17,10 +17,11 @@ import java.util.function.Supplier;
 
 /** Compact, live summary with optional full thought or tool detail. */
 final class ChatDisclosure {
-    private static final int PREVIEW_CHARS = 480;
     final LinearLayout panel;
     final TextView body;
     private final Button header;
+    private boolean expanded;
+    private ValueAnimator drawer;
     private final TextView primary, preview;
     private final View summaryRow;
     private final HorizontalScrollView scroller;
@@ -51,18 +52,19 @@ final class ChatDisclosure {
         scroller = panel.findViewById(R.id.summary_scroller);
         preview = panel.findViewById(R.id.summary_preview);
         body = panel.findViewById(R.id.detail_body);
-        panel.addView(primary, 1, new LinearLayout.LayoutParams(
+        panel.addView(primary, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         primary.setVisibility(View.VISIBLE);
         phosphor = animate ? new PhosphorText(body) : null;
         previewPhosphor = animate ? new PhosphorText(preview) : null;
         header.setBackground(new RippleDrawable(ColorStateList.valueOf(0x407D65A8), chipShape, null));
+        summaryRow.setOnClickListener(v -> header.performClick());
         header.setOnClickListener(v -> {
             touched = true;
-            expand(body.getVisibility() != View.VISIBLE);
+            expand(!expanded);
         });
         body.setOnClickListener(v -> {
-            if (body.getVisibility() == View.VISIBLE) {
+            if (expanded) {
                 touched = true;
                 expand(false);
             }
@@ -83,7 +85,7 @@ final class ChatDisclosure {
         panel.removeView(summaryRow);
         float density = header.getResources().getDisplayMetrics().density;
         int size = Math.round(28 * density);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(Math.round(40 * density), size);
         params.setMarginStart(Math.round(6 * density));
         header.setMinWidth(0);
         header.setMinHeight(0);
@@ -95,28 +97,59 @@ final class ChatDisclosure {
         scroller.getLayoutParams().height = size;
         modelRow.addView(summaryRow, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        setChip(icon, body.getVisibility() == View.VISIBLE);
+        setChip(icon, expanded);
     }
 
     private void setChip(String symbol, boolean open) {
         icon = symbol;
-        header.setText(symbol);
+        header.setText(symbol + (open ? " ▾" : " ▸"));
+        androidx.core.view.ViewCompat.setStateDescription(header, open ? "Expanded" : "Collapsed");
         header.setContentDescription((symbol.equals("🔧") ? "Tool call" : "Thinking")
                 + " details, tap to " + (open ? "collapse" : "expand"));
         header.setSelected(open);
     }
 
     private void expand(boolean open) {
-        body.setVisibility(open ? View.VISIBLE : View.GONE);
+        expanded = open;
+        if (drawer != null) drawer.cancel();
         // The scrolling preview is a compact substitute for the detail, not a
         // second copy of it. Keep the disclosure control, but remove the
         // redundant preview as soon as the full content is opened.
-        scroller.setVisibility(open ? View.GONE : View.VISIBLE);
+        scroller.setVisibility(open && isTool ? View.GONE : View.VISIBLE);
         if (open && content != null) {
             body.setText(content.get());
             content = null;
         }
         setChip(icon, open);
+        if (!touched || panel.getWidth() == 0 || !ValueAnimator.areAnimatorsEnabled()) {
+            finishDrawer();
+            return;
+        }
+        int from = body.getVisibility() == View.GONE ? 0 : body.getHeight();
+        body.setVisibility(View.VISIBLE);
+        body.measure(View.MeasureSpec.makeMeasureSpec(panel.getWidth(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int to = open ? body.getMeasuredHeight() : 0;
+        body.getLayoutParams().height = from;
+        drawer = ValueAnimator.ofInt(from, to);
+        drawer.setDuration(160);
+        drawer.addUpdateListener(frame -> {
+            body.getLayoutParams().height = (int) frame.getAnimatedValue();
+            body.requestLayout();
+        });
+        drawer.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                if (animation == drawer) finishDrawer();
+            }
+        });
+        drawer.start();
+    }
+
+    private void finishDrawer() {
+        drawer = null;
+        body.getLayoutParams().height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        body.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        body.requestLayout();
     }
 
     private void initialize(boolean open) {
@@ -160,16 +193,8 @@ final class ChatDisclosure {
         isTool = false;
         if (live) primary.setVisibility(View.GONE);
         thoughtText = text;
-        setChip("💭", body.getVisibility() == View.VISIBLE);
+        setChip("💭", expanded);
         setWorking(live);
-        String line = text == null || text.isEmpty() ? (live ? "Thinking…" : "Thought complete")
-                : text.replace('\n', ' ').replace('\r', ' ').trim();
-        if (line.length() > PREVIEW_CHARS) {
-            int start = line.length() - PREVIEW_CHARS;
-            if (Character.isLowSurrogate(line.charAt(start)) && start > 0) start++;
-            line = "…" + line.substring(start);
-        }
-        setPreview(line, live && body.getVisibility() != View.VISIBLE);
         initialize(display == ChatOptions.ThinkingDisplay.EXPANDED);
         renderThought();
     }
@@ -182,9 +207,10 @@ final class ChatDisclosure {
 
     private void renderThought() {
         if (isTool) return;
-        String detail = thoughtInfo();
+        setPreview(thoughtInfo(), false);
+        String detail = thoughtText == null ? "" : thoughtText;
         CharSequence rendered = styledThought(detail);
-        if (phosphor != null && body.getVisibility() == View.VISIBLE) phosphor.show(rendered);
+        if (phosphor != null && expanded) phosphor.show(rendered);
         else body.setText(rendered);
     }
 
@@ -200,12 +226,12 @@ final class ChatDisclosure {
         String elapsed = shownDuration < 1000 ? shownDuration + " ms"
                 : String.format(java.util.Locale.getDefault(), "%.1f s", shownDuration / 1000.0);
         String started = startedAt == 0 ? "" : "Started " + fmt.format(new java.util.Date(startedAt)) + " · ";
-        return started + (working ? elapsed + " elapsed" : elapsed) + "\n" + thoughtText;
+        return started + elapsed;
     }
 
     void tool(ChatDetails details, boolean open) {
         isTool = true;
-        setChip("🔧", body.getVisibility() == View.VISIBLE);
+        setChip("🔧", expanded);
         body.setTypeface(Typeface.MONOSPACE);
         String status = "Pending".equals(details.result) ? " · running"
                 : details.result == null || details.result.isEmpty() ? " · done" : " · done";
@@ -214,27 +240,27 @@ final class ChatDisclosure {
                 + "\n\nResult\n" + (details.result == null || details.result.isEmpty()
                         ? "(empty)" : ChatDetails.pretty(details.result));
         setWorking("Pending".equals(details.result));
-        if (body.getVisibility() == View.VISIBLE) {
+        if (expanded) {
             body.setText(content.get());
             content = null;
         }
         initialize(open);
-        if (body.getVisibility() == View.VISIBLE && content != null) {
+        if (expanded && content != null) {
             body.setText(content.get());
             content = null;
         }
     }
 
     void loop(String summary, String excerpt) {
-        setChip("💭", body.getVisibility() == View.VISIBLE);
+        setChip("💭", expanded);
         setWorking(false);
         boolean repeatedLoop = summary != null && summary.toLowerCase(java.util.Locale.ROOT).contains("repeat");
-        String repeated = thoughtInfo() + "\n\n" + summary + "\n\n"
+        String repeated = thoughtText + "\n\n" + summary + "\n\n"
                 + (repeatedLoop ? "Repeated sequence\n" : "Stopped excerpt\n")
                 + (excerpt == null ? "(not saved)" : excerpt);
         setPreview("Thinking stopped · " + summary, false);
         content = () -> repeated;
-        if (body.getVisibility() == View.VISIBLE) {
+        if (expanded) {
             body.setText(repeated);
             content = null;
         }
@@ -243,7 +269,9 @@ final class ChatDisclosure {
     void hideDetails() {
         summaryRow.setVisibility(View.GONE);
         scroller.setVisibility(View.GONE);
-        body.setVisibility(View.GONE);
+        expanded = false;
+        if (drawer != null) drawer.cancel();
+        finishDrawer();
         setWorking(false);
     }
 }

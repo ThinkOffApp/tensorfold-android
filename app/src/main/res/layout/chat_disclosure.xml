@@ -54,7 +54,7 @@
         android:textColor="#D2D0DC"
         android:paddingHorizontal="6dp"
         android:paddingTop="2dp"
-        android:paddingBottom="5dp"
+        android:paddingBottom="2dp"
         android:textSize="@dimen/tool_approval_detail_text_size"
         android:textIsSelectable="true"
         android:visibility="gone" />

@@ -7155,6 +7155,16 @@ public final class ChatActivity extends Activity implements FaceStage {
         fields.addView(advanced);
         advanced.addView(tuning);
         addCalloOptions(advanced, options);
+        String overrideKey = EngineSetup.gpuOverrideKey(this);
+        if (getPreferences(0).getBoolean(overrideKey, false)) {
+            LinearLayout resetGpu = addSettingsActionRow(advanced, "Turn off Try anyway",
+                    "Block " + ModelSpec.current(this).label + " after a failed GPU check", null, LAVENDER, true);
+            resetGpu.setOnClickListener(v -> {
+                getPreferences(0).edit().remove(overrideKey).apply();
+                resetGpu.setVisibility(View.GONE);
+                Toast.makeText(this, "GPU check enforced", Toast.LENGTH_SHORT).show();
+            });
+        }
         android.widget.Switch diagnostics = addSettingsSwitchRow(advanced, "Diagnostics",
                 "Show benchmarks and save engine logs locally. Logs may contain private data.",
                 EngineSetup.prefs(this).getBoolean("diagnostics", false), true);
