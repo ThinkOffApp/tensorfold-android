@@ -79,9 +79,25 @@ final class ChatDisclosure {
         setChip("💭", false);
     }
 
+    void placeBesideModel(LinearLayout modelRow) {
+        ((ViewGroup) summaryRow).removeView(header);
+        float density = header.getResources().getDisplayMetrics().density;
+        int size = Math.round(28 * density);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
+        params.setMarginStart(Math.round(6 * density));
+        header.setMinWidth(0);
+        header.setMinHeight(0);
+        header.setMinimumWidth(0);
+        header.setMinimumHeight(0);
+        header.setPadding(0, 0, 0, 0);
+        header.setTextSize(13);
+        modelRow.addView(header, params);
+        setChip(icon, body.getVisibility() == View.VISIBLE);
+    }
+
     private void setChip(String symbol, boolean open) {
         icon = symbol;
-        header.setText(symbol + (open ? "  ⌃" : "  ⌄"));
+        header.setText(header.getParent() == summaryRow ? symbol + (open ? "  ⌃" : "  ⌄") : symbol);
         header.setContentDescription((symbol.equals("🔧") ? "Tool call" : "Thinking")
                 + " details, tap to " + (open ? "collapse" : "expand"));
         header.setSelected(open);

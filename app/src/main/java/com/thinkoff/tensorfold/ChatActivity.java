@@ -3316,6 +3316,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (text.isEmpty() && !live && reply.thought == null) return;
         if (reply.thought == null) {
             reply.thought = new ChatDisclosure(reply.card, reply.body, reply.phosphor != null);
+            reply.thought.placeBesideModel((LinearLayout) reply.spinner.getParent());
             reply.thought.body.setBackground(rounded(0x332f2740, 12, 0x66544769, 1));
             reply.thought.body.setPadding(dp(10), dp(7), dp(10), dp(8));
             if (reply.phosphor == null) {
