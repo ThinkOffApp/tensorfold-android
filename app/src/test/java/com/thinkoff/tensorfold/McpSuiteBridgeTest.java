@@ -8,8 +8,12 @@ public class McpSuiteBridgeTest {
     @Test public void listAndSearch_returnQualifiedToolFields() throws Exception {
         McpSettings.Selected s = McpSettingsTest.suite(McpConfig.BUILTIN_SPEC, "list_servers", "list_tools", "search_tools", "get_current_time");
         McpSettings.Binding adb = McpSettingsTest.suite(LocalMcpServers.ADB_URL, "list_devices").bindings.get(0);
-        adb.serverName = "adbmcp"; adb.callName = "adbmcp__list_devices";
+        adb.serverName = "adbmcp"; adb.projectName = "yhuangsh/adbmcp"; adb.callName = "adbmcp__list_devices";
         s.bindings.add(adb);
+        McpSettings.ProviderInfo local = provider("LocalFrontier Emmanuel Edition", "localfrontier", true, 6);
+        McpSettings.ProviderInfo adbProvider = provider("yhuangsh/adbmcp", "adbmcp", true, 37);
+        McpSettings.ProviderInfo denied = provider("example/denied-tools", "denied", false, 4);
+        s.providers.add(local); s.providers.add(adbProvider); s.providers.add(denied);
         McpSettings.selected = s;
         JSONObject list = new JSONObject(McpSuiteBridge.listTools(new android.app.Application(), "{}"));
         JSONObject adbTool = null;
@@ -21,6 +25,12 @@ public class McpSuiteBridgeTest {
         Assert.assertEquals("adbmcp__list_devices", adbTool.getString("full_name"));
         Assert.assertNotNull(adbTool.getJSONObject("input_schema"));
         Assert.assertEquals("list_devices", adbTool.getString("bare_name"));
+        Assert.assertEquals("yhuangsh/adbmcp", adbTool.getString("provider_name"));
+        Assert.assertEquals("adbmcp__", adbTool.getString("namespace_prefix"));
+        Assert.assertEquals(1, new JSONObject(McpSuiteBridge.listTools(new android.app.Application(),
+                "{\"name\":\"yhuangsh/adbmcp\"}")).getJSONArray("tools").length());
+        Assert.assertEquals(1, new JSONObject(McpSuiteBridge.listTools(new android.app.Application(),
+                "{\"name\":\"adbmcp__\"}")).getJSONArray("tools").length());
         String searched = McpSuiteBridge.searchTools(new android.app.Application(),
             "{\"name\":\"*devices\",\"description\":\"d for list*\"}");
         Assert.assertTrue(searched.contains("adbmcp__list_devices"));
@@ -30,5 +40,27 @@ public class McpSuiteBridgeTest {
         for (int i = 0; i < servers.getJSONArray("servers").length(); i++)
             hasAdb |= "adbmcp__".equals(servers.getJSONArray("servers").getJSONObject(i).getString("namespace_prefix"));
         Assert.assertTrue(hasAdb);
+        Assert.assertEquals(3, servers.getJSONArray("servers").length());
+        Assert.assertEquals(4, servers.getJSONArray("servers").getJSONObject(2).getInt("tool_count"));
+        Assert.assertFalse(servers.getJSONArray("servers").getJSONObject(2).getBoolean("active"));
+        Assert.assertEquals(0, new JSONObject(McpSuiteBridge.listTools(new android.app.Application(),
+                "{\"name\":\"example/denied-tools\"}")).getJSONArray("tools").length());
+    }
+
+    @Test public void bareNameIsNullWhenAnyProviderQueryFailed() throws Exception {
+        McpSettings.Selected s = McpSettingsTest.suite(McpConfig.BUILTIN_SPEC, "echo");
+        s.namesComplete = false;
+        McpSettings.selected = s;
+        JSONObject tool = new JSONObject(McpSuiteBridge.listTools(new android.app.Application(), "{}"))
+                .getJSONArray("tools").getJSONObject(0);
+        Assert.assertTrue(tool.isNull("bare_name"));
+        Assert.assertEquals("localfrontier__echo", tool.getString("full_name"));
+    }
+
+    private static McpSettings.ProviderInfo provider(String name, String namespace, boolean active, int count) {
+        McpSettings.ProviderInfo p = new McpSettings.ProviderInfo();
+        p.name = name; p.namespace = namespace; p.description = "test provider";
+        p.active = active; p.toolCount = count;
+        return p;
     }
 }

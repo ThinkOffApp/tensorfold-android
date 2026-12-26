@@ -1,10 +1,13 @@
-## LocalFrontier Beta 35 · NewTermux MCP
+## LocalFrontier Emmanuel Edition · Beta 35 test guide
 
 Install over Beta 34 with `adb install -r` of the githubDebug APK. Package `com.thinkoff.tensorfold.lab`, version **0.7.3-beta35** (code 49). Model weights are unchanged.
 
 ### What’s new
 
-- **MCP suite:** all saved servers/tools enabled by default; `lab_tools` is budget-fitted (no PromptTooLong on large suites). Tool names are `provider_tool` with compact schemas. **`local_describe_mcp_tool`** / **`local_list_mcp_tools`** resolve the rest of the suite at runtime.
+- **Demand-loaded MCP discovery:** the Markdown addendum starts with `list_servers`, `list_tools`, and `search_tools`, each showing its short and fully qualified name. Providers are listed by Name and namespace prefix. `list_tools` accepts either identity; `search_tools` matches both plus tool names. Results include `full_name`, a safe `bare_name` when globally unique, and the complete `input_schema`.
+- **Provider visibility and no-tools mode:** disabled or fully denied providers remain in `list_servers`, while their tools are absent from `list_tools` and `search_tools`. Counts retain distinct names seen across tool lists; `?` means none recorded and `0` means a recorded empty list. The global **Tools** switch can turn off built-in and MCP tools together.
+- **Saved chat recovery:** reopening a chat that contains the MCP catalog restores its live provider bindings, so tool calls do not fall through to the unknown-tool path after restart.
+- **Text handoff:** `ACTION_SEND` puts shared plain text in the composer. `com.thinkoff.tensorfold.extra.DO_SUBMIT=true` submits the text for automated testing.
 - **Local MCP servers:** toggles treat an already-listening loopback port as success (fixes EADDRINUSE after restarts). `adb shell am start -a com.thinkoff.tensorfold.PHONE_MCP_DIAG …` writes `cache/phone-mcp-diag.json`.
 - Built-in stdio server `python newtermux_mcp.py`, separable from `local_mcp.py`, with tool `execute`.
 - `execute` accepts `background` and `capture`. `capture: false` leaves the output in NewTermux.

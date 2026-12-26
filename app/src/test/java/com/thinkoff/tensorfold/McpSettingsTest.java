@@ -24,6 +24,7 @@ public class McpSettingsTest {
             b.link = link;
             b.operation = new Remote.Operation(t, "d for " + t, "{\"type\":\"object\"}");
             b.serverName = "localfrontier";
+            b.projectName = "LocalFrontier Emmanuel Edition";
             b.callName = "localfrontier__" + t;
             s.bindings.add(b);
         }
@@ -102,6 +103,40 @@ public class McpSettingsTest {
         String p = McpSettings.prompt(s);
         Assert.assertTrue(p.contains("Namespace prefix"));
         Assert.assertTrue(p.contains("list_tools"));
+    }
+
+    @Test public void promptUsesMarkdownAndExplainsFullAndBareNames() {
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_servers", "list_tools", "search_tools");
+        McpSettings.ProviderInfo provider = new McpSettings.ProviderInfo();
+        provider.name = "LocalFrontier Emmanuel Edition";
+        provider.namespace = "localfrontier";
+        provider.description = "On-device app status and MCP discovery";
+        provider.toolCount = 6;
+        s.providers.add(provider);
+        String p = McpSettings.prompt(s);
+        Assert.assertTrue(p.contains("### MCP servers\n| Namespace prefix | Name | Description | Tool count |"));
+        Assert.assertTrue(p.startsWith("\n### MCP discovery tools\n| Short tool name | Fully qualified tool name | Purpose | Arguments |"));
+        Assert.assertTrue(p.contains("`list_servers` | `localfrontier__list_servers`"));
+        Assert.assertTrue(p.contains("`<namespace>__<tool>`"));
+        Assert.assertTrue(p.contains("globally unique among available tools"));
+        Assert.assertTrue(p.contains("`input_schema`; follow that schema for arguments"));
+        Assert.assertTrue(p.contains("Name and Namespace prefix columns are both accepted by `list_tools`"));
+        Assert.assertTrue(p.contains("You may perform tool re-discovery on demand."));
+        Assert.assertFalse(p.contains(".py"));
+    }
+
+    @Test public void noAvailableToolsIsValidAndHasNoMcpPrompt() throws Exception {
+        McpSettings.Selected s = new McpSettings.Selected();
+        Assert.assertEquals("", McpSettings.prompt(s));
+        Assert.assertEquals(0, McpSettings.labTools(s).length());
+    }
+
+    @Test public void bareNameRejectedWhenProviderDiscoveryIsIncomplete() {
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "echo");
+        s.namesComplete = false;
+        Assert.assertNull(McpSettings.resolveBinding(s, "echo"));
+        Assert.assertEquals("localfrontier__echo", McpSettings.resolveBinding(s, "localfrontier__echo").callName);
+        Assert.assertEquals("?", McpSettings.shortToolName(s, s.bindings.get(0)));
     }
 
     @Test public void prompt_sanitizesToolDescriptionNewlines() {

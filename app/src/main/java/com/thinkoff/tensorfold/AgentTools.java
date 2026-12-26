@@ -115,7 +115,7 @@ final class AgentTools {
                 + "| save_note | text |\n| search_notes | query |"
                 + (GroupEdition.OFFERED ? "\n| where_am_i | none |" : "")
                 + (webSearch ? "\n| web_search | query |\n| market_quote | symbol |" : "")
-                + "\nMCP tools are in lab_tools. Use list_tools to list all discoverable tools or tools on one server (name); use search_tools to filter all discoverable tools by name and/or description. Call the returned exact names.\n"
+                + "\nUse the MCP names and schemas in the catalog above.\n"
                 + (slack ? SlackCore.TOOLS : "")
                 + (gmail ? GmailCore.TOOL_LINES : "")
                 + (calendar ? CalendarCore.TOOL_LINES : "")

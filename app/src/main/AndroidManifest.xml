@@ -51,6 +51,12 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Accept shared plain text as an editable chat draft (also useful for ADB-driven testing). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
             <!-- LocalFrontier Rooms: the Add a phone QR code, scanned with the phone's camera, opens here; the
                  phone asks before it connects (RoomsScreen.openLink). -->
             <intent-filter>

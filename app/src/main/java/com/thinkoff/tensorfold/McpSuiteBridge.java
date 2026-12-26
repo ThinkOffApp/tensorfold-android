@@ -3,7 +3,6 @@ package com.thinkoff.tensorfold;
 import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.util.HashSet;
 
 /** Answers {@code local_mcp} discovery tools against the live {@link McpSettings.Selected} suite. */
 final class McpSuiteBridge {
@@ -13,17 +12,12 @@ final class McpSuiteBridge {
         McpSettings.Selected s = refreshSelected(ctx);
         JSONObject result = new JSONObject();
         JSONArray servers = new JSONArray();
-        java.util.LinkedHashMap<String, McpSettings.Binding> first = new java.util.LinkedHashMap<>();
-        java.util.LinkedHashMap<String, Integer> counts = new java.util.LinkedHashMap<>();
-        for (McpSettings.Binding b : s.bindings) {
-            first.putIfAbsent(b.serverName, b);
-            counts.put(b.serverName, counts.getOrDefault(b.serverName, 0) + 1);
-        }
-        for (java.util.Map.Entry<String, McpSettings.Binding> e : first.entrySet()) {
-            String name = e.getKey();
-            String description = McpSettings.suiteRole(e.getValue()).replace("This server is ", "").replace('.', ' ').trim();
-            servers.put(new JSONObject().put("name", name).put("namespace_prefix", name + "__")
-                    .put("description", description).put("tool_count", counts.getOrDefault(name, 0)));
+        for (McpSettings.ProviderInfo provider : s.providers) {
+            servers.put(new JSONObject().put("name", provider.name)
+                    .put("namespace_prefix", provider.namespace + "__")
+                    .put("description", provider.description)
+                    .put("active", provider.active)
+                    .put("tool_count", provider.toolCount == null ? JSONObject.NULL : provider.toolCount));
         }
         result.put("servers", servers);
         return result.toString();
@@ -36,7 +30,7 @@ final class McpSuiteBridge {
         JSONObject result = new JSONObject();
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
-            if (!filter.isEmpty() && !filter.equalsIgnoreCase(b.serverName)) continue;
+            if (!filter.isEmpty() && !matchesProviderName(filter, b)) continue;
             tools.put(toolJson(s, b));
         }
         result.put("tools", tools);
@@ -51,7 +45,9 @@ final class McpSuiteBridge {
         JSONObject result = new JSONObject();
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
-            if (!name.isEmpty() && !glob(name, b.callName) && !glob(name, b.operation.getName()) && !glob(name, b.serverName)) continue;
+            if (!name.isEmpty() && !glob(name, b.callName) && !glob(name, b.operation.getName())
+                    && !glob(name, b.serverName) && !glob(name, b.serverName + "__")
+                    && !glob(name, b.projectName)) continue;
             if (!description.isEmpty() && !glob(description, b.operation.getDescription())) continue;
             tools.put(toolJson(s, b));
         }
@@ -63,10 +59,18 @@ final class McpSuiteBridge {
         int uses = 0;
         for (McpSettings.Binding x : s.bindings) if (x.operation.getName().equals(b.operation.getName())) uses++;
         JSONObject tool = new JSONObject().put("full_name", b.callName)
-                .put("bare_name", uses == 1 ? b.operation.getName() : JSONObject.NULL)
+                .put("bare_name", s.namesComplete && uses == 1 ? b.operation.getName() : JSONObject.NULL)
+                .put("provider_name", b.projectName)
+                .put("namespace_prefix", b.serverName + "__")
                 .put("description", b.operation.getDescription())
                 .put("input_schema", new JSONObject(b.operation.getSchema()));
         return tool;
+    }
+
+    private static boolean matchesProviderName(String filter, McpSettings.Binding b) {
+        String value = filter.trim();
+        if (value.endsWith("__")) value = value.substring(0, value.length() - 2);
+        return value.equalsIgnoreCase(b.serverName) || value.equalsIgnoreCase(b.projectName);
     }
 
     private static boolean glob(String pattern, String value) {
@@ -90,7 +94,7 @@ final class McpSuiteBridge {
             new McpSettings(ctx).refreshSuiteBlocking();
             s = McpSettings.selected;
         }
-        if (s == null || s.bindings.isEmpty()) throw new IllegalStateException("MCP suite is empty");
+        if (s == null || s.bindings.isEmpty()) throw new IllegalStateException("No MCP discovery tools are currently available");
         return s;
     }
 

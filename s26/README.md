@@ -1,4 +1,6 @@
-# S26 Inference Lab
+# LocalFrontier Emmanuel Edition
+
+S26 Android coding and agent build based on LocalFrontier. Current release notes and install checks: [Emmanuel Edition test guide](BETA35.md).
 
 [Beta 33 · Christmas MCP release](BETA33.md) · [fork vs upstream charts](BETA-CHRISTMAS.md)
 

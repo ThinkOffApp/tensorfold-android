@@ -1,6 +1,6 @@
-> **S26 Beta 35 · NewTermux MCP** · [Test guide](s26/BETA35.md) · [Charts vs upstream 0.7.3](s26/BETA-CHRISTMAS.md) · [Beta 31 agent](s26/BETA31.md) · previous [Beta 34](s26/BETA34.md)
+> **LocalFrontier Emmanuel Edition · S26 Android coding and agent build** · [Current test guide](s26/BETA35.md) · [Charts vs upstream 0.7.3](s26/BETA-CHRISTMAS.md) · [Beta 31 agent](s26/BETA31.md) · previous [Beta 34](s26/BETA34.md)
 
-> **Unofficial S26 Inference Lab fork** · [Build and test instructions](s26/README.md). The original upstream README follows.
+> **LocalFrontier Emmanuel Edition** · an unofficial S26 fork of LocalFrontier · [Build and test instructions](s26/README.md). The original upstream README follows.
 
 **This fork keeps the LocalFrontier Android app and adds a phone-local coding and agent harness.** It includes Qwen4 coder mode, a 65,536-token model session with up to 16,384 generated tokens, lazy MCP tool discovery, provider and tool permissions, local MCP server setup in NewTermux, and an OpenAI-compatible endpoint for other Android clients. Details and setup are below.
 
@@ -55,9 +55,10 @@ These features are in the `githubDebug` / lab build described in this checkout. 
 
 - **Qwen4 coding sessions:** 65,536-token context, up to 16,384 generated tokens, and a Coder mode that shows Qwen4 reasoning while keeping reasoning separate from the answer when chat history is reused.
 - **Managed Qwen4 storage:** the existing `model/` and `model-listed/` folders keep their configs and indexes; identical shards are stored once by SHA-256 and size. Each folder has an editable `model-files.tsv` map, with confirmed migration from older shard locations and a visual cleanup screen.
-- **Agent tools:** MCP providers are discovered on demand. The initial tool set stays small; discovery returns qualified `provider__tool` names, descriptions, and JSON schemas when requested. Bare names are reliable only when globally unique.
+- **Agent tools:** the Markdown prompt starts with `list_servers`, `list_tools`, and `search_tools`. MCP providers and schemas are demand-loaded; each result includes the fully qualified `namespace__tool` name and a bare name only when globally unique. `list_tools` accepts a provider Name or namespace prefix. No available tools is a supported configuration.
 - **Permission controls:** approve a tool call once, always allow by tool/provider/all providers, or deny by the same scopes. Tool calls also appear as Android notifications when the app is in the background.
 - **Local MCP providers:** register or unregister baseline providers, add configured servers, and start the included upstream MCP servers inside NewTermux. The app guides NewTermux installation and permission setup.
+- **Text handoff:** Android apps can share text to the chat composer with `ACTION_SEND`; automation may set `com.thinkoff.tensorfold.extra.DO_SUBMIT=true` to submit it immediately.
 - **OpenAI-compatible Connect API:** other apps can call the on-device model through `/v1/chat/completions` on port 8765, including streamed replies and client-supplied tools. Connect is loopback-only by default; Server mode controls access from the local network.
 
 The fork features and provider naming rules are documented in [the chat tools framework](docs/chat-tools-framework.md) and [local MCP setup](docs/local-dev-mcp.md).

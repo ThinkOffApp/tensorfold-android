@@ -45,6 +45,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class ChatActivity extends Activity implements FaceStage {
+    /** Optional boolean for {@link Intent#ACTION_SEND}: call {@link #submit()} instead of leaving a draft. */
+    public static final String EXTRA_DO_SUBMIT = "com.thinkoff.tensorfold.extra.DO_SUBMIT";
 
     /** The same file Connect and the engine read, in every edition of the app. */
     @Override
@@ -1107,6 +1109,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         refreshModelCheck();
         fetchModelList();
         restoreChat();
+        handleSharedTextIntent(getIntent());
         updateActionButton();
         updateNewChatButton();
         updateVoiceButton(false);
@@ -1148,7 +1151,30 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         if (handleToolApprovalIntent(intent)) return;
         if (Outlook.handleIntent(this, intent)) return;
+        if (handleSharedTextIntent(intent)) return;
         roomsLink(intent);
+    }
+
+    /** Put Android's shared plain text in the composer as an editable draft; sending remains the user's action. */
+    private boolean handleSharedTextIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction()) || input == null) return false;
+        CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (shared == null || shared.length() == 0) return false;
+        boolean doSubmit = intent.getBooleanExtra(EXTRA_DO_SUBMIT,
+                intent.getBooleanExtra("do_submit", intent.getBooleanExtra("thenSend", false)));
+        input.setText(shared);
+        input.setSelection(input.length());
+        input.requestFocus();
+        input.post(() -> {
+            if (doSubmit) {
+                submit();
+                return;
+            }
+            android.view.inputmethod.InputMethodManager ime =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (ime != null) ime.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
+        return true;
     }
 
     /** The chat has a page reply, or a request with the page instructions on it, after its system message. */
@@ -3347,11 +3373,27 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         chatId = ChatStore.current(getFilesDir());
         drawChat(saved);
+        restoreMcpSessionForChat();
         if (getPreferences(0).getBoolean("turn_active", false)) {
             getPreferences(0).edit().putBoolean("turn_active", false).apply();
             Toast.makeText(this, "The app was closed while it was answering. Your chat is restored: send the "
                     + "question again to get the answer.", Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** Rebind live MCP tools when continuing a saved chat whose system message advertised the MCP catalog. */
+    private void restoreMcpSessionForChat() {
+        if (canvasMode || !"github".equals(BuildConfig.FLAVOR) || history == null || history.length() == 0) return;
+        JSONObject system = history.optJSONObject(0);
+        if (system == null) return;
+        String prompt = system.optString("content");
+        if (!prompt.contains("MCP servers and tools:") && !prompt.contains("### MCP servers")) return;
+        ensureMcpSuiteForChat();
+        McpSettings.Selected selected = McpSettings.selected;
+        if (selected == null || selected.bindings.isEmpty()) return;
+        enabledMcp = selected;
+        mcpHistory = history;
+        android.util.Log.i("TensorFold", "mcp: restored saved chat tool bindings (" + selected.bindings.size() + " tools)");
     }
 
     /** Puts a saved chat on screen and in the model's history (the whole history is sent each turn). */
@@ -3869,7 +3911,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 plainFirstTurn = defaultPrompt && own.isEmpty();
                 if (!canvasMode) ensureMcpSuiteForChat();
                 enabledMcp=!canvasMode ? McpSettings.selected : null;
-                final boolean mcpSuite=enabledMcp!=null&&!enabledMcp.bindings.isEmpty();
+                final boolean mcpSuite=tools&&enabledMcp!=null&&!enabledMcp.bindings.isEmpty();
                 if (tools) system = (system.isEmpty() ? "" : system + "\n") + agentToolsBlock(mcpSuite);
                 mcpHistory=history;
                 if(mcpSuite) system+=McpSettings.prompt(enabledMcp);
@@ -3996,9 +4038,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         String own = ModelList.instructions(this, ModelSpec.current(this));
         if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
         ensureMcpSuiteForChat();
-        boolean mcpSuite = enabledMcp != null && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty();
-        String block = (system.isEmpty() ? "" : system + "\n") + agentToolsBlock(mcpSuite);
+        boolean mcpSuite = getPreferences(0).getBoolean(AgentTools.PREF, true)
+                && enabledMcp != null && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty();
+        String block = (system.isEmpty() ? "" : system + "\n");
         if (mcpSuite) block += McpSettings.prompt(enabledMcp);
+        block += agentToolsBlock(mcpSuite);
         return block;
     }
 
@@ -4102,7 +4146,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             }
         }
         final int promptBudget = EngineSetup.promptBudget(this, replyTokens);
-        final boolean mcpTurn = (tools || depth == 0) && !canvasMode && enabledMcp != null
+        final boolean mcpTurn = tools && !canvasMode && enabledMcp != null
                 && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty()
                 && mcpHistory == history;
         McpSettings.PromptPlan mcpPlan = null;
