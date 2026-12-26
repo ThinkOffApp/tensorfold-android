@@ -3335,6 +3335,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void showTool(AssistantBubble reply, ChatDetails details) {
         if (reply.tool == null) {
             reply.tool = new ChatDisclosure(reply.card, reply.body, false);
+            reply.tool.placeBesideModel((LinearLayout) reply.spinner.getParent());
         }
         reply.tool.tool(details, reply.options.expandTools);
         reply.body.setVisibility(View.GONE);

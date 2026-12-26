@@ -80,7 +80,7 @@ final class ChatDisclosure {
     }
 
     void placeBesideModel(LinearLayout modelRow) {
-        ((ViewGroup) summaryRow).removeView(header);
+        panel.removeView(summaryRow);
         float density = header.getResources().getDisplayMetrics().density;
         int size = Math.round(28 * density);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
@@ -91,13 +91,16 @@ final class ChatDisclosure {
         header.setMinimumHeight(0);
         header.setPadding(0, 0, 0, 0);
         header.setTextSize(13);
-        modelRow.addView(header, params);
+        header.setLayoutParams(params);
+        scroller.getLayoutParams().height = size;
+        modelRow.addView(summaryRow, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         setChip(icon, body.getVisibility() == View.VISIBLE);
     }
 
     private void setChip(String symbol, boolean open) {
         icon = symbol;
-        header.setText(header.getParent() == summaryRow ? symbol + (open ? "  ⌃" : "  ⌄") : symbol);
+        header.setText(symbol);
         header.setContentDescription((symbol.equals("🔧") ? "Tool call" : "Thinking")
                 + " details, tap to " + (open ? "collapse" : "expand"));
         header.setSelected(open);
@@ -238,7 +241,7 @@ final class ChatDisclosure {
     }
 
     void hideDetails() {
-        header.setVisibility(View.GONE);
+        summaryRow.setVisibility(View.GONE);
         scroller.setVisibility(View.GONE);
         body.setVisibility(View.GONE);
         setWorking(false);
