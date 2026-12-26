@@ -1,10 +1,42 @@
-> **LocalFrontier Emmanuel Edition · S26 Android coding and agent build** · [Current test guide](s26/BETA35.md) · [Charts vs upstream 0.7.3](s26/BETA-CHRISTMAS.md) · [Beta 31 agent](s26/BETA31.md) · previous [Beta 34](s26/BETA34.md)
+# LocalFrontier Emmanuel Edition
 
-> **LocalFrontier Emmanuel Edition** · an unofficial S26 fork of LocalFrontier · [Build and test instructions](s26/README.md). The original upstream README follows.
+**0.7.3-beta35 · Android · Galaxy S26+**  
+An unofficial fork of LocalFrontier for running a coding agent on your phone. Ask Qwen4 to edit a file, run tests in NewTermux, and use the result to decide what to do next. Or connect a coding client and let it supply its own tools.
 
-**This fork keeps the LocalFrontier Android app and adds a phone-local coding and agent harness.** It includes Qwen4 coder mode, a 65,536-token model session with up to 16,384 generated tokens, lazy MCP tool discovery, provider and tool permissions, local MCP server setup in NewTermux, and an OpenAI-compatible endpoint for other Android clients. Details and setup are below.
+[Build the lab APK](s26/README.md#build-from-this-fork) · [Try it on a phone](s26/BETA35.md) · [Local MCP setup](docs/local-dev-mcp.md) · [Performance figures](#performance-figures)
 
-**Context limitation:** the 65,536-token session and 16,384-token reply limits apply to the Qwen4 Android engine. The separate dense-model Vulkan engine currently caps context at 4,096 tokens; its KV and RoPE buffers are allocated for that context size. Dense-model context is not raised by Qwen4 coder settings.
+## What this fork adds
+
+### Code and run tests on the phone
+
+- **Coder mode** gives Qwen4 a shorter coding prompt and enables thinking. Your custom instructions take precedence. A request can span discovery, edits, tests and another edit. The default is 12 MCP calls per coding request, adjustable from 2 to 16.
+- **Local MCP servers** brings four projects into NewTermux. Use Termux for commands and files, adbmcp for connected Android devices, zword for documents and binaries, and mcp-socket for TCP connections. Guided setup covers installation, Android permissions and external commands. Each service has its own switch and progress indicator.
+- **Bring your own agent.** Connect an OpenAI-compatible Chat Completions client to port 8765. The phone generates replies and function calls. The client executes its own functions and returns results by call ID. Text streaming and buffered tool responses are supported. LAN access is optional and uses a server key.
+- **More room for code.** Choose a 16K, 32K, 48K or 64K Qwen4 context. Auto reserves a quarter for thinking and the answer together, up to 16,384 tokens. Override the input and reply limits independently and preview the effective budget. Older turns drop out of the model input as whole turns while the saved chat stays intact.
+
+### Find and control tools
+
+- **On-demand discovery** starts with a provider table and three functions. `list_servers` shows providers and observed counts. `list_tools` lists available tools for one provider or all of them. `search_tools` filters names and descriptions with case-insensitive patterns. Large results become a compact name index for the model.
+- **Two ways to call a tool.** Use the qualified name `termux__run` or its unqualified name `run` when unique across available tools. To see the arguments, call `search_tools` with `{"name":"termux__run"}`. Then call the tool itself.
+- **Permissions and visibility.** Approve once or save an allow or deny rule for a tool, provider or all providers. Review requests from a chat card or Android notification. Register, remove and restore providers, exclude individual tools or turn tools off entirely. Search respects the active permissions.
+- **Inspectable chats.** Tap a tool call to see the submitted arguments and returned text. Choose whether calls start expanded. Qwen4 thinking streams into a separate collapsible bubble, with an option to keep it in the saved chat.
+
+### Manage models and performance
+
+- **Shared Qwen4 storage.** Stock and listed variants in this app reuse identical weight shards by hash and size. Confirm migration before files move. Editable `model-files.tsv` maps keep each variant's logical filenames independent.
+- **Storage cleanup** shows usage, shared files and reclaimable space. Review unused shards and rebuilt expert files before removal. Open cleanup from the download flow or Android's **Manage space**.
+- **Callo quick answers** can handle eligible questions, test output and simple decisions. Optional Callo reasoning gives uncertain decisions a second pass. With coder mode enabled, a notice explains why some replies can skip Qwen4 thinking.
+- **Tuning and diagnostics.** Choose Adaptive, Performance or Maximum fidelity decoding, adjust the expert cache or use memory saver. Supported dense models have separate 4K, 16K and 32K context trials. On-device diagnostics include coding tests, profile exports and [comparison charts](s26/BETA-CHRISTMAS.md).
+- **Repetition controls.** Choose Off, Standard or Strict and set the longest block to check in thinking. A separate safeguard stops identical consecutive MCP calls.
+
+### Everyday use
+
+- Share text from another Android app into the composer. Automation can add `com.thinkoff.tensorfold.extra.DO_SUBMIT=true` to an `ACTION_SEND` intent.
+- Choose **Live** for immediate output, **Smooth** for even pacing or **Phosphor** for a green CRT glow on new text.
+
+**Trying the beta** · Install the `githubDebug` build (`com.thinkoff.tensorfold.lab`). Open **Settings → Chat & coding options** for the new controls. The Play app has a separate model directory. Shard sharing applies within one installation.
+
+---
 
 <p align="center">
   <img src="app/src/main/res/drawable/tensorfold_logo.png" alt="TensorFold logo" height="104">
@@ -48,20 +80,6 @@
 > and paste the result into an issue. It contains no chat text.
 
 **Get the base app:** download the upstream `LocalFrontier-0.7.3.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7.3) or join the Google Play beta at [localfrontier.app](https://localfrontier.app). Those distribution builds do not include every lab feature listed here. To try this fork, [build the `githubDebug` app](#build-from-source); the current [Beta 35 test guide](s26/BETA35.md) covers its setup.
-
-## What this fork adds
-
-These features are in the `githubDebug` / lab build described in this checkout. Release-channel availability can differ.
-
-- **Qwen4 coding sessions:** 65,536-token context, up to 16,384 generated tokens, and a Coder mode with a compact coding prompt and visible Qwen4 reasoning kept separate from answer text in reused chat history.
-- **Managed Qwen4 storage:** the existing `model/` and `model-listed/` folders keep their configs and indexes; identical shards are stored once by SHA-256 and size. Each folder has an editable `model-files.tsv` map, with confirmed migration from older shard locations and a visual cleanup screen.
-- **Agent tools:** the Markdown prompt starts with `list_servers`, `list_tools`, and `search_tools`. MCP providers and schemas are demand-loaded; each result includes the fully qualified `namespace__tool` name and a bare name only when globally unique. `list_tools` accepts a provider Name or namespace prefix. No available tools is a supported configuration.
-- **Permission controls:** approve a tool call once, always allow by tool/provider/all providers, or deny by the same scopes. Tool calls also appear as Android notifications when the app is in the background.
-- **Local MCP providers:** register or unregister baseline providers, add configured servers, and start the included upstream MCP servers inside NewTermux. The app guides NewTermux installation and permission setup.
-- **Text handoff:** Android apps can share text to the chat composer with `ACTION_SEND`; automation may set `com.thinkoff.tensorfold.extra.DO_SUBMIT=true` to submit it immediately.
-- **OpenAI-compatible Connect API:** other apps can call the on-device model through `/v1/chat/completions` on port 8765, including streamed replies and client-supplied tools. Connect is loopback-only by default; Server mode controls access from the local network.
-
-The fork features and provider naming rules are documented in [the chat tools framework](docs/chat-tools-framework.md) and [local MCP setup](docs/local-dev-mcp.md).
 
 ## Models
 
@@ -277,8 +295,9 @@ it the app still builds and Fast mode reads prompts on the GPU.
 export ANDROID_HOME=...          # Android SDK
 export ANDROID_NDK_HOME=...      # NDK 27.2
 export ZIG=...                   # Zig 0.17.1
-git clone -b android-0.6 https://github.com/ThinkOffApp/TensorFold ../TensorFold
-git -C ../TensorFold checkout a9e3f7a7b8357f000118165fce48bf8b7e7d6bed   # the commit in engine-pin.json
+git clone --branch codex/android-0.6-memory-context https://github.com/brianreborn/TensorFold ../TensorFold
+git -C ../TensorFold checkout --detach "$(sed -n 's/.*"commit": *"\([0-9a-f]*\)".*/\1/p' engine-pin.json)"
+export LAB_PROFDATA="$PWD/s26/tools/lab5.profdata"
 export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
 sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
 # optional, Fast mode on the NPU: needs the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
@@ -391,6 +410,6 @@ repository's licence, AGPL-3.0-only. Changes to the engine itself belong in the
 
 ## Performance figures
 
-On a Galaxy S26 Ultra, the four model generation rates measured for the 0.6 engine are shown in [Models](#models). Qwen4-35B-A3B measured **7.8 tokens/second** in the listed run, with a **13.6 tokens/second** best run (Fast mode). These are single-device generation figures, not an end-to-end coding-agent benchmark.
+On a **Galaxy S26+** running the Qwen4 listed variant in Fast mode, the first coding request read **1,622 tokens in 23.17 s** (70.0 tokens/s) and generated **179 tokens in 35.26 s** (5.05 tokens/s). That was the first tool lookup with a warm engine. A separate broad lookup of 298 tools returned **7,370 characters** to the model instead of the full **400,834 characters**, a **98.2% reduction** in text for that result. These are individual beta measurements. They do not measure completion time for a whole coding task.
 
-Fast mode prompt reading was measured at about **2× Exact mode** for long prompts in the 0.4 engine tests from 10 December 2026. Prompt-reading speed for the current engine was not remeasured for this README. Tool discovery, network round trips, approval waits, and longer coding tasks add time, so these figures do not establish an overall speedup over upstream or another agent.
+The upstream [model table](#models) reports **7.8 tokens/s** for Qwen4 on the S26 Ultra with a best run of **13.6 tokens/s**. Hardware, model and prompt differ. Use the [paired test guide](s26/BETA-CHRISTMAS.md) to compare modes on the same phone.

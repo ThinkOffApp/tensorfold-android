@@ -3,7 +3,6 @@
 #   sh scripts/newtermux-coding-probe.sh
 #   sh scripts/newtermux-coding-probe.sh --coding
 set -eu
-ROOT=$(unset CDPATH; cd -- "$(dirname -- "$0")/.." && pwd)
 PKG="${ANDROID_PACKAGE:-com.thinkoff.tensorfold.lab}"
 ADB="${ADB_PATH:-/usr/local/bin/adb}"
 SERIAL="${ADBMCP_ALLOWED_DEVICES:-}"
@@ -18,21 +17,24 @@ if [ -z "$SERIAL" ]; then
 fi
 [ -n "$SERIAL" ] || die "no device"
 
-"$ADB" -s "$SERIAL" shell "run-as $PKG rm -f cache/newtermux-probe.json" >/dev/null 2>&1 || true
-if [ "$CODING" = 1 ]; then
-  "$ADB" -s "$SERIAL" shell am start -a com.thinkoff.tensorfold.NEWTERMUX_PROBE --ez coding true \
-    -n "$PKG/com.thinkoff.tensorfold.ChatActivity" >/dev/null
-else
-  "$ADB" -s "$SERIAL" shell am start -a com.thinkoff.tensorfold.NEWTERMUX_PROBE \
-    -n "$PKG/com.thinkoff.tensorfold.ChatActivity" >/dev/null
-fi
+probe=cache/newtermux-probe.json
+"$ADB" -s "$SERIAL" shell -T run-as "$PKG" rm -f "$probe"
+set -- -n "$PKG/com.thinkoff.tensorfold.ChatActivity" -a com.thinkoff.tensorfold.NEWTERMUX_PROBE
+if [ "$CODING" = 1 ]; then set -- "$@" --ez coding true; fi
+"$ADB" -s "$SERIAL" shell am start "$@" >/dev/null
 
 i=0
 json=
-while [ "$i" -lt 90 ]; do
-  json=$("$ADB" -s "$SERIAL" exec-out run-as "$PKG" cat cache/newtermux-probe.json 2>/dev/null) && [ -n "$json" ] && break
-  i=$((i + 1))
-  sleep 1
+# The probe runs asynchronously. exec-out can return a remote cat error as
+# successful stdout. Use shell v2 and wait for the complete JSON object.
+while [ "$i" -lt 180 ]; do
+  if result=$("$ADB" -s "$SERIAL" shell -T run-as "$PKG" cat "$probe" 2>/dev/null); then
+    case "$result" in
+      '{'*'}') json=$result; break ;;
+    esac
+  fi
+  i=$((i + 2))
+  sleep 2
 done
 [ -n "$json" ] || die "no cache/newtermux-probe.json"
 printf '%s\n' "$json"

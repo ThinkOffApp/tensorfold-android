@@ -29,6 +29,11 @@ public final class ChatContextTest {
 
         JSONArray small = new JSONArray().put(m("system", "a")).put(m("user", "hi"));
         check(ChatContext.fit(small, 1000) == small, "short chat changed");
+        JSONArray thinking = ChatContext.request(small, null, true);
+        JSONArray thinkingOff = ChatContext.withThinking(thinking, false);
+        check(thinking.getJSONObject(0).getBoolean("enable_thinking"), "thinking request enabled");
+        check(!thinkingOff.getJSONObject(0).getBoolean("enable_thinking"), "recovery overrides thinking off");
+        check(!small.getJSONObject(0).has("enable_thinking"), "per-turn option does not mutate history");
 
         JSONArray huge = new JSONArray().put(m("system", "a")).put(m("user", "z".repeat(9000)));
         check(ChatContext.fit(huge, 1000).length() == 2, "last turn dropped");

@@ -26,6 +26,18 @@ public final class ThoughtsTest {
         same(Thoughts.answer("a</think>b</think>c", true), "c", "two closing tags: after the last");
         same(Thoughts.answer("a</think>b</think>", true), "a\nb", "nothing after two closing tags");
         same(Thoughts.answer(null, true), "", "no reply");
+        String repeated = "<think>" + ("Earlier reasoning and a long copied block.\n".repeat(31));
+        int cut = Thoughts.repeatedBlock(repeated, 4096, 3);
+        check(cut > 7 && cut < repeated.length(), "long thought loop is detected");
+        String retained = repeated.substring(0, cut);
+        check(retained.endsWith("Earlier reasoning and a long copied block.\n"), "one repeated thought remains");
+        check(Thoughts.repeatedBlock("<think>first explanation.\nsecond similar explanation.\n", 4096, 3) < 0,
+                "similar but different thought is preserved");
+        String unicodeBlock = "🙂 " + "A sufficiently long repeated reasoning block. ".repeat(7) + "\n";
+        String unicodeLoop = "<think>" + unicodeBlock.repeat(3);
+        int unicodeCut = Thoughts.repeatedBlock(unicodeLoop, 4096, 3);
+        check(unicodeCut > 0 && !(Character.isHighSurrogate(unicodeLoop.charAt(unicodeCut - 1))
+                && Character.isLowSurrogate(unicodeLoop.charAt(unicodeCut))), "loop cut keeps Unicode code points whole");
         same(Thoughts.answer("if a < b then", false), "if a < b then", "a less-than sign stays");
         same(Thoughts.answer("use <b>bold</b>", false), "use <b>bold</b>", "other tags stay");
         same(Thoughts.answer("The sky is blue.</thi", false), "The sky is blue.", "half a tag is held back");

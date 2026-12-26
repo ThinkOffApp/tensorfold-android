@@ -46,8 +46,9 @@ class Remote(override val url:String,private val secret:String) : McpLink {
         check(current.schema==op.schema)
         val obj=Json.parseToJsonElement(args).jsonObject
         val response=c.callTool(CallToolRequest(CallToolRequestParams(name=op.name,arguments=obj)))
-        check(response.isError!=true)
         val text=response.content.filterIsInstance<TextContent>().joinToString("\n"){it.text}
-        text.ifEmpty { response.structuredContent?.toString().orEmpty() }.take(6000)
+        val body=text.ifEmpty { response.structuredContent?.toString().orEmpty() }.take(6000)
+        // MCP execution errors are tool results. The caller can inspect them and correct the arguments.
+        if (response.isError == true) "Tool error: " + body.ifEmpty { "No details returned." } else body
     }
 }

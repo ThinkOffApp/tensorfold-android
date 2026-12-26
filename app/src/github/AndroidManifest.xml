@@ -33,7 +33,7 @@
         <!-- adb: am start -a com.thinkoff.tensorfold.NEWTERMUX_PROBE (writes cache/newtermux-probe.json) -->
         <!-- adb: am start -a com.thinkoff.tensorfold.MCP_SUITE_PROBE (writes cache/mcp-suite-probe.json) -->
         <!-- adb: am start -a com.thinkoff.tensorfold.PHONE_MCP_DIAG (writes cache/phone-mcp-diag.json) -->
-        <activity android:name=".ChatActivity">
+        <activity android:name=".ChatActivity" android:exported="true">
             <intent-filter>
                 <action android:name="com.thinkoff.tensorfold.MCP_PROBE"/>
                 <action android:name="com.thinkoff.tensorfold.NEWTERMUX_PROBE"/>

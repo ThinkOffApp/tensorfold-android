@@ -117,7 +117,7 @@ public final class CalloTurn {
         check();
         if(!allowInterrupt || budget!=0)return "";
         long start=now();
-        long id=EngineBridge.offer(ModelSpec.QWEN4.path(context),json.getBytes(StandardCharsets.UTF_8));
+        long id=EngineBridge.offer(EngineSetup.modelPath(context),json.getBytes(StandardCharsets.UTF_8));
         if(id==0)return "";
         try{
             while(true){

@@ -77,7 +77,11 @@ final class AgentRpc {
             messages.put(msg);
         }
         require(messages.length()>0 && pending.isEmpty() && Arrays.asList("user","tool").contains(messages.getJSONObject(messages.length()-1).getString("role")),"End with user text or matched tool results.");
-        if(tools.length()>0)messages.getJSONObject(0).put("lab_tools",tools);
+    }
+    JSONArray request(int promptBudget, boolean thinking) throws JSONException {
+        int reserve = tools.length() == 0 ? 0 : ChatContext.tokens(tools.toString());
+        require(promptBudget - reserve >= 128, "No room for tools.");
+        return ChatContext.request(ChatContext.fit(messages, promptBudget - reserve), tools, thinking);
     }
     int policy(){
         if(!literal.isEmpty())return LiveAnswer.RESULT;
@@ -92,7 +96,8 @@ final class AgentRpc {
     JSONArray calls(String answer,boolean stream){
         JSONArray calls=new JSONArray();
         try{
-            answer=Thoughts.answer(answer,true);
+            if (tools.length() == 0) return null;
+            answer=Thoughts.answerContent(answer);
             Matcher m=CALL.matcher(answer);
             int at=0;
             while(m.find()){
@@ -140,9 +145,9 @@ final class AgentRpc {
         return n.equals("list_tools")||n.equals("search_tools");
     }
 
-    String runDiscovery(String name, JSONObject args) throws Exception {
-        StringBuilder out=new StringBuilder(name.equals("list_tools")?"Client MCP tools:\n":"Matching client MCP tools:\n");
-        int count=0;
+    String runDiscovery(String name, JSONObject args, int promptBudget) throws Exception {
+        JSONArray rows = new JSONArray();
+        Map<String, JSONObject> matches = new LinkedHashMap<>();
         for(int i=0;i<clientTools.length();i++){
             JSONObject fn=clientTools.getJSONObject(i).getJSONObject("function");
             String tool=fn.getString("name"), desc=fn.optString("description","");
@@ -155,19 +160,13 @@ final class AgentRpc {
                 if(!nf.isEmpty()&&!glob(nf,tool))continue;
                 if(!df.isEmpty()&&!glob(df,desc))continue;
             }
-            JSONObject schema=fn.optJSONObject("parameters");
-            JSONObject props=schema==null?null:schema.optJSONObject("properties");
-            JSONArray req=schema==null?null:schema.optJSONArray("required");
-            java.util.HashSet<String> needed=new java.util.HashSet<>();
-            if(req!=null)for(int k=0;k<req.length();k++)needed.add(req.getString(k));
-            out.append("- ").append(tool).append("\n  fields: ");
-            if(props==null||props.length()==0)out.append("none");
-            else{boolean first=true;for(java.util.Iterator<String> it=props.keys();it.hasNext();){String key=it.next();if(!first)out.append(", ");first=false;out.append(key);if(needed.contains(key))out.append(" (required)");}}
-            out.append("\n  description: ").append(desc.replace('\n',' ').replace('\r',' ')).append('\n');
-            count++;
+            rows.put(new JSONObject().put("full_name", tool).put("description", desc)
+                    .put("input_schema", schemas.get(tool)));
+            matches.put(tool, clientTools.getJSONObject(i));
         }
-        if(count==0)out.append("No tools matched.\n");
-        return out.toString();
+        String result = ToolDiscovery.forModel(ToolDiscovery.searchResult(rows, args), promptBudget);
+        ToolDiscovery.activate(tools, result, ToolDiscovery.resultBudget(promptBudget), matches::get);
+        return result;
     }
 
     private static String serverName(String tool){
@@ -190,7 +189,7 @@ final class AgentRpc {
     }
     private static JSONObject discoveryTool(String name){
         try{return new JSONObject().put("type","function").put("function",new JSONObject().put("name",name)
-            .put("description",name.equals("list_tools")?"List available MCP tools, optionally by MCP server name":"Search MCP tools with case-insensitive glob patterns")
+            .put("description",name.equals("list_tools")?"List available functions, optionally by provider name":"Find a function and see its arguments. Use name alone for a known function. The optional description filter must also match if supplied. Use * for any text and ? for one character. Case is ignored.")
             .put("parameters",discoverySchema(name)));}
         catch(Exception impossible){throw new AssertionError(impossible);}
     }

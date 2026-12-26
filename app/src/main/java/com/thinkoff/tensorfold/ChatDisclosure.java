@@ -1,0 +1,230 @@
+package com.thinkoff.tensorfold;
+
+import android.animation.ValueAnimator;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.widget.Button;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.function.Supplier;
+
+/** Compact, live summary with optional full thought or tool detail. */
+final class ChatDisclosure {
+    private static final int PREVIEW_CHARS = 480;
+    final LinearLayout panel;
+    final TextView body;
+    private final Button header;
+    private final TextView primary, preview;
+    private final View summaryRow;
+    private final HorizontalScrollView scroller;
+    private final PhosphorText phosphor, previewPhosphor;
+    private final GradientDrawable chipShape = new GradientDrawable();
+    private final ValueAnimator activity = ValueAnimator.ofFloat(0f, 1f);
+    private Supplier<String> content;
+    private boolean touched, initialized, working, isTool;
+    private String icon = "💭", thoughtText = "";
+    private long startedAt, durationMs;
+
+    ChatDisclosure(LinearLayout card, TextView primary, boolean animate) {
+        this.primary = primary;
+        panel = (LinearLayout) LayoutInflater.from(card.getContext())
+                .inflate(R.layout.chat_disclosure, card, false);
+        View topChild = primary;
+        ViewParent parent = primary.getParent();
+        while (parent instanceof ViewGroup && parent != card) {
+            topChild = (View) parent;
+            parent = parent.getParent();
+        }
+        int index = parent == card ? card.indexOfChild(topChild) : card.getChildCount();
+        ViewGroup oldParent = (ViewGroup) primary.getParent();
+        oldParent.removeView(primary);
+        card.addView(panel, Math.max(0, index));
+        header = panel.findViewById(R.id.detail_toggle);
+        summaryRow = panel.findViewById(R.id.summary_row);
+        scroller = panel.findViewById(R.id.summary_scroller);
+        preview = panel.findViewById(R.id.summary_preview);
+        body = panel.findViewById(R.id.detail_body);
+        panel.addView(primary, 1, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        primary.setVisibility(View.VISIBLE);
+        phosphor = animate ? new PhosphorText(body) : null;
+        previewPhosphor = animate ? new PhosphorText(preview) : null;
+        header.setBackground(new RippleDrawable(ColorStateList.valueOf(0x407D65A8), chipShape, null));
+        header.setOnClickListener(v -> {
+            touched = true;
+            expand(body.getVisibility() != View.VISIBLE);
+        });
+        body.setOnClickListener(v -> {
+            if (body.getVisibility() == View.VISIBLE) {
+                touched = true;
+                expand(false);
+            }
+        });
+        activity.setDuration(1200);
+        activity.setRepeatMode(ValueAnimator.REVERSE);
+        activity.setRepeatCount(ValueAnimator.INFINITE);
+        activity.addUpdateListener(a -> paintActivity((float) a.getAnimatedValue()));
+        panel.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { syncActivity(); }
+            @Override public void onViewDetachedFromWindow(View v) { activity.cancel(); paintActivity(0f); }
+        });
+        paintActivity(0f);
+        setChip("💭", false);
+    }
+
+    private void setChip(String symbol, boolean open) {
+        icon = symbol;
+        header.setText(symbol + (open ? "  ⌃" : "  ⌄"));
+        header.setContentDescription((symbol.equals("🔧") ? "Tool call" : "Thinking")
+                + " details, tap to " + (open ? "collapse" : "expand"));
+        header.setSelected(open);
+    }
+
+    private void expand(boolean open) {
+        body.setVisibility(open ? View.VISIBLE : View.GONE);
+        // The scrolling preview is a compact substitute for the detail, not a
+        // second copy of it. Keep the disclosure control, but remove the
+        // redundant preview as soon as the full content is opened.
+        scroller.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (open && content != null) {
+            body.setText(content.get());
+            content = null;
+        }
+        setChip(icon, open);
+    }
+
+    private void initialize(boolean open) {
+        if (!initialized) {
+            initialized = true;
+            expand(open);
+        }
+    }
+
+    private void setPreview(String text, boolean follow) {
+        if (previewPhosphor != null) previewPhosphor.show(text);
+        else preview.setText(text);
+        if (follow) scroller.post(() -> scroller.fullScroll(View.FOCUS_RIGHT));
+    }
+
+    private void setWorking(boolean active) {
+        working = active;
+        syncActivity();
+    }
+
+    private void syncActivity() {
+        if (working && panel.isAttachedToWindow() && ValueAnimator.areAnimatorsEnabled()) {
+            if (!activity.isStarted()) activity.start();
+        } else {
+            activity.cancel();
+            paintActivity(0f);
+        }
+    }
+
+    private void paintActivity(float phase) {
+        float fade = working ? (float) ((1 - Math.cos(Math.PI * phase)) / 2) : 0;
+        int alpha = Math.round(0x24 + (0x65 - 0x24) * fade);
+        chipShape.setColor((alpha << 24) | 0x9C7BE8);
+        chipShape.setCornerRadius(header.getResources().getDisplayMetrics().density * 16);
+        chipShape.setStroke(Math.round(header.getResources().getDisplayMetrics().density),
+                (Math.round((0x28 + 0x58 * fade)) << 24) | 0xD8C9F2);
+        header.invalidate();
+    }
+
+    void thought(String text, boolean live, ChatOptions.ThinkingDisplay display) {
+        isTool = false;
+        if (live) primary.setVisibility(View.GONE);
+        thoughtText = text;
+        setChip("💭", body.getVisibility() == View.VISIBLE);
+        setWorking(live);
+        String line = text == null || text.isEmpty() ? (live ? "Thinking…" : "Thought complete")
+                : text.replace('\n', ' ').replace('\r', ' ').trim();
+        if (line.length() > PREVIEW_CHARS) {
+            int start = line.length() - PREVIEW_CHARS;
+            if (Character.isLowSurrogate(line.charAt(start)) && start > 0) start++;
+            line = "…" + line.substring(start);
+        }
+        setPreview(line, live && body.getVisibility() != View.VISIBLE);
+        initialize(display == ChatOptions.ThinkingDisplay.EXPANDED);
+        renderThought();
+    }
+
+    void thoughtInfo(long start, long duration) {
+        startedAt = start;
+        durationMs = duration;
+        renderThought();
+    }
+
+    private void renderThought() {
+        if (isTool) return;
+        String detail = thoughtInfo();
+        CharSequence rendered = styledThought(detail);
+        if (phosphor != null && body.getVisibility() == View.VISIBLE) phosphor.show(rendered);
+        else body.setText(rendered);
+    }
+
+    /** Thinking remains a separate trace, but its expanded view uses the same readable markdown treatment as replies. */
+    private CharSequence styledThought(String text) {
+        return ChatActivity.styled(text);
+    }
+
+    private String thoughtInfo() {
+        java.text.DateFormat fmt = android.text.format.DateFormat.getTimeFormat(body.getContext());
+        long shownDuration = working && startedAt > 0
+                ? Math.max(durationMs, System.currentTimeMillis() - startedAt) : durationMs;
+        String elapsed = shownDuration < 1000 ? shownDuration + " ms"
+                : String.format(java.util.Locale.getDefault(), "%.1f s", shownDuration / 1000.0);
+        String started = startedAt == 0 ? "" : "Started " + fmt.format(new java.util.Date(startedAt)) + " · ";
+        return started + (working ? elapsed + " elapsed" : elapsed) + "\n" + thoughtText;
+    }
+
+    void tool(ChatDetails details, boolean open) {
+        isTool = true;
+        setChip("🔧", body.getVisibility() == View.VISIBLE);
+        body.setTypeface(Typeface.MONOSPACE);
+        String status = "Pending".equals(details.result) ? " · running"
+                : details.result == null || details.result.isEmpty() ? " · done" : " · done";
+        setPreview(details.label() + status, false);
+        content = () -> details.label() + "\n\nArguments\n" + ChatDetails.pretty(details.arguments.toString())
+                + "\n\nResult\n" + (details.result == null || details.result.isEmpty()
+                        ? "(empty)" : ChatDetails.pretty(details.result));
+        setWorking("Pending".equals(details.result));
+        if (body.getVisibility() == View.VISIBLE) {
+            body.setText(content.get());
+            content = null;
+        }
+        initialize(open);
+        if (body.getVisibility() == View.VISIBLE && content != null) {
+            body.setText(content.get());
+            content = null;
+        }
+    }
+
+    void loop(String summary, String excerpt) {
+        setChip("💭", body.getVisibility() == View.VISIBLE);
+        setWorking(false);
+        boolean repeatedLoop = summary != null && summary.toLowerCase(java.util.Locale.ROOT).contains("repeat");
+        String repeated = thoughtInfo() + "\n\n" + summary + "\n\n"
+                + (repeatedLoop ? "Repeated sequence\n" : "Stopped excerpt\n")
+                + (excerpt == null ? "(not saved)" : excerpt);
+        setPreview("Thinking stopped · " + summary, false);
+        content = () -> repeated;
+        if (body.getVisibility() == View.VISIBLE) {
+            body.setText(repeated);
+            content = null;
+        }
+    }
+
+    void hideDetails() {
+        header.setVisibility(View.GONE);
+        scroller.setVisibility(View.GONE);
+        body.setVisibility(View.GONE);
+        setWorking(false);
+    }
+}

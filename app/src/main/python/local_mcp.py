@@ -47,12 +47,12 @@ _TOOLS = (
     },
     {
         "name": "search_tools",
-        "description": "Search currently available MCP tools by case-insensitive glob patterns. The name pattern matches fully qualified or bare tool names, provider Name, and namespace prefix. The description pattern matches the tool description. Both supplied patterns must match.",
+        "description": "Find a tool and see how to call it. If you know the tool name, pass only name. Both filters must match when supplied.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Optional case-insensitive glob over full tool name, bare tool name, provider Name, or namespace prefix; * matches any text and ? matches one character"},
-                "description": {"type": "string", "description": "Optional case-insensitive glob over tool description; * matches any text and ? matches one character"}
+                "name": {"type": "string", "description": "Tool name, provider name or namespace. Use * for any text and ? for one character. Case is ignored."},
+                "description": {"type": "string", "description": "Optional filter on the tool's published description, like *weather*. Omit for a name lookup."}
             },
         },
     },

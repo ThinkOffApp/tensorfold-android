@@ -42,7 +42,6 @@ final class McpSuiteBridge {
         String name = args.optString("name", "").trim();
         String description = args.optString("description", "").trim();
         McpSettings.Selected s = refreshSelected(ctx);
-        JSONObject result = new JSONObject();
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
             if (!name.isEmpty() && !glob(name, b.callName) && !glob(name, b.operation.getName())
@@ -51,8 +50,7 @@ final class McpSuiteBridge {
             if (!description.isEmpty() && !glob(description, b.operation.getDescription())) continue;
             tools.put(toolJson(s, b));
         }
-        result.put("tools", tools);
-        return result.toString();
+        return ToolDiscovery.searchResult(tools, args);
     }
 
     private static JSONObject toolJson(McpSettings.Selected s, McpSettings.Binding b) throws Exception {

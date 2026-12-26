@@ -148,7 +148,7 @@ final class DriveCore {
             while (end > 0 && (bytes[end] & 0xC0) == 0x80) end--;
         }
         String t = new String(bytes, 0, end, StandardCharsets.UTF_8);
-        if (t.startsWith("﻿")) t = t.substring(1);
+        if (t.startsWith("\uFEFF")) t = t.substring(1);
         t = t.replace("\r\n", "\n").replace('\r', '\n');
         int a = 0, b = t.length();
         while (a < b && " \t\n".indexOf(t.charAt(a)) >= 0) a++;

@@ -255,18 +255,17 @@ final class ConnectServer {
                     "Open LocalFrontier and ask one question first, so it can check this phone's GPU."));
             return;
         }
-        boolean qwen=ModelSpec.current(app)==ModelSpec.QWEN4;
+        boolean qwen=ModelSpec.current(app).isQwen4();
+        boolean thinking=qwen && EngineSetup.prefs(app).getBoolean("coder_mode",false);
         boolean buffered=rpc.tools.length()>0;
-        int room=EngineSetup.promptBudget(app,maxTokens)-(buffered?ChatContext.tokens(rpc.tools.toString()):0);
-        if((buffered || rpc.history) && (!qwen || room<128)){
+        int room=EngineSetup.promptBudget(app,maxTokens);
+        if((buffered || rpc.history) && !qwen){
             out.write(ConnectHttp.error(400,"invalid_request_error","Function tools require Qwen4 and a tool list that fits the context."));
             return;
         }
-        JSONArray sent = ChatContext.fit(rpc.messages,room);
-        if(buffered && sent.optJSONObject(0)!=rpc.messages.optJSONObject(0)){
-            try{sent.getJSONObject(0).put("lab_tools",rpc.tools);}
-            catch(Exception invalid){out.write(ConnectHttp.error(400,"invalid_request_error","No room for tools."));return;}
-        }
+        JSONArray sent;
+        try{sent=rpc.request(room,thinking);}
+        catch(Exception invalid){out.write(ConnectHttp.error(400,"invalid_request_error","No room for tools."));return;}
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         StringBuilder text = new StringBuilder();
         int[] pieces = {0};
@@ -320,14 +319,15 @@ final class ConnectServer {
                         JSONObject call=generated.getJSONObject(0);
                         String toolName=call.getJSONObject("function").getString("name");
                         JSONObject args=new JSONObject(call.getJSONObject("function").getString("arguments"));
-                        String result=rpc.runDiscovery(toolName,args);
+                        String result=rpc.runDiscovery(toolName,args,room);
                         String reasoning=Thoughts.reasoning(text.toString());
+                        // Wire calls use JSON strings. Qwen's template requires a JSON object.
+                        call.getJSONObject("function").put("arguments",args);
                         JSONObject assistantTurn=new JSONObject().put("role","assistant").put("content","").put("tool_calls",generated);
                         if(!reasoning.isEmpty())assistantTurn.put("reasoning_content",reasoning);
-                        sent.put(assistantTurn);
-                        sent.put(new JSONObject().put("role","tool").put("tool_call_id",call.getString("id")).put("content",result));
-                        sent=ChatContext.fit(sent,room);
-                        if(buffered&&sent.length()>0)sent.getJSONObject(0).put("lab_tools",rpc.tools);
+                        rpc.messages.put(assistantTurn);
+                        rpc.messages.put(new JSONObject().put("role","tool").put("tool_call_id",call.getString("id")).put("content",result));
+                        sent=rpc.request(room,thinking);
                         if(discovery==4){text.setLength(0);text.append("Tool discovery limit reached. Please use the discovered tool or ask a narrower question.");pieces[0]=0;}
                     }
                 }

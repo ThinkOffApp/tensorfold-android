@@ -142,12 +142,18 @@ final class EngineSetup {
         return DENSE_CONTEXT_CHOICES[denseContextIndex(saved)];
     }
 
+    static boolean coderMode(Context c) {
+        return ModelSpec.current(c).isQwen4() && prefs(c).getBoolean("coder_mode", false);
+    }
+
     static int contextTokens(Context c) {
-        return ModelSpec.current(c).usesDenseContext() ? denseContextTokens(c) : MAX_CTX;
+        if (ModelSpec.current(c).usesDenseContext()) return denseContextTokens(c);
+        return coderMode(c) ? ChatOptions.read(prefs(c)).context : MAX_CTX;
     }
 
     /** Dense trials reserve one quarter of their selected context for the answer, capped by the normal reply limit. */
     static int replyLimit(Context c, int requested) {
+        if (coderMode(c)) return Math.max(1, Math.min(requested, ChatOptions.read(prefs(c)).replyLimit()));
         return replyLimitFor(ModelSpec.current(c).usesDenseContext(), contextTokens(c), requested);
     }
 
@@ -158,6 +164,7 @@ final class EngineSetup {
 
     /** Prompt tokens fit beside the reserved reply; keep 256 tokens for template expansion. */
     static int promptBudget(Context c, int replyTokens) {
+        if (coderMode(c)) return ChatOptions.read(prefs(c)).promptBudget(replyTokens);
         int context = contextTokens(c);
         int replyRoom = ModelSpec.current(c).usesDenseContext() ? Math.min(MAX_REPLY, Math.max(256, context / 4)) : REPLY_ROOM;
         return promptBudgetFor(context, replyTokens, replyRoom);
@@ -165,7 +172,7 @@ final class EngineSetup {
 
     static int promptBudgetFor(int context, int replyTokens, int replyRoom) {
         int requested = Math.max(1, Math.min(replyTokens, replyRoom));
-        return Math.max(0, Math.min(PROMPT_CAP, context - requested) - 256);
+        return Math.max(0, Math.min(PROMPT_CAP, context - requested) - ChatOptions.MARGIN);
     }
 
     static boolean npuChipKnown() {
@@ -216,14 +223,13 @@ final class EngineSetup {
         try {
             EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
             Os.setenv("TF_LF_BETA", MODE_VALUES[mode(c)], true);
-            Os.setenv("TF_VK_MAX_CTX", String.valueOf(MAX_CTX), true);
+            Os.setenv("TF_VK_MAX_CTX", String.valueOf(coderMode(c) ? contextTokens(c) : MAX_CTX), true);
             ModelSpec current = ModelSpec.current(c);
             if (current.usesDenseContext())
                 Os.setenv("TF_VK_DENSE_MAX_CTX", String.valueOf(denseContextTokens(c)), true);
             else
                 Os.unsetenv("TF_VK_DENSE_MAX_CTX");
             Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(replyLimit(c, maxTokens)), true);
-            Os.setenv("TF_VK_ENABLE_THINKING", prefs(c).getBoolean("coder_mode", false) ? "1" : "0", true);
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
             Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
             // 512-token chunks (the engine's cap). S26 Ultra bench, engine 9e9809a24, 551-token prompt, three

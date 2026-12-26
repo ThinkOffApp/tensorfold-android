@@ -15,10 +15,17 @@ NDK_TOOL="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$NDK_HOST_TAG"
 # NDK host LD_LIBRARY_PATH belongs in build-native.sh only (breaks Linux JDK / Gradle).
 # angel/FreeBSD: /usr/bin/awk alternatives symlink often does not execute; engine build needs awk.
 mkdir -p "$HOME/.local/ndk-build-bin"
-if ! command -v awk >/dev/null 2>&1 || ! awk 'BEGIN{exit 0}' 2>/dev/null; then
+if [ -x /compat/ubuntu/usr/bin/mawk ] || [ -x /compat/linux/usr/bin/mawk ] ||
+   ! command -v awk >/dev/null 2>&1 || ! awk 'BEGIN{exit 0}' 2>/dev/null; then
   cat > "$HOME/.local/ndk-build-bin/awk" <<'EOF'
 #!/bin/sh
-exec /usr/bin/mawk "$@"
+if [ -x /compat/ubuntu/usr/bin/mawk ]; then
+  exec /compat/ubuntu/usr/bin/mawk "$@"
+elif [ -x /compat/linux/usr/bin/mawk ]; then
+  exec /compat/linux/usr/bin/mawk "$@"
+else
+  exec /usr/bin/mawk "$@"
+fi
 EOF
   chmod +x "$HOME/.local/ndk-build-bin/awk"
 fi
