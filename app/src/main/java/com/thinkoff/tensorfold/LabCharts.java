@@ -7,23 +7,21 @@ import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Self-contained HTML charts for Beta 31 lab shares (mirrors s26/tools/charts31.py). */
+/** Self-contained chart export for a single on-device run. */
 final class LabCharts {
     private static final String[] LABELS = {
-        "Stock (upstream 0.7.3 style)",
+        "Agent",
         "Callo + stops",
         "Fork optimized",
     };
     private static final String[] COLORS = {"#94a3b8", "#c4b5fd", "#34d399"};
 
-    static File writeBeta31(File labTxt) throws Exception {
+    static File write(File labTxt, String runId) throws Exception {
         Metrics m = parse(labTxt);
-        File html = new File(labTxt.getParentFile(), "LF-beta31-performance.html");
+        File html = new File(labTxt.getParentFile(), "LF-" + runId + "-performance.html");
         try (FileOutputStream out = new FileOutputStream(html)) {
             out.write(render(m).getBytes(StandardCharsets.UTF_8));
         }
@@ -41,7 +39,7 @@ final class LabCharts {
 
     static Metrics parse(String text) throws Exception {
         Metrics m = new Metrics();
-        m.finished = text.contains("Finished pass=beta31");
+        m.finished = text.contains("Finished pass=");
         m.structural = text.contains("Structural failures: 0");
         int[][] shellStep = new int[3][3];
         for (String line : text.split("\n")) {
@@ -72,8 +70,6 @@ final class LabCharts {
         for (int a = 0; a < 3; a++) m.combinedMs[a] = m.shellMs[a] + m.codeMs[a];
         long base = m.combinedMs[0] > 0 ? m.combinedMs[0] : 1;
         m.combinedSavedOpt = 100.0 * (1.0 - (double) m.combinedMs[2] / base);
-        Matcher beta = Pattern.compile("Beta 31 (\\d+)/48 correct").matcher(text);
-        if (beta.find()) m.footerQuickCorrect = Integer.parseInt(beta.group(1));
         return m;
     }
 
@@ -89,12 +85,12 @@ final class LabCharts {
         int readOpt = m.shellStepOpt[0] + m.shellStepOpt[2];
         double stepMax = Math.max(readStock, Math.max(m.shellStepStock[1], 1));
         charts.append(barChartMs("Shell repair · read vs patch (ms)",
-            new String[]{"Read steps (stock)", "Read steps (optimized)", "Patch step (stock)", "Patch step (optimized)"},
+            new String[]{"Read steps (Agent)", "Read steps (optimized)", "Patch step (Agent)", "Patch step (optimized)"},
             new double[]{readStock, readOpt, m.shellStepStock[1], m.shellStepOpt[1]},
             new String[]{COLORS[0], COLORS[2], COLORS[0], COLORS[2]}, stepMax));
         return "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"/>"
             + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>"
-            + "<title>LocalFrontier Beta 31 · Christmas performance</title>"
+            + "<title>LocalFrontier · Development lab</title>"
             + "<style>:root{--bg:#0f1419;--card:#1a2332;--text:#e7ecf3;--muted:#8b9cb3}"
             + "body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--text)}"
             + "main{max-width:720px;margin:0 auto;padding:20px 16px 48px}"
@@ -106,15 +102,15 @@ final class LabCharts {
             + ".chart{width:100%;height:auto;display:block}.chart .h{font-weight:600;fill:var(--text);font-size:14px}"
             + ".chart .lbl{fill:var(--muted);font-size:12px}.chart .val{fill:var(--text);font-size:12px}"
             + ".foot{font-size:.85rem;color:var(--muted);margin-top:24px}</style></head><body><main>"
-            + "<h1>Beta 31 · Christmas preview</h1>"
+            + "<h1>Development lab</h1>"
             + "<p class=\"sub\">On-device lab report · Gates: <span class=\"badge\">" + gate + "</span></p>"
             + "<div class=\"kpi card\">"
-            + kpi(String.format(Locale.US, "%.1f%%", saved), "agentic time saved vs stock")
-            + kpi(m.footerQuickCorrect > 0 ? m.footerQuickCorrect + "/48" : m.quickCorrect[2] + "/48", "short answers (optimized)")
+            + kpi(String.format(Locale.US, "%.1f%%", saved), "coding time saved vs Agent")
+            + kpi(m.quickCorrect[2] + "/48", "short answers (optimized)")
             + kpi(m.shellPass[2] + "/12", "shell repairs")
             + kpi(m.codePass[2] + "/8", "HumanEval JS")
             + "</div>" + charts
-            + "<p class=\"foot\">Stock matches ThinkOffApp v0.7.3 with Callo quick answers off. "
+            + "<p class=\"foot\">All strategies ran in this build. Agent used the full model. "
             + "Optimized is this fork with LiveAnswer routing and hybrid coding.</p>"
             + "</main></body></html>";
     }
@@ -161,7 +157,6 @@ final class LabCharts {
 
     static final class Metrics {
         boolean finished, structural;
-        int footerQuickCorrect;
         final long[] shellMs = new long[3];
         final long[] codeMs = new long[3];
         final long[] combinedMs = new long[3];

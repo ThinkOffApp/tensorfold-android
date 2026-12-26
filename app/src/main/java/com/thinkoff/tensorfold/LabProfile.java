@@ -25,6 +25,7 @@ final class LabProfile {
     final String runId;
     int valid, decisions; long references;
     String stage = "initial";
+    volatile String conditions = "";
     int sequence;
     int maximumPss;
     long lowestAvailable = Long.MAX_VALUE;
@@ -85,6 +86,14 @@ final class LabProfile {
             Intent b=activity.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             return b==null?-999:b.getIntExtra("temperature",-999);
         } catch(Exception e){ return -999; }
+    }
+    private static final String[] THERMAL={"normal","light","moderate","severe","critical","emergency","shutdown"};
+    private void updateConditions(JSONObject sample){
+        int t=sample.optInt("thermal",-1),temp=sample.optInt("batteryDeciC",-999);
+        long free=sample.optLong("MemAvailable",-1);
+        conditions=(free>=0?" · "+(free/1024)+" MiB available":"")
+                +(t>=0 && t<THERMAL.length?"\nThermal status "+THERMAL[t]:"")
+                +(temp!=-999?" · Battery "+temp/10.0+" °C":"");
     }
 
     static void enableTiming(boolean on) {
@@ -153,6 +162,7 @@ final class LabProfile {
                 
                 counters(j,"/proc/meminfo","MemAvailable|SwapTotal|SwapFree|Cached|Dirty");
             }
+            if(full || point.equals("before") || point.equals("thermal_pause"))updateConditions(j);
             append(events,j.toString());
         } catch(Exception ignored) {}
     }

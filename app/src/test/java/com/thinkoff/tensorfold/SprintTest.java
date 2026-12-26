@@ -50,6 +50,37 @@ public class SprintTest {
             assertFalse(LiveAnswer.state(q).contains("digits"));
         }
     }
+    @Test public void patchRetryUsesItsOwnAcceptanceFloor()throws Exception{
+        String[] labels={"a","b","c"};
+        for(boolean patch:new boolean[]{true,false}){
+            CalloTurn t=CalloTurnTest.fixture(new String[0],"A");
+            t.adaptive=true;
+            t.scorer=(state,question,criteria)->t.budget==0
+                ? "{\"choice\":\"A\",\"top\":32,\"passes\":1,\"mass\":0.97,\"probs\":[0.5254,0.2,0.2746]}"
+                : "{\"choice\":\"C\",\"top\":34,\"passes\":1,\"mass\":0.97,\"probs\":[0.2,0.0999733,0.7000266857531401]}";
+            assertEquals(patch?2:-1,t.select("example","pick",labels,patch));
+            assertEquals(8,t.budget);
+        }
+    }
+
+    @Test public void tuningDoesNotOverrideValidityChecks()throws Exception{
+        String[] labels={"a","b","c"};
+        CalloTurn t=CalloTurnTest.fixture(new String[0],"A");
+        t.scorer=(state,q,c)->"{\"choice\":\"A\",\"top\":32,\"passes\":1,\"tokens\":225,\"mass\":0.51,\"probs\":[0.67,0.2,0.13]}";
+        assertEquals(0,t.select("example","pick",labels,true));
+        assertNull(t.fast);
+        t.adaptive=true;
+        t.options.callo.put(ChatOptions.Callo.PATCH,70);
+        assertEquals(-1,t.select("example","pick",labels,true));
+        assertNull(t.fast);
+        t.options.callo.put(ChatOptions.Callo.PATCH,65);
+        t.options.callo.put(ChatOptions.Callo.MASS,60);
+        t.options.callo.put(ChatOptions.Callo.LIMIT,256);
+        t.options.callo.put(ChatOptions.Callo.BUDGET,16);
+        assertEquals(-1,t.select("example","pick",labels,true));
+        assertEquals(16,t.budget);
+    }
+
     @Test public void threshold()throws Exception{
         for(double threshold:new double[]{.75,.80,.85,.90}){
             CalloTurn t=CalloTurnTest.fixture(new String[0],"B");

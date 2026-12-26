@@ -21,7 +21,31 @@ final class PhoneLab {
  QuickLab finals;
  CalloTurn.Capture activeCapture;
  String admission(){return finals!=null?"1/17":streams!=null?"1/14":hidden!=null?"1/9":"2/22";}
- static String dirName(String id){return ("beta31".equals(id)?"lab31-":"beta30".equals(id)?"lab30-":"beta29".equals(id)?"lab29-":"beta28".equals(id)?"lab28-":"beta27".equals(id)?"lab27-":"beta26".equals(id)?"lab26-":"beta25".equals(id)?"lab25-":"beta24".equals(id)?"lab24-":"beta23".equals(id)?"lab23-":"beta22".equals(id)?"lab22-":"beta21".equals(id)?"lab21-":"beta20".equals(id)?"lab20-":"beta19".equals(id)?"lab19-":"final".equals(id)?"lab18-":"streams".equals(id)?"lab17-":"hidden".equals(id)?"lab16-":"lab15-")+id;}
+ static final String CURRENT="development";
+ final ChatOptions options;
+ static String dirName(String id){
+  if(CURRENT.equals(id))return "lab-"+id;
+  String number=id.matches("beta[0-9]+")?id.substring(4):
+    "final".equals(id)?"18":"streams".equals(id)?"17":"hidden".equals(id)?"16":"15";
+  return "lab"+number+"-"+id;
+ }
+ static String label(String id){
+  if(CURRENT.equals(id))return "Development lab";
+  if(id.startsWith("beta"))return "Beta "+id.substring(4);
+  return "final".equals(id)?"Beta 18":id;
+ }
+ static java.util.List<String> reports(Activity a){
+  java.util.List<String> ids=new java.util.ArrayList<>();
+  File[] files=a.getFilesDir().listFiles();
+  if(files!=null)for(File f:files){
+   String name=f.getName();
+   if(!name.matches("lab[0-9]*-(development|beta[0-9]+|final|streams|hidden|room|cold)\\.txt"))continue;
+   String id=name.substring(name.indexOf('-')+1,name.length()-4);
+   if(f.equals(last(a,id)) && f.isFile())ids.add(id);
+  }
+  ids.sort((left,right)->Long.compare(last(a,right).lastModified(),last(a,left).lastModified()));
+  return ids;
+ }
  AlertDialog dialog;
  volatile boolean stop;
  volatile CalloTurn.Signal signal=new CalloTurn.Signal();
@@ -31,27 +55,58 @@ final class PhoneLab {
  boolean installed,ready;
  String startupDetail="";
  boolean developmentBuild(){return DEVELOPMENT_PACKAGE.equals(BuildConfig.APPLICATION_ID);}
- PhoneLab(Activity a, String runId){this.a=a;this.runId=runId;if(developmentBuild()){budget=EngineSetup.HOT_MIB;finals=new QuickLab(this);}if("streams".equals(runId))streams=new StreamLab(this);if("hidden".equals(runId))hidden=new HiddenLab(this);profile=new LabProfile(a,runId);ModelSpec selected=ModelSpec.current(a);path=selected.isQwen4()?selected.path(a):ModelSpec.QWEN4.path(a);file=last(a,runId);}
-
- /** The lab accepts either the bundled Qwen4 or the separately listed/abliterated Qwen4. */
- private void selectInstalledQwen4() {
-  String selected = path;
-  String listed = ModelSpec.QWEN4_ADDED.path(a);
-  if (hasShard(selected) || !hasShard(listed)) return;
-  path = listed;
+ PhoneLab(Activity a,String runId,ChatOptions options){
+  this.a=a;
+  this.runId=runId;
+  this.options=options;
+  if(developmentBuild()){budget=EngineSetup.HOT_MIB;finals=new QuickLab(this);}
+  if("streams".equals(runId))streams=new StreamLab(this);
+  if("hidden".equals(runId))hidden=new HiddenLab(this);
+  profile=new LabProfile(a,runId);
+  file=last(a,runId);
  }
 
- private boolean hasShard(String dir) {
-  return dir != null && new File(dir, "model-00001-of-00011.safetensors").isFile();
- }
-
- private JSONArray qwenManifest() throws Exception {
-  selectInstalledQwen4();
-  if (path.equals(ModelSpec.QWEN4_ADDED.path(a))) {
-   File manifest = new File(a.getFilesDir(), "model-list/kept/qwen4-listed.manifest.json");
-   if (manifest.isFile()) return new JSONObject(new String(Files.readAllBytes(manifest.toPath()), StandardCharsets.UTF_8)).getJSONArray("files");
+ // Resolve the same manifest and shared shard mappings as chat. A packed expert
+ // cache alone cannot supply the model's non-expert weights.
+ static void verifyFiles(File dir,ModelDownloader.Manifest manifest)throws IOException{
+  java.util.Map<String,ModelStore.Mapping> mappings=ModelStore.readMap(dir);
+  for(ModelDownloader.ManifestFile entry:manifest.files){
+   ModelStore.Mapping mapped=mappings.get(entry.path);
+   if(mapped!=null && (mapped.size!=entry.size || !mapped.sha256.equalsIgnoreCase(entry.sha256)
+           || !mapped.file.isFile()))throw new IOException("Check the mapping for "+entry.path);
   }
-  return new JSONObject(new String(read(a.getAssets().open("qwen4.manifest.json")), StandardCharsets.UTF_8)).getJSONArray("files");
+  for(ModelCheck.FileResult result:ModelCheck.sizes(dir,manifest.files).files){
+   if(result.state==ModelCheck.State.MISSING)throw new IOException("Missing "+result.path);
+   if(result.state==ModelCheck.State.WRONG_SIZE)throw new IOException("Incomplete "+result.path);
+  }
+  if(!new File(dir,"config.json").isFile() || !new File(dir,"tokenizer.json").isFile())
+   throw new IOException("Missing configuration or tokenizer");
+  if(!ModelDownloader.sourcedConfirmed(dir,manifest) || !DraftHeadBuilder.present(dir))
+   throw new IOException("Draft head needs preparation");
+ }
+ private void selectInstalledQwen4()throws IOException{
+  ModelSpec stock=ModelSpec.QWEN4,listed=ModelSpec.QWEN4_ADDED;
+  ModelSpec[] order=ModelSpec.current(a)==listed?new ModelSpec[]{listed,stock}:new ModelSpec[]{stock,listed};
+  StringBuilder errors=new StringBuilder();
+  for(ModelSpec spec:order){
+   if(stop)return;
+   try{
+    File dir=spec.dir(a);
+    if(dir==null || !dir.isDirectory())throw new IOException("Not installed");
+    ModelDownloader.Manifest manifest=ModelDownloader.loadManifest(a,spec);
+    verifyFiles(dir,manifest);
+    path=dir.getAbsolutePath();
+    log("model="+spec.id+" revision="+manifest.revision+" files="+manifest.files.size());
+    log("MTP sidecar="+new File(dir,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(dir,"experts_q2.bin").length());
+    installed=true;
+    return;
+   }catch(Exception e){
+    errors.append(spec.label).append(" · ").append(e.getMessage()).append('\n');
+    log("Unavailable "+spec.id+" "+e);
+   }
+  }
+  startupDetail=errors+"Open Model and use Download or Resume.";
+  throw new IOException(startupDetail);
  }
  static File last(Activity a, String runId){return new File(a.getFilesDir(),dirName(runId)+".txt");}
  static void copy(Activity a, String runId){
@@ -69,12 +124,13 @@ final class PhoneLab {
  }
  static File charts(Activity a,String runId){
   if(!DEVELOPMENT_PACKAGE.equals(BuildConfig.APPLICATION_ID))return null;
-  File html=new File(last(a,runId).getParentFile(),"LF-beta31-performance.html");
-  return html.isFile()?html:null;
+  File report=last(a,runId);
+  File html=new File(report.getParentFile(),"LF-"+runId+"-performance.html");
+  return report.isFile() && html.isFile() && html.lastModified()>=report.lastModified()?html:null;
  }
  static void openCharts(Activity a,String runId){
   File html=charts(a,runId);
-  if(html==null){android.widget.Toast.makeText(a,"Run Beta 31 lab first",android.widget.Toast.LENGTH_SHORT).show();return;}
+  if(html==null){android.widget.Toast.makeText(a,"No charts for this run",android.widget.Toast.LENGTH_SHORT).show();return;}
   try{
    File copy=new File(ShareProvider.folder(a),java.util.UUID.randomUUID()+"/"+html.getName());
    copy.getParentFile().mkdirs();
@@ -84,19 +140,20 @@ final class PhoneLab {
   }catch(Exception e){android.widget.Toast.makeText(a,e.toString(),android.widget.Toast.LENGTH_LONG).show();}
  }
  static void share(Activity a, String runId){
-  String[] opts={"Profile ZIP · report, charts, memory and timings","Performance charts (HTML)","Text report only","Copy report"};
-  new AlertDialog.Builder(a).setTitle("Share "+runId+" test results").setItems(opts,(d,w)->{
-   if(w==3)copy(a,runId);
-   else if(w==1)openCharts(a,runId);
-   else if(w==2)send(a,false,runId);
-   else send(a,true,runId);
+  boolean available=charts(a,runId)!=null;
+  String[] opts=available?new String[]{"Profile ZIP","Text report","Copy report","Open charts"}:
+                          new String[]{"Profile ZIP","Text report","Copy report"};
+  new AlertDialog.Builder(a).setTitle(label(runId)+" results").setItems(opts,(d,w)->{
+   if(w==2)copy(a,runId);
+   else if(w==3)openCharts(a,runId);
+   else send(a,w==0,runId);
   }).show();
  }
  static void send(Activity a,boolean detailed,String runId){
   try{
    File dir=new File(ShareProvider.folder(a),java.util.UUID.randomUUID().toString());
    dir.mkdirs();
-   String base=(runId.equals("beta31") || runId.equals("beta30") || runId.equals("beta29") || runId.equals("beta28") || runId.equals("beta27") || runId.equals("beta26") || runId.equals("beta25") || runId.equals("beta24") || runId.equals("beta23") || runId.equals("beta22") || runId.equals("beta21") || runId.equals("beta20")?"LF-":runId.equals("beta19")?"LF-":runId.equals("final")?"LF-Beta18-":runId.equals("streams")?"LF-Lab17-":runId.equals("hidden")?"LF-Lab16-":"LF-Lab15-")+runId;
+   String base="LF-"+runId;
    File copy=new File(dir,base+(detailed?"-profile.zip":"-test.txt"));
    if(detailed) LabProfile.zip(a,copy,runId); else Files.copy(last(a,runId).toPath(),copy.toPath());
    android.net.Uri uri=ShareProvider.uriFor(a,copy);
@@ -107,10 +164,25 @@ final class PhoneLab {
  }
  void start(){
   if(!active.compareAndSet(false,true))return;
-  dialog=new AlertDialog.Builder(a).setTitle("LocalFrontier tests").setMessage("Preparing…").setCancelable(false).setNegativeButton("Stop",null).show();
-  dialog.getWindow().addFlags(128);
-  dialog.getButton(-2).setOnClickListener(v->{stop=true;dialog.setMessage("Stopping…");signal.cancel();});
+  dialog=new AlertDialog.Builder(a).setTitle(label(runId)).setMessage("Preparing…").setCancelable(false).setNegativeButton("Stop",null).show();
+  dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+  dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
+   v.setEnabled(false);
+   stop=true;
+   dialog.setMessage("Stopping… Saving the report.");
+   signal.cancel();
+  });
+  started=SystemClock.elapsedRealtime();
+  refreshProgress();
   new Thread(this::run,"phone-lab").start();
+ }
+ private long started;
+ private volatile String phase="Preparing…";
+ private void refreshProgress(){
+  if(stop || !dialog.isShowing() || a.isDestroyed())return;
+  String elapsed=android.text.format.DateUtils.formatElapsedTime((SystemClock.elapsedRealtime()-started)/1000);
+  dialog.setMessage(phase+"\n\n"+elapsed+" elapsed"+profile.conditions+"\nKeep this screen open.");
+  dialog.getWindow().getDecorView().postDelayed(this::refreshProgress,1000);
  }
  void log(String line){
   try(FileOutputStream out=new FileOutputStream(file,true)){out.write((line+"\n").getBytes(StandardCharsets.UTF_8));}
@@ -119,7 +191,7 @@ final class PhoneLab {
  interface Check {void run()throws Exception;}
  void check(String title,Check test){
   if(stop)return;
-  a.runOnUiThread(()->dialog.setMessage(title+"\n\nKeep this screen open. First load can take several minutes."));
+  progress(title);
   log("\nBEGIN "+title+" "+java.time.Instant.now());
   profile.phase(title);
   profile.sample("start",true);
@@ -139,16 +211,20 @@ final class PhoneLab {
   a.getSystemService(ActivityManager.class).getMemoryInfo(mem);
   return mem;
  }
+ // Thermal feedback and condition tool: https://github.com/brianreborn/tensorfold-android/issues/4
+ // Observe pause and recovery here. Keep benchmark prompts fixed and never run inference while paused.
  void guard()throws IOException{
   long start=SystemClock.elapsedRealtime();
+  String prior=phase;
   while(!stop && profile.thermal()>=3){
    if(profile.thermal()>=4 || SystemClock.elapsedRealtime()-start>300000){
     stop=true;throw new IOException("Thermal stop");
    }
-   a.runOnUiThread(()->dialog.setMessage("Paused for Android thermal status. Waiting for the phone to cool."));
+   progress("Paused while the phone cools.");
    profile.sample("thermal_pause",false);
    SystemClock.sleep(1000);
   }
+  progress(prior);
   require(!stop,"stopped");
  }
  boolean awaitMemory()throws IOException {
@@ -182,7 +258,7 @@ final class PhoneLab {
    String progress=admission()+" · Qwen4 files verified. Checking memory.\n\n"+startupDetail+
        "\nStable samples "+gate.stable+"/"+LabMemory.Admission.SAMPLES+
        " · Retrying for up to "+(LabMemory.Admission.WAIT_SECONDS-elapsed/1000)+" s";
-   a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(progress);});
+   progress(progress);
    SystemClock.sleep(1000);
   }
   return false;
@@ -193,24 +269,17 @@ final class PhoneLab {
   try{
    Files.write(file.toPath(),new byte[0]);
    int protocol=finals!=null?31:streams!=null?17:hidden==null?15:16;
-   log("LF lab v"+protocol+" pass="+runId+" build=31 BF16 fbfbb83 / a9e3f7a "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
+   log("LF lab v"+protocol+" pass="+runId+" build="+BuildConfig.VERSION_NAME+" ("+BuildConfig.VERSION_CODE+") "+Build.MODEL+" Android "+Build.VERSION.SDK_INT+" SoC "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+" Fast mode, HMX eligible="+EngineSetup.npuChipKnown());
    trim.set(false);
    log(finals!=null?"512 MiB experts and 512 MiB shared checkpoint limit. Adaptive. Callo 0.3.2. 96 answer tokens, 192 for HumanEval. Target 50% less total time. No remote tools.":streams!=null?"Fixed 2048 MiB. Decode only. Both MTP lanes. Four policies, 256 tokens.":hidden==null?"Fixed 2048 MiB, token credit. Routing 0 direct, 1 main, 2 tool. Partial trim last.":
        "Fixed 2048 MiB. Layer 0 residuals. Calibration cases are synthetic. No remote tools.");
-   log("MTP sidecar="+new File(path,"mtp_experts_nvfp4.safetensors").length()+" packed_bytes="+new File(path,"experts_q2.bin").length());
+   log("Callo settings "+options.calloSummary().replace('\n',' '));
    profile.start();EngineBridge.reset();log("Engine reset before pass");
    if(finals==null && hidden==null && streams==null){
     McpSettings.Selected target=McpSettings.selected; if(target!=null)check("Remote MCP discovery",()->log("mcp_bindings="+target.bindings.size()));
     check("1/22 · MCP discovery and lookup",()->McpLab.test(this,false));
    }
-   check(admission()+" · Qwen4 installation",()->{
-    JSONArray files=qwenManifest();
-    for(int i=0;i<files.length();i++){
-     JSONObject f=files.getJSONObject(i);
-     if(new File(path,f.getString("path")).length()!=f.getLong("size"))throw new IOException("Install Qwen4 first. Missing or incomplete "+f.getString("path"));
-    }
-    installed=true;
-   });
+   check(admission()+" · Qwen4 installation",this::selectInstalledQwen4);
    if(installed && !stop)ready=awaitMemory();
    if(ready && !stop && finals!=null){
     finals.run();
@@ -236,19 +305,19 @@ final class PhoneLab {
    log(profile.summary());
    if(!ready){
     summary=(stop?"Stopped":installed?"Qwen4 files verified. Memory wait expired.\n"+startupDetail+
-        "\nClose unused apps and retry.":"Qwen4 file check failed. See report.")+
+        "\nClose unused apps and retry.":"Qwen4 file check failed.\n"+startupDetail)+
         "\nInference did not start. No routing, Hexagon or trim results.";
    }else{
     summary=(stop?"Stopped":"Finished")+" pass="+runId+"\nStructural failures: "+failures+
         "\nHexagon chunks: "+hmx+"\nEngine initializations: "+loads+"\n"+(finals!=null?finals.summary():streams!=null?streams.summary():hidden==null?suite.summary():hidden.summary());
    }
    log(summary);
-   if(developmentBuild()&&summary.startsWith("Finished"))try{LabCharts.writeBeta31(file);}catch(Exception chart){log("CHART_FAIL "+chart);}
+   if(developmentBuild()&&summary.startsWith("Finished"))try{LabCharts.write(file,runId);}catch(Exception chart){log("CHART_FAIL "+chart);}
   }catch(Exception | LinkageError e){summary=e.toString();log("FAIL "+summary);}
   finally{
    EngineBridge.bind(null);
    try{EngineBridge.reset();}finally{active.set(false);}
-   final String message=summary;
+   final String message=summary+(file.length()>0?"\n\nReport saved on this phone.":"");
    final boolean chartsReady=charts(a,runId)!=null;
    a.runOnUiThread(()->{if(!a.isDestroyed()){dialog.dismiss();
     AlertDialog.Builder b=new AlertDialog.Builder(a).setTitle("Test report").setMessage(message)
@@ -308,7 +377,7 @@ final class PhoneLab {
  long firstMs;
  int generated,decodeMs;
  void progress(String message){
-  a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(message+"\n\nKeep this screen open.");});
+  phase=message;
  }
  int poolRows,poolEntries,poolBytes,poolCap,poolEvictions;
  String poolSource="";
@@ -328,8 +397,7 @@ final class PhoneLab {
   if(!input.startsWith("[{\"lab_choice\""))log("request "+input);
   profile.sequence++;
   if(!tags.isEmpty()){
-   final String status=profile.stage+"\n\nRequest "+profile.sequence+" · Keep this screen open";
-   a.runOnUiThread(()->{if(!stop && dialog.isShowing())dialog.setMessage(status);});
+   progress(profile.stage+"\nRequest "+profile.sequence);
   }
   profile.sample("before",false);
   Trace.beginSection("LF infer "+profile.sequence);

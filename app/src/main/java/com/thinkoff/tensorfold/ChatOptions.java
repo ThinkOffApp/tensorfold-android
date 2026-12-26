@@ -11,6 +11,37 @@ final class ChatOptions {
     static final int[] THINKING_LIMITS = {2*K, 4*K, 8*K, 16*K};
     static final int[] CALLS = {2, 4, 8, 12, 16};
     static final int[] PATTERNS = {512, 1024, 2048, 4096, 8192};
+    private static final int[] CONFIDENCE = {50, 55, 60, 65, 70, 75, 80, 85, 90, 95};
+    private static final int[] BUDGETS = {4, 8, 16, 24, 32};
+    enum Callo {
+        ACCEPT("accept", "Answer confidence", "Minimum confidence to accept a general decision.", 75, CONFIDENCE),
+        PATCH("patch_confidence", "Patch confidence", "Minimum confidence to choose a proposed code change.", 65, CONFIDENCE),
+        MASS("mass", "Combined probability", "Minimum probability assigned to A, B and C together.", 50, CONFIDENCE),
+        RETRY("confidence", "Retry below", "With adaptive reasoning, reconsider uncertain choices once. A rejected choice can also trigger a retry.", 90, CONFIDENCE),
+        BUDGET("budget", "Selection retry tokens", "Reasoning budget for a calculation or code patch.", 8, BUDGETS),
+        CHOICE("choice_budget", "Choice retry tokens", "Reasoning budget for a multiple-choice or yes/no reply.", 16, BUDGETS),
+        LIMIT("retry_limit", "Selection input limit", "Skip the extra calculation or patch pass above this many input tokens.", 224, new int[]{96, 128, 160, 192, 224, 256, 320, 384});
+
+        final String key, title, help;
+        final int initial;
+        final int[] values;
+        Callo(String key, String title, String help, int initial, int[] values) {
+            this.key = "callo_" + key;
+            this.title = title;
+            this.help = help;
+            this.initial = initial;
+            this.values = values;
+        }
+        String label(int n) { return n + (values == CONFIDENCE ? "%" : ""); }
+    }
+    final java.util.EnumMap<Callo, Integer> callo = new java.util.EnumMap<>(Callo.class);
+    int get(Callo key) { return callo.getOrDefault(key, key.initial); }
+    String calloSummary() {
+        return "Answers " + get(Callo.ACCEPT) + "% · patches " + get(Callo.PATCH)
+                + "% · mass " + get(Callo.MASS) + "% · retry below " + get(Callo.RETRY)
+                + "%\nRetry tokens " + get(Callo.BUDGET) + " selection / " + get(Callo.CHOICE)
+                + " choice · input limit " + get(Callo.LIMIT);
+    }
     enum Guard { OFF, STANDARD, STRICT }
     enum ThinkingDisplay { HIDDEN, COLLAPSED, EXPANDED }
     Guard guard = Guard.STANDARD;
@@ -42,11 +73,15 @@ final class ChatOptions {
         String name = p.getString("stream_style", "");
         for (Style s : Style.values()) if (s.name().equals(name)) o.style = s;
         o.pattern = valid(PATTERNS, p.getInt("repeat_pattern", o.pattern), o.pattern);
+        for (Callo setting : Callo.values()) {
+            o.callo.put(setting, valid(setting.values, p.getInt(setting.key, setting.initial), setting.initial));
+        }
         for (Guard g : Guard.values()) if (g.name().equals(p.getString("repeat_guard", ""))) o.guard = g;
         return o;
     }
 
     SharedPreferences.Editor save(SharedPreferences.Editor e) {
+        for (Callo setting : Callo.values()) e.putInt(setting.key, get(setting));
         return e.putInt("coder_context", context).putInt("coder_input", input)
                 .putInt("repeat_pattern", pattern).putString("repeat_guard", guard.name())
                 .putInt("coder_reply", reply).putInt("coder_calls", calls)

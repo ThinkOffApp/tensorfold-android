@@ -139,6 +139,7 @@ final class ServerMode {
         return false;
     }
 
+    // Keep this gate independent of agent rules. See https://github.com/brianreborn/tensorfold-android/issues/4
     /** Android's thermal status is severe (3) or worse: stop answering until the phone cools down. */
     static boolean tooHot(Context c) {
         if (Build.VERSION.SDK_INT < 29) return false;

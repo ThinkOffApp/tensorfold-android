@@ -1,6 +1,7 @@
 package com.thinkoff.tensorfold;
 
 import android.content.Context;
+import com.thinkoff.tensorfold.ChatOptions.Callo;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
@@ -96,8 +97,14 @@ public final class CalloTurn {
     int calls,tokens,shortTokens,budget;
     String path="main",stop="eos",answer="";
     JSONObject scores;
+    final ChatOptions options;
     CalloTurn(Context context,int cap,Backend backend,BooleanSupplier cancelled){
+        this(context,cap,backend,cancelled,context==null?new ChatOptions():ChatOptions.read(EngineSetup.prefs(context)));
+    }
+    CalloTurn(Context context,int cap,Backend backend,BooleanSupplier cancelled,ChatOptions options){
         this.context=context;this.cap=cap;this.backend=backend;this.cancelled=cancelled;
+        this.options=options;
+        threshold=options.get(Callo.RETRY)/100.0;
     }
     static long now(){return System.nanoTime()/1000000L;}
     static synchronized PyObject module(Context c){
@@ -170,12 +177,12 @@ public final class CalloTurn {
         if(!capture.text.startsWith("CALLO "))throw new IllegalStateException("missing native log probabilities");
         return capture.text;
     }
-    static int accepted(JSONObject row)throws Exception{
-        int i="ABC".indexOf(row.getString("choice"));
-        if(i<0 || i>2 || row.getString("choice").length()!=1 || row.getInt("passes")!=1 ||
-           row.getInt("top")!=32+i || row.getDouble("mass")<.5)return -1;
-        JSONArray p=row.getJSONArray("probs");
-        return p.getDouble(i)>=.75 ? i : -1;
+    private int validWinner(JSONObject row)throws Exception{
+        String choice=row.getString("choice");
+        int i="ABC".indexOf(choice);
+        if(choice.length()!=1 || i<0 || row.getInt("passes")!=1 || row.getInt("top")!=32+i ||
+                row.getDouble("mass")<options.get(Callo.MASS)/100.0)return -1;
+        return i;
     }
     interface Scorer {String read(String state,String question,String criteria)throws Exception;}
     Scorer scorer=(state,question,criteria)->moduleForTurn().callAttr("decide",this,state,question,criteria,budget,this,allowInterrupt).toString();
@@ -186,33 +193,37 @@ public final class CalloTurn {
         return score(choice==null?q:choice.group(1),choice==null?DecisionRouter.QUESTION_TEXT:"",labels);
     }
     int score(String state,String question,String[] labels)throws Exception{
+        return score(state,question,labels,Callo.ACCEPT);
+    }
+    private int score(String state,String question,String[] labels,Callo floor)throws Exception{
         long t=now();
         String criteria=new JSONObject().put("A",labels[0]).put("B",labels[1]).put("C",labels[2]).toString();
         try{
             String json=scorer.read(state,question,criteria);
             scores=new JSONObject(json);
-            return accepted(scores);
+            int i=validWinner(scores);
+            return i>=0 && scores.getJSONArray("probs").getDouble(i)>=options.get(floor)/100.0 ? i : -1;
         }finally{decisionMs=now()-t;}
     }
-    static final double PATCH_THRESHOLD=.80;
-    double threshold=.90;
+    double threshold;
     int select(String state,String ask,String[] labels)throws Exception{
+        return select(state,ask,labels,false);
+    }
+    int select(String state,String ask,String[] labels,boolean patch)throws Exception{
         check();
         String input=LiveAnswer.condense(state);
-        int selected=score(input,ask,labels);
+        Callo floor=patch?Callo.PATCH:Callo.ACCEPT;
+        int selected=score(input,ask,labels,floor);
         if(adaptive && (selected<0 || scores.getJSONArray("probs").getDouble(selected)<threshold)
-                && scores.optInt("tokens",0)<=224){
+                && scores.optInt("tokens",0)<=options.get(Callo.LIMIT)){
             check();
             fast=scores;
             long first=decisionMs;
-            budget=8;
+            budget=options.get(Callo.BUDGET);
             int initial=selected;
-            selected=score(input,ask,labels);
-            // Keep a valid first choice only when confidence alone caused abstention.
-            if(initial>=0 && selected<0 && fast.getString("choice").equals(scores.getString("choice"))
-                    && scores.getInt("top")==32+initial && scores.getInt("passes")==1
-                    && scores.getDouble("mass")>=.5 && scores.getJSONArray("probs").getDouble(initial)<.75)
-                selected=initial;
+            selected=score(input,ask,labels,floor);
+            // A matching retry can only relax confidence, never the validity checks.
+            if(initial>=0 && selected<0 && validWinner(scores)==initial)selected=initial;
             decisionMs+=first;
         }
         check();
@@ -243,8 +254,7 @@ public final class CalloTurn {
                 }else{
                     Matcher m=LiveAnswer.PATCHES.matcher(LiveAnswer.condense(q));
                     if(m.matches()){
-                        threshold=PATCH_THRESHOLD;
-                        int i=select(m.group(1),m.group(2),new String[]{m.group(3),m.group(4),m.group(5)});
+                        int i=select(m.group(1),m.group(2),new String[]{m.group(3),m.group(4),m.group(5)},true);
                         if(i>=0)answer="ABC".substring(i,i+1);
                         path="patch";
                     }
@@ -268,10 +278,10 @@ public final class CalloTurn {
             boolean abc=choice.matches();
             try{
                 int selected=decide(q,abc?choice:null);
-                if(abc && adaptive && (selected<0 || scores.getJSONArray("probs").getDouble(selected)<0.90)){
+                if(abc && adaptive && (selected<0 || scores.getJSONArray("probs").getDouble(selected)<threshold)){
                     fast=scores;
                     long first=decisionMs;
-                    budget=16;
+                    budget=options.get(Callo.CHOICE);
                     selected=decide(q,choice);
                     decisionMs+=first;
                 }

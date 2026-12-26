@@ -1678,6 +1678,8 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     /** Keeps the heat dot current while the app is open (Android 10 and later). */
+    // https://github.com/brianreborn/tensorfold-android/issues/4
+    // Queue opt-in condition notices here for the next safe turn or tool boundary.
     private void watchThermal() {
         if (android.os.Build.VERSION.SDK_INT < 29) return;
         android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
@@ -6302,9 +6304,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         b.show();
     }
 
-    private void addChatOptions(LinearLayout card, ChatOptions options, android.widget.Switch coder, Runnable updateNotice) {
-        LinearLayout row = addSettingsActionRow(card, "Chat & coding options",
-                "Streaming style, tool calls, thinking and limits", null, Color.WHITE, true);
+    private LinearLayout expandableSettings(LinearLayout card, String title, String subtitle) {
+        LinearLayout row = addSettingsActionRow(card, title, subtitle, null, Color.WHITE, true);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setVisibility(View.GONE);
@@ -6315,6 +6316,25 @@ public final class ChatActivity extends Activity implements FaceStage {
             panel.setVisibility(open ? View.VISIBLE : View.GONE);
             ((TextView) row.getChildAt(row.getChildCount() - 1)).setText(open ? "⌄" : "›");
         });
+        return panel;
+    }
+
+    private void addCalloOptions(LinearLayout card, ChatOptions options) {
+        LinearLayout panel = expandableSettings(card, "Callo tuning", "Confidence thresholds and retry budgets");
+        for (ChatOptions.Callo key : ChatOptions.Callo.values()) {
+            String[] labels = new String[key.values.length];
+            int selected = 0;
+            for (int i = 0; i < labels.length; i++) {
+                labels[i] = key.label(key.values[i]);
+                if (key.values[i] == options.get(key)) selected = i;
+            }
+            optionRow(panel, key.title, key.help, labels, selected, i -> options.callo.put(key, key.values[i]));
+        }
+    }
+
+    private void addChatOptions(LinearLayout card, ChatOptions options, android.widget.Switch coder, Runnable updateNotice) {
+        LinearLayout panel = expandableSettings(card, "Chat & coding options",
+                "Streaming style, tool calls, thinking and limits");
         optionRow(panel, "Streaming style", "Live shows new text immediately. Smooth evens out bursts. Phosphor (default) adds a quick green CRT glow.",
                 new String[]{"Live", "Smooth", "Phosphor"}, options.style.ordinal(),
                 i -> options.style = ChatOptions.Style.values()[i]);
@@ -7110,6 +7130,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 advanced.getVisibility()==View.VISIBLE ? View.GONE : View.VISIBLE));
         fields.addView(advanced);
         advanced.addView(tuning);
+        addCalloOptions(advanced, options);
         android.widget.Switch diagnostics = addSettingsSwitchRow(advanced, "Diagnostics",
                 "Show benchmarks and save engine logs locally. Logs may contain private data.",
                 EngineSetup.prefs(this).getBoolean("diagnostics", false), true);
@@ -7124,22 +7145,26 @@ public final class ChatActivity extends Activity implements FaceStage {
             updateFriendlyStats();
             debug.setVisibility(on ? View.VISIBLE : View.GONE);
         });
-        addSettingsActionRow(debug, "Do the test", "Christmas beta · shell, HumanEval, charts vs upstream 0.7.3",
+        addSettingsActionRow(debug, "Do the test", "Development lab · shell repairs, JavaScript and short answers",
                 null, LAVENDER, true).setOnClickListener(v -> {
             if (busy) { Toast.makeText(this, "Wait for chat to finish", Toast.LENGTH_SHORT).show(); return; }
-            dialog.dismiss();
-            new PhoneLab(this, "beta31").start();
+            new AlertDialog.Builder(this).setTitle("Development lab")
+                    .setMessage("Compare three strategies on this phone. Keep the screen open during the run.\n\n"
+                            + options.calloSummary() + "\n\nThis test uses the values shown. Save settings to keep them for chat.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Start test", (d, which) -> new PhoneLab(this, PhoneLab.CURRENT, options).start())
+                    .show();
         });
-        if (PhoneLab.charts(this, "beta31") != null) {
-            addSettingsActionRow(debug, "Open performance charts", "Stock vs fork optimized (last Beta 31 run)",
-                    null, Color.WHITE, true).setOnClickListener(v -> PhoneLab.openCharts(this, "beta31"));
-        }
-        for (String id : new String[]{"beta31","beta30","beta29","beta28","beta27","beta26","beta25","beta24","beta23","beta22","beta21","beta20","beta19","final","streams","hidden","cold","room"}) {
-            if (PhoneLab.last(this,id).isFile()) {
-                addSettingsActionRow(debug, "Share " + ("beta31".equals(id) ? "Beta 31" : "beta30".equals(id) ? "Beta 30" : "beta29".equals(id) ? "Beta 29" : "beta28".equals(id) ? "Beta 28" : "beta27".equals(id) ? "Beta 27" : "beta26".equals(id) ? "Beta 26" : "beta25".equals(id) ? "Beta 25" : "beta24".equals(id) ? "Beta 24" : "beta23".equals(id) ? "Beta 23" : "beta22".equals(id) ? "Beta 22" : "beta21".equals(id) ? "Beta 21" : "beta20".equals(id) ? "Beta 20" : "beta19".equals(id) ? "Beta 19" : "final".equals(id) ? "Beta 18" : id) + " results",
-                        "Copy report or share ZIP", null, Color.WHITE, true)
-                        .setOnClickListener(v -> PhoneLab.share(this,id));
+        boolean offeredChart = false;
+        for (String id : PhoneLab.reports(this)) {
+            if (!offeredChart && PhoneLab.charts(this, id) != null) {
+                addSettingsActionRow(debug, "Open performance charts", PhoneLab.label(id),
+                        null, Color.WHITE, true).setOnClickListener(v -> PhoneLab.openCharts(this, id));
+                offeredChart = true;
             }
+            addSettingsActionRow(debug, "Share " + PhoneLab.label(id) + " results",
+                    "Copy report or share ZIP", null, Color.WHITE, true)
+                    .setOnClickListener(v -> PhoneLab.share(this, id));
         }
         LinearLayout copyDiagRow = addSettingsActionRow(debug, "Copy diagnostics",
                 "Copy device, GPU, and engine info to clipboard", null, Color.WHITE, true);
