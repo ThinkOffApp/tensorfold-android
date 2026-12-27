@@ -10,6 +10,14 @@ public class AgentRpcTest {
             "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"test-1\",\"parameters\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"}},\"required\":[\"limit\"]}}}]}");
     }
     static final String CALL="<tool_call>\n<function=test-1>\n<parameter=limit>\n3\n</parameter>\n</function>\n</tool_call>";
+    @Test public void correctionCannotReplaceTheCurrentRequest() throws Exception {
+        AgentRpc rpc = new AgentRpc(request());
+        rpc.appendCorrection();
+        JSONArray sent = rpc.request(4096, false);
+        assertEquals(2, sent.length());
+        assertNull(ChatContext.trimOldest(sent));
+    }
+
     @Test public void toolRoundTrip()throws Exception{
         JSONObject body=request();
         AgentRpc rpc=new AgentRpc(body);

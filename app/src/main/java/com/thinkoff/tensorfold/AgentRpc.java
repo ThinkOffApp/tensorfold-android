@@ -132,6 +132,11 @@ final class AgentRpc {
         return ConnectReply.message(frame, visible, message);
     }
 
+    void appendCorrection() throws JSONException {
+        // A retry depends on the current request and its tool results during compaction.
+        messages.put(ChatContext.continuation(correction()));
+    }
+
     String correction() throws JSONException {
         StringBuilder hint = new StringBuilder("Return complete tool calls using these functions and required arguments:");
         for (int i = 0; i < tools.length(); i++) {

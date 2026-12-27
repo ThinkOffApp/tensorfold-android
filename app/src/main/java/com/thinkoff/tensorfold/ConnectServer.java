@@ -358,7 +358,7 @@ final class ConnectServer {
                                 && (rpc.client.required || ConnectTools.hasMarkup(visible))) {
                             if (corrected) break;
                             corrected = true;
-                            rpc.messages.put(new JSONObject().put("role", "user").put("content", rpc.correction()));
+                            rpc.appendCorrection();
                             sent = ChatContext.withBudget(rpc.request(room, thinking), room);
                             continue;
                         }
