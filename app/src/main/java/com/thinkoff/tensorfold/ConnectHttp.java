@@ -113,12 +113,17 @@ final class ConnectHttp {
         private final java.io.OutputStream out;
         private boolean started;
         StreamReply(java.io.OutputStream out) { this.out = out; }
-        void start() throws IOException {
+        synchronized void start() throws IOException {
             if (started) return;
             out.write(STREAM_HEAD);
             started = true;
         }
-        void fail(String message) throws IOException {
+        synchronized void comment(byte[] bytes) throws IOException {
+            start();
+            out.write(bytes);
+            out.flush();
+        }
+        synchronized void fail(String message) throws IOException {
             if (!started) {
                 out.write(error(503, "server_error", message));
                 return;

@@ -419,19 +419,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         worker.execute(() -> {
             try {
                 for (int i = 0; i < DRIVER_TEST_SETTINGS.length && !stoppedByUser; i++) {
-                    String[] row = DRIVER_TEST_SETTINGS[i];
+                    final String[] row = DRIVER_TEST_SETTINGS[i];
+                    final int stepIndex = i;
                     final String label = (i + 1) + "/" + DRIVER_TEST_SETTINGS.length + " " + row[0];
                     onUi(() -> setStatus("Driver test " + label + "…", MAGENTA, true));
-                    try {
-                        for (int k = 0; k < DRIVER_TEST_KEYS.length; k++) {
-                            if (row[k + 1] == null) Os.unsetenv(DRIVER_TEST_KEYS[k]);
-                            else Os.setenv(DRIVER_TEST_KEYS[k], row[k + 1], true);
-                        }
-                        Os.setenv("TF_VK_CACHE_MB", String.valueOf(1024 + 16 * i), true);
-                    } catch (Exception e) {
-                        report.append(label).append(": could not set the engine switches\n");
-                        continue;
-                    }
                     // Saved before the engine runs: if the GPU driver takes the app down, the next start shows
                     // the steps done so far and this one as the step that crashed.
                     saveDriverReport(report + label + ": the app closed during this step (crash)\n");
@@ -439,7 +430,17 @@ public final class ChatActivity extends Activity implements FaceStage {
                     long t0 = System.nanoTime();
                     String error = null;
                     try {
-                        EngineBridge.generate(modelPath, GPU_CHECK_MESSAGES, delta -> {
+                        EngineBridge.generate(modelPath, GPU_CHECK_MESSAGES, () -> {
+                            try {
+                                for (int k = 0; k < DRIVER_TEST_KEYS.length; k++) {
+                                    if (row[k + 1] == null) Os.unsetenv(DRIVER_TEST_KEYS[k]);
+                                    else Os.setenv(DRIVER_TEST_KEYS[k], row[k + 1], true);
+                                }
+                                Os.setenv("TF_VK_CACHE_MB", String.valueOf(1024 + 16 * stepIndex), true);
+                            } catch (Exception e) {
+                                throw new RuntimeException("could not set the engine switches", e);
+                            }
+                        }, delta -> {
                             out.setLength(0);
                             out.append(new String(delta, StandardCharsets.UTF_8));
                             if (out.indexOf(GPU_CHECK_EXPECT) >= 0 || out.length() > 120) EngineBridge.stop();

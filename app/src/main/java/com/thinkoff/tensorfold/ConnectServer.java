@@ -13,9 +13,11 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.net.SocketTimeoutException;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -70,9 +72,9 @@ final class ConnectServer {
 
     private ConnectServer(Context c) { app = c.getApplicationContext(); }
 
-    // One generation plus capacity for health checks and short requests. Never queue open sockets.
+    // Headroom for 1 active run + 8 queued Connect calls + health checks and idle sockets.
     private static final ThreadPoolExecutor CALLS = new ThreadPoolExecutor(
-            0, 8, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> new Thread(r, "tf-connect-call"));
+            0, 24, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> new Thread(r, "tf-connect-call"));
 
     synchronized boolean running() { return socket != null && !socket.isClosed(); }
 
@@ -140,7 +142,7 @@ final class ConnectServer {
                 return;
             }
             c.setSoTimeout(0);
-            handle(req, out, remote ? c.getInetAddress().getHostAddress() : null);
+            handle(c, req, out, remote ? c.getInetAddress().getHostAddress() : null);
             out.flush();
         } catch (IOException | RuntimeException e) {   // one bad call never closes the app
             Log.w(TAG, "call: " + e);
@@ -148,7 +150,7 @@ final class ConnectServer {
     }
 
     /** remoteHost: the calling device's address when the call came over the network (Server mode), else null. */
-    private void handle(ConnectHttp.Request req, OutputStream out, String remoteHost) throws IOException {
+    private void handle(Socket client, ConnectHttp.Request req, OutputStream out, String remoteHost) throws IOException {
         if (req.path.equals("/") || req.path.equals("/health")) {
             out.write(ConnectHttp.response(200, "{\"status\":\"ok\",\"service\":\"TensorFold Connect\"}"));
             return;
@@ -175,13 +177,20 @@ final class ConnectServer {
         }
         if (req.path.equals("/v1/chat/completions")) {
             if (!req.method.equals("POST")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
-            chat(req, out, pkg, created);
+            chat(client, req, out, pkg, remoteHost, created);
             return;
         }
         out.write(ConnectHttp.error(404, "invalid_request_error", "Not found. TensorFold Connect has GET /v1/models and POST /v1/chat/completions."));
     }
 
-    private void chat(ConnectHttp.Request req, OutputStream out, String pkg, long created) throws IOException {
+    private String checkCaller(String bearer, String remoteHost) {
+        if (ServerMode.on(app) && ServerMode.keyMatches(app, bearer)) {
+            return "server " + (remoteHost == null ? "127.0.0.1" : remoteHost);
+        }
+        return remoteHost == null ? ConnectGrants.packageFor(app, bearer) : null;
+    }
+
+    private void chat(Socket client, ConnectHttp.Request req, OutputStream out, String pkg, String remoteHost, long created) throws IOException {
         JSONArray messages = new JSONArray();
         JSONArray sent;
         int maxTokens;
@@ -255,21 +264,91 @@ final class ConnectServer {
         int[] pieces = {0};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
+        AtomicLong activeRunId = new AtomicLong(0);
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
         Runnable disconnect = () -> {
             gone.set(true);
-            EngineBridge.stop();
+            EngineBridge.stopRun(activeRunId.get());
         };
         ConnectHttp.Heartbeat heartbeat = stream && tools.enabled() ? new ConnectHttp.Heartbeat(events, disconnect) : null;
+        final byte[] waitingComment = ": waiting\n\n".getBytes(StandardCharsets.UTF_8);
+        final long[] lastCommentNs = {0};
+        EngineBridge.WaitPoll waitPoll = () -> {
+            if (gone.get()) return false;
+            if (stream) {
+                long now = System.nanoTime();
+                if (now - lastCommentNs[0] >= 1_000_000_000L) {
+                    lastCommentNs[0] = now;
+                    try {
+                        events.comment(waitingComment);
+                    } catch (IOException e) {
+                        gone.set(true);
+                        return false;
+                    }
+                }
+                return true;
+            }
+            try {
+                client.setSoTimeout(1);
+                int b = client.getInputStream().read();
+                if (b == -1) {
+                    gone.set(true);
+                    return false;
+                }
+                return true;
+            } catch (SocketTimeoutException stillOpen) {
+                return true;
+            } catch (IOException e) {
+                gone.set(true);
+                return false;
+            } finally {
+                try { client.setSoTimeout(0); } catch (IOException ignored) { }
+            }
+        };
         Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
         final int replyTokens = maxTokens;
+        final String bearer = req.bearer();
+        final int[] refusalStatus = {503};
+        final String[] refusalType = {"server_error"};
+        final String[] refusalMessage = {null};
+        final String[] activeModelId = {modelId(app)};
         boolean ran = false;
         String failed = null;
         try {
-            ran = EngineBridge.tryGenerate(model, sent.toString(),
+            ran = EngineBridge.generateQueued(sent.toString(),
                 () -> {
+                    // Re-check auth, thermal state, GPU verdict, and active model once our turn arrives.
+                    if (checkCaller(bearer, remoteHost) == null) {
+                        refusalStatus[0] = 401;
+                        refusalType[0] = "authentication_error";
+                        refusalMessage[0] = "Server mode was turned off or the key changed while waiting.";
+                        return null;
+                    }
+                    String currentModel = EngineSetup.modelPath(app);
+                    if (!EngineBridge.ready() || currentModel == null || !new java.io.File(currentModel).isDirectory()) {
+                        refusalStatus[0] = 503;
+                        refusalType[0] = "server_error";
+                        refusalMessage[0] = "The model is not installed in LocalFrontier yet.";
+                        return null;
+                    }
+                    if (ServerMode.tooHot(app)) {
+                        refusalStatus[0] = 503;
+                        refusalType[0] = "server_error";
+                        refusalMessage[0] = "The phone is too hot. Try again when it has cooled down.";
+                        return null;
+                    }
+                    if (!EngineSetup.gpuChecked(app)) {
+                        refusalStatus[0] = 503;
+                        refusalType[0] = "server_error";
+                        refusalMessage[0] = ServerMode.on(app)
+                                ? "Open LocalFrontier once and wait for its GPU check to finish. If this message stays, ask one question there."
+                                : "Open LocalFrontier and ask one question first, so it can check this phone's GPU.";
+                        return null;
+                    }
+                    activeModelId[0] = modelId(app);
                     EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens);
                     if (heartbeat != null) heartbeat.start();
+                    return currentModel;
                 }, delta -> {
                     if (gone.get()) return;
                     // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
@@ -290,7 +369,7 @@ final class ConnectServer {
                             disconnect.run();
                         }
                     }
-                }, heartbeat == null ? null : heartbeat::finish);
+                }, heartbeat == null ? null : heartbeat::finish, waitPoll, gone, activeRunId);
         } catch (RuntimeException e) {
             // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
             Log.w(TAG, "engine: " + e.getMessage());
@@ -299,11 +378,15 @@ final class ConnectServer {
         if (heartbeat != null) heartbeat.awaitWriter();
         if (gone.get()) return;
         if (!ran) {
-            String message = failed != null ? failed : "The model is answering another question. Try again in a moment.";
+            String message = refusalMessage[0] != null ? refusalMessage[0]
+                    : (failed != null ? failed : "The server queue is full. Try again in a moment.");
+            int status = refusalMessage[0] != null ? refusalStatus[0] : 503;
+            String type = refusalMessage[0] != null ? refusalType[0] : "server_error";
             if (stream) events.fail(message);
-            else out.write(ConnectHttp.error(503, "server_error", message));
+            else out.write(ConnectHttp.error(status, type, message));
             return;
         }
+        final String usedModelId = activeModelId[0];
         if (pieces[0] > 1) lastTokensPerSecond = (pieces[0] - 1) / ((System.nanoTime() - firstPieceNs[0]) / 1e9);
         served++;
         Runnable r = onServed;
@@ -338,7 +421,7 @@ final class ConnectServer {
         } else {
             String message = call != null ? call.toString()
                     : "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(reply) + "}";
-            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
+            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + usedModelId
                     + "\",\"choices\":[{\"index\":0,\"message\":" + message + ",\"finish_reason\":\"" + finish
                     + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));

@@ -82,8 +82,8 @@ Anything that takes an OpenAI-compatible base URL works the same way: editor plu
 - **Made for the charger.** While the phone is plugged in, it stays awake and keeps answering with the screen off
   (Android). On battery it lets the phone sleep.
 - **Looks after the phone.** When the phone gets too hot, it answers `503` busy until it has cooled down.
-- **One question at a time,** shared with the user's own chat. A second request while one is running gets `503`
-  busy.
+- **One question at a time,** shared with the user's own chat. On Android, up to 8 waiting Connect requests queue in
+  FIFO order while the user's own chat goes first; once the queue is full, extra requests get `503`.
 
 ## Connect: let apps on the phone use the model (Android)
 
@@ -269,7 +269,7 @@ the generated call ID. Here is an example of the next request with a locally gen
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `401` | No key, a wrong key, or the user removed this app's access | Ask for access again, or copy the current server key |
-| `503` busy | The model is answering someone else, or the phone is too hot | Retry in a moment |
+| `503` busy | The queue is full (8 waiting Connect calls), or the phone is too hot | Retry in a moment |
 | `503` not ready | The model isn't downloaded or loaded yet | Open LocalFrontier |
 | `400` | Bad request body | The message says why |
 
