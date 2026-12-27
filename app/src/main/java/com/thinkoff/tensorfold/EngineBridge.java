@@ -7,7 +7,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * (ConnectServer) only tries it and answers "busy" when the chat or another app holds it.
  */
 final class EngineBridge {
-    static final int KV_FORMAT_VERSION = 1;
+    static final int KV_FORMAT_VERSION = 2;
+    // Identity is per generation. All reads and writes of liveKv are under LOCK.
+    private static ChatCheckpoint liveKv;
     interface Stream { void token(byte[] text); }
 
     private static final boolean loaded;
@@ -120,6 +122,10 @@ final class EngineBridge {
      * fast mode) at the start of each run, and the chat and connected apps may want different ones.
      */
     static void generate(String model, String prompt, Runnable setup, Stream stream) {
+        generate(model, prompt, setup, stream, null);
+    }
+
+    static void generate(String model, String prompt, Runnable setup, Stream stream, ChatCheckpoint checkpoint) {
         if (!loaded) throw new IllegalStateException("Native engine unavailable");
         // Stop pressed while this run waited for the lock: the engine clears its stop flag when a run begins, so that
         // Stop would be lost and the run would go ahead (codexmb, 18 Dec 2026, a tester: "stop button does not work").
@@ -129,7 +135,12 @@ final class EngineBridge {
             check();
             if (stops.get() != asked) return;
             if (setup != null) setup.run();
-            run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
+            byte[] input = asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            liveKv = null;
+            if (checkpoint != null && checkpoint.restore != null)
+                queueKvNative(checkpoint.restore.getAbsolutePath());
+            run(model, input, stream);
+            if (stops.get() == asked) liveKv = checkpoint;
         } finally {
             LOCK.unlock();
         }
@@ -190,6 +201,7 @@ final class EngineBridge {
      * the next run, so a run that lost the link before writing anything is run once more instead of shown as an error.
      */
     private static void run(String model, byte[] messages, Stream stream) {
+        liveKv = null;
         int before = stops.get();
         LostLink lost = new LostLink();
         try {
@@ -249,7 +261,7 @@ final class EngineBridge {
                     }
                     // Unsupported, already trimmed, or still under pressure.
                     EngineSetup.reduceAutomaticCache();
-                    resetNative();
+                    liveKv = null; resetNative();
                 }
             } finally {
                 LOCK.unlock();
@@ -267,28 +279,18 @@ final class EngineBridge {
     static void reset() {
         if (!loaded) return;
         LOCK.lock();
-        try { resetNative(); }
+        try { liveKv = null; resetNative(); }
         finally { LOCK.unlock(); }
     }
 
     /** Snapshot the live Vulkan KV checkpoint to a private file while holding the engine lock. */
-    static boolean exportKv(java.io.File destination) {
+    static boolean exportKv(java.io.File destination, ChatCheckpoint expected, String chat, String model, String revision) {
         if (!loaded || destination == null) return false;
         LOCK.lock();
         try {
             check();
+            if (expected == null || !expected.owns(liveKv, chat, model, revision)) return false;
             return exportKvNative(destination.getAbsolutePath()) == 1;
-        } finally {
-            LOCK.unlock();
-        }
-    }
-
-    /** Queue a compatible imported checkpoint for the next Qwen4 prompt-prefix match. */
-    static boolean queueKv(java.io.File source) {
-        if (!loaded || source == null || !source.isFile()) return false;
-        LOCK.lock();
-        try {
-            return queueKvNative(source.getAbsolutePath()) == 1;
         } finally {
             LOCK.unlock();
         }

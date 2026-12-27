@@ -756,7 +756,8 @@ public final class ChatActivity extends Activity implements FaceStage {
     private int lastRequestBudget, lastRequestReplyLimit;
     private String lastRequestModel = "";
     private String lastRequestModelId = "";
-    private String kvCacheOwnerChatId;
+    private ChatCheckpoint lastCheckpoint;
+    private ChatCheckpoint pendingCheckpoint;
     private boolean contextOverrideEnabled;
     private int contextOverridePercent = 100;
     /** History and bubble counts before the current question, its text, and failed questions in a row. */
@@ -3627,7 +3628,6 @@ public final class ChatActivity extends Activity implements FaceStage {
         ChatStore.save(getFilesDir(), chatId, history, bubbles, canvasMode, lastCanvasHtml,
                 lastRequestContext, lastRequestBudget, lastRequestReplyLimit, lastRequestModel, lastRequestModelId);
         ChatStore.setContextOverride(getFilesDir(), chatId, contextOverrideEnabled, contextOverridePercent);
-        kvCacheOwnerChatId = chatId;
     }
 
     /**
@@ -3933,7 +3933,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         lastRequestReplyLimit = 0;
         lastRequestModel = "";
         lastRequestModelId = "";
-        kvCacheOwnerChatId = null;
+        lastCheckpoint = pendingCheckpoint = null;
         contextOverrideEnabled = false;
         contextOverridePercent = 100;
         enabledMcp = null;
@@ -4495,6 +4495,11 @@ public final class ChatActivity extends Activity implements FaceStage {
             throw new IllegalStateException("Invalid chat request", invalid);
         }
         final String formatted = sent.toString();
+        final String modelIdForCache = lastRequestModelId;
+        final String cacheChat = chatId;
+        final ChatCheckpoint pending = pendingCheckpoint;
+        pendingCheckpoint = null;
+        lastCheckpoint = null;
         final String originalQuestion = turnPrompt;
         boolean liveEnabled = plainFirstTurn && !canvasMode && turnNotes.isEmpty()
                 && ModelSpec.current(this).isQwen4() && getPreferences(0).getBoolean(CalloTurn.PREF,true);
@@ -4722,7 +4727,16 @@ public final class ChatActivity extends Activity implements FaceStage {
                         catch(RuntimeException | LinkageError unavailable){android.util.Log.w("LocalFrontier","Using engine lock only");}
                     }
                     try(CalloTurn.Agent held=lease){
-                        if(!stoppedByUser && !destroyed && epoch==turn) EngineBridge.generate(modelPath, formatted, setup, showAnswer);
+                        if (!stoppedByUser && !destroyed && epoch == turn) {
+                            String version = ChatArchive.modelRevision(this, modelIdForCache);
+                            File restore = pending != null && pending.owns(pending, cacheChat, modelIdForCache, version)
+                                    ? pending.restore : null;
+                            ChatCheckpoint checkpoint = new ChatCheckpoint(cacheChat, modelIdForCache, version, restore);
+                            EngineBridge.generate(modelPath, formatted, setup, showAnswer, checkpoint);
+                            onUi(() -> {
+                                if (epoch == turn && !stoppedByUser) lastCheckpoint = checkpoint;
+                            });
+                        }
                     }
                 } else {
                     CalloTurn session = new CalloTurn(this, replyTokens,
@@ -5811,7 +5825,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private void exportChatArchive(android.net.Uri destination, String id) {
-        final boolean mayHaveLiveCache = id.equals(chatId) && id.equals(kvCacheOwnerChatId);
+        final ChatCheckpoint expected = id.equals(chatId) ? lastCheckpoint : null;
         new Thread(() -> {
             File temporaryKv = null;
             try {
@@ -5819,12 +5833,12 @@ public final class ChatActivity extends Activity implements FaceStage {
                 if (saved == null) throw new java.io.IOException("Chat is no longer available");
                 String modelId = saved.optString("request_model_id");
                 String revision = ChatArchive.modelRevision(this, modelId);
-                if (mayHaveLiveCache && !revision.isEmpty() && ModelSpec.current(this).id.equals(modelId)
+                if (expected != null && !revision.isEmpty() && ModelSpec.current(this).id.equals(modelId)
                         && ModelSpec.current(this).isQwen4()) {
                     File dir = new File(getCacheDir(), "chat-archive");
                     if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException("Archive cache folder unavailable");
                     temporaryKv = File.createTempFile("active-", ".kv", dir);
-                    if (!EngineBridge.exportKv(temporaryKv)) {
+                    if (!EngineBridge.exportKv(temporaryKv, expected, id, modelId, revision)) {
                         temporaryKv.delete();
                         temporaryKv = null;
                     }
@@ -5893,14 +5907,15 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private void queueArchivedCache(JSONObject saved) {
+        lastCheckpoint = pendingCheckpoint = null;
         String modelId = saved.optString("kv_model_id");
         if (modelId.isEmpty() || !modelId.equals(ModelSpec.current(this).id)) return;
         int format = saved.optInt("kv_format", 0);
         String revision = saved.optString("kv_model_revision");
         if (!ChatArchive.kvCompatible(this, saved, modelId, revision, format)) return;
         File snapshot = ChatStore.cacheFile(getFilesDir(), saved.optString("id"));
-        if (snapshot.isFile() && !EngineBridge.queueKv(snapshot))
-            android.util.Log.w("TensorFold", "Could not queue imported KV checkpoint");
+        if (snapshot.isFile())
+            pendingCheckpoint = new ChatCheckpoint(saved.optString("id"), modelId, revision, snapshot);
     }
 
     private void openChat(String id) {
