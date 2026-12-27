@@ -322,7 +322,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         return new File(getFilesDir(), "engine-start-marker.txt");
     }
 
+    /** Marked starts running in this process: while one runs, the marker is no sign of a crash. */
+    private static final java.util.concurrent.atomic.AtomicInteger engineStarts = new java.util.concurrent.atomic.AtomicInteger();
+
     private void markEngineStart(String stage) {
+        engineStarts.incrementAndGet();
         try (java.io.FileOutputStream f = new java.io.FileOutputStream(engineStartFile())) {
             f.write((diagnostics() + "Stage: " + stage + "\n").getBytes(StandardCharsets.UTF_8));
             f.getFD().sync();
@@ -332,6 +336,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private void clearEngineStart() {
+        if (engineStarts.decrementAndGet() > 0) return;
         File f = engineStartFile();
         if (f.isFile() && !f.delete()) android.util.Log.w("TensorFold", "Engine start marker not removed");
     }
@@ -339,7 +344,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     /** At start: a marker left from the last run means the app closed while the engine started on the GPU. */
     private void showEngineStartCrash() {
         File f = engineStartFile();
-        if (!f.isFile()) return;
+        if (engineStarts.get() > 0 || !f.isFile()) return;   // the screen was recreated while the engine was still loading
         String text;
         try {
             text = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
