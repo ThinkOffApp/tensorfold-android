@@ -22,9 +22,11 @@ The initial prompt lists the discovery functions and registered providers. Full 
 |---|---|---|---|
 | `localfrontier__list_servers` | `list_servers` | `{}` | Registered providers, including excluded providers |
 | `localfrontier__list_tools` | `list_tools` | `{"name":"adbmcp"}` | Available tools for one provider. Use `{}` for all providers. |
-| `localfrontier__search_tools` | `search_tools` | `{"name":"*devices*"}` | Available tools matching the pattern |
+| `localfrontier__search_tools` | `search_tools` | `{"name":"*__list_devices"}` | Available tools matching the name pattern |
 
-For `list_tools`, the provider name `yhuangsh/adbmcp` and the prefixes `adbmcp` and `adbmcp__` select the same provider. Search ignores case. Its `name` filter matches tools, providers and prefixes. Its `description` filter matches the published description. Use `*` for any text and `?` for one character. If you supply both filters, both must match.
+For `list_servers` and `list_tools`, `name` optionally filters by provider name or namespace. Forms such as `adbmcp`, `adbmcp__`, `adbmcp__*` and `adbmcp*` select the same provider. Omit `name` or pass `{}` to list all providers or tools.
+
+For `search_tools`, `name` optionally matches a tool's unqualified name, qualified name, provider name or namespace. A bare `foo`, `*foo`, `__foo` and `*__foo` can all find a tool named `foo`. `description` optionally matches the published description. Patterns ignore case; `*` matches any text and `?` matches one character. If both filters are supplied, both must match.
 
 Call the returned `full_name` with the arguments described by `input_schema`. Use `bare_name` only when it is globally unique. The prompt shows `—` for an ambiguous name and `?` when discovery is incomplete. Repeat discovery if the catalog changes. See [how chat routes tools](chat-tools-framework.md).
 

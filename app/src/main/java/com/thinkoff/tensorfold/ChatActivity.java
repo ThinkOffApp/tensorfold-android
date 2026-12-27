@@ -721,7 +721,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void refreshEffort() {
         if (effortBtn == null) return;
         String label = selectedEffort();
-        effortBtn.setText(label);
+        effortBtn.setText(label + " ▾");
         effortBtn.setContentDescription("Reasoning effort, " + label + ". Show model options");
     }
 
@@ -1651,6 +1651,20 @@ public final class ChatActivity extends Activity implements FaceStage {
         row.addView(statusCol, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Keep model effort beside the live status so it stays visible without consuming composer width.
+        effortBtn = new TextView(this);
+        effortBtn.setTextSize(11.5f);
+        effortBtn.setTextColor(LAVENDER);
+        effortBtn.setGravity(Gravity.CENTER);
+        effortBtn.setMinWidth(dp(48));
+        effortBtn.setMinHeight(dp(48));
+        effortBtn.setPadding(dp(6), 0, dp(6), 0);
+        effortBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
+        effortBtn.setOnClickListener(v -> showEffort());
+        refreshEffort();
+        row.addView(effortBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)));
+
         offlineBadge = new TextView(this);
         offlineBadge.setText("✈️ No internet needed");
         offlineBadge.setTextSize(10.5f);
@@ -1827,19 +1841,6 @@ public final class ChatActivity extends Activity implements FaceStage {
         LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(dp(36), dp(36));
         micLp.setMargins(dp(2), dp(3), dp(6), dp(3));
         composerBox.addView(voiceBtn, micLp);
-
-        // Inkling reasoning is untested. Leave its composer and native defaults alone.
-        if (ModelSpec.current(this) != ModelSpec.INKLING2_EXL3) {
-            effortBtn = new TextView(this);
-            effortBtn.setTextSize(12);
-            effortBtn.setTextColor(LAVENDER);
-            effortBtn.setGravity(Gravity.CENTER);
-            effortBtn.setMinWidth(dp(48));
-            effortBtn.setMinHeight(dp(48));
-            effortBtn.setOnClickListener(v -> showEffort());
-            refreshEffort();
-            composerBox.addView(effortBtn);
-        }
 
         actionBtn = new TextView(this);
         actionBtn.setTextSize(16);
@@ -2846,7 +2847,9 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void updateActionButton() {
         if (effortBtn != null) {
-            effortBtn.setVisibility(canvasMode ? View.GONE : View.VISIBLE);
+            refreshEffort();
+            effortBtn.setVisibility(canvasMode || ModelSpec.current(this) == ModelSpec.INKLING2_EXL3
+                    ? View.GONE : View.VISIBLE);
         }
         for (View row : remixRows) row.setVisibility(busy ? View.GONE : View.VISIBLE);
         if (busy) {
@@ -3209,7 +3212,8 @@ public final class ChatActivity extends Activity implements FaceStage {
             } catch (Exception ignored) {}
             setStatus("Ready · " + modeLabel() + " · on-device", DOT_READY, false);
         }
-        if (effortBtn != null) effortBtn.setVisibility(canvasMode ? View.GONE : View.VISIBLE);
+        if (effortBtn != null) effortBtn.setVisibility(canvasMode || ModelSpec.current(this) == ModelSpec.INKLING2_EXL3
+                ? View.GONE : View.VISIBLE);
         if (!canvasMode) stageText = "";
         getPreferences(0).edit().putBoolean(LAST_CANVAS, canvasMode).apply();
         updateStage();
@@ -3410,6 +3414,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         ChatDisclosure thought, tool;
         String loopStats;
         String loopExcerpt;
+        String stoppedThought;
+        boolean recoveringAfterLoop;
+        long recoveryBaseDurationMs;
         long thoughtStartedAt, thoughtDurationMs;
 
         AssistantBubble(TextView body, ProgressBar spinner, LinearLayout card, ChatOptions options) {
@@ -3422,6 +3429,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private void showThought(AssistantBubble reply, String text, boolean live) {
+        if (text == null) text = "";
         if (reply.options.thinkingDisplay == ChatOptions.ThinkingDisplay.HIDDEN && reply.loopStats == null) {
             if (reply.thought != null) reply.thought.hideDetails();
             return;
@@ -3438,11 +3446,19 @@ public final class ChatActivity extends Activity implements FaceStage {
             }
         }
         if (reply.thoughtStartedAt == 0) reply.thoughtStartedAt = System.currentTimeMillis();
-        if (!live && reply.thoughtDurationMs == 0)
-            reply.thoughtDurationMs = Math.max(0, (System.nanoTime() - genStartNano) / 1_000_000L);
-        reply.thought.thought(text, live, reply.options.thinkingDisplay);
+        if (!live && (reply.thoughtDurationMs == 0 || reply.recoveringAfterLoop)) {
+            long pass = Math.max(0, (System.nanoTime() - genStartNano) / 1_000_000L);
+            reply.thoughtDurationMs = reply.recoveringAfterLoop ? reply.recoveryBaseDurationMs + pass : pass;
+        }
+        String shown = text;
+        if (reply.recoveringAfterLoop) {
+            String prior = reply.stoppedThought == null ? "" : reply.stoppedThought;
+            shown = prior + (prior.isEmpty() ? "" : "\n\n") + "Thinking-off recovery\n" + text;
+        }
+        reply.thought.thought(shown, live, reply.options.thinkingDisplay);
         reply.thought.thoughtInfo(reply.thoughtStartedAt, reply.thoughtDurationMs);
-        if (reply.loopStats != null) reply.thought.loop(reply.loopStats, reply.loopExcerpt);
+        if (reply.loopStats != null && !(reply.recoveringAfterLoop && live))
+            reply.thought.loop(reply.loopStats, reply.recoveringAfterLoop ? shown : reply.stoppedThought, reply.loopExcerpt);
     }
 
     private final java.util.Set<ChatDisclosure> toolViews =
@@ -3537,9 +3553,11 @@ public final class ChatActivity extends Activity implements FaceStage {
                 b.optBoolean("page", canvas && extractHtml(old.answer) != null), canvas);
         reply.loopStats = b.optString("loop_stats", null);
         reply.loopExcerpt = b.optString("loop_excerpt", null);
+        reply.stoppedThought = b.optString("loop_thought", null);
         reply.thoughtStartedAt = b.optLong("thought_started_at", 0);
         reply.thoughtDurationMs = b.optLong("thought_duration_ms", 0);
-        showThought(reply, reply.loopStats != null ? reply.loopStats : details == null ? old.thought : details.thought, false);
+        showThought(reply, reply.loopStats != null ? (reply.stoppedThought == null ? "" : reply.stoppedThought)
+                : details == null ? old.thought : details.thought, false);
         if (details != null && details.arguments != null) showTool(reply, details);
         if (b.has("attempt") || b.optBoolean("tool_prose")) reply.body.setVisibility(View.VISIBLE);
     }
@@ -4638,6 +4656,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                         reply.loopStats = "Thought loop stopped · " + repeated + " repeated characters · "
                                 + count[0] + " generated tokens · " + unit + " matching copies";
                         reply.loopExcerpt = text.substring(repeatAt);
+                        reply.stoppedThought = Thoughts.reasoning(text);
                         answer.setLength(repeatAt);
                         android.util.Log.i("TensorFold", "the reply repeats itself: stopped at " + count[0] + " tokens");
                         EngineBridge.stop();
@@ -4659,8 +4678,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 thoughtCapCut[0] = true;
                                 reply.loopStats = "Thinking safety limit reached · about " + thoughtTokens
                                         + " thought tokens";
-                                int excerptStart = Math.max(0, frame.thought.length() - 1600);
-                                reply.loopExcerpt = frame.thought.substring(excerptStart);
+                                reply.stoppedThought = frame.thought;
+                                reply.loopExcerpt = null;
                                 android.util.Log.w("TensorFold", "thinking safety limit reached at about "
                                         + thoughtTokens + " estimated thought tokens");
                                 EngineBridge.stop();
@@ -4803,12 +4822,13 @@ public final class ChatActivity extends Activity implements FaceStage {
                     pacedDone = true;
 
                     if (coder) {
-                        showThought(reply, loopCut[0] ? reply.loopStats : Thoughts.reasoning(answer.toString()), false);
+                        showThought(reply, loopCut[0] ? reply.stoppedThought : Thoughts.reasoning(answer.toString()), false);
                         reply.body.setVisibility(View.VISIBLE);
                     }
                     String spoken = (coder || qwenFrames) ? Thoughts.answerContent(answer.toString())
                             : mayThink ? Thoughts.flow(answer.toString(), true) : answer.toString();
                     boolean followUp = false;
+                    boolean retryInSameBubble = false;
                     final java.util.List<AgentTools.Call> webCalls = new java.util.ArrayList<>();
                     final java.util.List<AgentTools.Call> phoneCalls = new java.util.ArrayList<>();
                     final String webKey = WebSearch.key(this);
@@ -5104,7 +5124,11 @@ public final class ChatActivity extends Activity implements FaceStage {
                             if (coder && reply.thought != null) {
                                 saved.put("thought_started_at", reply.thoughtStartedAt)
                                         .put("thought_duration_ms", reply.thoughtDurationMs);
-                                if (loopCut[0]) saved.put("loop_stats", reply.loopStats).put("loop_excerpt", reply.loopExcerpt);
+                                if (reply.loopStats != null) {
+                                    saved.put("loop_stats", reply.loopStats)
+                                            .put("loop_thought", reply.stoppedThought == null ? "" : reply.stoppedThought);
+                                    if (reply.loopExcerpt != null) saved.put("loop_excerpt", reply.loopExcerpt);
+                                }
                             }
                             if (assistantMessage != null && assistantMessage.has("reasoning_content"))
                                 ChatDetails.link(saved, assistantMessage);
@@ -5115,18 +5139,21 @@ public final class ChatActivity extends Activity implements FaceStage {
                             if (turnDrawRaw != null)
                                 saved.put("raw", turnDrawRaw.length() > 6000 ? turnDrawRaw.substring(0, 6000) : turnDrawRaw);
                             turnDrawRaw = null;
-                            bubbles.put(saved);
-                            if (loopCut[0] && coder && reply.options.continueAfterLoop && !retryWithoutThinking) {
+                            boolean recoverLoop = loopCut[0] && coder && reply.options.continueAfterLoop && !retryWithoutThinking;
+                            if (!recoverLoop) bubbles.put(saved);
+                            if (recoverLoop) {
                                 String recovery = "Thinking is disabled for this recovery turn. Answer the original "
                                         + "request directly. Do not write analysis, planning, or another thought trace. "
                                         + "Do not repeat the stopped reasoning. If a tool is needed, make that tool call "
                                         + "now; otherwise give the requested answer concisely.";
                                 retryWithoutThinking = true;
                                 recoveryInstruction = recovery;
-                                bubbles.put(new JSONObject().put("role", "user").put("text", thoughtCapCut[0]
-                                        ? "Continuing with thinking off after the safety limit…"
-                                        : "Continuing with thinking off after repeated thinking…"));
+                                reply.recoveringAfterLoop = true;
+                                reply.recoveryBaseDurationMs = reply.thoughtDurationMs;
+                                reply.body.setVisibility(View.VISIBLE);
+                                reply.body.setText("Recovering with thinking off…");
                                 followUp = true;
+                                retryInSameBubble = true;
                             }
                         } catch (JSONException ignored) {
                         }
@@ -5216,7 +5243,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     }
                     busy = false;
                     if (followUp && epoch == turn) {
-                        generate(addAssistantBubble(), depth + 1, true);
+                        generate(retryInSameBubble ? reply : addAssistantBubble(), depth + 1, true);
                         return;
                     }
                     if (epoch == turn) saveChat();

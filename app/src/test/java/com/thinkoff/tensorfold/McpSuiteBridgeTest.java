@@ -31,6 +31,22 @@ public class McpSuiteBridgeTest {
                 "{\"name\":\"yhuangsh/adbmcp\"}")).getJSONArray("tools").length());
         Assert.assertEquals(1, new JSONObject(McpSuiteBridge.listTools(new android.app.Application(),
                 "{\"name\":\"adbmcp__\"}")).getJSONArray("tools").length());
+        for (String providerPattern : new String[]{"adbmcp", "adbmcp__", "adbmcp__*", "adbmcp*"}) {
+            Assert.assertEquals("list_tools provider alias: " + providerPattern, 1,
+                    new JSONObject(McpSuiteBridge.listTools(new android.app.Application(),
+                            new JSONObject().put("name", providerPattern).toString()))
+                            .getJSONArray("tools").length());
+            Assert.assertEquals("list_servers provider alias: " + providerPattern, 1,
+                    new JSONObject(McpSuiteBridge.listServers(new android.app.Application(),
+                            new JSONObject().put("name", providerPattern).toString()))
+                            .getJSONArray("servers").length());
+        }
+        for (String toolPattern : new String[]{"list_devices", "*list_devices", "__list_devices", "*__list_devices"}) {
+            JSONObject found = new JSONObject(McpSuiteBridge.searchTools(new android.app.Application(),
+                    new JSONObject().put("name", toolPattern).toString()));
+            Assert.assertTrue("search_tools name alias: " + toolPattern,
+                    found.getJSONArray("tools").toString().contains("adbmcp__list_devices"));
+        }
         String searched = McpSuiteBridge.searchTools(new android.app.Application(),
             "{\"name\":\"*devices\",\"description\":\"d for list*\"}");
         Assert.assertTrue(searched.contains("adbmcp__list_devices"));

@@ -13,7 +13,7 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 
 ### Code with Qwen4
 
-- **Reasoning effort** sits beside Send. Select Off, Low, High or XHigh for Qwen4. The app remembers separate choices for each model and mode. [See defaults and small-model support](s26/BETA35.md#reasoning-controls).
+- **Reasoning effort** sits in the status row above the composer. Select Off, Low, High or XHigh for Qwen4. The app remembers separate choices for each model and mode. [See defaults and small-model support](s26/BETA35.md#reasoning-controls).
 - **Prompt templates** let you choose separate defaults for Chat and Coder. Long-press **+ New** to edit instructions for one chat or save a named template. Tap **System prompt** under the model name to inspect the instructions.
 - **Raw tool output** shows the full call name, compact JSON arguments and original stored result. Choose **Settings → Chat & coding options → Tool display → Raw**. Expand or collapse calls independently.
 - **Coder mode** defaults to High and uses a shorter default coding prompt. Your custom instructions take precedence. Changing modes starts a new chat. A coding request can use up to 12 MCP calls by default, adjustable from 2 to 16.
@@ -36,7 +36,7 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 <details>
 <summary>How Qwen4 discovers and calls MCP tools</summary>
 
-- **On-demand discovery** starts with a provider table and three functions. `list_servers` shows providers and observed counts. `list_tools` lists available tools for one provider or all of them. `search_tools` filters names and descriptions with case-insensitive patterns. Large results become a compact name index for the model.
+- **On-demand discovery** starts with a provider table and three functions. `list_servers` shows providers and observed counts. `list_tools` lists available tools for one provider or all of them. `search_tools` filters names and descriptions with case-insensitive patterns; `foo`, `*foo`, `__foo` and `*__foo` can all find tool `foo`. Large results become a compact name index for the model.
 - **Tool names.** Use the qualified name, such as `adbmcp__list_devices`. Its unqualified name, `list_devices`, works only when unique across available tools. Look up the arguments with `search_tools` and `{"name":"adbmcp__list_devices"}`.
 - **Visibility.** Disabled or fully denied providers remain visible in `list_servers`. Their tools are excluded from listings and searches.
 

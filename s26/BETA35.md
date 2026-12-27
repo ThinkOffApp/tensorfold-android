@@ -15,7 +15,7 @@ adb install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 
 ## Reasoning controls
 
-Tap the word beside **Send** to change reasoning for the next message. Choices persist separately by model and mode. Opening the menu or choosing the current value leaves the request and saved preferences unchanged.
+Tap the effort level in the status row above the composer to change reasoning for the next message. Choices persist separately by model and mode. Opening the menu or choosing the current value leaves the request and saved preferences unchanged.
 
 | Model | App default | Template options |
 |---|---|---|
@@ -23,7 +23,7 @@ Tap the word beside **Send** to change reasoning for the next message. Choices p
 | LFM3-1.7B | Off | Off, On |
 | MiniCPM5-2B and MiniCPM5-15B | Off | Off, On |
 
-The thinking safety limit is a separate stop condition. **Inkling 2 Mini is untested.** Its composer has no reasoning control and the app keeps the existing engine behavior.
+The thinking safety limit is a separate stop condition. **Inkling 2 Mini is untested.** Its status row has no reasoning control and the app keeps the existing engine behavior.
 
 ## Prompts and tool output
 

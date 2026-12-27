@@ -9,10 +9,17 @@ final class McpSuiteBridge {
     private McpSuiteBridge() {}
 
     static String listServers(Context ctx) throws Exception {
+        return listServers(ctx, "{}");
+    }
+
+    static String listServers(Context ctx, String argsJson) throws Exception {
+        JSONObject args = argsJson == null || argsJson.isEmpty() ? new JSONObject() : new JSONObject(argsJson);
+        String filter = args.optString("name", "").trim();
         McpSettings.Selected s = refreshSelected(ctx);
         JSONObject result = new JSONObject();
         JSONArray servers = new JSONArray();
         for (McpSettings.ProviderInfo provider : s.providers) {
+            if (!filter.isEmpty() && !matchesProviderName(filter, provider.namespace, provider.name)) continue;
             servers.put(new JSONObject().put("name", provider.name)
                     .put("namespace_prefix", provider.namespace + "__")
                     .put("description", provider.description)
@@ -30,7 +37,7 @@ final class McpSuiteBridge {
         JSONObject result = new JSONObject();
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
-            if (!filter.isEmpty() && !matchesProviderName(filter, b)) continue;
+            if (!filter.isEmpty() && !matchesProviderName(filter, b.serverName, b.projectName)) continue;
             tools.put(toolJson(s, b));
         }
         result.put("tools", tools);
@@ -41,6 +48,7 @@ final class McpSuiteBridge {
         JSONObject args = argsJson == null || argsJson.isEmpty() ? new JSONObject() : new JSONObject(argsJson);
         String name = args.optString("name", "").trim();
         String description = args.optString("description", "").trim();
+        name = normalizeToolPattern(name);
         McpSettings.Selected s = refreshSelected(ctx);
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
@@ -65,10 +73,15 @@ final class McpSuiteBridge {
         return tool;
     }
 
-    private static boolean matchesProviderName(String filter, McpSettings.Binding b) {
-        String value = filter.trim();
-        if (value.endsWith("__")) value = value.substring(0, value.length() - 2);
-        return value.equalsIgnoreCase(b.serverName) || value.equalsIgnoreCase(b.projectName);
+    private static boolean matchesProviderName(String filter, String namespace, String providerName) {
+        String pattern = normalizeToolPattern(filter);
+        return glob(pattern, namespace) || glob(pattern, namespace + "__") || glob(pattern, providerName);
+    }
+
+    private static String normalizeToolPattern(String pattern) {
+        String value = pattern == null ? "" : pattern.trim();
+        // A suffix-only qualified search such as "__read_file" means any provider's read_file.
+        return value.startsWith("__") ? "*" + value : value;
     }
 
     private static boolean glob(String pattern, String value) {

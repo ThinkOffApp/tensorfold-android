@@ -43,7 +43,10 @@ _TOOLS = (
                     "type": "boolean",
                     "description": "false does not collect output and returns once the command is started",
                 },
-                "workdir": {"type": "string"},
+                "workdir": {
+                    "type": "string",
+                    "description": "Optional current working directory for this command in NewTermux, such as ~/projects/demo or an absolute path. It applies to this command only; when omitted, NewTermux chooses its default directory.",
+                },
                 "stdin": {"type": "string"},
                 "timeout_ms": {"type": "integer"},
             },

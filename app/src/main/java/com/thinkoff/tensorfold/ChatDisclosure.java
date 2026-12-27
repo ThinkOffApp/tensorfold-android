@@ -264,17 +264,20 @@ final class ChatDisclosure {
         }
     }
 
-    void loop(String summary, String excerpt) {
+    void loop(String summary, String fullTrace, String excerpt) {
         setChip("💭", expanded);
         setWorking(false);
         boolean repeatedLoop = summary != null && summary.toLowerCase(java.util.Locale.ROOT).contains("repeat");
-        String repeated = thoughtText + "\n\n" + summary + "\n\n"
-                + (repeatedLoop ? "Repeated sequence\n" : "Stopped excerpt\n")
-                + (excerpt == null ? "(not saved)" : excerpt);
+        StringBuilder detail = new StringBuilder();
+        if (fullTrace != null && !fullTrace.isEmpty()) detail.append("Stopped reasoning\n").append(fullTrace).append("\n\n");
+        if (summary != null && !summary.isEmpty()) detail.append(summary);
+        if (excerpt != null && !excerpt.isEmpty()) detail.append("\n\n")
+                .append(repeatedLoop ? "Repeated sequence\n" : "Stopped excerpt\n").append(excerpt);
+        String repeated = detail.toString();
         setPreview("Thinking stopped · " + summary, false);
         content = () -> repeated;
         if (expanded) {
-            body.setText(repeated);
+            body.setText(styledThought(repeated));
             content = null;
         }
     }

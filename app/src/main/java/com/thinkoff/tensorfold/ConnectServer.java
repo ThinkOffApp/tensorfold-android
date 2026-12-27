@@ -285,7 +285,8 @@ final class ConnectServer {
             out.write(ConnectHttp.error(400,"invalid_request_error","reasoning_effort requires Qwen4."));
             return;
         }
-        boolean buffered=rpc.tools.length()>0;
+        boolean mayThink=qwen && (rpc.effort == null ? thinking : !"off".equals(rpc.effort));
+        boolean buffered=rpc.tools.length()>0 || mayThink;
         int room=EngineSetup.promptBudget(app,maxTokens);
         if((buffered || rpc.history) && !qwen){
             out.write(ConnectHttp.error(400,"invalid_request_error","Function tools require Qwen4 and a tool list that fits the context."));
@@ -294,13 +295,16 @@ final class ConnectServer {
         JSONArray sent;
         try {
             sent = rpc.request(room, thinking);
-            if (qwen) sent = ChatContext.withBudget(sent, room);
+            if (qwen) sent = ChatContext.withBudget(ChatContext.withThinking(sent, mayThink), room);
         }
         catch(Exception invalid){out.write(ConnectHttp.error(400,"invalid_request_error","No room for tools."));return;}
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         StringBuilder text = new StringBuilder();
         int[] pieces = {0};
+        int[] totalPieces = {0};
         int[] remainingTokens = {maxTokens};
+        boolean[] retriedWithoutThinking = {false};
+        ConnectThinkingGuard[] thoughtGuard = {new ConnectThinkingGuard(ChatOptions.read(EngineSetup.prefs(app)))};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
@@ -317,6 +321,11 @@ final class ConnectServer {
             text.setLength(0);
             text.append(full);
             if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
+            totalPieces[0]++;
+            if (qwen && thoughtGuard[0].observe(full, pieces[0])) {
+                EngineBridge.stop();
+                return;
+            }
             if (stream && !buffered) {
                 String piece = reply.delta(full, false);
                 if (piece == null) return;
@@ -332,7 +341,8 @@ final class ConnectServer {
             }
         };
         try {
-            int policy=qwen && EngineSetup.prefs(app).getBoolean(CalloTurn.PREF,true)?rpc.policy():CalloTurn.MAIN;
+            int policy=qwen && mayThink ? CalloTurn.MAIN
+                    : qwen && EngineSetup.prefs(app).getBoolean(CalloTurn.PREF,true) ? rpc.policy() : CalloTurn.MAIN;
             Runnable setup=()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),remainingTokens[0]);
             if(policy!=CalloTurn.MAIN){
                 CalloTurn t=new CalloTurn(app,replyTokens,(input,capture)->{
@@ -348,9 +358,31 @@ final class ConnectServer {
                     int remaining = 4;
                     while (true) {
                         text.setLength(0);pieces[0]=0;firstPieceNs[0]=0;
+                        thoughtGuard[0] = new ConnectThinkingGuard(ChatOptions.read(EngineSetup.prefs(app)));
                         ran = generate(model, sent.toString(), setup, sink, buffered ? events : null, gone);
                         if (!ran || gone.get()) break;
                         remainingTokens[0] -= pieces[0];
+                        if (thoughtGuard[0].cut) {
+                            if (!retriedWithoutThinking[0] && thoughtGuard[0].options.continueAfterLoop
+                                    && remainingTokens[0] > 0) {
+                                retriedWithoutThinking[0] = true;
+                                String stoppedWhy = thoughtGuard[0].limit
+                                        ? "reasoning reached a safety limit" : "reasoning entered a repetition loop";
+                                rpc.messages.put(ChatContext.continuation("The previous response was stopped because its "
+                                        + stoppedWhy + ". Continue the original request now with "
+                                        + "thinking disabled. Do not repeat or discuss the stopped reasoning. "
+                                        + "If a tool is needed, make that tool call now. Otherwise give the requested answer."));
+                                sent = ChatContext.withBudget(ChatContext.withThinking(rpc.request(room, false), false), room);
+                                continue;
+                            }
+                            String stoppedWhy = thoughtGuard[0].limit ? "Thinking reached its safety limit"
+                                    : "Thinking repeated the same passage";
+                            failed = remainingTokens[0] <= 0
+                                    ? stoppedWhy + "; no completion tokens remain for recovery."
+                                    : stoppedWhy + "; the thinking-off recovery did not complete.";
+                            ran = false;
+                            break;
+                        }
                         if (remainingTokens[0] <= 0) break;
                         JSONArray generated=rpc.calls(text.toString(),false);
                         String visible = Thoughts.answerContent(text.toString());
@@ -400,10 +432,11 @@ final class ConnectServer {
             else out.write(ConnectHttp.error(400, "invalid_request_error", overflow.getMessage()));
             return;
         } catch (Exception | LinkageError e) {
-            // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
+            // Keep protocol failures actionable for the authenticated caller. Native failures retain the
+            // existing stable message because their details are device-specific and often not recoverable.
             ran = false;
             Log.w(TAG, "engine: " + e.getClass().getSimpleName());
-            failed = "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
+            failed = toolFailureMessage(e);
         }
         if (gone.get()) return;
         if (!ran) {
@@ -439,10 +472,19 @@ final class ConnectServer {
         } else {
             String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
                     + "\",\"choices\":[{\"index\":0,\"message\":" + message
-                    + ",\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
+                    + ",\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + totalPieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
         }
         Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
+    }
+
+    static String toolFailureMessage(Throwable failure) {
+        if (failure instanceof IllegalArgumentException || failure instanceof org.json.JSONException) {
+            String detail = failure.getMessage();
+            return "Tool request failed: " + (detail == null || detail.trim().isEmpty()
+                    ? "the generated tool call was invalid." : detail);
+        }
+        return "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
     }
 
     private String chunk(String id, long created, String delta, String finish) {

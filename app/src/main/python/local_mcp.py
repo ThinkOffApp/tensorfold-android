@@ -34,15 +34,22 @@ _TOOLS = (
     },
     {
         "name": "list_servers",
-        "description": "List registered MCP providers with names, namespace prefixes, descriptions, enabled status, and distinct tool-name counts observed so far; a null count means no tool list has been recorded",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "List registered MCP providers with names, namespace prefixes, descriptions, enabled status, and distinct tool-name counts observed so far; a null count means no tool list has been recorded. Optional name filters providers with a case-insensitive exact name or glob.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Optional provider Name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. For example, zword, zword__, zword__* and zword* select the same provider."}
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "list_tools",
-        "description": "List currently available MCP tools. Optional name is an exact provider Name (such as yhuangsh/adbmcp) or namespace prefix (such as adbmcp or adbmcp__). Omit name to list tools from all providers.",
+        "description": "List currently available MCP tools. Optional name filters by provider Name or namespace prefix using a case-insensitive exact name or glob. Omit name to list tools from all providers.",
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "Optional exact provider Name or namespace prefix, with or without its trailing double underscore"}},
+            "properties": {"name": {"type": "string", "description": "Optional provider Name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. For example, zword, zword__, zword__* and zword* select the same provider."}},
+            "additionalProperties": False,
         },
     },
     {
@@ -51,9 +58,10 @@ _TOOLS = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Tool name, provider name or namespace. Use * for any text and ? for one character. Case is ignored."},
-                "description": {"type": "string", "description": "Optional filter on the tool's published description, like *weather*. Omit for a name lookup."}
+                "name": {"type": "string", "description": "Optional tool name, provider Name or namespace. Case-insensitive; * matches any text and ? matches one character. A leading __ is treated as *__. Examples: foo or *__foo."},
+                "description": {"type": "string", "description": "Optional glob for the tool's published description, for example *weather*. If name and description are both supplied, both must match."}
             },
+            "additionalProperties": False,
         },
     },
 )

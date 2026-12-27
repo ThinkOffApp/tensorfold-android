@@ -126,7 +126,7 @@ public class McpSettingsTest {
         Assert.assertTrue(p.contains("`<namespace>__<tool>`"));
         Assert.assertTrue(p.contains("globally unique among available tools"));
         Assert.assertTrue(p.contains("with just `name`"));
-        Assert.assertTrue(p.contains("provider Name or Namespace prefix"));
+        Assert.assertTrue(p.contains("provider Name or namespace"));
         Assert.assertTrue(p.contains("Include every required argument"));
         Assert.assertTrue(p.contains("You may perform tool re-discovery on demand."));
         Assert.assertFalse(p.contains(".py"));

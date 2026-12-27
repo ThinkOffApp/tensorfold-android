@@ -14,10 +14,12 @@ public final class ChatContextRequestTest {
                 .put(new JSONObject().put("role", "user").put("content", "Write a function."));
 
         JSONArray thinkingRequest = ChatContext.request(history, null, true);
+        thinkingRequest.getJSONObject(0).put("lab_reasoning_effort", "high");
         JSONArray recoveryRequest = ChatContext.withThinking(thinkingRequest, false);
 
         assertTrue(thinkingRequest.getJSONObject(0).getBoolean("enable_thinking"));
         assertFalse(recoveryRequest.getJSONObject(0).getBoolean("enable_thinking"));
+        assertFalse(recoveryRequest.getJSONObject(0).has("lab_reasoning_effort"));
         assertFalse(history.getJSONObject(0).has("enable_thinking"));
         assertFalse(thinkingRequest == recoveryRequest);
     }
