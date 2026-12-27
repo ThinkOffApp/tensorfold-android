@@ -1,0 +1,236 @@
+package com.thinkoff.tensorfold;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import static org.junit.Assume.assumeTrue;
+
+import android.app.Instrumentation;
+import android.app.KeyguardManager;
+import android.os.Bundle;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.Until;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.w3c.dom.Element;
+
+import java.util.List;
+import java.util.Locale;
+
+/** End-to-end chat tests driven and observed only through Android intents and accessibility nodes. */
+@RunWith(AndroidJUnit4.class)
+public final class ChatAccessibilityTest {
+    private static final String APP = "com.thinkoff.tensorfold.lab";
+    private static final String ACTIVITY = "com.thinkoff.tensorfold.ChatActivity";
+    private static final String EXTRA_DO_SUBMIT = "com.thinkoff.tensorfold.extra.DO_SUBMIT";
+
+    private UiDevice device;
+    private Instrumentation instrumentation;
+    private Bundle args;
+
+    @Before public void launchChat() throws Exception {
+        instrumentation = InstrumentationRegistry.getInstrumentation();
+        device = UiDevice.getInstance(instrumentation);
+        args = InstrumentationRegistry.getArguments();
+        device.executeShellCommand("wm dismiss-keyguard");
+        device.wakeUp();
+        device.executeShellCommand("am start -n " + APP + "/" + ACTIVITY);
+        KeyguardManager keyguard = instrumentation.getTargetContext().getSystemService(KeyguardManager.class);
+        assertTrue("Unlock the phone before running accessibility tests; keyguard is locked",
+                keyguard == null || !keyguard.isKeyguardLocked());
+        long launchDeadline = android.os.SystemClock.elapsedRealtime() + 10_000;
+        while (android.os.SystemClock.elapsedRealtime() < launchDeadline
+                && !APP.equals(device.getCurrentPackageName())) Thread.sleep(250);
+        assertEquals("Unlock the phone before running accessibility tests; current foreground package is "
+                + device.getCurrentPackageName(), APP, device.getCurrentPackageName());
+        // Fresh installs may show the optional first-run sheet; dismiss it through its accessible Skip action.
+        for (int i = 0; i < 4; i++) {
+            UiObject2 skip = device.wait(Until.findObject(By.text("Skip")), 1_000);
+            if (skip == null) break;
+            skip.click();
+        }
+        boolean ready = device.wait(Until.hasObject(By.descStartsWith("Model:")), 30_000);
+        assertTrue("Chat did not expose its model selector\n" + snapshot().describe(), ready);
+    }
+
+    @Test public void primaryChatControlsAreExposedByAccessibility() throws Exception {
+        AccessibilitySnapshot snapshot = snapshot();
+        assertNotNull("Model selector must have a semantic name\n" + snapshot.describe(),
+                device.findObject(By.descStartsWith("Model:")));
+        assertNotNull("Rooms navigation must be accessible\n" + snapshot.describe(),
+                device.findObject(By.desc("Rooms")));
+        assertNotNull("New chat must be accessible\n" + snapshot.describe(),
+                device.findObject(By.desc("New chat")));
+        assertNotNull("Composer must expose its model-specific hint\n" + snapshot.describe(),
+                device.findObject(By.clazz("android.widget.EditText").textStartsWith("Message ")));
+        assertTrue("Status row must expose its meaning in the accessibility tree\n" + snapshot.describe(),
+                snapshot.withDescriptionPrefix("Generation status:").size() > 0);
+        assertTrue("Every visible clickable control must expose text, a content description, a hint, or a named child: "
+                        + snapshot.unnamedClickableNodes() + "\n" + snapshot.describe(),
+                snapshot.unnamedClickableNodes().isEmpty());
+    }
+
+    @Test public void promptAndReasoningMenusOpenWithoutChangingTheChat() {
+        UiObject2 prompt = device.findObject(By.desc("View system prompt"));
+        assertNotNull(prompt);
+        prompt.click();
+        assertTrue(device.wait(Until.hasObject(By.text("New from template")), 5000));
+        device.pressBack();
+        UiObject2 effort = device.wait(Until.findObject(By.descStartsWith("Reasoning effort,")), 3000);
+        if (effort == null) {
+            assertNotNull(device.findObject(By.descStartsWith("Model: Inkling")));
+            return;
+        }
+        String before = effort.getContentDescription();
+        effort.click();
+        assertTrue(device.wait(Until.hasObject(By.text("Off")), 3000));
+        device.pressBack();
+        assertTrue(device.wait(Until.hasObject(By.desc(before)), 3000));
+    }
+
+    @Test public void smallModelPickerExposesSelectableModelCards() throws Exception {
+        UiObject2 selector = device.findObject(By.descStartsWith("Model:"));
+        assertNotNull("Model selector is required before opening the picker", selector);
+        selector.click();
+        assertTrue("LFM3 card is missing or unnamed\n" + snapshot().describe(),
+                device.wait(Until.hasObject(By.descStartsWith("LFM3-1.7B")), 10_000));
+        assertTrue("MiniCPM5-2B card is missing or unnamed\n" + snapshot().describe(),
+                device.hasObject(By.descStartsWith("MiniCPM5-2B")));
+        AccessibilitySnapshot picker = snapshot();
+        assertTrue("Every model card must expose its selected/download state\n" + picker.describe(),
+                picker.withDescriptionPrefix("LFM3-1.7B,").size() == 1
+                        && picker.withDescriptionPrefix("MiniCPM5-2B,").size() == 1);
+        UiObject2 close = device.findObject(By.text("Close"));
+        assertNotNull("Model picker needs an accessible close action\n" + picker.describe(), close);
+        close.click();
+    }
+
+    @Test public void mcpServerSettingsCanBeOpenedAndClosedAccessibly() throws Exception {
+        UiObject2 settings = device.findObject(By.text("···"));
+        assertNotNull("Settings button is missing from the accessibility tree\n" + snapshot().describe(), settings);
+        settings.click();
+        assertTrue("Settings sheet did not open\n" + snapshot().describe(),
+                device.wait(Until.hasObject(By.text("MCP servers")), 10_000));
+        UiObject2 manage = device.findObject(By.text("Manage"));
+        assertNotNull("MCP servers row has no accessible Manage action\n" + snapshot().describe(), manage);
+        manage.click();
+        assertTrue("MCP server dialog did not open\n" + snapshot().describe(),
+                device.wait(Until.hasObject(By.text("Baseline providers: register or unregister…")), 10_000));
+        UiObject2 close = device.wait(Until.findObject(By.res("android", "button2")), 5000);
+        assertNotNull("MCP server dialog has no accessible close action\n" + snapshot().describe(), close);
+        close.click();
+        UiObject2 cancel = device.wait(Until.findObject(By.text("Cancel")), 5000);
+        assertNotNull("Expected Settings after closing MCP servers", cancel);
+        cancel.click();
+        assertTrue(device.wait(Until.hasObject(By.descStartsWith("Model:")), 5000));
+    }
+
+    @Test public void submittedPromptProducesAnAccessibleAssistantReply() throws Exception {
+        String model = args.getString("model", "");
+        assumeTrue("Pass -e model <installed-model-label> to run the inference check", !model.isEmpty());
+        String prompt = args.getString("prompt", "Reply with exactly the word orange.");
+        String expected = args.getString("expected", "orange");
+        long timeoutSeconds = timeoutSeconds();
+        requireReadyModel(model);
+        int previousReplies = device.findObjects(By.descStartsWith("Assistant message from ")).size();
+
+        String sendCommand = "am start -n " + APP + "/" + ACTIVITY
+                + " -a android.intent.action.SEND -t text/plain"
+                + " --es android.intent.extra.TEXT " + shellQuote(prompt)
+                + " --ez " + EXTRA_DO_SUBMIT + " true";
+        device.executeShellCommand(sendCommand);
+
+        long deadline = android.os.SystemClock.elapsedRealtime() + timeoutSeconds * 1000;
+        String finishedText = "";
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            List<UiObject2> replies = device.findObjects(By.descStartsWith("Assistant message from "));
+            if (replies.size() > previousReplies && !device.hasObject(By.desc("Stop generation"))) {
+                UiObject2 candidate = replies.get(replies.size() - 1);
+                String candidateText = accessibleText(candidate);
+                if (!candidateText.contains("Loading model") && !candidateText.contains("Thinking…")
+                        && !candidateText.contains("Retrying without thinking")) {
+                    finishedText = candidateText;
+                    if (candidateText.trim().length() > 0) break;
+                }
+            }
+            if (device.hasObject(By.textContains("GPU not supported yet")) || device.hasObject(By.text("Try anyway"))) {
+                fail("Device exposed a GPU compatibility stop; no override was selected.\n" + snapshot().describe());
+            }
+            Thread.sleep(1_000);
+        }
+
+        AccessibilitySnapshot end = snapshot();
+        String normalized = finishedText.toLowerCase(Locale.ROOT);
+        assertTrue("No new assistant message appeared within " + timeoutSeconds + " seconds\n" + end.describe(),
+                end.withDescriptionPrefix("Assistant message from ").size() > previousReplies);
+        assertFalse("Assistant bubble remained at a thinking/loading state: " + finishedText,
+                normalized.contains("thinking…") || normalized.contains("loading model"));
+        assertFalse("The model produced an empty/failed answer: " + finishedText,
+                normalized.contains("no answer after thinking") || normalized.trim().isEmpty());
+        assertTrue("Expected accessible reply containing '" + expected + "', got: " + finishedText
+                        + "\n" + end.describe(),
+                normalized.contains(expected.toLowerCase(Locale.ROOT)));
+    }
+
+    @Test public void selectedSmallModelIsInstalledAndReadyForInference() throws Exception {
+        String model = args.getString("model", "");
+        assumeTrue("Pass -e model <installed-model-label> to check small-model readiness", !model.isEmpty());
+        requireReadyModel(model);
+    }
+
+    private long timeoutSeconds() {
+        return Long.parseLong(args.getString("timeoutSeconds", "300"));
+    }
+
+    private void requireReadyModel(String model) throws Exception {
+        AccessibilitySnapshot current = snapshot();
+        Element selector = current.withDescriptionPrefix("Model:").stream().findFirst().orElse(null);
+        assertNotNull("Selected model must be visible\n" + current.describe(), selector);
+        assertTrue("Expected model " + model + " but saw " + selector.getAttribute("content-desc")
+                        + "\n" + current.describe(), selector.getAttribute("content-desc").contains(model));
+        assertFalse("Selected model " + model + " is not installed on this phone\n" + current.describe(),
+                device.hasObject(By.text("Model not downloaded yet")));
+        waitForIdle(timeoutSeconds());
+        assertFalse("Model did not become ready for inference\n" + snapshot().describe(),
+                device.hasObject(By.text("Model not downloaded yet")));
+    }
+
+    private AccessibilitySnapshot snapshot() throws Exception {
+        return AccessibilitySnapshot.capture(instrumentation.getUiAutomation());
+    }
+
+    private void waitForIdle(long timeoutSeconds) throws Exception {
+        long deadline = android.os.SystemClock.elapsedRealtime() + timeoutSeconds * 1000;
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            UiObject2 status = device.findObject(By.descStartsWith("Generation status:"));
+            if (device.hasObject(By.textContains("GPU not supported yet"))) {
+                fail("GPU self-check failed for this model");
+            }
+            if (status != null && (status.getContentDescription().startsWith("Generation status: Ready")
+                    || status.getContentDescription().contains(" tokens · "))) return;
+            Thread.sleep(1_000);
+        }
+        fail("Chat never returned to Ready before the test prompt.\n" + snapshot().describe());
+    }
+
+    private static String accessibleText(UiObject2 node) {
+        StringBuilder result = new StringBuilder();
+        String text = node.getText();
+        if (text != null && !text.isEmpty()) result.append(text).append(' ');
+        for (UiObject2 child : node.getChildren()) result.append(accessibleText(child)).append(' ');
+        return result.toString();
+    }
+
+    private static String shellQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
+    }
+}

@@ -229,21 +229,34 @@ final class ChatDisclosure {
         return started + elapsed;
     }
 
-    void tool(ChatDetails details, boolean open) {
-        isTool = true;
-        setChip("🔧", expanded);
-        body.setTypeface(Typeface.MONOSPACE);
-        String status = "Pending".equals(details.result) ? " · running"
-                : details.result == null || details.result.isEmpty() ? " · done" : " · done";
-        setPreview(details.label() + status, false);
-        content = () -> details.label() + "\n\nArguments\n" + ChatDetails.pretty(details.arguments.toString())
-                + "\n\nResult\n" + (details.result == null || details.result.isEmpty()
-                        ? "(empty)" : ChatDetails.pretty(details.result));
-        setWorking("Pending".equals(details.result));
+    private ChatDetails toolDetails;
+    private boolean raw;
+
+    void setRaw(boolean value) {
+        if (toolDetails == null || value == raw) return;
+        raw = value;
+        renderTool();
+    }
+
+    private void renderTool() {
+        body.setTextIsSelectable(raw);
+        content = () -> toolDetails.display(raw);
         if (expanded) {
             body.setText(content.get());
             content = null;
         }
+    }
+
+    void tool(ChatDetails details, boolean open, boolean rawTools) {
+        isTool = true;
+        setChip("🔧", expanded);
+        body.setTypeface(Typeface.MONOSPACE);
+        toolDetails = details;
+        raw = rawTools;
+        boolean pending = "Pending".equals(details.result);
+        setPreview(details.label() + (pending ? " · running" : " · done"), false);
+        renderTool();
+        setWorking(pending);
         initialize(open);
         if (expanded && content != null) {
             body.setText(content.get());

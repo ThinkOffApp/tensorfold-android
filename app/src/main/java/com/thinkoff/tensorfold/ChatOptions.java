@@ -50,7 +50,7 @@ final class ChatOptions {
     enum Style { LIVE, SMOOTH, PHOSPHOR }
 
     int context = EngineSetup.MAX_CTX, input, reply, calls = McpToolChain.CODER_LIMIT;
-    boolean expandTools, continueAfterLoop = true;
+    boolean rawTools, expandTools, continueAfterLoop = true;
     ThinkingDisplay thinkingDisplay = ThinkingDisplay.COLLAPSED;
     int thinkingLimit = 8*K;
     Style style = Style.PHOSPHOR;
@@ -61,6 +61,7 @@ final class ChatOptions {
         o.input = valid(INPUTS, p.getInt("coder_input", 0), 0);
         o.reply = valid(REPLIES, p.getInt("coder_reply", 0), 0);
         o.calls = valid(CALLS, p.getInt("coder_calls", o.calls), o.calls);
+        o.rawTools = p.getBoolean("raw_tools", false);
         o.expandTools = p.getBoolean("expand_tool_calls", false);
         String thinking = p.getString("thinking_display", "");
         if (!thinking.isEmpty()) {
@@ -85,7 +86,7 @@ final class ChatOptions {
         return e.putInt("coder_context", context).putInt("coder_input", input)
                 .putInt("repeat_pattern", pattern).putString("repeat_guard", guard.name())
                 .putInt("coder_reply", reply).putInt("coder_calls", calls)
-                .putBoolean("expand_tool_calls", expandTools).putString("thinking_display", thinkingDisplay.name())
+                .putBoolean("raw_tools", rawTools).putBoolean("expand_tool_calls", expandTools).putString("thinking_display", thinkingDisplay.name())
                 .putInt("thinking_limit", thinkingLimit).remove("keep_thinking")
                 .putBoolean("continue_after_thought_loop", continueAfterLoop)
                 .putString("stream_style", style.name());

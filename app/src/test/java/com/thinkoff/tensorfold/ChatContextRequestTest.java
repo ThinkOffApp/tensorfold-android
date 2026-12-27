@@ -21,4 +21,21 @@ public final class ChatContextRequestTest {
         assertFalse(history.getJSONObject(0).has("enable_thinking"));
         assertFalse(thinkingRequest == recoveryRequest);
     }
+
+    @Test public void defaultsAndRecoveryPreserveTheOriginalRequest() throws Exception {
+        JSONArray history = new JSONArray().put(new JSONObject().put("role", "user").put("content", "Hi"));
+        JSONArray tools = new JSONArray().put("example");
+        for (String level : new String[]{"Off", "High", "On"}) {
+            org.junit.Assert.assertEquals(ChatContext.request(history, tools, !level.equals("Off")).toString(),
+                    ChatContext.request(history, tools, level).toString());
+        }
+        for (String level : new String[]{"Low", "XHigh"}) {
+            JSONArray request = ChatContext.request(history, tools, level);
+            JSONObject first = request.getJSONObject(0);
+            assertTrue(first.getBoolean("enable_thinking"));
+            org.junit.Assert.assertEquals(level.toLowerCase(java.util.Locale.ROOT), first.getString("lab_reasoning_effort"));
+            assertFalse(ChatContext.withThinking(request, false).getJSONObject(0).has("lab_reasoning_effort"));
+            assertFalse(history.getJSONObject(0).has("lab_reasoning_effort"));
+        }
+    }
 }

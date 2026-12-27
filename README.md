@@ -4,18 +4,21 @@
 
 Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone. Give Qwen4 access to NewTermux to edit files and run tests, or connect a coding client that supplies its own tools. You can inspect each tool call, follow Qwen4’s thinking and move a saved chat to another installation.
 
-[Build the lab APK](s26/README.md#build-from-this-fork) · [Beta 35 setup](s26/BETA35.md) · [Local MCP guide](docs/local-dev-mcp.md) · [S26+ results](#performance-figures) · [Upstream README](#upstream-localfrontier)
+[Download Beta 35 and SHA-256](https://github.com/brianreborn/tensorfold-android/releases/tag/s26-beta35) · [Build the lab APK](s26/README.md#build-from-this-fork) · [Beta 35 setup](s26/BETA35.md) · [Local MCP guide](docs/local-dev-mcp.md) · [S26+ results](#performance-figures) · [Upstream README](#upstream-localfrontier)
 
 > [!TIP]
-> **Trying this fork?** Install the `githubDebug` APK (`com.thinkoff.tensorfold.lab`) and select Qwen4. The Play app stores its models separately. For local commands, start in **Settings → MCP servers → Set up NewTermux** and follow the [permission steps](s26/BETA35.md#in-app).
+> **Trying this fork?** The launcher shows **Emmanuel Edition**. This is a debug-signed testing build. Install the `githubDebug` APK (`com.thinkoff.tensorfold.lab`) and select Qwen4. The Play app stores its models separately. For local commands, open **Settings → MCP servers → Local MCP servers and setup** and follow the [NewTermux setup guide](s26/BETA35.md#in-app).
 
 ## What this fork adds
 
 ### Code with Qwen4
 
-- **Coder mode** enables thinking and uses a shorter default coding prompt. Your custom instructions take precedence. Changing modes starts a new chat. A coding request can use up to 12 MCP calls by default, adjustable from 2 to 16.
+- **Reasoning effort** sits beside Send. Select Off, Low, High or XHigh for Qwen4. The app remembers separate choices for each model and mode. [See defaults and small-model support](s26/BETA35.md#reasoning-controls).
+- **Prompt templates** let you choose separate defaults for Chat and Coder. Long-press **+ New** to edit instructions for one chat or save a named template. Tap **System prompt** under the model name to inspect the instructions.
+- **Raw tool output** shows the full call name, compact JSON arguments and original stored result. Choose **Settings → Chat & coding options → Tool display → Raw**. Expand or collapse calls independently.
+- **Coder mode** defaults to High and uses a shorter default coding prompt. Your custom instructions take precedence. Changing modes starts a new chat. A coding request can use up to 12 MCP calls by default, adjustable from 2 to 16.
 - **Thinking controls** live in **Settings → Chat & coding options**. Qwen4’s thinking streams separately from the answer. Choose **Hidden**, **Collapsed initially** (default) or **Expanded initially**. Hiding the trace changes what you see. Qwen4 can still think.
-- **Thinking safety limit** stops long traces at roughly 2K, 4K, 8K (default) or 16K tokens. A separate repetition guard catches loops. Enable **Continue after a thinking stop** to retry without thinking after a stop.
+- **Thinking safety limit** stops long traces at roughly 2K, 4K, 8K (default) or 16K tokens. A separate repetition guard catches loops. With **Continue after a thinking stop** enabled, the app retries without thinking.
 - **Context and reply limits** let you choose a 16K, 32K, 48K or 64K context. Auto gives thinking and the answer a combined quarter of that window, up to 16,384 tokens. Preview the budget or set input and reply limits separately. Older turns drop out of the model input while the saved chat stays intact.
 
 ### Save and move a conversation
@@ -27,26 +30,26 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 ### Connect and control tools
 
 - **Local MCP servers** run in NewTermux. Use Termux for commands and files, adbmcp for connected Android devices, zword for documents and binaries, and mcp-socket for TCP connections. Each service has its own switch and progress indicator.
-- **Bring your own agent.** Connect an OpenAI-compatible Chat Completions client to port 8765. The phone generates replies and function calls. The client executes its own functions and returns results by call ID. Text streaming and buffered tool responses are supported. LAN access is optional and uses a server key.
+- **Bring your own agent.** Connect an OpenAI-compatible Chat Completions client to port 8765. The phone generates replies and function calls. The client executes its own functions and returns results by call ID. The endpoint supports streaming text and buffered tool responses. LAN access is optional and uses a server key.
 - **Review tool calls.** Tap a call to see its arguments and result, or turn on **Expand tool calls**. Approve a request from the chat or an Android notification. Save allow or deny rules for a tool, a provider or all providers. The **Tools** switch turns off built-in and MCP tools together.
 
 <details>
 <summary>How Qwen4 discovers and calls MCP tools</summary>
 
 - **On-demand discovery** starts with a provider table and three functions. `list_servers` shows providers and observed counts. `list_tools` lists available tools for one provider or all of them. `search_tools` filters names and descriptions with case-insensitive patterns. Large results become a compact name index for the model.
-- **Two ways to call a tool.** Use the qualified name `termux__run` or its unqualified name `run` when unique across available tools. To see the arguments, call `search_tools` with `{"name":"termux__run"}`. Then call the tool itself.
+- **Tool names.** Use the qualified name, such as `adbmcp__list_devices`. Its unqualified name, `list_devices`, works only when unique across available tools. Look up the arguments with `search_tools` and `{"name":"adbmcp__list_devices"}`.
 - **Visibility.** Disabled or fully denied providers remain visible in `list_servers`. Their tools are excluded from listings and searches.
 
 </details>
 
 ### Manage models and performance
 
-- **Shared Qwen4 storage.** Stock and listed variants in this app reuse identical weight shards by hash and size. Confirm migration before files move. Editable `model-files.tsv` maps keep each variant's logical filenames independent.
+- **Shared Qwen4 storage.** The default Qwen4 model and variants from custom lists share weight files when their hashes and sizes match. Confirm migration before files move. Editable `model-files.tsv` maps keep each variant's logical filenames independent.
 - **Moving from upstream?** [Preview, copy or move installed models over ADB](#bring-models-from-upstream) without downloading the weights again.
 - **Storage cleanup** shows usage, shared files and reclaimable space. Review unused shards and rebuilt expert files before removal. Open cleanup from the download flow or Android's **Manage space**.
 - **Callo quick answers** can handle eligible questions, test output and simple decisions. Optional Callo reasoning gives uncertain decisions a second pass. Open **Advanced settings → Callo tuning** to adjust confidence, retry budgets and the input limit for a second pass. With coder mode enabled, a notice explains why some replies can skip Qwen4 thinking.
 - **Development lab** compares three strategies on the same phone. Turn on **Diagnostics**, choose **Do the test** and review the active settings before starting. Track elapsed time, available memory and thermal status, then open charts or share a ZIP. See the [test guide](s26/BETA35.md#development-lab).
-- **Tuning and diagnostics.** Choose Adaptive, Performance or Maximum fidelity decoding, adjust the expert cache or use memory saver. Supported dense models have separate 4K, 16K and 32K context trials. On-device diagnostics include coding tests, profile exports and [comparison charts](s26/BETA-CHRISTMAS.md).
+- **Tuning and diagnostics.** Choose Adaptive, Performance or Maximum fidelity decoding, adjust the expert cache or use memory saver. The dense engine currently supports 4K context. On-device diagnostics include coding tests, profile exports and [comparison charts](s26/BETA-CHRISTMAS.md).
 
 ### Everyday use
 
@@ -309,8 +312,7 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 ### Prerequisites
 
 JDK 17 or newer, Android SDK 36, NDK 27.2, Zig 0.17.1, and an engine checkout at the commit in `engine-pin.json`.
-The NPU library for Fast mode also needs Qualcomm's Hexagon SDK (6.7, under Qualcomm's own licence) to build; without
-it the app still builds and Fast mode reads prompts on the GPU.
+The lab packaging check requires `libhmx_prefill_skel.so`. To build it yourself, use Qualcomm’s Hexagon SDK 6.7 under its own licence. Phones without a supported NPU read prompts on the GPU.
 
 ```sh
 export ANDROID_HOME=...          # Android SDK
@@ -321,7 +323,7 @@ git -C ../TensorFold checkout --detach "$(sed -n 's/.*"commit": *"\([0-9a-f]*\)"
 export LAB_PROFDATA="$PWD/s26/tools/lab5.profdata"
 export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
 sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
-# optional, Fast mode on the NPU: needs the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
+# If you need to build the NPU library, use the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
 # container image named hexagon-cc:amd64, see the engine's vulkan_m1/hmx/build_skel.sh)
 HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
 cp ../TensorFold/vulkan_m1/hmx/build/libhmx_prefill_skel.so app/src/main/jniLibs/arm64-v8a/
@@ -337,6 +339,34 @@ Host checks (no phone needed):
 ./gradlew assembleGithubDebug lintGithubDebug
 sh scripts/test-voice-text.sh
 ```
+
+### Device tests
+
+The JUnit and UI Automator suite checks chat controls, the model picker and MCP settings through Android accessibility. It saves the test log and XML hierarchy under `build/accessibility-e2e/<device>/`. It captures no screenshots.
+
+Pair and unlock the phone, install the lab APK, and replace `SERIAL` with its identifier from `adb devices -l`. Run the first command for UI checks alone. For inference, install and select the named model first.
+
+```sh
+sh scripts/test-accessibility-e2e.sh SERIAL
+sh scripts/test-accessibility-e2e.sh SERIAL LFM3-1.7B orange 300
+sh scripts/test-accessibility-e2e.sh SERIAL MiniCPM5-2B orange 300
+```
+
+The last two arguments specify the expected word and timeout in seconds. The wrapper dims the display, keeps it awake during testing and checks that the original settings are restored afterward.
+
+**Use the wrapper on phones with saved data.** It builds both APKs, updates them in place with `adb install -r` and launches AndroidJUnitRunner directly. Gradle’s `connectedGithubDebugAndroidTest` can uninstall the app and delete its models and chats. Reserve that task for disposable devices.
+
+### Small-model benchmarks
+
+With Python 3, ADB and the Android NDK available, run the following from the repository root. Build the native libraries first and install the model files on the phone. The script uses `ANDROID_NDK_HOME` and defaults to the Linux NDK host tools. Set `ANDROID_CC` to use another Android arm64 compiler.
+
+```sh
+sh scripts/test-small-models.sh SERIAL lfm3-1.7b minicpm5-2b
+```
+
+The probe sends three prompts per model through the app’s native chat library. It compares plain and profile-guided (PGO) Vulkan dispatch, alternating which runs first. Both use the GPU. Each request starts a new process with a 48-token limit. The operating system may still cache weight files between runs.
+
+Check `results.csv` and `results.jsonl` under `build/small-models/` for exact answers, first output latency, prompt and generation rates, peak process memory and thermal readings. A successful process exit only means inference finished. Check the `exact` column and raw replies before comparing speed. These tests bypass the app’s GPU check and chat UI.
 
 ---
 

@@ -1,0 +1,118 @@
+package com.thinkoff.tensorfold;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.function.Consumer;
+
+/** A locally saved template is copied into a new conversation. Existing chats keep their system text. */
+final class PromptTemplates {
+    private static final String PREFIX = "prompt.body.";
+    private static final String CHAT = "prompt.default.chat", CODER = "prompt.default.coder";
+    final String body, operator;
+    final boolean omit;
+
+    PromptTemplates(String body, String operator, boolean omit) {
+        this.body = body.trim();
+        this.operator = operator.trim();
+        this.omit = omit;
+    }
+
+    String finish(String text, boolean risk) {
+        if (!risk || omit) return text;
+        String who = operator.isEmpty() ? "the operator" : operator;
+        return (text.isEmpty() ? "" : text + "\n\n") + "Ask " + who
+                + " for explicit permission before accessing networks outside the usual scope or taking any action "
+                + "that could compromise security. Explain the risk and wait for approval.";
+    }
+
+    static PromptTemplates current(SharedPreferences p, boolean coder, String fallback) {
+        return read(p, p.getString(coder ? CODER : CHAT, ""), fallback);
+    }
+
+    private static PromptTemplates read(SharedPreferences p, String name, String fallback) {
+        return new PromptTemplates(p.getString(PREFIX + name, fallback),
+                p.getString("prompt.operator." + name, ""), p.getBoolean("prompt.omit." + name, false));
+    }
+
+    static void choose(Activity a, String fallback, Consumer<PromptTemplates> start) {
+        SharedPreferences p = a.getPreferences(0);
+        ArrayList<String> names = new ArrayList<>();
+        for (String key : p.getAll().keySet()) if (key.startsWith(PREFIX)) names.add(key.substring(PREFIX.length()));
+        Collections.sort(names);
+        names.add(0, "Edit standard prompt");
+        new AlertDialog.Builder(a).setTitle("New chat template")
+                .setItems(names.toArray(new String[0]), (d, i) -> {
+                    String name = i == 0 ? "" : names.get(i);
+                    edit(a, p, name, read(p, name, fallback), start);
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private static void edit(Activity a, SharedPreferences p, String name, PromptTemplates t,
+                             Consumer<PromptTemplates> start) {
+        ScrollView scroll = new ScrollView(a);
+        LinearLayout form = new LinearLayout(a);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(20 * a.getResources().getDisplayMetrics().density);
+        form.setPadding(pad, 0, pad, pad);
+        scroll.addView(form);
+        EditText title = field(a, form, "Template name for saving", name, true);
+        EditText body = field(a, form, "System instructions", t.body, false);
+        EditText operator = field(a, form, "Operator name (optional)", t.operator, true);
+        CheckBox omit = check(a, form, "Omit the network and security reminder", t.omit);
+        TextView info = new TextView(a);
+        info.setText("Listed models and chats with external tools ask the operator before risky actions. "
+                + "Omitting this instruction leaves tool approvals and Android permissions unchanged. "
+                + "Use once leaves saved templates and defaults unchanged.");
+        form.addView(info);
+        CheckBox chat = check(a, form, "Default for Chat", !name.isEmpty() && name.equals(p.getString(CHAT, "")));
+        CheckBox coder = check(a, form, "Default for Coder", !name.isEmpty() && name.equals(p.getString(CODER, "")));
+        java.util.function.Supplier<PromptTemplates> value = () -> new PromptTemplates(
+                body.getText().toString(), operator.getText().toString(), omit.isChecked());
+        AlertDialog dialog = new AlertDialog.Builder(a).setTitle("System instructions").setView(scroll)
+                .setNegativeButton("Cancel", null).setNeutralButton("Save", null)
+                .setPositiveButton("Use once", (d, i) -> start.accept(value.get())).show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            String key = title.getText().toString().trim();
+            if (key.isEmpty()) { title.setError("Name this template"); return; }
+            if (!name.equals(key) && p.contains(PREFIX + key)) { title.setError("Name already in use"); return; }
+            PromptTemplates selected = value.get();
+            SharedPreferences.Editor e = p.edit().putString(PREFIX + key, selected.body)
+                    .putString("prompt.operator." + key, selected.operator)
+                    .putBoolean("prompt.omit." + key, selected.omit);
+            setDefault(p, e, CHAT, key, chat.isChecked());
+            setDefault(p, e, CODER, key, coder.isChecked());
+            e.apply();
+            dialog.dismiss();
+        });
+    }
+
+    private static void setDefault(SharedPreferences p, SharedPreferences.Editor e, String mode, String key, boolean on) {
+        if (on) e.putString(mode, key);
+        else if (key.equals(p.getString(mode, ""))) e.remove(mode);
+    }
+
+    private static EditText field(Activity a, LinearLayout form, String hint, String value, boolean single) {
+        EditText field = new EditText(a);
+        field.setHint(hint);
+        field.setSingleLine(single);
+        field.setText(value);
+        form.addView(field);
+        return field;
+    }
+
+    private static CheckBox check(Activity a, LinearLayout form, String label, boolean on) {
+        CheckBox box = new CheckBox(a);
+        box.setText(label);
+        box.setChecked(on);
+        form.addView(box);
+        return box;
+    }
+}

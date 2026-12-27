@@ -237,7 +237,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         } catch (Exception ignored) {
         }
         String channel = "com.thinkoff.tensorfold".equals(getPackageName()) ? "GitHub build" : "Google Play";
-        return "LocalFrontier " + version + " · " + channel;
+        return "Emmanuel Edition " + version + " · " + channel;
     }
 
     private void copyDiagnostics() {
@@ -694,7 +694,45 @@ public final class ChatActivity extends Activity implements FaceStage {
     private TextView groupBtn;
     private TextView settingsBtn;
     private TextView voiceBtn;
-    private TextView actionBtn;
+    private TextView actionBtn, effortBtn;
+
+    private String effortKey() {
+        return "reasoning." + ModelSpec.current(this).id + (coderMode() ? ".coder" : ".chat");
+    }
+
+    private String[] efforts() {
+        return ModelSpec.current(this).isQwen4()
+                ? new String[]{"Off", "Low", "High", "XHigh"} : new String[]{"Off", "On"};
+    }
+
+    private String selectedEffort() {
+        String fallback = coderMode() ? "High" : "Off";
+        if (ModelSpec.current(this) == ModelSpec.INKLING2_EXL3) return "Off";
+        String value = getPreferences(0).getString(effortKey(), fallback);
+        return java.util.Arrays.asList(efforts()).contains(value) ? value : fallback;
+    }
+
+    private void refreshEffort() {
+        if (effortBtn == null) return;
+        String label = selectedEffort();
+        effortBtn.setText(label);
+        effortBtn.setContentDescription("Reasoning effort, " + label + ". Show model options");
+    }
+
+    private void showEffort() {
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, effortBtn);
+        for (String level : efforts()) {
+            menu.getMenu().add(level).setCheckable(true).setChecked(level.equals(selectedEffort()))
+                    .setOnMenuItemClickListener(item -> {
+                        if (!busy && !level.equals(selectedEffort())) {
+                            getPreferences(0).edit().putString(effortKey(), level).apply();
+                            refreshEffort();
+                        }
+                        return true;
+                    });
+        }
+        menu.show();
+    }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -1418,6 +1456,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         newChatBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
         newChatBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
         newChatBtn.setOnClickListener(v -> startNewChat());
+        newChatBtn.setOnLongClickListener(v -> { choosePrompt(); return true; });
         bar.addView(newChatBtn);
 
         chatsBtn = new TextView(this);
@@ -1462,7 +1501,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         subRow.addView(smallLogo, new LinearLayout.LayoutParams(dp(13), dp(13)));
 
         TextView sub = new TextView(this);
-        sub.setText(" Powered by TensorFold ");
+        sub.setText(" System prompt ");
+        sub.setContentDescription("View system prompt");
+        sub.setOnClickListener(v -> showPrompt());
         sub.setTextSize(9f);
         sub.setTextColor(TEXT_MUTED);
         sub.setSingleLine(true);
@@ -1588,6 +1629,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         statusText.setTypeface(Typeface.MONOSPACE);
         statusText.setTextColor(TEXT_MUTED);
         statusText.setMaxLines(2);
+        statusText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         statusCol.addView(statusText);
         statusCol.setOnClickListener(v -> {
             if (friendlyRow.getVisibility() != View.VISIBLE) return;
@@ -1775,6 +1817,19 @@ public final class ChatActivity extends Activity implements FaceStage {
         micLp.setMargins(dp(2), dp(3), dp(6), dp(3));
         composerBox.addView(voiceBtn, micLp);
 
+        // Inkling reasoning is untested. Leave its composer and native defaults alone.
+        if (ModelSpec.current(this) != ModelSpec.INKLING2_EXL3) {
+            effortBtn = new TextView(this);
+            effortBtn.setTextSize(12);
+            effortBtn.setTextColor(LAVENDER);
+            effortBtn.setGravity(Gravity.CENTER);
+            effortBtn.setMinWidth(dp(48));
+            effortBtn.setMinHeight(dp(48));
+            effortBtn.setOnClickListener(v -> showEffort());
+            refreshEffort();
+            composerBox.addView(effortBtn);
+        }
+
         actionBtn = new TextView(this);
         actionBtn.setTextSize(16);
         actionBtn.setTypeface(null, Typeface.BOLD);
@@ -1813,6 +1868,44 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (telemetryBar != null) telemetryBar.setVisibility(View.VISIBLE);
         if (input != null) input.setMaxLines(visible ? 3 : 5);
         if (visible && scroll != null) scroll.post(() -> scrollToBottom(true));
+    }
+
+    private PromptTemplates oneShot;
+
+    private PromptTemplates activePrompt() {
+        return oneShot != null ? oneShot : PromptTemplates.current(getPreferences(0), coderMode(), systemInstruction());
+    }
+
+    private boolean promptRisk(boolean tools, McpSettings.Selected suite) {
+        return ModelSpec.current(this) == ModelSpec.QWEN4_ADDED || tools && (
+                (suite != null && !suite.bindings.isEmpty()) || PhoneControl.enabled(this)
+                || WebSearch.key(this) != null || GmailTools.usable(this) || CalendarTools.usable(this)
+                || DriveTools.usable(this) || OutlookTools.usable(this) || SlackConnection.usable(this));
+    }
+
+    private void choosePrompt() {
+        if (busy) return;
+        PromptTemplates.choose(this, systemInstruction(), t -> {
+            if (busy) return;
+            startNewChat();
+            oneShot = t;
+            Toast.makeText(this, "Custom instructions for this chat", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void showPrompt() {
+        JSONObject first = (lastRequestContext.length() > 0 ? lastRequestContext : history).optJSONObject(0);
+        boolean fresh = first == null;
+        String text = fresh ? activePrompt().finish(activePrompt().body,
+                promptRisk(getPreferences(0).getBoolean(AgentTools.PREF, true), McpSettings.selected))
+                : "system".equals(first.optString("role")) ? first.optString("content") : "No system message";
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle(fresh ? "Instructions before setup" : "Chat system prompt")
+                .setMessage(text).setPositiveButton("Close", null)
+                .setNeutralButton("New from template", (d, i) -> choosePrompt()).show();
+        TextView message = dialog.findViewById(android.R.id.message);
+        if (message != null) message.setTextIsSelectable(true);
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setEnabled(!busy);
     }
 
     private void startNewChat() {
@@ -2010,7 +2103,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             greeting.setGravity(Gravity.CENTER);
             ImageView lobster = new ImageView(this);
             lobster.setImageResource(R.drawable.christmas_lobster);
-            lobster.setContentDescription("The lobster in an elf hat");
+            lobster.setContentDescription("Christmas greeting");
             greeting.addView(lobster, new LinearLayout.LayoutParams(dp(84), dp(96)));
             TextView merry = new TextView(this);
             merry.setText("Merry\nChristmas!");
@@ -2731,6 +2824,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void setStatus(String text, int dotColor, boolean spinning) {
         statusText.setText(text);
+        statusText.setContentDescription("Generation status: " + text);
         if (dotColor == DOT_ERROR) statusText.setVisibility(View.VISIBLE);   // an error shows even with the numbers hidden
         statusDot.setBackground(circle(dotColor, 0, 0));
         statusSpinner.setVisibility(spinning ? View.VISIBLE : View.GONE);
@@ -2740,9 +2834,14 @@ public final class ChatActivity extends Activity implements FaceStage {
     private boolean groupStop;
 
     private void updateActionButton() {
+        if (effortBtn != null) {
+            effortBtn.setEnabled(!busy);
+            effortBtn.setVisibility(canvasMode ? View.GONE : View.VISIBLE);
+        }
         for (View row : remixRows) row.setVisibility(busy ? View.GONE : View.VISIBLE);
         if (busy) {
             actionBtn.setText("■");
+            actionBtn.setContentDescription("Stop generation");
             actionBtn.setTextColor(Color.WHITE);
             actionBtn.setBackground(circle(DEEP_MAGENTA, 0x55FF00FF, 1));
             actionBtn.setEnabled(true);
@@ -2752,6 +2851,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         groupStop = !hasText && faceToFace != null && faceToFace.isTextOnly() && faceToFace.someoneIsBusy();
         if (groupStop) {
             actionBtn.setText("■");
+            actionBtn.setContentDescription("Stop group generation");
             actionBtn.setTextColor(Color.WHITE);
             actionBtn.setBackground(circle(DEEP_MAGENTA, 0x55FF00FF, 1));
             actionBtn.setEnabled(true);
@@ -2759,6 +2859,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         boolean canSend = EngineBridge.ready() && hasText;
         actionBtn.setText("↑");
+        actionBtn.setContentDescription(canSend ? "Send message" : "Send message unavailable");
         actionBtn.setTextColor(canSend ? Color.WHITE : TEXT_DIM);
         actionBtn.setBackground(canSend ? circleGradient() : circle(SURFACE_RAISED, BORDER, 1));
         actionBtn.setEnabled(canSend);
@@ -3098,6 +3199,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             } catch (Exception ignored) {}
             setStatus("Ready · " + modeLabel() + " · on-device", DOT_READY, false);
         }
+        if (effortBtn != null) effortBtn.setVisibility(canvasMode ? View.GONE : View.VISIBLE);
         if (!canvasMode) stageText = "";
         getPreferences(0).edit().putBoolean(LAST_CANVAS, canvasMode).apply();
         updateStage();
@@ -3111,6 +3213,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.END);
+        row.setContentDescription("User message");
 
         TextView v = new TextView(this);
         v.setText(text);
@@ -3332,12 +3435,16 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (reply.loopStats != null) reply.thought.loop(reply.loopStats, reply.loopExcerpt);
     }
 
+    private final java.util.Set<ChatDisclosure> toolViews =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
     private void showTool(AssistantBubble reply, ChatDetails details) {
         if (reply.tool == null) {
             reply.tool = new ChatDisclosure(reply.card, reply.body, false);
+            toolViews.add(reply.tool);
             reply.tool.placeBesideModel((LinearLayout) reply.spinner.getParent());
         }
-        reply.tool.tool(details, reply.options.expandTools);
+        reply.tool.tool(details, reply.options.expandTools, reply.options.rawTools);
         reply.body.setVisibility(View.GONE);
     }
 
@@ -3347,6 +3454,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.START);
+        row.setContentDescription("Assistant message from " + ModelSpec.current(this).label);
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -3560,6 +3668,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     /** Puts a saved chat on screen and in the model's history (the whole history is sent each turn). */
     private void drawChat(JSONObject saved) {
+        oneShot = null;
         history = saved.optJSONArray("history");
         bubbles = saved.optJSONArray("bubbles");
         lastRequestContext = saved.optJSONArray("request_context");
@@ -3811,6 +3920,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void clearChat() {
         if (busy) return;
+        oneShot = null;
         exitRoom();
         voice.stop();
         epoch++;
@@ -3968,7 +4078,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 name -> installedApp(java.util.Collections.singletonList(name)) != null)) {
             input.setText("");
             String need = "I can do that once Android's own switch for phone control is on. It is under Accessibility, "
-                    + "Installed apps, LocalFrontier phone control.";
+                    + "Installed apps, Emmanuel Edition phone control.";
             addUserBubble(prompt);
             addFinishedAssistantBubble(need, false);
             try {
@@ -4081,7 +4191,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (history.length() == 0) {
                 String system = htmlCanvas && sketchWhat == null
                         ? CANVAS_SYSTEM
-                        : systemInstruction().trim();
+                        : activePrompt().body;
                 // The first-run answers (name, what to help with): this chat only. Connected apps and Server mode
                 // send their own messages and never get this line.
                 boolean defaultPrompt = !canvasMode && system.equals(defaultSystemInstruction(ModelSpec.current(this).label).trim());
@@ -4095,6 +4205,13 @@ public final class ChatActivity extends Activity implements FaceStage {
                 enabledMcp = tools && !canvasMode ? McpSettings.selected : null;
                 mcpHistory = history;
                 if (tools) system = withToolInstructions(system);
+                if (!htmlCanvas && promptRisk(tools, enabledMcp)) {
+                    PromptTemplates template = activePrompt();
+                    system = template.finish(system, true);
+                    plainFirstTurn = false;
+                    Toast.makeText(this, template.omit ? "Security reminder omitted by template"
+                            : "Operator approval reminder added. Tap System prompt to review.", Toast.LENGTH_LONG).show();
+                }
                 if (!system.isEmpty()) {
                     history.put(new JSONObject().put("role", "system").put("content", system));
                 }
@@ -4213,14 +4330,14 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     /** The system message of a chat without Canvas, with the tools: what a service turn sends in a Canvas chat. */
     private String toolsSystem() {
-        String system = systemInstruction().trim();
+        String system = activePrompt().body;
         String personal = PersonalStartSheet.systemLine(this);
         if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
         String own = ModelList.instructions(this, ModelSpec.current(this));
         if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
-        if (!getPreferences(0).getBoolean(AgentTools.PREF, true)) return system;
+        if (!getPreferences(0).getBoolean(AgentTools.PREF, true)) return activePrompt().finish(system, promptRisk(false, null));
         ensureMcpSuiteForChat();
-        return withToolInstructions(system);
+        return activePrompt().finish(withToolInstructions(system), promptRisk(true, enabledMcp));
     }
 
     private String withToolInstructions(String system) {
@@ -4362,9 +4479,10 @@ public final class ChatActivity extends Activity implements FaceStage {
                     + "Start a new chat for a fresh topic.", Toast.LENGTH_LONG).show();
         }
         final boolean mcpActive = mcpTurn && sent.length() > 0;
+        final String effort = canvasMode ? (coderMode() ? "High" : "Off") : selectedEffort();
         try {
-            sent = ChatContext.request(sent, mcpPlan == null ? null : mcpPlan.labTools, coderMode());
-            if (retryWithoutThinking && coderMode()) sent = ChatContext.withThinking(sent, false);
+            sent = ChatContext.request(sent, mcpPlan == null ? null : mcpPlan.labTools, effort);
+            if (retryWithoutThinking) sent = ChatContext.withThinking(sent, false);
             lastRequestContext = new JSONArray(sent.toString());
             lastRequestBudget = promptBudget;
             lastRequestReplyLimit = replyTokens;
@@ -4441,7 +4559,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         final String modelPath = ModelSpec.current(this).path(this);
         // Qwen4 coder mode deliberately shows its reasoning, but it must still be split from assistant content
         // before history is sent back. Otherwise the visible <think> trace becomes ordinary assistant prose.
-        final boolean coder = coderMode();
+        final boolean coder = coderMode() || !"Off".equals(effort);
         final boolean mayThink = !ModelSpec.current(this).isQwen4() || coder;
 
         worker.execute(() -> {
@@ -5196,7 +5314,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         AgentTools.Call c=parsed.calls.get(0);
         McpSettings.Binding binding = McpSettings.resolveBinding(dest, c.name);
         String name = binding == null ? c.name : binding.callName;
-        String reasoning = coderMode() && reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN
+        String reasoning = (coderMode() || !"Off".equals(selectedEffort())) && reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN
                 ? Thoughts.reasoning(raw) : "";
         JSONObject arguments = new JSONObject(c.args);
         java.util.function.Consumer<String> end=msg->{
@@ -6362,6 +6480,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         optionRow(panel, "Streaming style", "Live shows new text immediately. Smooth evens out bursts. Phosphor (default) adds a quick green CRT glow.",
                 new String[]{"Live", "Smooth", "Phosphor"}, options.style.ordinal(),
                 i -> options.style = ChatOptions.Style.values()[i]);
+        optionRow(panel, "Tool display", "Raw shows compact arguments and the stored result without reformatting.",
+                new String[]{"Formatted", "Raw"}, options.rawTools ? 1 : 0, i -> options.rawTools = i == 1);
         addSettingsSwitchRow(panel, "Expand tool calls", "Open new and restored calls with arguments and results visible.",
                 options.expandTools, true).setOnCheckedChangeListener((v, checked) -> options.expandTools = checked);
         optionRow(panel, "Thinking trace", "Show, collapse, or hide Qwen4's separate reasoning trace.",
@@ -6582,7 +6702,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
         final int initialDenseContext = EngineSetup.denseContextTokens(this);
         final int[] selectedDenseContext = {initialDenseContext};
-        if (ModelSpec.current(this).usesDenseContext()) {
+        if (ModelSpec.current(this).usesDenseContext() && EngineSetup.DENSE_CONTEXT_CHOICES.length > 1) {
             LinearLayout denseContextRow = addSettingsActionRow(modelCard, "Dense model context",
                     "Longer context uses more memory. Available memory is checked before loading.",
                     EngineSetup.DENSE_CONTEXT_LABELS[EngineSetup.denseContextIndex(initialDenseContext)], Color.WHITE, true);
@@ -6607,8 +6727,9 @@ public final class ChatActivity extends Activity implements FaceStage {
 
         final android.widget.Switch coderBox = addSettingsSwitchRow(modelCard,
                 "Coder mode",
-                "Use Qwen4 thinking for coding. Custom instructions are preserved.",
+                ModelSpec.current(this).isQwen4() ? "Use coding instructions and default to High." : "Available with Qwen4. Your Qwen4 preference is saved.",
                 getPreferences(0).getBoolean("coder_mode", false), true);
+        coderBox.setEnabled(ModelSpec.current(this).isQwen4());
         TextView calloNotice = new TextView(this);
         calloNotice.setTextColor(0xffffd191);
         calloNotice.setPadding(dp(16), 0, dp(16), dp(12));
@@ -7354,6 +7475,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                 applyEngineEnv(fastMode);
                 clearChat();
             }
+            for (ChatDisclosure tool : toolViews) tool.setRaw(options.rawTools);
+            refreshEffort();
             setStatus(fastMode ? "Settings saved · Fast Mode" : "Settings saved · Exact Mode", DOT_READY, false);
             if (pack != packWas) {
                 // Only a choice made here is stored; until then the app decides by free storage.

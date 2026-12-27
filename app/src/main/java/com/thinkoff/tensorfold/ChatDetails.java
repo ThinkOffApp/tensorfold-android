@@ -26,6 +26,13 @@ final class ChatDetails {
         return PREFIX + (separator < 0 ? name : name.substring(separator + 2));
     }
 
+    String display(boolean raw) {
+        String output = result == null ? "" : result;
+        if (raw) return name + "\n" + arguments + "\n" + output;
+        return label() + "\n\nArguments\n" + pretty(arguments.toString())
+                + "\n\nResult\n" + (output.isEmpty() ? "(empty)" : pretty(output));
+    }
+
     static void link(JSONObject bubble, JSONObject assistant) throws JSONException {
         String id = UUID.randomUUID().toString();
         assistant.put("id", id);

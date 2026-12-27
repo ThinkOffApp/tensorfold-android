@@ -1,6 +1,24 @@
 # LocalFrontier Emmanuel Edition
 
-S26 Android coding and agent build based on LocalFrontier. Current release notes and install checks: [Emmanuel Edition test guide](BETA35.md).
+This fork adds coding and agent tools to LocalFrontier for Android. Start with the [Beta 35 setup guide](BETA35.md) or review the [Galaxy S26+ results](../README.md#performance-figures).
+
+## Build from this fork
+
+Follow [Build from Source](../README.md#build-from-source) from the repository root. Use the engine fork and commit in [engine-pin.json](../engine-pin.json). The build checks that revision. The pinned engine already includes the lab changes, so leave the archived sources under `s26/TensorFold/` out of the checkout.
+
+Use JDK 21, Android SDK 36, NDK r27c and Zig 0.17.1. On Linux, set `NDK_HOST_TAG=linux-x86_64`. The packaging check for SM8850 requires the v81 Hexagon library at `app/src/main/jniLibs/arm64-v8a/libhmx_prefill_skel.so`.
+
+After building the native libraries, run the host checks and assemble the debug APK.
+
+```sh
+./gradlew testGithubDebugUnitTest assembleGithubDebug lintGithubDebug
+```
+
+The lab package is `com.thinkoff.tensorfold.lab`. Keep the same signing key for in-place upgrades. The repository includes aggregate C profiling counters for compiler optimization. Supply your own signing key, model weights and Hexagon binary. The original licenses, notices and trademark terms apply.
+
+## Earlier releases
+
+[Beta 34](BETA34.md)
 
 [Beta 33 · Christmas MCP release](BETA33.md) · [fork vs upstream charts](BETA-CHRISTMAS.md)
 
@@ -26,21 +44,4 @@ S26 Android coding and agent build based on LocalFrontier. Current release notes
 
 [Beta 21 · Callo scheduling, reasoning and phone tests](BETA21.md)
 
-This unofficial Android research fork is based on ThinkOffApp/tensorfold-android at fbfbb83. Its native sources under TensorFold/ are an overlay for the exact engine revision in engine-pin.json. The original Android and engine licenses, notices and trademark terms apply. The app uses a separate test package. Use your own signing identity for local testing. Changing signatures prevents in-place upgrades.
-
-## Build from this fork
-
-Start in the repository root. Use JDK 21, Android SDK 36, NDK r27c and Zig 0.17.1. Set ANDROID_NDK_HOME and ZIG as described in the upstream README. On Linux set NDK_HOST_TAG=linux-x86_64. Use a dedicated, clean engine checkout for the overlay.
-
-```sh
-git clone --branch android-0.6 https://github.com/ThinkOffApp/TensorFold.git ../s26-engine
-export TENSORFOLD_ENGINE_DIR="$(cd ../s26-engine && pwd)"
-git -C "$TENSORFOLD_ENGINE_DIR" checkout --detach a9e3f7a7b8357f000118165fce48bf8b7e7d6bed
-cp -R s26/TensorFold/vulkan_m1 s26/TensorFold/zig "$TENSORFOLD_ENGINE_DIR/"
-export LAB_PROFDATA="$PWD/s26/tools/lab5.profdata"
-sh scripts/build-native.sh
-```
-
-Supply the upstream v81 Hexagon skeleton libhmx_prefill_skel.so in app/src/main/jniLibs/arm64-v8a before assembling. See the upstream build instructions for Hexagon tools. The stock Vulkan .so lacks the lab interfaces. Use the locally compiled library. Run `./gradlew testGithubDebugUnitTest assembleGithubDebug lintGithubDebug`. The included PGO data contains aggregate counters for the C code. Signing keys, weights, device reports and the Hexagon binary are excluded.
-
-See [Beta 20](BETA20.md) for embedded upstream Callo, build requirements and the current benchmark. See [Beta 19](BETA19.md) for decode modes and MCP. Archived protocols include [Beta 18](BETA18.md), [Lab 17](LAB17.md) for the streams and prefetch test, [Lab 16](LAB16.md) for the hidden buffer test and [Lab 15](LAB15.md) for the cold and room benchmarks. Paths for tools and host checks are relative to s26/.
+[Beta 20](BETA20.md) covers Callo and the earlier build requirements. [Beta 19](BETA19.md) covers decoding and MCP. Older protocols include [Beta 18](BETA18.md), [Lab 17](LAB17.md) on streams and prefetching, [Lab 16](LAB16.md) on hidden buffers and [Lab 15](LAB15.md) on cold starts and room benchmarks. Paths in those protocols are relative to `s26/`.

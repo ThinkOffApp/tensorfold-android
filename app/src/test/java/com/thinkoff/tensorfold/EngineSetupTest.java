@@ -7,8 +7,8 @@ import static org.junit.Assert.assertEquals;
 public final class EngineSetupTest {
     @Test public void denseContextChoicesAndReplyCapsStayInSync() {
         assertEquals(0, EngineSetup.denseContextIndex(4096));
-        assertEquals(1, EngineSetup.denseContextIndex(16384));
-        assertEquals(2, EngineSetup.denseContextIndex(32768));
+        assertEquals(0, EngineSetup.denseContextIndex(16384));
+        assertEquals(0, EngineSetup.denseContextIndex(32768));
         assertEquals(0, EngineSetup.denseContextIndex(12345));
 
         assertEquals(1024, EngineSetup.replyLimitFor(true, 4096, 16384));

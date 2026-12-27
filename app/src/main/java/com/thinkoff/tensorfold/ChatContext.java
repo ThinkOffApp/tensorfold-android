@@ -22,12 +22,21 @@ final class ChatContext {
         return out;
     }
 
+    static JSONArray request(JSONArray messages, JSONArray tools, String effort) throws org.json.JSONException {
+        JSONArray out = request(messages, tools, !"Off".equals(effort));
+        if (out.length() > 0 && ("Low".equals(effort) || "XHigh".equals(effort))) {
+            out.getJSONObject(0).put("lab_reasoning_effort", effort.toLowerCase(java.util.Locale.ROOT));
+        }
+        return out;
+    }
+
     /** Per-turn override applied to a copied request; it never changes the saved system message. */
     static JSONArray withThinking(JSONArray messages, boolean thinking) throws org.json.JSONException {
         if (messages.length() == 0) return messages;
         JSONArray out = new JSONArray();
         JSONObject first = new JSONObject(messages.getJSONObject(0).toString());
         first.put("enable_thinking", thinking);
+        if (!thinking) first.remove("lab_reasoning_effort");
         out.put(first);
         for (int i = 1; i < messages.length(); i++) out.put(messages.get(i));
         return out;

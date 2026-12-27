@@ -128,8 +128,8 @@ final class EngineSetup {
 
     static final String DENSE_CONTEXT_PREF = "dense_context_tokens";
     static final int DEFAULT_DENSE_CONTEXT = 4096;
-    static final int[] DENSE_CONTEXT_CHOICES = {4096, 16384, 32768};
-    static final String[] DENSE_CONTEXT_LABELS = {"4K · current", "16K", "32K"};
+    static final int[] DENSE_CONTEXT_CHOICES = {DEFAULT_DENSE_CONTEXT};
+    static final String[] DENSE_CONTEXT_LABELS = {"4K"};
 
     static int denseContextIndex(int tokens) {
         for (int i = 0; i < DENSE_CONTEXT_CHOICES.length; i++)
