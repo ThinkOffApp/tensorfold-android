@@ -1,33 +1,57 @@
 # Qwen4 release validation
 
-Run the coding and performance suite throughout the three sprints. Keep each fix independently reversible. Record failures, device disconnects and incomplete runs. Never use production weights as disposable cleanup fixtures. The current schedule is tracked in [issue 6](https://github.com/brianreborn/tensorfold-android/issues/6).
+[Release tracker #6](https://github.com/brianreborn/tensorfold-android/issues/6) owns the schedule and links to each test matrix. Keep the three milestones. Start with shared model storage and finish with KV archive restore. **Judge a coding repair by the final tested change.** An extra edit, tool call or retry carries no correctness penalty. Measure performance separately.
 
-## 1. Shared model storage and baseline
+| Sprint | Implementation order | What to establish before moving on |
+| --- | --- | --- |
+| 1 | [#7](https://github.com/brianreborn/tensorfold-android/issues/7) ownership → [#8](https://github.com/brianreborn/tensorfold-android/issues/8) recovery → [#7](https://github.com/brianreborn/tensorfold-android/issues/7) cleanup UI. Start [#9](https://github.com/brianreborn/tensorfold-android/issues/9) measurements and [#10](https://github.com/brianreborn/tensorfold-android/issues/10) fixtures alongside this work. | Exact survivor inventory on disposable data, safe restart, verified grader and six recorded baseline outcomes |
+| 2 | [#14](https://github.com/brianreborn/tensorfold-android/issues/14) startup → [#11](https://github.com/brianreborn/tensorfold-android/issues/11) tool replay → [#13](https://github.com/brianreborn/tensorfold-android/issues/13) token accounting → [#3](https://github.com/brianreborn/tensorfold-android/issues/3) reasoning recovery. Repeat [#11](https://github.com/brianreborn/tensorfold-android/issues/11) and [#13](https://github.com/brianreborn/tensorfold-android/issues/13) with recovery enabled. | A usable endpoint, attributable tool calls, bounded decoding and intact turns under context pressure |
+| 3 | [#12](https://github.com/brianreborn/tensorfold-android/issues/12) sustained repairs → [#15](https://github.com/brianreborn/tensorfold-android/issues/15) performance analysis → [#4](https://github.com/brianreborn/tensorfold-android/issues/4) thermal feedback → [#2](https://github.com/brianreborn/tensorfold-android/issues/2) isolation study → [#16](https://github.com/brianreborn/tensorfold-android/issues/16) archives | Independently graded repairs, evidence for each performance claim, safe runtime behavior and correct continuation |
 
-- Exercise both directions of stock and added variant removal with synthetic files. Include same name with different hashes, identical objects under different names, external paths, paused downloads, damaged maps and a stale manifest.
-- Interrupt download, migration and map replacement at each durable step. Restart, resume, and repeat cleanup. Compare predicted and actual file bytes, independently hash retained files and check that a second cleanup frees nothing.
-- Verify real installs read-only before and after a disposable test. Establish the performance baseline described below.
+## Sprint 1 · Protect data and establish the baseline
 
-Exit when no retained or manually managed file changes and the estimates agree with the fixture inventory.
+### 1. Prove what cleanup is allowed to remove (#7)
 
-## 2. Agent reliability, context and startup
+Start with a disposable two-variant store. Build expected paths, hashes, lengths and owners directly from the fixture bytes. Deriving expectations from `ModelStore.target()` would repeat a resolver error in the test. Include installed and pending maps, a legacy file, a manual path and unrelated sentinels. Use identical filenames with different content and identical content under different names.
 
-- Address [runaway thinking](https://github.com/brianreborn/tensorfold-android/issues/3). Test repetition, valid long reasoning, a forced end of thought, cancellation and recovery. Check that retries share the original budget, preserve tool results and never execute text inside thoughts.
-- Run the coding suite through Hermes and the installed app. Check streaming, malformed arguments, explicit tool errors, denial and retries.
+Exercise the production preview and deletion paths from fresh copies in both directions. The #7 fixture expects 113 orphan bytes, 103 or 107 variant-exclusive bytes, and zero on a repeat. Verify retained hashes and resolvable paths independently. Recheck ownership between preview and confirmation. If a reservation arrives, the confirmed selection may shrink but must never grow.
 
-- Sweep 16K, 32K and 64K. Use actual token counts immediately below and above each limit. Preserve the system instruction, latest request and matched tool results. Reject an oversized latest turn.
-- Measure first request after install, process restart and a warm turn. Keep GPU validation for engine or driver changes. Test Java-only upgrades separately.
+**Checkpoint at 6119045.** Three fixes need integrated coverage. Commit 39256ad limits variant cleanup targets, 68af2be retains the installed map and pending reservation on an incomplete update, and 6119045 guards downloader replacement. The recorded 154 JVM tests, four migration helper tests and APK launch cover only part of this work. The next test is the two-variant inventory through the actual cleanup entry points. Keep the phone's installed weights read-only.
 
-Exit when runs terminate within budget, failed tools give actionable feedback, context boundaries hold and startup checks behave correctly.
+### 2. Interrupt real state transitions (#8), then finish the cleanup UI (#7)
 
-## 3. Coding, performance and runtime resilience
+Reuse the same survivor checks at every restart. Exercise reservation, partial transfer, verification, object publication, map replacement, pending marker removal and migration by rename or copy. Start a fresh fixture process after each injected interruption. Sweep orphans before resuming. After an interrupted update, the old or new complete revision must remain recoverable. An interrupted first install must be resumable or safely restartable. A pending object can be the only copy of completed work even when the installed map has no reference to it.
 
-- Run sustained High and XHigh coding sessions and independently grade the final repairs. Correctness is the acceptance criterion. Additional iterations or tool calls do not make a correct repair fail.
-- Repeat under sustained load and report throttling. Identify which changes produce a measurable benefit before retaining performance claims.
+Test wrong offsets and totals on HTTP 206, a server ignoring Range, 416, truncated data, checksum failure, failed replacement, cancellation and low space. Check that no unverified bytes are published. Run the ADB migration helper against redirected roots separately. It exercises a different path from in-app migration.
 
-- Test opt-in [thermal feedback](https://github.com/brianreborn/tensorfold-android/issues/4) with simulated transitions and bounded notifications.
-- Evaluate [concurrency](https://github.com/brianreborn/tensorfold-android/issues/2) with isolated sessions, cancellation and memory measurements before attempting shared scheduling.
-- Last, verify KV archive restore after process death and chat switches. Reject truncated snapshots and mismatched model, precision or format. Compare continuation with clean replay.
+Once the filesystem results are known, repeat representative interruptions with Android instrumentation in an isolated root. Drive Download, Retry, Resume, Cleanup and cancellation through accessibility. Compare displayed logical bytes with the observed inventory, including copy fallback, partials and packed experts. Track allocated blocks and free space separately. This order distinguishes ownership errors from display errors. An APK launch alone cannot establish either result.
+
+### 3. Prepare the comparison and coding tasks in parallel (#9, #10)
+
+Freeze the control revisions and record the harness before collecting results. Start the runner and offline grader while storage work proceeds. A safety fix can proceed immediately. Reproduce its failing case on a disposable checkout of the relevant parent and replay on the fix. Never reinstall a vulnerable control over a user's live model store to recreate a failure.
+
+- Validate the run records with synthetic failures, then run the same build twice (A/A) to estimate noise and one matched A/B smoke pair to check attribution. Keep each APK, engine, loaded library, model and harness identity with its result.
+- For each repository below, prove that a known broken tree fails and a reference repair passes independent hidden tests. Freeze the prompt, tool feedback, grader, allowed files and test limits. A grader that accepts the broken tree invalidates every apparent model pass.
+- On the S26+, verify an authenticated completion and a fresh tool-result nonce before the clamp smoke test. A successful model listing can precede GPU validation. Record any required first-run check separately. Keep phone measurements serial so installation, storage I/O and other runs do not compete with inference.
+- Run each repository once at High and once at XHigh on the same reference build and variant. Record all six outcomes, including timeouts and infrastructure failures. These establish the starting point before changes to inference. Keep failed model attempts in the baseline. An unavailable device or invalid grader leaves that case unmeasured.
+
+## Sprint 2 · Establish the failure source before changing decoding
+
+1. **Startup (#14).** Capture the existing behavior on a Java-only upgrade, cold process and warm request. Check a real completion after each. Verify that compatible updates can reuse validation and that native, driver or unknown compatibility changes still trigger safe checks. A readiness 503 can otherwise consume a harness retry before the model sees any input.
+2. **Tool delivery (#11).** Replay scripted calls through local MCP and Connect with a disposable provider. Verify owner, permissions, typed arguments, one matched result, actionable errors and cancellation in JSON and SSE. Record callback pieces and native accepted tokens separately. A replay makes a lost result reproducible without relying on the model to choose the same call twice.
+3. **Context accounting (#13).** Use the #11 ledger and the fixed #10 repositories to force compaction. For 16K, 32K and 64K, test one rendered token below, at and above the effective input ceiling. Include the 48K picker case, reply overrides, a large tool catalog and an oversized latest turn. Check system text, latest request, complete call/result pairs and correction ownership. Measure prefill counts before attributing an incomplete answer to reasoning.
+4. **Thinking recovery (#3).** Save a reproducible pre-fix trace early. Once token accounting is reliable, test repetition and non-repeating exhaustion, natural and forced close, explicit Off recovery, MTP on/off, valid long code and user cancellation. Verify the boundary advances native state, retries share the original budget and thought text cannot trigger tools.
+5. **Recheck the interactions.** Place a correction or one permitted recovery at the context boundary and replay #11 and #13. Verify no duplicated effects, lost latest turn, bypassed quota or retry after cancellation. Run the fixed High/XHigh cases on the integrated build. Sprint 3 adds sustained follow-ups to these same fixtures.
+
+Host tests can proceed in parallel. The sequence above governs live diagnosis and integration. A startup problem should block only runs that actually need that endpoint.
+
+## Sprint 3 · Verify repairs before attributing performance
+
+1. **Sustained sessions (#12).** Keep the tree and conversation across an initial repair, a follow-up requirement and a final test request. Reset between attempts. Repeat on Hermes and the installed chat, reporting each route and variant separately. Regrade the final diff even if an earlier patch passed. Verify the agent's report against the tool ledger. An expired watchdog leaves the repair unverified.
+2. **Performance attribution (#15).** Compare controlled runs once the grader and behavior are stable. Freeze the serial, feedback-off configuration before adding optional runtime behavior. Explicit effort selects the main path in `AgentRpc.policy()`. Test Callo with a separate eligible request and verify which route ran. Recheck any claim affected by later runtime changes.
+3. **Thermal feedback (#4).** Observe thermal state and honor mandatory safety controls from the first sprint. Introduce optional model notices here because they change the prompt. Simulate transitions, oscillation and cancellation. With feedback disabled, verify unchanged input IDs and no unsolicited inference.
+4. **Concurrency feasibility (#2).** Establish isolation and cancellation with serialized A/B/A sessions first. Measure per-session state and shared resources before considering overlap. Keeping serial execution is a valid outcome. This decision determines who may own an export or consume a queued restore.
+5. **Archive integrity (#16), last.** Compare deterministic restored continuation against cold replay after process death and chat switches. Prove a real restore hit, then test model, precision, prefix and format mismatches, truncation and interrupted reads. Verify safe fallback and no foreign state on the following request.
 
 ## Coding workload
 
@@ -37,12 +61,18 @@ The clamp exercise is a smoke test. Use High and XHigh on the following fixed, d
 2. Repair a streaming client and its retry state machine. Replay split UTF-8, interleaved tool fragments, malformed frames and disconnects. Require exactly one invocation per valid call.
 3. Implement a persistence format migration across a parser, CLI and tests. Require backwards compatibility, idempotence and recovery from partial writes.
 
-Require reading files, producing a patch, running tests and reporting the result. Grade independently in a sandbox without network or credentials. Track first-attempt passes, success within budget, retries, timeouts, invalid calls and unrelated edits.
+Require reading files, producing a patch, running tests and reporting the result. Grade independently in a sandbox without network or credentials. Record retries and elapsed time for diagnosis. Keep the original six cases available for comparison across all three sprints.
 
 ## Performance comparison
 
-Freeze the harness separately from the builds. Start with Android 4e53676 and engine 79b4e528e as the pre-sprint reference. For earlier optimizations, compare the specific change with its parent or toggle it off in an otherwise identical build. Verify the loaded native library and weight hashes. Report incompatible pairs as unmeasured.
+Use Android `4e53676` and engine `79b4e528e` as the pre-sprint reference. For earlier optimizations compare the specific change with its parent or toggle it off in an otherwise identical build. Verify loaded native library and weight hashes. Report incompatible pairs as unmeasured. If the grader, tool feedback or prompts change, rerun both arms with the new harness.
 
-Use the same S26+, model, sampling, effort, prompt token IDs, context, backend, expert settings, power state and starting thermal range. Separate cold process, warm engine and prefix reuse. Alternate AB and BA order across at least five paired runs per condition. Use a fixed decode workload to isolate throughput from answer length. Retain raw timings, output counts and failures.
+Hold device, model, sampling, effort, context, backend, expert settings, power state and starting thermal range constant except for the factor under test. Separate cold process, warm engine and prefix reuse. Match input token IDs and decode length for engine comparisons. For coding sessions match starting conditions and allow later actions to differ. Alternate AB and BA across at least five matched pairs per reported condition. Retain raw results including failures.
 
-Report median and range for paired changes in time to first token, prefill and decode tokens/s, peak PSS, prefix reuse and time to a verified solution. Record temperature and thermal status before and after. Include failures in success rates and total time per solved task. Expand the sample if changes are comparable to run-to-run variation. Claim a speedup only for repeatable gains without a quality regression.
+Report paired median and range for time to first token, prefill and decode rates, peak PSS, prefix reuse and time to verified solution. Include temperature and thermal state before and after, all attempts in the success rate and failed attempts in total time per solved task. Expand the sample when changes are comparable to ordinary variation. Claim a speedup only for repeatable gains without a quality regression.
+
+## When to repeat tests
+
+For each fix, reproduce the failure on the relevant parent, keep a regression test and rerun the affected cases on the candidate. At integration, run the complete host suite and affected device flows. At each sprint boundary, record the common coding results, unresolved failures and evidence links in #6. Reserve full paired repetitions for comparisons that support a performance claim.
+
+Stop the affected run on unexpected file changes, unintended execution, cross-session data, a crash, reboot or thermal stop. Preserve the evidence and continue independent tests. Distinguish blocked, failed and passed results. A later successful retry does not erase the original failure.
