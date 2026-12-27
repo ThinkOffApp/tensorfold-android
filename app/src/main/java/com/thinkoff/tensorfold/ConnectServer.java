@@ -281,6 +281,10 @@ final class ConnectServer {
         }
         boolean qwen=ModelSpec.current(app).isQwen4();
         boolean thinking=qwen && EngineSetup.prefs(app).getBoolean("coder_mode",false);
+        if (!qwen && rpc.effort != null) {
+            out.write(ConnectHttp.error(400,"invalid_request_error","reasoning_effort requires Qwen4."));
+            return;
+        }
         boolean buffered=rpc.tools.length()>0;
         int room=EngineSetup.promptBudget(app,maxTokens);
         if((buffered || rpc.history) && !qwen){
@@ -288,12 +292,15 @@ final class ConnectServer {
             return;
         }
         JSONArray sent;
-        try{sent=rpc.request(room,thinking);
-            if (qwen) sent = ChatContext.withBudget(sent, room);}
+        try {
+            sent = rpc.request(room, thinking);
+            if (qwen) sent = ChatContext.withBudget(sent, room);
+        }
         catch(Exception invalid){out.write(ConnectHttp.error(400,"invalid_request_error","No room for tools."));return;}
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         StringBuilder text = new StringBuilder();
         int[] pieces = {0};
+        int[] remainingTokens = {maxTokens};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
@@ -326,7 +333,7 @@ final class ConnectServer {
         };
         try {
             int policy=qwen && EngineSetup.prefs(app).getBoolean(CalloTurn.PREF,true)?rpc.policy():CalloTurn.MAIN;
-            Runnable setup=()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),replyTokens);
+            Runnable setup=()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),remainingTokens[0]);
             if(policy!=CalloTurn.MAIN){
                 CalloTurn t=new CalloTurn(app,replyTokens,(input,capture)->{
                     if(!generate(model, input, setup, capture, buffered ? events : null, gone))throw new IllegalStateException("busy");
@@ -342,7 +349,9 @@ final class ConnectServer {
                     while (true) {
                         text.setLength(0);pieces[0]=0;firstPieceNs[0]=0;
                         ran = generate(model, sent.toString(), setup, sink, buffered ? events : null, gone);
-                        if (!ran || gone.get() || pieces[0] >= maxTokens) break;
+                        if (!ran || gone.get()) break;
+                        remainingTokens[0] -= pieces[0];
+                        if (remainingTokens[0] <= 0) break;
                         JSONArray generated=rpc.calls(text.toString(),false);
                         String visible = Thoughts.answerContent(text.toString());
                         if (buffered && generated == null && pieces[0] < maxTokens
@@ -382,8 +391,7 @@ final class ConnectServer {
                             rpc.messages.put(new JSONObject().put("role","tool")
                                     .put("tool_call_id",call.getString("id")).put("content",result));
                         }
-                        sent=rpc.request(room,thinking);
-            if (qwen) sent = ChatContext.withBudget(sent, room);
+                        sent = ChatContext.withBudget(rpc.request(room, thinking), room);
                     }
                 }
             }
@@ -408,7 +416,7 @@ final class ConnectServer {
         served++;
         Runnable r = onServed;
         if (r != null) r.run();
-        String finish = pieces[0] >= maxTokens ? "length" : "stop";
+        String finish = remainingTokens[0] <= 0 || pieces[0] >= maxTokens ? "length" : "stop";
         String message;
         try {
             JSONObject result = rpc.response(text.toString(), stream, finish.equals("length"));

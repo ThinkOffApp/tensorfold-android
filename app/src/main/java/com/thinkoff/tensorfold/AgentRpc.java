@@ -23,10 +23,15 @@ final class AgentRpc {
         if(!ok)throw new IllegalArgumentException(reason);
     }
     final ConnectTools client;
+    final String effort;
     private ConnectTools discovery;
 
     AgentRpc(JSONObject body)throws Exception{
         client = new ConnectTools(body);
+        String requested = body.isNull("reasoning_effort") ? null : body.getString("reasoning_effort");
+        if (requested != null && !Arrays.asList("off","low","high","xhigh").contains(requested))
+            throw new IllegalArgumentException("reasoning_effort must be off, low, high or xhigh.");
+        effort = requested;
         JSONArray list = client.definitions();
         for (int i = 0; i < list.length(); i++) {
             JSONObject tool = list.getJSONObject(i), fn = tool.getJSONObject("function");
@@ -85,10 +90,14 @@ final class AgentRpc {
             for (int i = 0; i < clientTools.length(); i++) tools.put(clientTools.getJSONObject(i));
             listName = searchName = null;
         }
-        return client.prepare(messages, promptBudget, tools, thinking);
+        JSONArray sent = client.prepare(messages, promptBudget, tools,
+                effort == null ? thinking : !"off".equals(effort));
+        if ("low".equals(effort) || "xhigh".equals(effort))
+            sent.getJSONObject(0).put("lab_reasoning_effort", effort);
+        return sent;
     }
     int policy(){
-        if (client.required) return CalloTurn.MAIN;
+        if (client.required || effort != null) return CalloTurn.MAIN;
         if(!literal.isEmpty())return LiveAnswer.RESULT;
         if(messages.length()!=1)return CalloTurn.MAIN;
         int p=LiveAnswer.policy(prompt);

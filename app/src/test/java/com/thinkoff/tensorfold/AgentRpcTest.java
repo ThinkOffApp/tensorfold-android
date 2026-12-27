@@ -126,4 +126,16 @@ public class AgentRpcTest {
             assertEquals(mode,mode.equals("agree")?1:-1,t.select("state","pick",new String[]{"x","y","z"}));
         }
     }
+    @Test public void explicitEffortOverridesBothDefaults() throws Exception {
+        for (String level : new String[]{"off","low","high","xhigh"}) {
+            AgentRpc rpc = new AgentRpc(request().put("reasoning_effort", level));
+            JSONObject first = rpc.request(12032, "off".equals(level)).getJSONObject(0);
+            assertEquals(!"off".equals(level), first.optBoolean("enable_thinking"));
+            assertEquals("low".equals(level) || "xhigh".equals(level) ? level : "",
+                    first.optString("lab_reasoning_effort"));
+            assertFalse(rpc.messages.getJSONObject(0).has("lab_reasoning_effort"));
+        }
+        try { new AgentRpc(request().put("reasoning_effort", "bogus")); fail(); }
+        catch (IllegalArgumentException expected) {}
+    }
 }
