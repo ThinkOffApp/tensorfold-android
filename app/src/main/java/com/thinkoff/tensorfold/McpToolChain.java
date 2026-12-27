@@ -56,9 +56,14 @@ final class McpToolChain {
 
     static JSONObject appendResult(JSONArray history, String fullName, JSONObject args,
             String reasoning, String result) throws JSONException {
+        return appendResult(history, fullName, args, "", reasoning, result);
+    }
+
+    static JSONObject appendResult(JSONArray history, String fullName, JSONObject args,
+            String content, String reasoning, String result) throws JSONException {
         JSONObject call = new JSONObject().put("type","function").put("function",
                 new JSONObject().put("name", fullName).put("arguments", args));
-        JSONObject assistant = new JSONObject().put("role", "assistant").put("content", "")
+        JSONObject assistant = new JSONObject().put("role", "assistant").put("content", content)
                 .put("tool_calls", new JSONArray().put(call));
         if (!reasoning.isEmpty()) assistant.put("reasoning_content", reasoning);
         history.put(assistant);

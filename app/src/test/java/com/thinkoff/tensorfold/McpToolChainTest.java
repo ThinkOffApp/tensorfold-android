@@ -56,4 +56,12 @@ public class McpToolChainTest {
         Assert.assertNull(ConnectTools.localArguments("<think>"+call+"</think>", "termux__fixture", schema));
         Assert.assertNull(ConnectTools.localArguments(call.replace("false","bad"), "termux__fixture", schema));
     }
+    @org.junit.Test public void preservesProseBesideToolAndReasoning() throws Exception {
+        JSONArray h = new JSONArray();
+        org.json.JSONObject assistant = McpToolChain.appendResult(h, RUN, new org.json.JSONObject(),
+                "The answer is 42.", "plan", "ok");
+        Assert.assertEquals("The answer is 42.", assistant.getString("content"));
+        Assert.assertEquals("plan", assistant.getString("reasoning_content"));
+        Assert.assertEquals("ok", h.getJSONObject(1).getString("content"));
+    }
 }

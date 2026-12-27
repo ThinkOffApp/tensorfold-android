@@ -3534,7 +3534,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         reply.thoughtDurationMs = b.optLong("thought_duration_ms", 0);
         showThought(reply, reply.loopStats != null ? reply.loopStats : details == null ? old.thought : details.thought, false);
         if (details != null && details.arguments != null) showTool(reply, details);
-        if (b.has("attempt")) reply.body.setVisibility(View.VISIBLE);
+        if (b.has("attempt") || b.optBoolean("tool_prose")) reply.body.setVisibility(View.VISIBLE);
     }
 
     private void addFinishedAssistantBubble(String text, boolean page) {
@@ -5382,7 +5382,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (callArgs.length() > 4096) {end.accept("MCP call blocked. Arguments too large.");return;}
         final String serverUrl=binding.link.getUrl();
         final String toolName=binding.operation.getName();
-        Runnable runApproved=()->runMcpInvoke(reply,turn,depth,c,binding,callArgs,reasoning,end);
+        Runnable runApproved=()->runMcpInvoke(reply,turn,depth,parsed.text,binding,callArgs,reasoning,end);
         if(McpSettings.isToolDenied(this,serverUrl,toolName)){
             end.accept("MCP call denied by a saved tool permission rule.");
             return;
@@ -5529,7 +5529,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             ((android.view.ViewGroup)pending.card.getParent()).removeView(pending.card);
     }
 
-    private void runMcpInvoke(AssistantBubble reply,int turn,int depth,AgentTools.Call c,McpSettings.Binding binding,
+    private void runMcpInvoke(AssistantBubble reply,int turn,int depth,String prose,McpSettings.Binding binding,
             String callArgs,String reasoning,java.util.function.Consumer<String> end){
         if(epoch!=turn||stoppedByUser||binding==null){end.accept("Cancelled");return;}
         final Remote.Operation op=binding.operation;
@@ -5543,13 +5543,19 @@ public final class ChatActivity extends Activity implements FaceStage {
                     if(epoch!=turn||destroyed)return;
                     if(stoppedByUser){end.accept("Result discarded.");return;}
                     try{
-                        JSONObject assistant = McpToolChain.appendResult(history, binding.callName, new JSONObject(callArgs), reasoning, result);
+                        JSONObject assistant = McpToolChain.appendResult(history, binding.callName, new JSONObject(callArgs), prose, reasoning, result);
                         appRanTool = true;
                         ChatDetails details = new ChatDetails(reasoning, binding.callName, new JSONObject(callArgs), result);
-                        JSONObject saved = new JSONObject().put("role","assistant").put("text",details.label());
+                        JSONObject saved = new JSONObject().put("role","assistant")
+                                .put("text", prose.isEmpty() ? details.label() : prose)
+                                .put("tool_prose", !prose.isEmpty());
                         ChatDetails.link(saved, assistant);
                         bubbles.put(saved);
                         showTool(reply, details);
+                        if (!prose.isEmpty()) {
+                            reply.body.setText(styled(prose));
+                            reply.body.setVisibility(View.VISIBLE);
+                        }
                     } catch (JSONException e) {
                         end.accept("Could not record the MCP result.");
                         return;
