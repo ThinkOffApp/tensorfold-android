@@ -288,7 +288,8 @@ final class ConnectServer {
             return;
         }
         JSONArray sent;
-        try{sent=rpc.request(room,thinking);}
+        try{sent=rpc.request(room,thinking);
+            if (qwen) sent = ChatContext.withBudget(sent, room);}
         catch(Exception invalid){out.write(ConnectHttp.error(400,"invalid_request_error","No room for tools."));return;}
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         StringBuilder text = new StringBuilder();
@@ -349,7 +350,7 @@ final class ConnectServer {
                             if (corrected) break;
                             corrected = true;
                             rpc.messages.put(new JSONObject().put("role", "user").put("content", rpc.correction()));
-                            sent = rpc.request(room, thinking);
+                            sent = ChatContext.withBudget(rpc.request(room, thinking), room);
                             continue;
                         }
                         if(!rpc.internalDiscovery(generated))break;
@@ -382,9 +383,14 @@ final class ConnectServer {
                                     .put("tool_call_id",call.getString("id")).put("content",result));
                         }
                         sent=rpc.request(room,thinking);
+            if (qwen) sent = ChatContext.withBudget(sent, room);
                     }
                 }
             }
+        } catch (EngineBridge.PromptTooLong overflow) {
+            if (stream && buffered) events.fail(overflow.getMessage());
+            else out.write(ConnectHttp.error(400, "invalid_request_error", overflow.getMessage()));
+            return;
         } catch (Exception | LinkageError e) {
             // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
             ran = false;

@@ -213,6 +213,12 @@ final class EngineBridge {
         }
     }
 
+    static final class PromptTooLong extends IllegalArgumentException {
+        PromptTooLong(String count) {
+            super("The rendered prompt needs " + count + " tokens. Shorten the latest turn or increase the input budget.");
+        }
+    }
+
     private static void dispatchNative(String model,byte[] messages,Stream stream){
         CalloTurn.Signal active=current();
         synchronized(dispatch){
@@ -222,9 +228,24 @@ final class EngineBridge {
             activeModel=model;
         }
         try{
-            generateNative(model,messages,bytes->{
-                if(active==null || !active.is_set())stream.token(bytes);
-            });
+            while (true) {
+                try {
+                    generateNative(model, messages, bytes -> {
+                        if (active == null || !active.is_set()) stream.token(bytes);
+                    });
+                    break;
+                } catch (PromptTooLong overflow) {
+                    check();
+                    try {
+                        org.json.JSONArray trimmed = ChatContext.trimOldest(new org.json.JSONArray(
+                                new String(messages, java.nio.charset.StandardCharsets.UTF_8)));
+                        if (trimmed == null) throw overflow;
+                        messages = trimmed.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    } catch (org.json.JSONException malformed) {
+                        throw overflow;
+                    }
+                }
+            }
         }finally{
             synchronized(dispatch){owner=null;activeModel=null;}
         }

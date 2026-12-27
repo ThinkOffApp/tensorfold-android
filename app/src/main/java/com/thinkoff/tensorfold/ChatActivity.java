@@ -760,8 +760,8 @@ public final class ChatActivity extends Activity implements FaceStage {
     private ChatCheckpoint pendingCheckpoint;
     private boolean contextOverrideEnabled;
     private int contextOverridePercent = 100;
-    /** History and bubble counts before the current question, its text, and failed questions in a row. */
-    private int turnHistoryMark = 0, turnBubbleMark = 0, turnViewMark = 0, failedTurns = 0;
+    /** History and bubble counts before the current question, its text, and its settings. */
+    private int turnHistoryMark = 0, turnBubbleMark = 0, turnViewMark = 0;
     private String turnPrompt = null;
     // Keep tool follow-ups and retries on the effort chosen at submission.
     private String turnEffort;
@@ -3940,7 +3940,6 @@ public final class ChatActivity extends Activity implements FaceStage {
         mcpHistory = null;
         keptFrom = 0;
         bubbles = new JSONArray();
-        failedTurns = 0;   // a failure in the old chat must not count toward the new chat's fresh start
         turnPrompt = null;
         contextTrimNoted = false;
         // The old chat stays saved in the list (Chats); the next save starts a new one.
@@ -4486,6 +4485,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         try {
             sent = ChatContext.request(sent, mcpPlan == null ? null : mcpPlan.labTools, effort);
             if (retryWithoutThinking) sent = ChatContext.withThinking(sent, false);
+            if (ModelSpec.current(this).isQwen4()) sent = ChatContext.withBudget(sent, promptBudget);
             lastRequestContext = new JSONArray(sent.toString());
             lastRequestBudget = promptBudget;
             lastRequestReplyLimit = replyTokens;
@@ -5117,18 +5117,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                             }
                         } catch (JSONException ignored) {
                         }
-                        failedTurns = 0;
                     } else if (epoch == turn) {
-                        failedTurns++;
-                        if (failedTurns >= 2) {
-                            // Twice in a row: most likely the chat no longer fits, so the model starts fresh.
-                            history = new JSONArray();
-                            keptFrom = 0;
-                            failedTurns = 0;
-                            settleText();
-                            reply.body.append("\n\nThis chat may be too long for the model. It starts fresh from your "
-                                    + "next message: the messages above stay here but are no longer in its memory.");
-                        } else if (depth == 0) {
+                        if (depth == 0) {
                             // Undo only this question; earlier turns (and tools that already ran) stay in memory.
                             truncate(history, turnHistoryMark);
                             truncate(bubbles, turnBubbleMark);

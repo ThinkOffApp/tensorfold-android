@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/brianreborn/TensorFold",
   "branch": "main",
-  "commit": "16159fcc12d2caaf0e31d8002fb0841bad5f4fbe",
+  "commit": "79b4e528eb519368a89b765c6f9a6d46e8f352ba",
   "zig_version": "0.17.1",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_lab.sh, debug symbols stripped)",
@@ -15,6 +15,6 @@
     "tf_vk_chat_queue_cache"
   ],
   "npu_library": "libhmx_prefill_skel.so (vulkan_m1/hmx/build_skel.sh: MIT kernels adapted from llama.cpp ggml-hexagon, no Qualcomm SDK source compiled in; built with Hexagon SDK 6.7 tools, v81)",
-  "library_sha256": "db84c18f0d0960aec2e28637d67adfd21f7010ab851c367c342654e561ae9e83",
+  "library_sha256": "56eb5f7dbc19f02868e8a1bef9623885c981db03e684c064cd910b99b6ce3033",
   "note": "One library, five models: Qwen4 (engine and shaders of 0.5), MiniCPM5-2B and LFM3-1.7B in 8 bits (vk_dense.zig), MiniCPM5-15B-A2.5B with NVFP4 experts (vk_minicpm5.zig) and Inkling 2 Mini in EXL3 (vk_inkling2.zig)."
 }

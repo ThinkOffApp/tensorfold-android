@@ -38,4 +38,13 @@ public final class ChatContextRequestTest {
             assertFalse(history.getJSONObject(0).has("lab_reasoning_effort"));
         }
     }
+    @org.junit.Test public void exactOverflowDropsWholeTurnsOnly() throws Exception {
+        org.json.JSONArray h = new org.json.JSONArray("[{role:user,content:old},{role:assistant,content:called},"
+                + "{role:tool,content:result},{role:user,content:latest}]");
+        org.json.JSONArray next = ChatContext.trimOldest(ChatContext.withBudget(h,12032));
+        org.junit.Assert.assertEquals(1, next.length());
+        org.junit.Assert.assertEquals(12032, next.getJSONObject(0).getInt("lab_input_limit"));
+        org.junit.Assert.assertNull(ChatContext.trimOldest(next));
+        org.junit.Assert.assertFalse(h.getJSONObject(0).has("lab_input_limit"));
+    }
 }

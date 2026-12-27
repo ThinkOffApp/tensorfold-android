@@ -42,6 +42,36 @@ final class ChatContext {
         return out;
     }
 
+    static JSONArray withBudget(JSONArray messages, int budget) throws org.json.JSONException {
+        if (messages.length() == 0) return messages;
+        JSONObject first = new JSONObject(messages.getJSONObject(0).toString());
+        first.put("lab_input_limit", budget);
+        JSONArray out = new JSONArray().put(first);
+        for (int i = 1; i < messages.length(); i++) out.put(messages.get(i));
+        return out;
+    }
+
+    // On an exact native count failure, drop only whole older turns. Carry the
+    // request options along when the first message itself was a user turn.
+    static JSONArray trimOldest(JSONArray messages) throws org.json.JSONException {
+        int start = -1;
+        for (int i = 0; i < messages.length(); i++) {
+            if (!"user".equals(messages.getJSONObject(i).optString("role"))) continue;
+            if (start >= 0) {
+                JSONArray next = from(messages, i);
+                if (next.get(0) != messages.get(0)) {
+                    JSONObject first = new JSONObject(next.getJSONObject(0).toString());
+                    for (String key : new String[]{"lab_input_limit","enable_thinking","lab_reasoning_effort","lab_tools"})
+                        if (messages.getJSONObject(0).has(key)) first.put(key, messages.getJSONObject(0).get(key));
+                    next.put(0, first);
+                }
+                return next;
+            }
+            start = i;
+        }
+        return null;
+    }
+
     static int estimate(JSONObject m) {
         String text = m.optString("content");
         if (m.has("reasoning_content")) text += m.optString("reasoning_content");
@@ -55,7 +85,7 @@ final class ChatContext {
     /**
      * Estimated tokens: a third of a token per Latin character, but a whole one per CJK, kana, hangul or other wide
      * script character and per emoji, which the tokenizer rarely merges. An estimate, not a count: the engine's own
-     * limit still stands, and two failures in a row start the chat fresh (ChatActivity).
+     * limit still stands, and the native count is authoritative.
      */
     static int tokens(String s) {
         int narrow = 0, wide = 0;
