@@ -48,8 +48,11 @@ def main():
         passed = False
         try:
             expr = data["expression"]
+            print("candidate", ascii(expr)[:150], flush=True)
             if not isinstance(expr, str) or len(expr) > 128:
                 return "Expected a short expression."
+            if expr.strip().split(maxsplit=1)[:1] == ["return"]:
+                return "Syntax error. Remove the leading return keyword and submit only the expression."
             tree = ast.parse(expr.strip(), mode="eval").body
             count = 0
             for lo in range(-10, 11):
