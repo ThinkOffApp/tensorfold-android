@@ -208,7 +208,9 @@ final class ModelStore {
                 continue;
             }
             File target = defaultTarget(modelDir, f);
-            if (target.isFile() && target.length() == f.size) files.put(f.path, new Mapping(f.sha256, f.size, target));
+            if (!target.isFile() || target.length() != f.size)
+                throw new IOException("Cannot publish an incomplete model map: " + f.path);
+            files.put(f.path, new Mapping(f.sha256, f.size, target));
         }
         writeMap(modelDir, files);
         java.nio.file.Files.deleteIfExists(new File(modelDir, PENDING).toPath());

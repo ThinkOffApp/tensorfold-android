@@ -105,6 +105,25 @@ public final class ModelStoreTest {
         assertEquals(java.util.Set.of(shard.getCanonicalPath()), ModelStore.references(dir));
     }
 
+    @Test public void incompleteUpdateKeepsInstalledMapAndPendingReservation() throws Exception {
+        File dir = labFolder.newFolder("model");
+        String name = "model-00001-of-00001.safetensors";
+        File old = labFolder.newFile("old-shard");
+        Files.write(old.toPath(), new byte[]{1});
+        ModelStore.writeMap(dir, Map.of(name, new ModelStore.Mapping("b".repeat(64), 1, old)));
+        String hash = "a".repeat(64);
+        ModelDownloader.Manifest manifest = new ModelDownloader.Manifest("Qwen4", "owner/model",
+                "revision", "", "", 1, java.util.List.of(new ModelDownloader.ManifestFile(name, 1, hash)), java.util.List.of());
+        ModelStore.reserveDownload(dir, manifest);
+        try {
+            ModelStore.writeMapFromManifest(dir, manifest);
+            fail("an incomplete update must not replace the installed map");
+        } catch (java.io.IOException expected) {
+            assertEquals(old, ModelStore.readMap(dir).get(name).file);
+            assertEquals(true, ModelStore.references(dir).contains(ModelStore.objectFile(dir, hash, 1).getCanonicalPath()));
+        }
+    }
+
     @Test public void variantCleanupDoesNotOwnManualTargetsOrOtherHashes() throws Exception {
         File dir = labFolder.newFolder("model");
         String name = "model-00001-of-00001.safetensors";
