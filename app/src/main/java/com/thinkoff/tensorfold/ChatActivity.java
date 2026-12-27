@@ -238,7 +238,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     /**
      * Runs on the worker thread. Returns true when the GPU passed (now or on an earlier run), false when it
-     * failed, and null when the user pressed stop during the check (nothing is saved then).
+     * failed, and null when the user pressed stop or this screen closed during the check (nothing is saved then).
      */
     private Boolean gpuSelfCheck(String modelPath) {
         String key = gpuCheckKey();
@@ -258,7 +258,8 @@ public final class ChatActivity extends Activity implements FaceStage {
             } finally {
                 clearEngineStart();
             }
-            if (stoppedByUser) return null;
+            // onDestroy stops the engine too: half an answer from a closed screen says nothing about the GPU.
+            if (stoppedByUser || destroyed) return null;
             // No answer at all is no wrong answer: the check was cut off (the Fold8 was unlocked while it ran and
             // it ended empty after 1.3 s, 19 Dec 2026), so nothing is saved and it runs again next time.
             if (out.toString().trim().isEmpty()) {

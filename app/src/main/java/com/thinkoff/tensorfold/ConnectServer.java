@@ -244,8 +244,10 @@ final class ConnectServer {
             return;
         }
         if (!EngineSetup.gpuChecked(app)) {
-            out.write(ConnectHttp.error(503, "server_error",
-                    "Open LocalFrontier and ask one question first, so it can check this phone's GPU."));
+            // With Server mode on, the chat screen checks the GPU by itself when it opens (maybeAutoGpuSelfCheck).
+            out.write(ConnectHttp.error(503, "server_error", ServerMode.on(app)
+                    ? "Open LocalFrontier once and wait for its GPU check to finish. If this message stays, ask one question there."
+                    : "Open LocalFrontier and ask one question first, so it can check this phone's GPU."));
             return;
         }
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
