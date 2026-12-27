@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/brianreborn/TensorFold",
-  "branch": "codex/android-0.6-memory-context",
-  "commit": "1ae72b48402eaf0b012131f48c464f0bb4297c01",
+  "branch": "main",
+  "commit": "16159fcc12d2caaf0e31d8002fb0841bad5f4fbe",
   "zig_version": "0.17.1",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_lab.sh, debug symbols stripped)",
