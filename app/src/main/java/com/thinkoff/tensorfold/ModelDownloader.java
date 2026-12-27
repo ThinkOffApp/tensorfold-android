@@ -371,6 +371,14 @@ final class ModelDownloader {
     }
 
     /** Returns how many bytes of the manifest are already present on disk (finished + .part). */
+    static void checkReplacementOwned(File dir, ModelSpec spec, ManifestFile file, File target) throws IOException {
+        if (spec.isQwen4() && ModelStore.isCheckpointShard(file.path)
+                && !ModelStore.managedTarget(dir, file, target)) {
+            throw new IOException("The mapped file for " + file.path
+                    + " cannot be replaced. Check its mapping before retrying.");
+        }
+    }
+
     long currentDownloadedBytes() {
         long done = 0;
         for (ManifestFile f : manifest.files) {
@@ -479,6 +487,7 @@ final class ModelDownloader {
                         continue;
                     }
                     completedBeforeCurrent -= f.size;
+                    checkReplacementOwned(destDir, spec, f, target);
                     if (!target.delete()) {
                         listener.onError("Could not replace the older copy of " + f.path);
                         return;
@@ -553,7 +562,8 @@ final class ModelDownloader {
                     }
                 }
 
-                if (target.exists()) target.delete();
+                checkReplacementOwned(destDir, spec, f, target);
+                if (target.exists() && !target.delete()) throw new IOException("Could not replace " + f.path);
                 if (!part.renameTo(target)) {
                     listener.onError("Could not finalize file: " + f.path);
                     return;

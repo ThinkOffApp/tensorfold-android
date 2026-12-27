@@ -135,6 +135,13 @@ public final class ModelStoreTest {
         File mapped = ModelStore.target(dir, ModelSpec.QWEN4, f);
         assertEquals(external, mapped);
         assertEquals(false, ModelStore.managedTarget(dir, f, mapped));
+        try {
+            ModelDownloader.checkReplacementOwned(dir, ModelSpec.QWEN4, f, mapped);
+            fail("A manual mapping must not authorize replacement");
+        } catch (java.io.IOException expected) {
+            assertEquals(1, Files.readAllBytes(external.toPath())[0]);
+        }
+        ModelDownloader.checkReplacementOwned(dir, ModelSpec.QWEN4, f, ModelStore.objectFile(dir, hash, 1));
         assertEquals(false, ModelStore.managedTarget(dir, f, ModelStore.objectFile(dir, "b".repeat(64), 1)));
         assertEquals(true, ModelStore.managedTarget(dir, f, ModelStore.objectFile(dir, hash, 1)));
         assertEquals(true, ModelStore.managedTarget(dir, f, new File(dir, name)));
