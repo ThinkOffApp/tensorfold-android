@@ -265,9 +265,9 @@ the generated call ID. Here is an example of the next request with a locally gen
 Reading long function schemas is most of the work on a phone. With `"tool_mode": "select"` the model first reads a
 short list, one line per function, and writes one line back: `set_timer {"minutes": 12}`, a name alone, or `skip`.
 Connect checks the values against the schema. If one is missing or wrong, it asks the model once more for the values
-alone, with that function's whole schema, and checks them the same way. The idea is Jensen Loke's: they measured choosing
-one of 20 phone tools this way against native calls in [omp-mobile](https://github.com/jensenloke/omp-mobile). Try both
-modes with your own functions.
+alone, with that function's whole schema, and checks them the same way. Jensen Loke proposed
+this mode for Connect and measured choosing one of 20 phone tools this way against native calls in
+[omp-mobile](https://github.com/jensenloke/omp-mobile). Try both modes with your own functions.
 
 **A small test, outside the app:** two sets of 12 questions, each with its own list of 20 functions, asked once with our
 development engine on a Galaxy S24 Ultra. The public engine doesn't run on that phone in the same way yet, so don't expect
@@ -331,6 +331,66 @@ curl http://127.0.0.1:8765/v1/chat/completions \
 - Send the functions in the same order each time. The list comes right after your own system message and stays the
   same from one request to the next, so a saved start can be used again. One start is kept. The second reply leaves it
   alone, but another request with a system message of its own, for example from the chat, can take its place.
+
+#### Trying it on your phone
+
+For testers with a computer and `adb`. This works only in a debuggable build, such as the one from
+`./gradlew assembleGithubDebug`. It is signed with your computer's debug key, so Android doesn't install it over the
+release APK, and removing that app also removes its downloaded model.
+
+1. Build the app as in [Build from Source](../README.md#build-from-source), but with the engine from pull request 7. The
+   build script otherwise insists on the version in `engine-pin.json`:
+
+   ```bash
+   git -C ../TensorFold fetch https://github.com/ThinkOffApp/TensorFold pull/7/head
+   git -C ../TensorFold checkout FETCH_HEAD
+   TF_ALLOW_UNPINNED=1 sh scripts/build-native.sh
+   ```
+
+2. Open the app, let its GPU check finish with Qwen4 and turn on Fast mode. Then write the file `engine.env` into the
+   app's private folder:
+
+   ```bash
+   adb shell "run-as com.thinkoff.tensorfold sh -c 'echo TF_VK_PREFILL_CHUNK=256 > files/engine.env'"
+   ```
+
+   The engine then reads prompts in chunks of 256 tokens, without which it saves nothing. **256 is a suggestion that we
+   haven't tested** on phones without the NPU path in Fast mode. The app sets 0 there. If the app closes or the engine
+   gives an error, try a smaller number or take the file away.
+3. Ask two different questions with `"tool_mode": "select"` and the same `tools`, then look at both logs:
+
+   ```bash
+   adb logcat -d -s TensorFold
+   adb shell "run-as com.thinkoff.tensorfold grep -aE 'VK_CHAT_PROFILE|VK_PREFILL_CHUNK|VK_CHAT_ERROR' cache/engine-stderr.log"
+   ```
+
+   The first shows `engine.env: TF_VK_PREFILL_CHUNK=256` each time the switch is set. The second is the engine's own log
+   since the app started, kept once the chat screen has been open. It has one `VK_CHAT_PROFILE` line for each reply:
+
+   | In the line | Meaning |
+   | --- | --- |
+   | `prefix_snap=saved prefix_reused=0` | The whole prompt was read, and its start is now saved. Expected for the first question |
+   | `prefix_snap=hit prefix_reused=1234` | The saved start was used: that many tokens were not read again. Expected for the second question |
+   | `prefix_snap=needs_chunk` | The engine doesn't read in chunks, so the switch isn't in place. After `VK_PREFILL_CHUNK off`, the expert cache is too small for it |
+   | `prefix_snap=over_budget`, `prefix_snap=oom` | The start is larger than the app allows, or there was no memory for it |
+   | `prefix_snap=off` | Nothing was to be saved or used: a second reply for the values, a start under 64 tokens, a nubia or ZTE phone, or too little free memory (under 1,088 MB, or under 928 MB if the question before had enough) |
+   | no `prefix_snap` at all | An engine without the saved start, or another model than Qwen4 |
+
+   `prefill_ms` is the time to read the prompt.
+4. Ask the same questions with the switch off and compare the answers as well as the times:
+
+   ```bash
+   adb shell run-as com.thinkoff.tensorfold rm files/engine.env
+   ```
+
+   The file is read again before each question, so the app needn't be restarted. After a change of the chunk size the
+   engine loads again, which makes the next question slower and drops the saved start.
+
+`engine.env` takes one `TF_VK_NAME=value` a line, and `#` starts a comment. Values are up to 64 letters, digits, dots,
+hyphens and underscores. Lines in another form are left out, and so are `TF_VK_CHAT_MAX_TOKENS` and `TF_VK_MAX_CTX`, by
+which Connect tells whether a reply was cut: only what the log shows was set.
+The engine's switches are in its
+[README](https://github.com/ThinkOffApp/TensorFold/blob/android-0.6/vulkan_m1/README.md#environment-variables).
 
 **Limits**
 

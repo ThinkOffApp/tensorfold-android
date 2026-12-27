@@ -2,7 +2,14 @@ package com.thinkoff.tensorfold;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.system.Os;
+
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * The engine's switches, set from the app's settings before a generation. Shared by the chat (ChatActivity) and
@@ -178,16 +185,18 @@ final class EngineSetup {
         return savedStart = savedStartMb(android.os.Build.MANUFACTURER, mem.availMem >> 20, mem.lowMemory, savedStart);
     }
 
-    static void apply(Context c, boolean fastMode, int maxTokens) {
+    static synchronized void apply(Context c, boolean fastMode, int maxTokens) {
         // The NPU library is built for Hexagon v81 (Snapdragon 8 Elite Gen 5, SM8850), the only chip it was run on
         // (S26 Ultra, Fold8). Other Snapdragons read the prompt on the GPU. A Fold7 (SM8750, Hexagon v79) crashed
         // on its first message with 0.4.4 (report on X, 13 Dec 2026; cause not measured).
         boolean npu = fastMode && npuChipKnown();
+        // Null: unset, which leaves the engine's default.
+        Map<String, String> env = new LinkedHashMap<>();
         try {
-            Os.setenv("TF_VK_MAX_CTX", String.valueOf(MAX_CTX), true);
-            Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens), true);
-            Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
-            Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
+            env.put("TF_VK_MAX_CTX", String.valueOf(MAX_CTX));
+            env.put("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens));
+            env.put("TF_VK_EXP_Q2", fastMode ? "1" : "0");
+            env.put("TF_VK_HMX_PREFILL", npu ? "1" : "0");
             // 512-token chunks (the engine's cap). S26 Ultra bench, engine 9e9809a24, 551-token prompt, three
             // alternating pairs on 13 Dec 2026: 61.74, 63.22, 63.52 tok/s against 54.74, 59.15, 57.95 with 256-token
             // chunks, the same tokens, the same peak memory (5.24 to 5.33 GB); writing after it 13.71 against 11.27
@@ -198,34 +207,57 @@ final class EngineSetup {
             // 551-token prompt, three alternating pairs on 13 Dec 2026: 100.86, 99.42, 99.67 tok/s against 77.66,
             // 78.68, 76.24 with 512-token chunks on c9848cccc, the same 32 answer tokens; peak memory 5.69 to 5.81 GB
             // against 5.54 to 5.72 GB. Not measured on the Fold8.
-            Os.setenv("TF_VK_PREFILL_CHUNK", npu ? "1024" : "0", true);
-            Os.setenv("TF_VK_PREFILL_MOE_MB", fastMode ? "1" : "0", true);
+            env.put("TF_VK_PREFILL_CHUNK", npu ? "1024" : "0");
+            env.put("TF_VK_PREFILL_MOE_MB", fastMode ? "1" : "0");
             // The other batched prompt kernels (attention, GDN, HC) with the ping-pong overlap, Fast mode only. With
             // them and the NPU the S26 Ultra's bench read the 551-token prompt at 56.26 and 59.19 tok/s, the same 32
             // answer tokens as before (engine 9e9809a24, 13 Dec 2026; that bench also had packed experts on).
-            Os.setenv("TF_VK_PREFILL_MB", fastMode ? "1" : "0", true);
+            env.put("TF_VK_PREFILL_MB", fastMode ? "1" : "0");
             // Packed experts: the engine writes experts_q2.bin, 10.4 GB, into the model folder on first use, and
             // reads the model files as before when it cannot.
-            if (fastMode && packOn(c)) Os.setenv("TF_VK_Q2_PACK", "1", true);
-            else Os.unsetenv("TF_VK_Q2_PACK");
+            if (fastMode && packOn(c)) env.put("TF_VK_Q2_PACK", "1");
+            else env.put("TF_VK_Q2_PACK", null);
             // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
             // on the next turn. From olekslev's PR #1.
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
             // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android
             // closed the app in the middle of a talk (16 Dec 2026, LOW_MEMORY).
             if (cacheMb == 0) cacheMb = automaticCacheMb(c);
-            if (cacheMb >= 256) Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
-            else Os.unsetenv("TF_VK_CACHE_MB");
+            if (cacheMb >= 256) env.put("TF_VK_CACHE_MB", String.valueOf(cacheMb));
+            else env.put("TF_VK_CACHE_MB", null);
             // The saved prompt start is Vernon Stinebaker's (TensorFold PR #7). Changing the size does not reload the
             // engine. An engine without the switch ignores it, and with it the engine saves only while it reads prompts
             // in chunks (TF_VK_PREFILL_CHUNK above).
-            Os.setenv("TF_VK_PREFIX_CACHE_MB", String.valueOf(savedStartMb(c)), true);
+            env.put("TF_VK_PREFIX_CACHE_MB", String.valueOf(savedStartMb(c)));
+            if ((c.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+                TrialSwitches.apply(env, trialSwitches(new java.io.File(c.getFilesDir(), "engine.env")), TRIED);
+            for (Map.Entry<String, String> e : env.entrySet()) {
+                if (e.getValue() == null) Os.unsetenv(e.getKey());
+                else Os.setenv(e.getKey(), e.getValue(), true);
+            }
             // The NPU looks for its kernel library in the app's own native library folder first.
             Os.setenv("ADSP_LIBRARY_PATH", c.getApplicationInfo().nativeLibraryDir
                     + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
         } catch (Exception ignored) {
             // A switch that cannot be set leaves the engine's default.
         }
+    }
+
+    /** The switches engine.env changed last time. */
+    private static final Set<String> TRIED = new HashSet<>();
+
+    /** Debuggable builds only: engine switches a tester wants to try, from a file in the app's private folder. */
+    private static Map<String, String> trialSwitches(java.io.File f) {
+        Map<String, String> tried = new LinkedHashMap<>();
+        if (!f.isFile() || f.length() > 8192) return tried;
+        try {
+            tried = TrialSwitches.parse(new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+        } catch (java.io.IOException | SecurityException e) {
+            android.util.Log.w("TensorFold", "engine.env not read: " + e);
+        }
+        for (Map.Entry<String, String> e : tried.entrySet())
+            android.util.Log.i("TensorFold", "engine.env: " + e.getKey() + "=" + e.getValue());
+        return tried;
     }
 
     /**

@@ -1,6 +1,6 @@
 #!/bin/sh
-# The tools' text logic (BridgesCore, AgentTools.parse, ConnectTools, ConnectAnswer) and the rooms' (RoomTalkCore) on
-# the computer.
+# The tools' text logic (BridgesCore, AgentTools.parse, ConnectTools, ConnectAnswer), the rooms' (RoomTalkCore) and what
+# a tester's engine.env may switch (TrialSwitches) on the computer.
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -17,7 +17,7 @@ if [ ! -f "$jar" ]; then
   exit 1
 fi
 android=${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/platforms/android-*/android.jar | sort -V | tail -1)}
-tests="BridgesCoreTest AgentToolsParseTest RoomTalkCoreTest ConnectToolsTest ConnectAnswerTest"
+tests="BridgesCoreTest AgentToolsParseTest RoomTalkCoreTest ConnectToolsTest ConnectAnswerTest TrialSwitchesTest"
 files=
 for t in $tests; do files="$files tests/$t.java"; done
 "${JAVA_HOME:+$JAVA_HOME/bin/}javac" -encoding UTF-8 -cp "$jar:$android" -d "$tmp" \
