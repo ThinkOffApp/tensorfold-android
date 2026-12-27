@@ -116,9 +116,9 @@ final class ConnectTools {
     // complete function, but never extract one from a code fence or a sequence of calls.
     private static final Pattern MARKUP = Pattern.compile("<tool_call>|<function=");
     private static final Pattern BLOCK = Pattern.compile(
-            "<function=(" + NAME + ")>(.*?)</function>", Pattern.DOTALL);
+            "<function=([a-zA-Z0-9_.-]{1,256})>(.*?)</function>", Pattern.DOTALL);
     private static final Pattern PARAM = Pattern.compile(
-            "\\s*<parameter=(" + NAME + ")>(.*?)</parameter>", Pattern.DOTALL);
+            "\\s*<parameter=(" + "[a-zA-Z0-9_.-]{1,256})>(.*?)</parameter>", Pattern.DOTALL);
 
     // A call can start only outside inline code and fences. Inline code must close on its line,
     // otherwise its backtick is ordinary text. Everything after an unclosed fence stays text.
@@ -195,6 +195,19 @@ final class ConnectTools {
     }
 
     /** Build the assistant message or SSE delta, keeping any introduction outside the call. */
+    /** Local dispatch validates the original frame against the selected operation.
+     * Display-parser guesses must never supply executable arguments. */
+    static JSONObject localArguments(String reply, String name, String schema) throws JSONException {
+        String text = Thoughts.answerContent(reply).trim();
+        if (text.contains("<tool_call>") && !text.endsWith("</tool_call>")) return null;
+        ConnectTools parser = new ConnectTools(new JSONObject());
+        parser.functions.put(name, new JSONObject().put("parameters", new JSONObject(schema)));
+        JSONObject parsed = parser.parse(text, false);
+        if (parsed == null) return null;
+        return new JSONObject(parsed.getJSONArray("tool_calls").getJSONObject(0)
+                .getJSONObject("function").getString("arguments"));
+    }
+
     JSONObject parse(String reply, boolean stream) {
         int start = markupStart(reply, false, true);
         if (start < 0) return null;

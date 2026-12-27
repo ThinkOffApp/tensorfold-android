@@ -43,4 +43,17 @@ public class McpToolChainTest {
         }
         Assert.assertNotNull(McpToolChain.stopReason(history, RUN, TEST, McpToolChain.CODER_LIMIT));
     }
+    @org.junit.Test public void localExecutionRequiresCompleteTypedFrames() throws Exception {
+        String schema = "{properties:{x2:{type:boolean},body:{type:string},ids:{type:array}},required:[x2]}";
+        String call = "<tool_call><function=termux__fixture><parameter=x2>false</parameter>"
+                + "<parameter=body>\n    indent  \n</parameter><parameter=ids>[1,2]</parameter></function></tool_call>";
+        for (int i = 0; i < call.length(); i++)
+            Assert.assertNull(ConnectTools.localArguments(call.substring(0,i), "termux__fixture", schema));
+        org.json.JSONObject args = ConnectTools.localArguments(call, "termux__fixture", schema);
+        Assert.assertEquals(Boolean.FALSE, args.get("x2"));
+        Assert.assertEquals("    indent  ", args.getString("body"));
+        Assert.assertEquals(2, args.getJSONArray("ids").length());
+        Assert.assertNull(ConnectTools.localArguments("<think>"+call+"</think>", "termux__fixture", schema));
+        Assert.assertNull(ConnectTools.localArguments(call.replace("false","bad"), "termux__fixture", schema));
+    }
 }

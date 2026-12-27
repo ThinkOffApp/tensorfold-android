@@ -14,6 +14,10 @@ final class McpToolChain {
 
     /** Count completed calls only. A test can run again after an edit, or in a new user turn. */
     static String stopReason(JSONArray history, String fullName, Map<String, String> args, int limit) {
+        return stopReason(history, fullName, new JSONObject(args), limit);
+    }
+
+    static String stopReason(JSONArray history, String fullName, JSONObject args, int limit) {
         int calls = 0;
         for (int i = history.length() - 1; i >= 0; i--) {
             JSONObject message = history.optJSONObject(i);
@@ -34,18 +38,26 @@ final class McpToolChain {
         return null;
     }
 
-    private static boolean sameArguments(JSONObject previous, Map<String, String> args) {
-        if (previous == null || previous.length() != args.size()) return false;
-        for (Map.Entry<String, String> arg : args.entrySet()) {
-            if (!arg.getValue().equals(previous.optString(arg.getKey(), null))) return false;
+    private static boolean sameArguments(JSONObject previous, JSONObject args) {
+        if (previous == null || previous.length() != args.length()) return false;
+        java.util.Iterator<String> keys = args.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (!previous.has(key) || !String.valueOf(args.opt(key)).equals(String.valueOf(previous.opt(key))))
+                return false;
         }
         return true;
     }
 
     static JSONObject appendResult(JSONArray history, String fullName, Map<String, String> args,
             String reasoning, String result) throws JSONException {
-        // Canonical names make an alias and its qualified spelling the same operation.
-        JSONObject call = new AgentTools.Call(fullName, args).toJson();
+        return appendResult(history, fullName, new JSONObject(args), reasoning, result);
+    }
+
+    static JSONObject appendResult(JSONArray history, String fullName, JSONObject args,
+            String reasoning, String result) throws JSONException {
+        JSONObject call = new JSONObject().put("type","function").put("function",
+                new JSONObject().put("name", fullName).put("arguments", args));
         JSONObject assistant = new JSONObject().put("role", "assistant").put("content", "")
                 .put("tool_calls", new JSONArray().put(call));
         if (!reasoning.isEmpty()) assistant.put("reasoning_content", reasoning);

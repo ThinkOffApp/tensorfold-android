@@ -5324,7 +5324,15 @@ public final class ChatActivity extends Activity implements FaceStage {
         String name = binding == null ? c.name : binding.callName;
         String reasoning = (coderMode() || !"Off".equals(turnEffort)) && reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN
                 ? Thoughts.reasoning(raw) : "";
-        JSONObject arguments = new JSONObject(c.args);
+        JSONObject validated = null;
+        if (binding != null && binding.operation != null && parsed.calls.size() == 1) {
+            try {
+                validated = ConnectTools.localArguments(raw, c.name, binding.operation.getSchema());
+            } catch (JSONException invalid) {
+                android.util.Log.w("TensorFold", "Invalid MCP arguments or schema");
+            }
+        }
+        final JSONObject arguments = validated == null ? new JSONObject(c.args) : validated;
         java.util.function.Consumer<String> end=msg->{
             if(epoch!=turn)return;
             showTool(reply, new ChatDetails(reasoning, name, arguments, msg));
@@ -5363,8 +5371,12 @@ public final class ChatActivity extends Activity implements FaceStage {
             end.accept("MCP call blocked. Check the tool and start a new chat.");return;
         }
         if(binding==null||binding.operation==null){end.accept("MCP call blocked. Unknown tool "+c.name+".");return;}
+        if (validated == null) {
+            end.accept("MCP call blocked. Incomplete call or arguments do not match the tool.");
+            return;
+        }
         int limit = coderMode() ? reply.options.calls : McpToolChain.CHAT_LIMIT;
-        String stop = McpToolChain.stopReason(history, binding.callName, c.args, limit);
+        String stop = McpToolChain.stopReason(history, binding.callName, arguments, limit);
         if (stop != null) { end.accept(stop); return; }
         final String callArgs = arguments.toString();
         if (callArgs.length() > 4096) {end.accept("MCP call blocked. Arguments too large.");return;}
@@ -5531,7 +5543,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     if(epoch!=turn||destroyed)return;
                     if(stoppedByUser){end.accept("Result discarded.");return;}
                     try{
-                        JSONObject assistant = McpToolChain.appendResult(history, binding.callName, c.args, reasoning, result);
+                        JSONObject assistant = McpToolChain.appendResult(history, binding.callName, new JSONObject(callArgs), reasoning, result);
                         appRanTool = true;
                         ChatDetails details = new ChatDetails(reasoning, binding.callName, new JSONObject(callArgs), result);
                         JSONObject saved = new JSONObject().put("role","assistant").put("text",details.label());
