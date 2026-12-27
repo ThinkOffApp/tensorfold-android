@@ -1,6 +1,6 @@
 # Qwen4 release validation
 
-Run the coding and performance suite throughout the four sprints. Keep each fix independently reversible. Record failures, device disconnects and incomplete runs. Never use production weights as disposable cleanup fixtures.
+Run the coding and performance suite throughout the three sprints. Keep each fix independently reversible. Record failures, device disconnects and incomplete runs. Never use production weights as disposable cleanup fixtures. The current schedule is tracked in [issue 6](https://github.com/brianreborn/tensorfold-android/issues/6).
 
 ## 1. Shared model storage and baseline
 
@@ -10,20 +10,20 @@ Run the coding and performance suite throughout the four sprints. Keep each fix 
 
 Exit when no retained or manually managed file changes and the estimates agree with the fixture inventory.
 
-## 2. Agent reliability and reasoning
+## 2. Agent reliability, context and startup
 
 - Address [runaway thinking](https://github.com/brianreborn/tensorfold-android/issues/3). Test repetition, valid long reasoning, a forced end of thought, cancellation and recovery. Check that retries share the original budget, preserve tool results and never execute text inside thoughts.
 - Run the coding suite through Hermes and the installed app. Check streaming, malformed arguments, explicit tool errors, denial and retries.
 
-Exit when runs terminate within budget, failed tools give actionable feedback and executable grading confirms the repair. Keep quality and latency results separate.
-
-## 3. Context, startup and performance
-
 - Sweep 16K, 32K and 64K. Use actual token counts immediately below and above each limit. Preserve the system instruction, latest request and matched tool results. Reject an oversized latest turn.
 - Measure first request after install, process restart and a warm turn. Keep GPU validation for engine or driver changes. Test Java-only upgrades separately.
-- Repeat under sustained load and report throttling. Identify which changes produce a measurable benefit before retaining performance claims.
 
-## 4. Runtime resilience and archives
+Exit when runs terminate within budget, failed tools give actionable feedback, context boundaries hold and startup checks behave correctly.
+
+## 3. Coding, performance and runtime resilience
+
+- Run sustained High and XHigh coding sessions and independently grade the final repairs. Correctness is the acceptance criterion. Additional iterations or tool calls do not make a correct repair fail.
+- Repeat under sustained load and report throttling. Identify which changes produce a measurable benefit before retaining performance claims.
 
 - Test opt-in [thermal feedback](https://github.com/brianreborn/tensorfold-android/issues/4) with simulated transitions and bounded notifications.
 - Evaluate [concurrency](https://github.com/brianreborn/tensorfold-android/issues/2) with isolated sessions, cancellation and memory measurements before attempting shared scheduling.
