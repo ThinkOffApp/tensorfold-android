@@ -59,7 +59,7 @@ public final class ChatAccessibilityTest {
             skip.click();
         }
         boolean ready = device.wait(Until.hasObject(By.descStartsWith("Model:")), 30_000);
-        assertTrue("Chat did not expose its model selector\n" + snapshot().describe(), ready);
+        assertScreen(ready, "Chat did not expose its model selector");
     }
 
     @Test public void primaryChatControlsAreExposedByAccessibility() throws Exception {
@@ -101,10 +101,8 @@ public final class ChatAccessibilityTest {
         UiObject2 selector = device.findObject(By.descStartsWith("Model:"));
         assertNotNull("Model selector is required before opening the picker", selector);
         selector.click();
-        assertTrue("LFM3 card is missing or unnamed\n" + snapshot().describe(),
-                device.wait(Until.hasObject(By.descStartsWith("LFM3-1.7B")), 10_000));
-        assertTrue("MiniCPM5-2B card is missing or unnamed\n" + snapshot().describe(),
-                device.hasObject(By.descStartsWith("MiniCPM5-2B")));
+        assertScreen(device.wait(Until.hasObject(By.descStartsWith("LFM3-1.7B")), 10_000), "LFM3 card is missing or unnamed");
+        assertScreen(device.hasObject(By.descStartsWith("MiniCPM5-2B")), "MiniCPM5-2B card is missing or unnamed");
         AccessibilitySnapshot picker = snapshot();
         assertTrue("Every model card must expose its selected/download state\n" + picker.describe(),
                 picker.withDescriptionPrefix("LFM3-1.7B,").size() == 1
@@ -118,13 +116,11 @@ public final class ChatAccessibilityTest {
         UiObject2 settings = device.findObject(By.text("···"));
         assertNotNull("Settings button is missing from the accessibility tree\n" + snapshot().describe(), settings);
         settings.click();
-        assertTrue("Settings sheet did not open\n" + snapshot().describe(),
-                device.wait(Until.hasObject(By.text("MCP servers")), 10_000));
+        assertScreen(device.wait(Until.hasObject(By.text("MCP servers")), 10_000), "Settings sheet did not open");
         UiObject2 manage = device.findObject(By.text("Manage"));
         assertNotNull("MCP servers row has no accessible Manage action\n" + snapshot().describe(), manage);
         manage.click();
-        assertTrue("MCP server dialog did not open\n" + snapshot().describe(),
-                device.wait(Until.hasObject(By.text("Baseline providers: register or unregister…")), 10_000));
+        assertScreen(device.wait(Until.hasObject(By.text("Baseline providers: register or unregister…")), 10_000), "MCP server dialog did not open");
         UiObject2 close = device.wait(Until.findObject(By.res("android", "button2")), 5000);
         assertNotNull("MCP server dialog has no accessible close action\n" + snapshot().describe(), close);
         close.click();
@@ -202,6 +198,11 @@ public final class ChatAccessibilityTest {
         waitForIdle(timeoutSeconds());
         assertFalse("Model did not become ready for inference\n" + snapshot().describe(),
                 device.hasObject(By.text("Model not downloaded yet")));
+    }
+
+    // Capture diagnostics only after the wait. A dialog transition can temporarily have no active window.
+    private void assertScreen(boolean present, String message) throws Exception {
+        if (!present) fail(message + "\n" + snapshot().describe());
     }
 
     private AccessibilitySnapshot snapshot() throws Exception {

@@ -724,9 +724,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         for (String level : efforts()) {
             menu.getMenu().add(level).setCheckable(true).setChecked(level.equals(selectedEffort()))
                     .setOnMenuItemClickListener(item -> {
-                        if (!busy && !level.equals(selectedEffort())) {
+                        if (!level.equals(selectedEffort())) {
                             getPreferences(0).edit().putString(effortKey(), level).apply();
                             refreshEffort();
+                            if (busy) Toast.makeText(this, level + " applies to your next message", Toast.LENGTH_SHORT).show();
                         }
                         return true;
                     });
@@ -761,6 +762,8 @@ public final class ChatActivity extends Activity implements FaceStage {
     /** History and bubble counts before the current question, its text, and failed questions in a row. */
     private int turnHistoryMark = 0, turnBubbleMark = 0, turnViewMark = 0, failedTurns = 0;
     private String turnPrompt = null;
+    // Keep tool follow-ups and retries on the effort chosen at submission.
+    private String turnEffort;
     /** "draw a whale": what is being drawn this turn (null in other turns), and how many strokes the Canvas shows. */
     private String sketchWhat = null;
     private String turnDrawRaw = null;
@@ -2835,7 +2838,6 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void updateActionButton() {
         if (effortBtn != null) {
-            effortBtn.setEnabled(!busy);
             effortBtn.setVisibility(canvasMode ? View.GONE : View.VISIBLE);
         }
         for (View row : remixRows) row.setVisibility(busy ? View.GONE : View.VISIBLE);
@@ -4187,6 +4189,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         turnHistoryMark = history.length();
         turnBubbleMark = bubbles.length();
         turnPrompt = prompt;
+        turnEffort = canvasMode ? (coderMode() ? "High" : "Off") : selectedEffort();
         try {
             if (history.length() == 0) {
                 String system = htmlCanvas && sketchWhat == null
@@ -4479,7 +4482,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     + "Start a new chat for a fresh topic.", Toast.LENGTH_LONG).show();
         }
         final boolean mcpActive = mcpTurn && sent.length() > 0;
-        final String effort = canvasMode ? (coderMode() ? "High" : "Off") : selectedEffort();
+        final String effort = turnEffort;
         try {
             sent = ChatContext.request(sent, mcpPlan == null ? null : mcpPlan.labTools, effort);
             if (retryWithoutThinking) sent = ChatContext.withThinking(sent, false);
@@ -5314,7 +5317,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         AgentTools.Call c=parsed.calls.get(0);
         McpSettings.Binding binding = McpSettings.resolveBinding(dest, c.name);
         String name = binding == null ? c.name : binding.callName;
-        String reasoning = (coderMode() || !"Off".equals(selectedEffort())) && reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN
+        String reasoning = (coderMode() || !"Off".equals(turnEffort)) && reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN
                 ? Thoughts.reasoning(raw) : "";
         JSONObject arguments = new JSONObject(c.args);
         java.util.function.Consumer<String> end=msg->{

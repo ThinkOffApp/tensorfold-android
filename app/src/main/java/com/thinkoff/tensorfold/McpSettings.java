@@ -58,6 +58,7 @@ final class McpSettings {
  static final class Selected {
   final List<Binding> bindings = new ArrayList<>();
   final List<ProviderInfo> providers = new ArrayList<>();
+  final Map<File, ProviderInfo> byFile = new HashMap<>();
   boolean namesComplete = true;
   final Map<String, String> errors = new LinkedHashMap<>();
 
@@ -182,6 +183,7 @@ final class McpSettings {
     String serverName=baseline?serverSlug(url):uniqueServerName(entry.getName()==null?serverSlug(url):entry.getName(),usedServerNames);
     ProviderInfo provider=providers.get(serverName);
     if(provider==null){provider=providerInfo(ms.a,url,serverName);providers.put(serverName,provider);}
+    suite.byFile.put(f,provider);
     provider.active=!isServerOff(ms.a,url)&&(!baseline||ms.baselineRegistered(url));
     if(!provider.active)continue;
     source = serverName + "__";
@@ -465,9 +467,7 @@ final class McpSettings {
    McpConfig.Entry entry=readStoredEntry(f);
    if(!baselineRegistered(entry.spec()))continue;
    String display=suggestedName(f,entry)+" · "+McpConfig.display(entry.spec());
-   int tools=selected==null?-1:bindingsForFile(f);
-   String off=isServerOff(a,storedUrl(f))?" (excluded)":"";
-   names.add(display+" · "+(tools<0?"checking tools…":tools+" tools")+off);
+   names.add(display+" · "+serverStatus(selected,f,isServerOff(a,entry.spec())));
    visibleFiles.add(f);
   }catch(Exception e){names.add("Unreadable entry");}
   names.add("Baseline providers: register or unregister…");
@@ -479,7 +479,7 @@ final class McpSettings {
   LinearLayout col=new LinearLayout(act);col.setOrientation(LinearLayout.VERTICAL);
   if("github".equals(BuildConfig.FLAVOR)){
    TextView hint=new TextView(act);
-   hint.setText("All tools on every listed server are enabled for new chats unless you exclude a server or block tools. Deny on the approval card blocks that tool in later chats. githubDebug: python local_mcp.py / newtermux_mcp.py or HTTP urls; host mcp-bootstrap.json.");
+   hint.setText("Counts show tools available to new chats. For an unavailable server, check its connection and refresh its tools.");
    int horizontal=act.getResources().getDimensionPixelSize(R.dimen.mcp_server_list_padding_horizontal);
    hint.setPadding(horizontal,
     act.getResources().getDimensionPixelSize(R.dimen.mcp_server_list_hint_padding_vertical),horizontal,
@@ -552,11 +552,14 @@ final class McpSettings {
   return android.R.drawable.list_selector_background;
  }
 
- int bindingsForFile(File f){
-  if(selected==null)return 0;
-  int n=0;
-  for(Binding b:selected.bindings)if(f.equals(b.source))n++;
-  return n;
+ static String serverStatus(Selected suite,File file,boolean excluded){
+  if(excluded)return "Excluded";
+  ProviderInfo provider=suite==null?null:suite.byFile.get(file);
+  if(provider==null||!provider.active)return "Not checked";
+  if(!provider.contacted)return "Unavailable · "+suite.errors.getOrDefault(provider.namespace+"__", "Could not load tools");
+  int count=0;
+  for(Binding binding:suite.bindings)if(file.equals(binding.source))count++;
+  return count==1?"1 tool":count+" tools";
  }
 
  void onServerListPick(File[] serverFiles,ArrayList<String> names,int i){

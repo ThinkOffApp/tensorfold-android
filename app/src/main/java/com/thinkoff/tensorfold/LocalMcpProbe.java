@@ -221,6 +221,19 @@ public final class LocalMcpProbe extends BroadcastReceiver {
         return out;
     }
 
+    static boolean discoveryComplete(JSONObject queries) {
+        return complete(queries.optJSONObject("list_servers"), "servers")
+                && complete(queries.optJSONObject("list_tools"), "tools")
+                && complete(queries.optJSONObject("search_tools"), "tools");
+    }
+
+    private static boolean complete(JSONObject result, String array) {
+        if (result == null || result.optJSONArray(array) == null || result.optBoolean("incomplete")
+                || result.has("error")) return false;
+        JSONObject errors = result.optJSONObject("errors");
+        return !result.has("errors") || (errors != null && errors.length() == 0);
+    }
+
     static JSONObject suiteProbeJson(Context context) {
         JSONObject out = new JSONObject();
         try {
@@ -272,12 +285,12 @@ public final class LocalMcpProbe extends BroadcastReceiver {
                     discovery.put("search_tools", new JSONObject(local.invoke(op, "{\"name\":\"socket__*\"}")));
             }
             out.put("discoveryQueries", discovery);
-            out.put("discoveryQueriesOk", discovery.has("list_servers") && discovery.has("list_tools")
-                    && discovery.has("search_tools"));
+            boolean complete = discoveryComplete(discovery);
+            out.put("discoveryQueriesOk", complete);
             JSONArray searches = discovery.optJSONObject("search_tools") == null ? new JSONArray()
                     : discovery.getJSONObject("search_tools").optJSONArray("tools");
             out.put("socketSearchCount", searches == null ? 0 : searches.length());
-            out.put("ok", discovery.has("list_servers") && discovery.has("list_tools") && discovery.has("search_tools"));
+            out.put("ok", complete && suite.namesComplete && suite.errors.isEmpty());
         } catch (Exception e) {
             Log.w(TAG, "suite probe failed", e);
             try {

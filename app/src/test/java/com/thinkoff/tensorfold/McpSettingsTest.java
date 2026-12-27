@@ -170,4 +170,45 @@ public class McpSettingsTest {
         Assert.assertEquals(a, b);
         Assert.assertNotEquals(a, c);
     }
+
+    @Test public void serverStatusDistinguishesEmptyUnavailableAndExcluded() {
+        java.io.File file = new java.io.File("provider");
+        McpSettings.Selected suite = new McpSettings.Selected();
+        Assert.assertEquals("Not checked", McpSettings.serverStatus(null, file, false));
+        Assert.assertEquals("Not checked", McpSettings.serverStatus(suite, file, false));
+        McpSettings.ProviderInfo provider = new McpSettings.ProviderInfo();
+        provider.namespace = "example";
+        provider.active = true;
+        suite.byFile.put(file, provider);
+        suite.failed("example__", "Could not load tool list");
+        Assert.assertEquals("Unavailable · Could not load tool list", McpSettings.serverStatus(suite, file, false));
+        Assert.assertEquals("Excluded", McpSettings.serverStatus(suite, file, true));
+        provider.contacted = true;
+        Assert.assertEquals("0 tools", McpSettings.serverStatus(suite, file, false));
+        McpSettings.Binding binding = new McpSettings.Binding();
+        binding.source = file;
+        suite.bindings.add(binding);
+        Assert.assertEquals("1 tool", McpSettings.serverStatus(suite, file, false));
+    }
+
+    @Test public void discoveryRejectsPartialResultsButAcceptsEmptySearch() throws Exception {
+        org.json.JSONObject results = new org.json.JSONObject();
+        for (String method : new String[]{"list_servers", "list_tools", "search_tools"}) {
+            Assert.assertFalse(LocalMcpProbe.discoveryComplete(results));
+            results.put(method, new org.json.JSONObject().put(
+                    method.equals("list_servers") ? "servers" : "tools", new JSONArray()));
+        }
+        Assert.assertTrue(LocalMcpProbe.discoveryComplete(results));
+        for (String method : new String[]{"list_servers", "list_tools", "search_tools"}) {
+            org.json.JSONObject result = results.getJSONObject(method);
+            result.put("incomplete", true);
+            Assert.assertFalse(LocalMcpProbe.discoveryComplete(results));
+            result.remove("incomplete");
+            result.put("errors", new org.json.JSONObject().put("example__", "Unavailable"));
+            Assert.assertFalse(LocalMcpProbe.discoveryComplete(results));
+            result.remove("errors");
+        }
+        results.put("search_tools", new org.json.JSONObject());
+        Assert.assertFalse(LocalMcpProbe.discoveryComplete(results));
+    }
 }
