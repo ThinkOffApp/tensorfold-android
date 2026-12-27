@@ -281,6 +281,8 @@ final class ConnectServer {
                         () -> {
                             if (!again) stops[0] = EngineBridge.stops();
                             EngineSetup.apply(app, EngineSetup.fastModeOn(app), limit);
+                            // The second reply has another system message. The list of functions stays saved instead.
+                            if (again) EngineSetup.leaveSavedStart(true);
                             if (heartbeat != null) heartbeat.start();
                         }, delta -> {
                             if (gone.get()) return;
@@ -302,7 +304,8 @@ final class ConnectServer {
                                     disconnect.run();
                                 }
                             }
-                        }, () -> {
+                        }, () -> {   // in a finally, while this request still has the engine
+                            if (again) EngineSetup.leaveSavedStart(false);
                             // Half a function name or half a call is not an answer.
                             cut[0] = tools.enabled() && EngineBridge.stops() != stops[0];
                             if (heartbeat != null) heartbeat.finish();

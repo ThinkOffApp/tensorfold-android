@@ -147,6 +147,37 @@ final class EngineSetup {
         return (int) Math.max(512, Math.min(cap, availMb - 2200));
     }
 
+    /**
+     * The most the engine may use for a prompt's start. With the draft head, which this app builds, Qwen4 needs 123 MB
+     * whatever the length, plus 22 KB a token: 160 MB holds some 1,700 tokens, and below 124 MB nothing is ever saved.
+     */
+    static final int SAVED_START_MB = 160;
+    /** What should stay free with all of it in use. */
+    private static final int SAVED_START_LEFT_MB = 928;
+    /** The last answer of savedStartMb. */
+    private static int savedStart;
+
+    /**
+     * How much memory the engine may use to keep the start of a prompt as read (its system messages, with a tool list in
+     * them) for the next question that starts the same; 0 keeps nothing and frees what is kept. Asked before every run.
+     * {@code before}: the last answer. What is kept is no longer free memory, so it needs less of that than a new start:
+     * with one limit for both, a start could be freed because it had been saved, before it was ever used. (When there was
+     * nothing to save until now, one run may go below what should stay free. The next one then frees it.)
+     * nubia and ZTE: nothing, the expert cache already takes the app close to where their system closes it.
+     */
+    static int savedStartMb(String maker, long availMb, boolean lowMemory, int before) {
+        boolean tight = "nubia".equalsIgnoreCase(maker) || "ZTE".equalsIgnoreCase(maker);
+        long needed = SAVED_START_LEFT_MB + (before > 0 ? 0 : SAVED_START_MB);
+        return tight || lowMemory || availMb < needed ? 0 : SAVED_START_MB;
+    }
+
+    private static synchronized int savedStartMb(Context c) {
+        if (!ModelSpec.current(c).isQwen4()) return savedStart = 0;
+        android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+        return savedStart = savedStartMb(android.os.Build.MANUFACTURER, mem.availMem >> 20, mem.lowMemory, savedStart);
+    }
+
     static void apply(Context c, boolean fastMode, int maxTokens) {
         // The NPU library is built for Hexagon v81 (Snapdragon 8 Elite Gen 5, SM8850), the only chip it was run on
         // (S26 Ultra, Fold8). Other Snapdragons read the prompt on the GPU. A Fold7 (SM8750, Hexagon v79) crashed
@@ -185,11 +216,28 @@ final class EngineSetup {
             if (cacheMb == 0) cacheMb = automaticCacheMb(c);
             if (cacheMb >= 256) Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
             else Os.unsetenv("TF_VK_CACHE_MB");
+            // The saved prompt start is Vernon Stinebaker's (TensorFold PR #7). Changing the size does not reload the
+            // engine. An engine without the switch ignores it, and with it the engine saves only while it reads prompts
+            // in chunks (TF_VK_PREFILL_CHUNK above).
+            Os.setenv("TF_VK_PREFIX_CACHE_MB", String.valueOf(savedStartMb(c)), true);
             // The NPU looks for its kernel library in the app's own native library folder first.
             Os.setenv("ADSP_LIBRARY_PATH", c.getApplicationInfo().nativeLibraryDir
                     + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
         } catch (Exception ignored) {
             // A switch that cannot be set leaves the engine's default.
+        }
+    }
+
+    /**
+     * The engine has room for one saved start. While this is on it neither saves nor uses one, and the one it has stays.
+     * Only for the holder of the engine (EngineBridge), who turns it off again. The app has no other use for the switch.
+     */
+    static void leaveSavedStart(boolean on) {
+        try {
+            if (on) Os.setenv("TF_VK_DISABLE_PREFIX_REUSE", "1", true);
+            else Os.unsetenv("TF_VK_DISABLE_PREFIX_REUSE");
+        } catch (Exception ignored) {
+            // The list is read again next time.
         }
     }
 }

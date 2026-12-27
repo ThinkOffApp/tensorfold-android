@@ -269,6 +269,33 @@ alone, with that function's whole schema, and checks them the same way. The idea
 one of 20 phone tools this way against native calls in [omp-mobile](https://github.com/jensenloke/omp-mobile). Try both
 modes with your own functions.
 
+**A small test, outside the app:** two sets of 12 questions, each with its own list of 20 functions, asked once with our
+development engine on a Galaxy S24 Ultra. The public engine doesn't run on that phone in the same way yet, so don't expect
+these numbers from the app.
+
+- 22 of the 24 answers were usable as the test ran. It is 23 of 24 after a change to how Connect reads replies, which was
+  made because of one of these answers.
+- None of the 24 needed the second reply. In a separate run, six second questions for the values alone gave 4 usable
+  answers.
+- Times for reading and writing, without loading the model:
+
+  | | Nothing in memory | List in memory |
+  | --- | --- | --- |
+  | One-line choice | about 100 seconds | usually 8 to 15 seconds, the longest 25 |
+  | Ordinary call, first set only | about 3 minutes | 23 to 41 seconds |
+  | Second reply for the values | 20 to 50 seconds | never in memory |
+
+  So most of the gain comes from having the list in memory, which helps ordinary calls too.
+
+"In memory" needs an engine that keeps the start of a prompt as read, so that only the new question is read next time.
+That saved start is Vernon Stinebaker's work
+([TensorFold pull request 7](https://github.com/ThinkOffApp/TensorFold/pull/7)). The app already asks for it where memory
+allows, with up to 160 MB: enough for system messages of about 1,700 tokens, your own text and the list together. A longer
+start isn't kept. The switch isn't in the engine version named in [`engine-pin.json`](../engine-pin.json) yet: until it is,
+every question reads the list again. The engine also saves a start only on phones where the app reads prompts in chunks,
+today those where the app uses the NPU (SM8850, the Snapdragon 8 Elite Gen 5, and SM8975) in Fast mode. On nubia and ZTE
+phones the app never asks for it.
+
 ```bash
 curl http://127.0.0.1:8765/v1/chat/completions \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
@@ -302,7 +329,8 @@ curl http://127.0.0.1:8765/v1/chat/completions \
   as a refusal. The exception is a second reply that only says an optional value wasn't given. Between the two replies
   the phone may begin another answer: the request then gets `503` busy and can be sent again.
 - Send the functions in the same order each time. The list comes right after your own system message and stays the
-  same from one request to the next.
+  same from one request to the next, so a saved start can be used again. One start is kept. The second reply leaves it
+  alone, but another request with a system message of its own, for example from the chat, can take its place.
 
 **Limits**
 
