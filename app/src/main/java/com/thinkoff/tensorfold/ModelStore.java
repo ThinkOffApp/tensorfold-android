@@ -167,7 +167,8 @@ final class ModelStore {
 
     private static Map<String, Mapping> readRows(File file) throws IOException {
         Map<String, Mapping> out = new HashMap<>();
-        if (!file.isFile()) return out;
+        if (!file.exists()) return out;
+        if (!file.isFile()) throw new IOException("Expected mapping file at " + file);
         try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), java.nio.charset.StandardCharsets.UTF_8))) {
             String line;
             boolean schema = false;
@@ -348,7 +349,7 @@ final class ModelStore {
             for (ModelDownloader.ManifestFile f : ModelDownloader.loadManifest(context, remove).files) {
                 if (!isCheckpointShard(f.path) || retained.contains(identity(f))) continue;
                 File candidate = target(context, remove, f);
-                if (canDeleteObjectForVariant(context, remove, candidate)) {
+                if (canDeleteObjectForVariant(context, remove, f, candidate)) {
                     if (candidate.isFile()) bytes += candidate.length();
                     File part = new File(candidate.getPath() + ".part");
                     if (part.isFile()) bytes += part.length();
@@ -375,7 +376,7 @@ final class ModelStore {
             for (ModelDownloader.ManifestFile f : ModelDownloader.loadManifest(context, remove).files) {
                 if (!isCheckpointShard(f.path) || retained.contains(identity(f))) continue;
                 File candidate = target(context, remove, f);
-                if (!canDeleteObjectForVariant(context, remove, candidate)) continue;
+                if (!canDeleteObjectForVariant(context, remove, f, candidate)) continue;
                 if (candidate.isFile()) {
                     long size = candidate.length();
                     if (!candidate.delete()) continue;
@@ -443,13 +444,33 @@ final class ModelStore {
         return bytes;
     }
 
-    private static boolean canDeleteObjectForVariant(Context context, ModelSpec remove, File candidate) {
+    // A user mapping grants read access. Only the exact managed object or legacy
+    // shard and its temporary sibling belong to variant cleanup.
+    static boolean managedTarget(File dir, ModelDownloader.ManifestFile f, File candidate) throws IOException {
+        File object = objectFile(dir, f.sha256, f.size);
+        File legacy = new File(dir, f.path);
+        if (!candidate.equals(object) && !candidate.equals(legacy)) return false;
+        File actual = candidate.getCanonicalFile();
+        File base = dir.getParentFile().getCanonicalFile();
+        return actual.equals(new File(new File(base, STORE_DIR), object.getName()))
+                || actual.equals(new File(new File(base, dir.getName()), legacy.getName()));
+    }
+
+    private static boolean canDeleteObjectForVariant(Context context, ModelSpec remove,
+                                                     ModelDownloader.ManifestFile f, File candidate) {
+        try {
+            if (!managedTarget(remove.dir(context), f, candidate)) return false;
+        } catch (IOException e) {
+            return false;
+        }
         String path = canonical(candidate);
         for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
             File dir = spec.dir(context);
             if (dir == null) continue;
             try {
-                if (spec != remove && references(dir).contains(path)) return false;
+                if (spec == remove) continue;
+                Set<String> refs = references(dir);
+                if (refs.contains(path) || refs.contains(canonical(part(candidate)))) return false;
             } catch (IOException ignored) {
                 return false;
             }

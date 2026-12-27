@@ -104,4 +104,31 @@ public final class ModelStoreTest {
         ModelStore.writeMapFromManifest(dir, manifest);
         assertEquals(java.util.Set.of(shard.getCanonicalPath()), ModelStore.references(dir));
     }
+
+    @Test public void variantCleanupDoesNotOwnManualTargetsOrOtherHashes() throws Exception {
+        File dir = labFolder.newFolder("model");
+        String name = "model-00001-of-00001.safetensors";
+        String hash = "a".repeat(64);
+        ModelDownloader.ManifestFile f = new ModelDownloader.ManifestFile(name, 1, hash);
+        File external = labFolder.newFile("manual");
+        Files.write(external.toPath(), new byte[]{1});
+        ModelStore.writeMap(dir, Map.of(name, new ModelStore.Mapping(hash, 1, external)));
+        File mapped = ModelStore.target(dir, ModelSpec.QWEN4, f);
+        assertEquals(external, mapped);
+        assertEquals(false, ModelStore.managedTarget(dir, f, mapped));
+        assertEquals(false, ModelStore.managedTarget(dir, f, ModelStore.objectFile(dir, "b".repeat(64), 1)));
+        assertEquals(true, ModelStore.managedTarget(dir, f, ModelStore.objectFile(dir, hash, 1)));
+        assertEquals(true, ModelStore.managedTarget(dir, f, new File(dir, name)));
+    }
+
+    @Test public void nonFileMapCannotAuthorizeCleanup() throws Exception {
+        File dir = labFolder.newFolder("model");
+        Files.createDirectory(new File(dir, ModelStore.MAP_FILE).toPath());
+        try {
+            ModelStore.references(dir);
+            fail("Invalid mapping must block cleanup");
+        } catch (java.io.IOException expected) {
+            // Ownership is unknown.
+        }
+    }
 }
