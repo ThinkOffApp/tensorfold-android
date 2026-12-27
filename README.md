@@ -13,7 +13,7 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 
 ### Code with Qwen4
 
-- **Reasoning effort** sits in the status row above the composer. Select Off, Low, High or XHigh for Qwen4. The app remembers separate choices for each model and mode. [See defaults and small-model support](s26/BETA35.md#reasoning-controls).
+- **Reasoning effort** sits in the status row above the composer. Select Off, Low, High or XHigh for Qwen4 with a single-choice radio list. The app remembers separate choices for each model and mode. [See defaults and small-model support](s26/BETA35.md#reasoning-controls).
 - **Open a coding project** from **+ → Working directory**. Choose a NewTermux folder, reference files with `@` and let the model search, edit and verify changes. The chat remembers its working directory. [Project tools and examples](docs/local-dev-mcp.md#coding-projects)
 - **Directory rules** can allow a specific file operation on a pattern such as `src/**/*.kt`. Review and revoke rules under **+ → Directory rules**. Shell commands always need individual approval.
 - **Prompt templates** let you choose separate defaults for Chat and Coder. Long-press **+ New** to edit instructions for one chat or save a named template. Tap **System prompt** under the model name to inspect the instructions.

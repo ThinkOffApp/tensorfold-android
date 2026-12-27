@@ -4,11 +4,18 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.text.Editable;
 import android.text.TextWatcher;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListPopupWindow;
+import android.widget.ListView;
+import android.widget.TextView;
 import android.widget.Toast;
+import android.graphics.Typeface;
+import android.graphics.Color;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ScrollView;
 import java.io.File;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -24,6 +31,8 @@ final class ProjectMenu {
     private final Consumer<CodingWorkspace> change;
     private final Supplier<Boolean> editable;
     private final ListPopupWindow matches;
+    private final PathAdapter completionAdapter;
+    private final java.util.List<String> matchPaths = new java.util.ArrayList<>();
     private int query;
     private Runnable pending;
 
@@ -37,7 +46,12 @@ final class ProjectMenu {
         this.editable = editable;
         matches = new ListPopupWindow(activity);
         matches.setAnchorView(input);
-        matches.setModal(false);
+        // A modal dropdown remains visible to accessibility automation while the keyboard is open.
+        matches.setModal(true);
+        matches.setWidth(ViewGroup.LayoutParams.MATCH_PARENT);
+        matches.setHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
+        completionAdapter = new PathAdapter();
+        matches.setAdapter(completionAdapter);
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void afterTextChanged(Editable s) {}
@@ -61,6 +75,47 @@ final class ProjectMenu {
         return new AlertDialog.Builder(activity).setTitle(title).setNegativeButton("Cancel", null);
     }
 
+    private AlertDialog showWrappedItems(String title, String[] values,
+                                         java.util.function.IntConsumer selected) {
+        ListView list = new ListView(activity);
+        list.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return values.length; }
+            @Override public Object getItem(int position) { return values[position]; }
+            @Override public long getItemId(int position) { return position; }
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                TextView row = recycled instanceof TextView ? (TextView) recycled : new TextView(activity);
+                row.setText(values[position]);
+                row.setTextSize(14);
+                row.setTextColor(0xFFE6E2EF);
+                row.setSingleLine(false);
+                row.setHorizontallyScrolling(false);
+                row.setMaxLines(Integer.MAX_VALUE);
+                row.setEllipsize(null);
+                int padding = dp(14);
+                row.setPadding(padding, padding, padding, padding);
+                row.setContentDescription(values[position]);
+                return row;
+            }
+        });
+        AlertDialog result = dialog(title).setView(list).show();
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            result.dismiss();
+            selected.accept(position);
+        });
+        result.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.min((int) (activity.getResources().getDisplayMetrics().heightPixels * 0.65f), dp(480)));
+        return result;
+    }
+
+    private void wrapMessage(AlertDialog alert) {
+        TextView message = alert.findViewById(android.R.id.message);
+        if (message != null) {
+            message.setSingleLine(false);
+            message.setHorizontallyScrolling(false);
+            message.setEllipsize(null);
+        }
+    }
+
     void show(McpSettings.Selected suite, Runnable prompt, String configuration, Runnable settings) {
         CodingWorkspace ws = current.get();
         String[] items = {"Working directory", "Reference file…", "Search project files…",
@@ -71,7 +126,14 @@ final class ProjectMenu {
             if (i == 6) {
                 AlertDialog view = dialog("Chat configuration").setMessage(configuration)
                         .setPositiveButton("Settings", (x, y) -> settings.run()).show();
+                android.widget.TextView configText = view.findViewById(android.R.id.message);
+                if (configText != null) {
+                    configText.setSingleLine(false);
+                    configText.setHorizontallyScrolling(false);
+                    configText.setEllipsize(null);
+                }
                 view.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(editable.get());
+                wrapMessage(view);
                 return;
             }
             if (!editable.get()) { note("Finish the current turn and enable Tools in a chat first."); return; }
@@ -85,7 +147,7 @@ final class ProjectMenu {
         if (suite == null || suite.bindings.isEmpty()) { note("No tools available"); return; }
         String[] names = new String[suite.bindings.size()];
         for (int i = 0; i < names.length; i++) names[i] = suite.bindings.get(i).callName;
-        dialog("Available tools").setItems(names, (d, i) -> {
+        showWrappedItems("Available tools", names, i -> {
             McpSettings.Binding b = suite.bindings.get(i);
             String name = b.operation.getName();
             String approval = b.coding ? CodingWorkspace.grantable(name)
@@ -93,23 +155,32 @@ final class ProjectMenu {
                     : McpSettings.isAutoApproved(activity, b.link.getUrl(), name) ? "Allowed" : "Ask";
             String schema = b.operation.getSchema();
             try { schema = new JSONObject(schema).toString(2); } catch (Exception ignored) {}
-            dialog(b.callName).setMessage(b.projectName + "\n" + approval + "\n\n"
+            AlertDialog details = dialog(b.callName).setMessage(b.projectName + "\n" + approval + "\n\n"
                     + b.operation.getDescription() + "\n\n" + schema)
                     .setPositiveButton("Back", (a, j) -> tools(suite)).show();
-        }).show();
+            android.widget.TextView message = details.findViewById(android.R.id.message);
+            if (message != null) {
+                message.setSingleLine(false);
+                message.setHorizontallyScrolling(false);
+                message.setEllipsize(null);
+                message.setTextIsSelectable(true);
+            }
+        });
     }
 
     private void permissions(CodingWorkspace ws) {
         String[] labels = ws.permissions();
         if (labels.length == 0) { note("No directory rules. Create one when approving a project tool."); return; }
-        dialog("Revoke a rule for this chat").setItems(labels, (d, i) -> {
+        showWrappedItems("Revoke a rule for this chat", labels, i -> {
             if (ws == current.get() && editable.get()) ws.revoke(i);
-        }).show();
+        });
     }
 
     private EditText field(String hint, String value) {
         EditText edit = new EditText(activity);
-        edit.setSingleLine();
+        edit.setSingleLine(false);
+        edit.setHorizontallyScrolling(false);
+        edit.setMaxLines(3);
         edit.setHint(hint);
         edit.setContentDescription(hint);
         edit.setText(value);
@@ -120,8 +191,9 @@ final class ProjectMenu {
     private void directory(CodingWorkspace ws) {
         String blocked = NewTermuxBridge.blockedReason(activity);
         if (blocked != null && ws == null) {
-            dialog("Set up NewTermux").setMessage(blocked)
+            AlertDialog setup = dialog("Set up NewTermux").setMessage(blocked)
                     .setPositiveButton("Set up", (d, i) -> NewTermuxSetup.show(activity)).show();
+            wrapMessage(setup);
             return;
         }
         EditText path = field("NewTermux directory", ws == null ? "~/projects" : ws.cwd());
@@ -141,7 +213,8 @@ final class ProjectMenu {
                     .setPositiveButton("Open", (d, i) -> open(path, false))
                     .setNeutralButton("Create and open", (d, i) -> open(path, true));
         }
-        box.show();
+        AlertDialog shown = box.show();
+        wrapMessage(shown);
     }
 
     private void open(EditText path, boolean create) {
@@ -164,7 +237,7 @@ final class ProjectMenu {
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.addView(directory);
         if (!recursive) fields.addView(pattern);
-        dialog("Allow " + tool + " in this chat").setView(fields)
+        AlertDialog approval = dialog("Allow " + tool + " in this chat").setView(fields)
                 .setMessage("Only this tool, under the selected directory. "
                         + (recursive ? "Includes all descendants." :
                         "Use ** for all files or a relative pattern like src/**/*.kt. A name alone matches at any depth.")
@@ -183,6 +256,7 @@ final class ProjectMenu {
                         retry.run();
                     });
                 }).show();
+        wrapMessage(approval);
     }
 
     private static JSONObject args(String key, String value) {
@@ -203,11 +277,7 @@ final class ProjectMenu {
                     call(ws, text ? "grep_search" : "file_glob_search", params, result -> {
                         String[] paths = paths(result);
                         if (paths.length == 0) { note("No matching files"); return; }
-                        dialog(result.optBoolean("truncated") ? "First matches" : "Reference a file")
-                                .setItems(paths, (x, n) -> {
-                                    int cursor = Math.max(0, input.getSelectionStart());
-                                    insert(ws, paths[n], cursor, cursor);
-                                }).show();
+                        pathPicker(ws, paths, result.optBoolean("truncated"));
                     });
                 }).show();
     }
@@ -237,18 +307,128 @@ final class ProjectMenu {
         if (!word.matches("[\\p{L}\\p{N}_./-]*")) return;
         int id = query;
         pending = () -> {
-            JSONObject params = args("include", word.contains("/") ? word + "*" : "*" + word + "*");
+            JSONObject params = args("include", "*" + word + "*");
             try { params.put("limit", 6); } catch (Exception impossible) { return; }
             call(ws, "file_glob_search", params, result -> {
                 if (query != id || input.getSelectionStart() != end || !input.hasFocus()) return;
                 String[] values = paths(result);
+                java.util.Arrays.sort(values, (left, right) -> {
+                    int leftRank = basenameRank(left, word);
+                    int rightRank = basenameRank(right, word);
+                    int rank = Integer.compare(leftRank, rightRank);
+                    if (rank != 0) return rank;
+                    return String.CASE_INSENSITIVE_ORDER.compare(left, right);
+                });
                 if (values.length == 0) return;
-                matches.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_list_item_1, values));
+                matchPaths.clear();
+                java.util.Collections.addAll(matchPaths, values);
+                completionAdapter.notifyDataSetChanged();
                 matches.setOnItemClickListener((list, item, pos, row) -> insert(ws, values[pos], at, end));
                 matches.show();
             });
         };
         input.postDelayed(pending, 350);
+    }
+
+    private static int basenameRank(String path, String query) {
+        String name = new File(path).getName();
+        if (name.equalsIgnoreCase(query)) return 0;
+        if (name.regionMatches(true, 0, query, 0, query.length())) return 1;
+        if (name.toLowerCase(java.util.Locale.ROOT).contains(query.toLowerCase(java.util.Locale.ROOT))) return 2;
+        return 3;
+    }
+
+    private void pathPicker(CodingWorkspace ws, String[] paths, boolean truncated) {
+        ScrollView scroll = new ScrollView(activity);
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        AlertDialog picker = new AlertDialog.Builder(activity)
+                .setTitle(truncated ? "First matches" : "Reference a file")
+                .setView(scroll).setNegativeButton("Close", null).create();
+        java.util.LinkedHashMap<String, java.util.List<String>> groups = new java.util.LinkedHashMap<>();
+        for (String path : paths) {
+            File file = new File(path);
+            String parent = file.getParent();
+            String directory = parent == null || parent.isEmpty() ? "." : parent;
+            groups.computeIfAbsent(directory, unused -> new java.util.ArrayList<>()).add(path);
+        }
+        for (java.util.Map.Entry<String, java.util.List<String>> entry : groups.entrySet()) {
+            TextView heading = new TextView(activity);
+            String directory = entry.getKey();
+            String fullDirectory = new File(ws.cwd(), directory).toPath().toAbsolutePath().normalize().toString();
+            heading.setText(directory.equals(".") ? "Working directory · " + fullDirectory : fullDirectory);
+            heading.setTextSize(12);
+            heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            heading.setTextColor(Color.rgb(193, 161, 255));
+            heading.setBackgroundColor(0xFF22202B);
+            heading.setPadding(dp(16), dp(11), dp(16), dp(11));
+            heading.setSingleLine(false);
+            heading.setHorizontallyScrolling(false);
+            heading.setContentDescription("Directory " + fullDirectory
+                    + (directory.equals(".") ? ". Working directory" : ""));
+            content.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+            for (String path : entry.getValue()) {
+                TextView item = new TextView(activity);
+                item.setText(new File(path).getName());
+                item.setTextSize(14);
+                item.setTypeface(Typeface.MONOSPACE);
+                item.setTextColor(0xFFE6E2EF);
+                item.setSingleLine(false);
+                item.setHorizontallyScrolling(false);
+                item.setEllipsize(null);
+                item.setPadding(dp(16), dp(11), dp(16), dp(11));
+                item.setContentDescription("File " + new File(ws.cwd(), path).toPath().toAbsolutePath()
+                        .normalize() + " in " + fullDirectory);
+                item.setOnClickListener(view -> {
+                    int cursor = Math.max(0, input.getSelectionStart());
+                    insert(ws, path, cursor, cursor);
+                    picker.dismiss();
+                });
+                content.addView(item, new LinearLayout.LayoutParams(-1, -2));
+            }
+        }
+        if (truncated) {
+            TextView note = new TextView(activity);
+            note.setText("Showing the first matches. Narrow the search for more specific results.");
+            note.setPadding(dp(18), dp(12), dp(18), dp(12));
+            note.setTextColor(0xFFB8B4C5);
+            content.addView(note);
+        }
+        scroll.addView(content);
+        int height = Math.min((int) (activity.getResources().getDisplayMetrics().heightPixels * 0.65f),
+                Math.max(dp(260), paths.length * dp(70) + groups.size() * dp(48)));
+        picker.show();
+        picker.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, height);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    }
+
+    private final class PathAdapter extends BaseAdapter {
+        private final String[] paths;
+        PathAdapter() { paths = null; }
+        PathAdapter(String[] paths) { this.paths = paths; }
+        @Override public int getCount() { return paths == null ? matchPaths.size() : paths.length; }
+        @Override public Object getItem(int position) { return paths == null ? matchPaths.get(position) : paths[position]; }
+        @Override public long getItemId(int position) { return position; }
+        @Override public View getView(int position, View recycled, ViewGroup parent) {
+            TextView row = recycled instanceof TextView ? (TextView) recycled : new TextView(activity);
+            Object value = getItem(position);
+            row.setText(String.valueOf(value));
+            row.setTextSize(14);
+            row.setTypeface(Typeface.MONOSPACE);
+            row.setTextColor(0xFFE6E2EF);
+            row.setSingleLine(false);
+            row.setHorizontallyScrolling(false);
+            row.setMaxLines(Integer.MAX_VALUE);
+            row.setEllipsize(null);
+            int pad = dp(14);
+            row.setPadding(pad, pad, pad, pad);
+            row.setContentDescription("File path " + value);
+            row.setMinHeight(dp(48));
+            return row;
+        }
     }
 
     private interface Result { void accept(JSONObject value) throws Exception; }

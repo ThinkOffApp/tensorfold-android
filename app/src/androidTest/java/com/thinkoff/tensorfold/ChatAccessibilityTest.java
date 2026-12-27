@@ -85,7 +85,7 @@ public final class ChatAccessibilityTest {
         prompt.click();
         assertTrue(device.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile("(?i)new from template"))), 5000));
         device.pressBack();
-        UiObject2 effort = device.wait(Until.findObject(By.descStartsWith("Reasoning effort,")), 3000);
+        UiObject2 effort = device.wait(Until.findObject(By.descStartsWith("Effort,")), 3000);
         if (effort == null) {
             assertNotNull(device.findObject(By.descStartsWith("Model: Inkling")));
             return;
@@ -93,6 +93,11 @@ public final class ChatAccessibilityTest {
         String before = effort.getContentDescription();
         effort.click();
         assertTrue(device.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile("(?i)off"))), 3000));
+        String selectedLevel = before.substring("Effort, ".length(), before.indexOf('.'));
+        UiObject2 selected = device.findObject(By.text(selectedLevel));
+        assertNotNull("Effort options must expose the selected radio value", selected);
+        assertTrue("Effort selection must be a radio choice", selected.isCheckable());
+        assertTrue("Current effort must be the checked radio choice", selected.isChecked());
         device.pressBack();
         assertTrue(device.wait(Until.hasObject(By.desc(before)), 3000));
     }

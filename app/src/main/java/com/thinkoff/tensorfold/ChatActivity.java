@@ -725,24 +725,23 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void refreshEffort() {
         if (effortBtn == null) return;
         String label = selectedEffort();
-        effortBtn.setText(label + " ▾");
-        effortBtn.setContentDescription("Reasoning effort, " + label + ". Show model options");
+        effortBtn.setText("Effort · " + label + " ▾");
+        effortBtn.setContentDescription("Effort, " + label + ". Choose reasoning level");
     }
 
     private void showEffort() {
-        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, effortBtn);
-        for (String level : efforts()) {
-            menu.getMenu().add(level).setCheckable(true).setChecked(level.equals(selectedEffort()))
-                    .setOnMenuItemClickListener(item -> {
-                        if (!level.equals(selectedEffort())) {
-                            getPreferences(0).edit().putString(effortKey(), level).apply();
-                            refreshEffort();
-                            if (busy) Toast.makeText(this, level + " applies to your next message", Toast.LENGTH_SHORT).show();
-                        }
-                        return true;
-                    });
-        }
-        menu.show();
+        String[] levels = efforts();
+        int selected = java.util.Arrays.asList(levels).indexOf(selectedEffort());
+        new AlertDialog.Builder(this).setTitle("Reasoning effort")
+                .setSingleChoiceItems(levels, selected, (dialog, index) -> {
+                    String level = levels[index];
+                    if (!level.equals(selectedEffort())) {
+                        getPreferences(0).edit().putString(effortKey(), level).apply();
+                        refreshEffort();
+                        if (busy) Toast.makeText(this, level + " applies to your next message", Toast.LENGTH_SHORT).show();
+                    }
+                    dialog.dismiss();
+                }).setNegativeButton("Cancel", null).show();
     }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -1660,14 +1659,14 @@ public final class ChatActivity extends Activity implements FaceStage {
         effortBtn.setTextSize(11.5f);
         effortBtn.setTextColor(LAVENDER);
         effortBtn.setGravity(Gravity.CENTER);
-        effortBtn.setMinWidth(dp(48));
-        effortBtn.setMinHeight(dp(48));
-        effortBtn.setPadding(dp(6), 0, dp(6), 0);
-        effortBtn.setBackground(rounded(SURFACE, 14, BORDER, 1));
+        effortBtn.setMinWidth(dp(0));
+        effortBtn.setMinHeight(dp(0));
+        effortBtn.setPadding(dp(5), 0, dp(3), 0);
+        effortBtn.setBackground(null);
         effortBtn.setOnClickListener(v -> showEffort());
         refreshEffort();
         row.addView(effortBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)));
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         offlineBadge = new TextView(this);
         offlineBadge.setText("✈️ No internet needed");

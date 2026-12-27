@@ -8,6 +8,25 @@
 | 2 | [#14](https://github.com/brianreborn/tensorfold-android/issues/14) startup → [#11](https://github.com/brianreborn/tensorfold-android/issues/11) tool replay → [#13](https://github.com/brianreborn/tensorfold-android/issues/13) token accounting → [#3](https://github.com/brianreborn/tensorfold-android/issues/3) reasoning recovery. Repeat [#11](https://github.com/brianreborn/tensorfold-android/issues/11) and [#13](https://github.com/brianreborn/tensorfold-android/issues/13) with recovery enabled. | A usable endpoint, attributable tool calls, bounded decoding and intact turns under context pressure |
 | 3 | [#12](https://github.com/brianreborn/tensorfold-android/issues/12) sustained repairs → [#15](https://github.com/brianreborn/tensorfold-android/issues/15) performance analysis → [#4](https://github.com/brianreborn/tensorfold-android/issues/4) thermal feedback → [#2](https://github.com/brianreborn/tensorfold-android/issues/2) isolation study → [#16](https://github.com/brianreborn/tensorfold-android/issues/16) archives | Independently graded repairs, evidence for each performance claim, safe runtime behavior and correct continuation |
 
+## Hermes wired-harness setup
+
+The coding comparison uses the actual Hermes `AIAgent` loop with TensorFold Connect on the phone. It does not run model-generated Python: Hermes receives three test tools (`read_sources`, `patch_source`, and `test_sources`), and the test tool grades the edited files in a temporary directory. The fixtures cover storage ownership, streaming-frame handling, and migration formatting. The separate smoke arm calls Connect directly and is not counted as an agentic coding pass.
+
+Set up a Hermes source checkout with its documented Python dependencies. Point `PYTHONPATH` at the checkout containing `run_agent.py` and the `tools` package. In the app, select Qwen4, enable Connect, and leave the app reachable over ADB. `scripts/qwen_qa/suite.py` reads the app's Connect key over `run-as`, creates a temporary ADB forward to port 8765, and removes that forward when it exits. Each repair attempt gets a temporary `HOME` and `HERMES_HOME` with tool discovery disabled; the selected tools are registered by the test itself. No persistent Hermes config or user credentials are written by the suite.
+
+Example for one isolated repair (replace the serial and Hermes checkout path):
+
+```sh
+export PYTHONPATH="/path/to/hermes-agent${PYTHONPATH:+:$PYTHONPATH}"
+python3 scripts/qwen_qa/suite.py 192.168.4.20:45321 \
+  --output build/qwen4-validation/hermes-storage-high \
+  --revision HEAD --mode repairs --task storage --effort high
+```
+
+Use `--effort xhigh` for the paired effort, omit `--task` to run all three repair fixtures, and use `--mode smoke` for the direct Connect baseline. The suite records model, app and engine revisions, APK/native-library hashes, thermal state, latency, tool events, grade, and output under the requested directory. Inspect `attempts.jsonl` and each run's log; a timeout, dependency failure, or missing grade is an incomplete attempt, not a failed code repair.
+
+**Recorded setup result:** the direct Connect smoke returned the requested `ORANGE` on `qwen4-listed` (1.697 s to first token, thermal state 1). The Hermes repair attempt did not reach a model turn: Hermes import failed because the checkout's Python environment lacked `requests` (`tools.environments.managed_modal`). The repair harness and fixtures are present, but a graded Hermes coding pass remains unverified until Hermes dependencies are installed in the test environment and the suite records a completed grade.
+
 ## Sprint 1 · Protect data and establish the baseline
 
 ### 1. Prove what cleanup is allowed to remove (#7)

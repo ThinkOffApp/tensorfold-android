@@ -12,6 +12,7 @@ import androidx.test.uiautomator.BySelector;
 import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
 import androidx.test.uiautomator.Until;
+import java.util.List;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -59,7 +60,13 @@ public final class CodingProjectTest {
 
     private static UiObject2 find(UiDevice device, BySelector selector) {
         UiObject2 node = device.wait(Until.findObject(selector), 8000);
-        assertNotNull("Expected " + selector + " in " + device.getCurrentPackageName(), node);
+        String tree = "";
+        if (node == null) {
+            try { tree = "\n" + AccessibilitySnapshot.capture(
+                    InstrumentationRegistry.getInstrumentation().getUiAutomation()).describe(); }
+            catch (Exception ignored) { tree = "\nAccessibility tree unavailable"; }
+        }
+        assertNotNull("Expected " + selector + " in " + device.getCurrentPackageName() + tree, node);
         return node;
     }
 
@@ -78,12 +85,29 @@ public final class CodingProjectTest {
         find(device, By.text("Reference file…")).click();
         find(device, By.desc("File glob")).setText("**/price.py");
         find(device, By.res("android", "button1")).click();
-        find(device, By.text("lib/price.py")).click();
+        UiObject2 directory = find(device, By.desc("Directory " + root + "/lib"));
+        assertTrue("Reference results must show the full parent directory",
+                directory.getContentDescription().contains(root + "/lib"));
+        find(device, By.text("price.py")).click();
         UiObject2 draft = find(device, By.clazz("android.widget.EditText"));
         assertTrue(draft.getText(), draft.getText().contains(root + "/lib/price.py"));
         draft.click();
         draft.setText("@chec");
-        find(device, By.text("check.py")).click();
+        long suggestionDeadline = android.os.SystemClock.elapsedRealtime() + 8_000;
+        List<UiObject2> suggestions = device.findObjects(By.descStartsWith("File path "));
+        while (suggestions.size() < 2 && android.os.SystemClock.elapsedRealtime() < suggestionDeadline) {
+            Thread.sleep(200);
+            suggestions = device.findObjects(By.descStartsWith("File path "));
+        }
+        assertTrue("Expected two filename suggestions\n" + AccessibilitySnapshot.capture(
+                InstrumentationRegistry.getInstrumentation().getUiAutomation()).describe(), suggestions.size() >= 2);
+        suggestions.sort(java.util.Comparator.comparingInt((UiObject2 node) -> node.getVisibleBounds().top));
+        UiObject2 exactName = suggestions.get(0);
+        UiObject2 broaderName = suggestions.get(1);
+        assertEquals("File path check.py", exactName.getContentDescription());
+        assertTrue("Exact basename must appear before a prefix match",
+                exactName.getVisibleBounds().top < broaderName.getVisibleBounds().top);
+        exactName.click();
         assertTrue(draft.getText(), draft.getText().contains(root + "/check.py"));
         draft.setText("");
         find(device, By.desc("Project and chat tools")).click();
@@ -173,6 +197,7 @@ public final class CodingProjectTest {
                 .put("content", "def total(items):\n    return sum(items) - 1\n").put("line_ending", "crlf"));
         ok("write_file", path("check.py").put("content",
                 "from lib.price import total\nassert total([])==0 and total([2,4])==6\nprint('verified')\n"));
+        ok("write_file", path("checklist.py").put("content", "# A broader basename match.\n"));
         JSONObject check = new JSONObject().put("command", "python -B check.py").put("timeout", 20);
         JSONObject failed = call("exec_shell_command", check, false);
         assertTrue(failed.toString(), failed.getString("stderr").contains("AssertionError"));
@@ -196,7 +221,7 @@ public final class CodingProjectTest {
         assertEquals(root + "/lib", ws.cwd());
         assertEquals("OUTSIDE_WORKSPACE", call("read_file", path("../../outside"), false)
                 .getJSONObject("error").getString("code"));
-        assertEquals(2, ok("file_glob_search", path("..").put("include", "**/*.py")).getJSONArray("matches").length());
+        assertEquals(3, ok("file_glob_search", path("..").put("include", "**/*.py")).getJSONArray("matches").length());
         assertEquals(0, CodingWorkspace.restore(ws.location()).rules("edit_file").length());
         ok("create_directory", path("review"));
         ok("copy_file", new JSONObject().put("source", "price.py").put("destination", "review/saved.py"));
@@ -216,7 +241,7 @@ public final class CodingProjectTest {
         assertTrue(root.matches(".*/\\.cache/lf-uat-[a-f0-9-]+"));
         ok("exec_shell_command", new JSONObject().put("cwd", "..").put("command",
                 "python -B -c 'from pathlib import Path as P\n"
-                + "for f in [\"check.py\",\"lib/price.py\",\"lib/review/base.py\",\"lib/review/notes\"]: P(f).unlink()\n"
+                + "for f in [\"check.py\",\"checklist.py\",\"lib/price.py\",\"lib/review/base.py\",\"lib/review/notes\"]: P(f).unlink()\n"
                 + "for d in [\"lib/review\",\"lib\"]: P(d).rmdir()\nP.cwd().rmdir()'"));
     }
 }
