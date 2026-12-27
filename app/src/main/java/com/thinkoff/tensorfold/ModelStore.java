@@ -135,7 +135,10 @@ final class ModelStore {
             out.flush();
             ((FileOutputStream) out).getFD().sync();
         }
-        File dest = new File(modelDir, filename);
+        publish(tmp, new File(modelDir, filename));
+    }
+
+    static void publish(File tmp, File dest) throws IOException {
         try {
             java.nio.file.Files.move(tmp.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
@@ -154,8 +157,17 @@ final class ModelStore {
         Map<String, Mapping> rows = new HashMap<>();
         for (ModelDownloader.ManifestFile f : manifest.files)
             if (isCheckpointShard(f.path))
-                rows.put(f.path, new Mapping(f.sha256, f.size, target(dir, f)));
+                rows.put(f.path, new Mapping(f.sha256, f.size, objectFile(dir, f.sha256, f.size)));
         writeRows(dir, PENDING, rows);
+    }
+
+    static void checkStagingPath(File dir, File target) throws IOException {
+        File partial = part(target);
+        File sibling = new File(dir.getParentFile(), "model".equals(dir.getName()) ? "model-listed" : "model");
+        if (java.nio.file.Files.isSymbolicLink(partial.toPath())
+                || references(dir).contains(partial.getCanonicalPath())
+                || references(sibling).contains(partial.getCanonicalPath()))
+            throw new IOException("A model uses the temporary file for " + target.getName());
     }
 
     static Set<String> references(File dir) throws IOException {

@@ -7513,13 +7513,8 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (pack != packWas) {
                 // Only a choice made here is stored; until then the app decides by free storage.
                 getPreferences(0).edit().putBoolean("q2_pack", pack).apply();
-                if (!pack && modelDir != null) {
-                    // The engine keeps using the file it has open until the app restarts; the space comes back then.
-                    new java.io.File(modelDir, "experts_q2.bin").delete();
-                    new java.io.File(modelDir, "experts_q2.bin.tmp").delete();
-                }
                 Toast.makeText(this, pack ? "Packed experts are built the next time LocalFrontier starts."
-                        : "Packed experts are off from the next time LocalFrontier starts.", Toast.LENGTH_LONG).show();
+                        : "Packed experts will be off at restart. Use Clean up storage to remove the cache.", Toast.LENGTH_LONG).show();
             }
             dialog.dismiss();
         });

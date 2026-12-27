@@ -10,7 +10,6 @@ import android.os.StatFs;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -345,7 +344,10 @@ final class ModelDownloader {
             String fRepo = fo.has("repo") ? fo.getString("repo") : null;
             String fRev = fo.has("revision") ? fo.getString("revision") : null;
             if ((fRepo == null) != (fRev == null)) throw new IOException(p + " needs both its repo and its revision");
-            files.add(new ManifestFile(p, fo.getLong("size"), fo.getString("sha256").toLowerCase(Locale.US), fRepo, fRev));
+            String hash = fo.getString("sha256").toLowerCase(Locale.US);
+            if (ModelStore.isCheckpointShard(p) && (!hash.matches("[a-f0-9]{64}") || fo.getLong("size") < 0))
+                throw new IOException("Invalid checkpoint identity for " + p);
+            files.add(new ManifestFile(p, fo.getLong("size"), hash, fRepo, fRev));
         }
         List<ManifestCopy> copies = new ArrayList<>();
         JSONArray copiesArr = root.optJSONArray("copies");
@@ -387,7 +389,7 @@ final class ModelDownloader {
             } else {
                 File part = ModelStore.part(target);
                 if (part.isFile()) {
-                    done += Math.min(part.length(), f.size);
+                    if (part.length() <= f.size) done += part.length();
                 }
             }
         }
@@ -404,7 +406,33 @@ final class ModelDownloader {
     }
 
     long remainingBytes() {
-        return Math.max(0L, manifest.totalBytes - currentDownloadedBytes());
+        return missingBytes(destDir, spec, manifest);
+    }
+
+    static long missingBytes(File dir, ModelSpec spec, Manifest manifest) {
+        java.util.Set<File> counted = new java.util.HashSet<>();
+        long needed = 0;
+        for (ManifestFile f : manifest.files) {
+            File target = ModelStore.target(dir, spec, f);
+            if (target.isFile() && target.length() == f.size) continue;
+            if (spec.isQwen4() && ModelStore.isCheckpointShard(f.path))
+                target = ModelStore.objectFile(dir, f.sha256, f.size);
+            if (!counted.add(target)) continue;
+            long offset = ModelStore.part(target).length();
+            needed = Math.addExact(needed, offset <= f.size ? f.size - offset : f.size);
+        }
+        for (ManifestCopy copy : manifest.copies) {
+            File destination = new File(dir, copy.path);
+            for (ManifestFile f : manifest.files) {
+                if (f.path.equals(copy.from) && destination.length() != f.size && counted.add(destination))
+                    needed = Math.addExact(needed, f.size);
+            }
+        }
+        return needed;
+    }
+
+    static boolean insufficient(long available, long required) {
+        return available >= 0 && required > available - SAFETY_MARGIN_BYTES;
     }
 
     void pause() {
@@ -444,7 +472,7 @@ final class ModelDownloader {
             if (draftHead && !DraftHeadBuilder.present(destDir)) rem += DraftHeadBuilder.expectedSize();
             long additional = rem;
             long avail = availableBytes();
-            if (avail >= 0 && additional + SAFETY_MARGIN_BYTES > avail) {
+            if (insufficient(avail, additional)) {
                 listener.onError(String.format(Locale.US,
                         "Not enough storage: need %s additional plus 1 GB margin; %s available.",
                         formatBytes(additional), formatBytes(avail)));
@@ -471,7 +499,8 @@ final class ModelDownloader {
                 ManifestFile f = manifest.files.get(i);
                 File target = ModelStore.target(destDir, spec, f);
                 if (target.isFile() && target.length() == f.size) {
-                    if (!f.sourced() || f.sha256.equals(mark.getProperty(f.path))) continue;
+                    boolean shard = spec.isQwen4() && ModelStore.isCheckpointShard(f.path);
+                    if (!shard && (!f.sourced() || f.sha256.equals(mark.getProperty(f.path)))) continue;
                     // Same name and size as the file it replaces: hash it once, keep it if it is the new one.
                     listener.onProgress(completedBeforeCurrent, manifest.totalBytes, i + 1, totalFiles, f.path, 0.0,
                             "Checking SHA-256");
@@ -487,10 +516,12 @@ final class ModelDownloader {
                     }
                     completedBeforeCurrent -= f.size;
                     checkReplacementOwned(destDir, spec, f, target);
-                    if (!target.delete()) {
-                        listener.onError("Could not replace the older copy of " + f.path);
-                        return;
-                    }
+                }
+                // Keep the previous file readable until the replacement is verified.
+                if (spec.isQwen4() && ModelStore.isCheckpointShard(f.path)) {
+                    target = ModelStore.objectFile(destDir, f.sha256, f.size);
+                    checkReplacementOwned(destDir, spec, f, target);
+                    ModelStore.checkStagingPath(destDir, target);
                 }
 
                 File parent = target.getParentFile();
@@ -562,11 +593,7 @@ final class ModelDownloader {
                 }
 
                 checkReplacementOwned(destDir, spec, f, target);
-                if (target.exists() && !target.delete()) throw new IOException("Could not replace " + f.path);
-                if (!part.renameTo(target)) {
-                    listener.onError("Could not finalize file: " + f.path);
-                    return;
-                }
+                ModelStore.publish(part, target);
                 completedBeforeCurrent += f.size;
                 if (f.sourced()) {
                     mark.setProperty(f.path, f.sha256);
@@ -638,72 +665,21 @@ final class ModelDownloader {
 
     private void downloadSingleFile(ManifestFile f, File part, long baseCompleted,
                                     int fileIdx, int fileCount, Listener listener) throws IOException {
-        long existing = part.isFile() ? part.length() : 0L;
-        if (existing == f.size) return;
-        if (existing > f.size) {
-            if (!part.delete()) throw new IOException("Could not discard oversized partial download");
-            existing = 0;
-        }
-
-        HttpURLConnection conn = openFollowingRedirects(manifest.fileUrl(f), existing);
-        activeConn = conn;
-        if (cancelled.get()) conn.disconnect();
+        long[] last = {System.nanoTime() / 1_000_000, part.length()};
+        rate.begin(last[0]);
         try {
-            int code = conn.getResponseCode();
-            boolean append;
-            if (code == HttpURLConnection.HTTP_PARTIAL && existing > 0) {
-                append = true;
-            } else if (code == HttpURLConnection.HTTP_OK) {
-                append = false;
-                existing = 0;
-            } else if (code == 416) { // Range Not Satisfiable
-                part.delete();
-                conn.disconnect();
-                conn = openFollowingRedirects(manifest.fileUrl(f), 0);
-                activeConn = conn;
-                code = conn.getResponseCode();
-                if (code != HttpURLConnection.HTTP_OK) {
-                    throw new IOException("HTTP " + code + " for " + f.path);
-                }
-                append = false;
-                existing = 0;
-            } else {
-                throw new IOException("HTTP " + code + " for " + f.path);
-            }
-
-            long written = existing;
-            long lastReportMs = System.nanoTime() / 1_000_000;
-            long lastReportBytes = written;
-            byte[] buf = new byte[256 * 1024];
-            rate.begin(lastReportMs);
-
-            try (InputStream in = new BufferedInputStream(conn.getInputStream(), 256 * 1024);
-                 OutputStream out = new FileOutputStream(part, append)) {
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    if (cancelled.get()) return;
-                    DownloadPolicy.checkChunk(f.size, written, n);
-                    out.write(buf, 0, n);
-                    written += n;
-                    long now = System.nanoTime() / 1_000_000;
-                    if (now - lastReportMs >= 400) {
-                        rate.add(written - lastReportBytes, now);
+            ShardTransfer.receive(offset -> openFollowingRedirects(manifest.fileUrl(f), offset),
+                    part, f.size, cancelled::get, written -> {
+                        long now = System.nanoTime() / 1_000_000;
+                        if (now - last[0] < 400) return;
+                        rate.add(written < last[1] ? written : written - last[1], now);
                         listener.onProgress(baseCompleted + written, manifest.totalBytes,
                                 fileIdx, fileCount, f.path, rate.mbps(), "Downloading");
-                        lastReportMs = now;
-                        lastReportBytes = written;
-                    }
-                }
-                out.flush();
-            }
-
-            if (!cancelled.get() && written != f.size) {
-                throw new IOException("Truncated download for " + f.path
-                        + " (" + formatBytes(written) + " / " + formatBytes(f.size) + ")");
-            }
+                        last[0] = now;
+                        last[1] = written;
+                    });
         } finally {
             activeConn = null;
-            conn.disconnect();
         }
     }
 
@@ -712,6 +688,7 @@ final class ModelDownloader {
         for (int hops = 0; hops < MAX_REDIRECTS; hops++) {
             HttpURLConnection conn = (HttpURLConnection) current.openConnection();
             conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Accept-Encoding", "identity");
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setRequestProperty("User-Agent", "LocalFrontier-Android/0.3");
@@ -773,8 +750,7 @@ final class ModelDownloader {
             int n;
             while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
         }
-        if (dst.exists()) dst.delete();
-        if (!tmp.renameTo(dst)) throw new IOException("Could not copy " + src.getName());
+        ModelStore.publish(tmp, dst);
     }
 
     static String formatBytes(long bytes) {
