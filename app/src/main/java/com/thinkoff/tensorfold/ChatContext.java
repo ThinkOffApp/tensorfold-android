@@ -56,7 +56,7 @@ final class ChatContext {
     static JSONArray trimOldest(JSONArray messages) throws org.json.JSONException {
         int start = -1;
         for (int i = 0; i < messages.length(); i++) {
-            if (!"user".equals(messages.getJSONObject(i).optString("role"))) continue;
+            if (!startsTurn(messages.getJSONObject(i))) continue;
             if (start >= 0) {
                 JSONArray next = from(messages, i);
                 if (next.get(0) != messages.get(0)) {
@@ -70,6 +70,14 @@ final class ChatContext {
             start = i;
         }
         return null;
+    }
+
+    static boolean startsTurn(JSONObject m) {
+        return m != null && "user".equals(m.optString("role")) && !m.optBoolean("lab_continuation");
+    }
+
+    static JSONObject continuation(String text) throws org.json.JSONException {
+        return new JSONObject().put("role", "user").put("content", text).put("lab_continuation", true);
     }
 
     static int estimate(JSONObject m) {
@@ -113,12 +121,12 @@ final class ChatContext {
         int[] tail = new int[history.length() + 1];
         for (int i = history.length() - 1; i >= first; i--) tail[i] = tail[i + 1] + estimate(history.optJSONObject(i));
         if (from <= first && sysTokens + tail[first] <= budget) return first;
-        if (from > first && from < history.length() && "user".equals(history.optJSONObject(from).optString("role"))
+        if (from > first && from < history.length() && startsTurn(history.optJSONObject(from))
                 && sysTokens + tail[from] <= budget) return from;
         int target = budget * 3 / 5;
         int start = history.length();
         for (int i = history.length() - 1; i >= first; i--) {
-            if (!"user".equals(history.optJSONObject(i).optString("role"))) continue;
+            if (!startsTurn(history.optJSONObject(i))) continue;
             if (sysTokens + tail[i] > target && start < history.length()) break;
             start = i;
             if (sysTokens + tail[i] > target) break;
@@ -153,7 +161,7 @@ final class ChatContext {
         for (int i = history.length() - 1; i >= first; i--) {
             JSONObject m = history.optJSONObject(i);
             run += estimate(m);
-            if ("user".equals(m.optString("role"))) {
+            if (startsTurn(m)) {
                 if (used + run > budget && start < history.length()) break;
                 used += run;
                 run = 0;

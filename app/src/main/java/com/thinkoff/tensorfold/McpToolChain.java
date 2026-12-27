@@ -21,7 +21,7 @@ final class McpToolChain {
         int calls = 0;
         for (int i = history.length() - 1; i >= 0; i--) {
             JSONObject message = history.optJSONObject(i);
-            if (message == null || "user".equals(message.optString("role"))) break;
+            if (message == null || ChatContext.startsTurn(message)) break;
             JSONArray recorded = message.optJSONArray("tool_calls");
             if (recorded == null || recorded.length() == 0) continue;
             if (calls == 0) {

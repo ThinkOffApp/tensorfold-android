@@ -740,6 +740,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private volatile boolean busy = false;
     /** Kept for the remainder of one agent turn after the reasoning guard requests a no-thinking recovery. */
     private boolean retryWithoutThinking;
+    private String recoveryInstruction;
     private boolean scrollPending = false;
     private boolean userDraggingScroll = false;
     /** Whether streamed output is allowed to follow the newest message. User scrolling away disables it. */
@@ -4407,7 +4408,7 @@ public final class ChatActivity extends Activity implements FaceStage {
      * McpToolChain bounds calls per question independently of the built-in lookup nudges.
      */
     private void generate(final AssistantBubble reply, final int depth, final boolean tools) {
-        if (depth == 0) retryWithoutThinking = false;
+        if (depth == 0) { retryWithoutThinking = false; recoveryInstruction = null; }
         // The session holds the prompt and the reply together (EngineSetup.promptBudget): a long chat is sent as its
         // newest turns that fit, and the whole chat stays saved and on screen.
         int replyTokens = EngineSetup.replyLimit(this, canvasMode ? CANVAS_REPLY_TOKENS : CHAT_REPLY_TOKENS);
@@ -4485,6 +4486,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         try {
             sent = ChatContext.request(sent, mcpPlan == null ? null : mcpPlan.labTools, effort);
             if (retryWithoutThinking) sent = ChatContext.withThinking(sent, false);
+            if (recoveryInstruction != null) {
+                sent.put(ChatContext.continuation(recoveryInstruction));
+                recoveryInstruction = null;
+            }
             if (ModelSpec.current(this).isQwen4()) sent = ChatContext.withBudget(sent, promptBudget);
             lastRequestContext = new JSONArray(sent.toString());
             lastRequestBudget = promptBudget;
@@ -4642,7 +4647,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     if ((coder || qwenFrames) && (frame.thinking || reply.thought != null || !frame.thought.isEmpty())) {
                         if (!loopCut[0] && frame.thinking && frame.thought.length() >= nextThoughtCheck[0]) {
                             nextThoughtCheck[0] = frame.thought.length() + 512;
-                            int thoughtTokens = ChatContext.tokens(frame.thought);
+                            int thoughtTokens = text.startsWith("<think>") ? count[0] : ChatContext.tokens(frame.thought);
                             if (thoughtTokens >= reply.options.thinkingLimit) {
                                 loopCut[0] = true;
                                 thoughtCapCut[0] = true;
@@ -4819,7 +4824,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                     + " end=" + (loopCut[0] ? "loop guard" : "generation returned")
                                     + " reasoningOnly=" + onlyThought);
                             if (onlyThought && !loopCut[0] && !stoppedByUser && !retryWithoutThinking
-                                    && depth < 2 && epoch == turn) {
+                                    && epoch == turn) {
                                 settleText();
                                 reply.body.setText("No answer after thinking. Retrying without thinking…");
                                 retryWithoutThinking = true;
@@ -4919,7 +4924,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                     // The same call again after its result (Qwen4 on the Duo, 20 Dec 2026): a second
                                     // result can fill the context. Ask for the answer instead.
                                     android.util.Log.i("TensorFold", "tool call repeated after its result: told the model to answer");
-                                    history.put(new JSONObject().put("role", "user").put("content", AgentTools.ANSWER_NOW));
+                                    history.put(ChatContext.continuation(AgentTools.ANSWER_NOW));
                                     followUp = true;
                                 }
                                 followUp &= depth < 2;
@@ -4961,7 +4966,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                         reply.body.setText(styled(display));
                                     } else if (depth == 0) {
                                         android.util.Log.i("TensorFold", "the request needs a tool and the reply had none: told the model to call it");
-                                        history.put(new JSONObject().put("role", "user").put("content", BridgesCore.serviceNudge(askedTool)));
+                                        history.put(ChatContext.continuation(BridgesCore.serviceNudge(askedTool)));
                                         followUp = true;
                                         // That reply is not the answer (the model is told it was not shown): it leaves
                                         // the screen and is not read out. It was a web page on the Fold8, 21 Dec 2026.
@@ -4991,7 +4996,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                     }
                                 } else if (parsed != null && depth < 2 && !appRanTool && AgentTools.claimsAction(parsed.text)) {
                                     // Said it did something, ran nothing: ask once more, out of the user's sight.
-                                    history.put(new JSONObject().put("role", "user").put("content", AgentTools.NUDGE));
+                                    history.put(ChatContext.continuation(AgentTools.NUDGE));
                                     display = BridgesCore.plainReply(parsed.text) + "\n⚠️ Not done yet: no tool ran. Asking the model to make the call…";
                                     settleText();
                                     reply.body.setText(styled(display));
@@ -5001,7 +5006,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                             || roomSlug == null && SlackConnection.usable(this))) {
                                     // It said what a search gave, and no search ran since the user's message.
                                     android.util.Log.i("TensorFold", "reply claimed a search result with no tool call: told the model to search");
-                                    history.put(new JSONObject().put("role", "user").put("content", AgentTools.LOOKUP_NUDGE));
+                                    history.put(ChatContext.continuation(AgentTools.LOOKUP_NUDGE));
                                     display = BridgesCore.plainReply(parsed.text) + "\n⚠️ No search ran for that answer. Searching now…";
                                     settleText();
                                     reply.body.setText(styled(display));
@@ -5105,12 +5110,13 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 saved.put("raw", turnDrawRaw.length() > 6000 ? turnDrawRaw.substring(0, 6000) : turnDrawRaw);
                             turnDrawRaw = null;
                             bubbles.put(saved);
-                            if (loopCut[0] && coder && reply.options.continueAfterLoop && depth < 4) {
+                            if (loopCut[0] && coder && reply.options.continueAfterLoop && !retryWithoutThinking) {
                                 String recovery = "Thinking is disabled for this recovery turn. Answer the original "
                                         + "request directly. Do not write analysis, planning, or another thought trace. "
                                         + "Do not repeat the stopped reasoning. If a tool is needed, make that tool call "
                                         + "now; otherwise give the requested answer concisely.";
-                                history.put(new JSONObject().put("role", "user").put("content", recovery));
+                                retryWithoutThinking = true;
+                                recoveryInstruction = recovery;
                                 bubbles.put(new JSONObject().put("role", "user").put("text", thoughtCapCut[0]
                                         ? "Continuing with thinking off after the safety limit…"
                                         : "Continuing with thinking off after repeated thinking…"));
@@ -5204,7 +5210,6 @@ public final class ChatActivity extends Activity implements FaceStage {
                     }
                     busy = false;
                     if (followUp && epoch == turn) {
-                        retryWithoutThinking = true;
                         generate(addAssistantBubble(), depth + 1, true);
                         return;
                     }

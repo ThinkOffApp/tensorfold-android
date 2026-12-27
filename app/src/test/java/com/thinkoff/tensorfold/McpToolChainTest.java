@@ -64,4 +64,12 @@ public class McpToolChainTest {
         Assert.assertEquals("plan", assistant.getString("reasoning_content"));
         Assert.assertEquals("ok", h.getJSONObject(1).getString("content"));
     }
+    @Test public void recoveryDoesNotResetQuotaOrBecomeAnIndependentTurn() throws Exception {
+        JSONArray h = new JSONArray().put(new JSONObject().put("role", "user").put("content","fix"));
+        McpToolChain.appendResult(h, RUN, TEST, "", "ok");
+        h.put(ChatContext.continuation("retry"));
+        Assert.assertNotNull(McpToolChain.stopReason(h, "other", TEST, 1));
+        Assert.assertNotNull(McpToolChain.stopReason(h, RUN, TEST, 12));
+        Assert.assertNull(ChatContext.trimOldest(h));
+    }
 }
