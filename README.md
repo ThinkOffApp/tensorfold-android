@@ -237,6 +237,7 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 | `app/src/main/cpp/chat_jni.c` | JNI bridge to the engine's C interface |
 | `scripts/build-native.sh` | Builds the engine library from a pinned engine checkout, and the JNI library |
 | `scripts/test-voice-text.sh`, `tests/` | Host-side tests: speech text splitting, reply styling, the starters, Canvas share names, the plain-words stats line, the first-run answers |
+| `scripts/test-tools.sh` | Host-side tests of the tools' text logic: what a reply calls, and what TensorFold Connect answers |
 | `engine-pin.json` | Exact engine repository, branch and commit this app is built against |
 
 ---
@@ -274,6 +275,7 @@ Host checks (no phone needed):
 ```sh
 ./gradlew assembleGithubDebug lintGithubDebug
 sh scripts/test-voice-text.sh
+sh scripts/test-tools.sh
 ```
 
 ---

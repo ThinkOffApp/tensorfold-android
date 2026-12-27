@@ -181,7 +181,7 @@ The API follows the [OpenAI chat completions](https://platform.openai.com/docs/a
 
 **Request fields used:** `messages` (roles `system`, `user`, `assistant`; text content, as a string or as text
 parts), `max_tokens` (or `max_completion_tokens`), `stream`. The Android build from this branch also accepts
-`tools`, `tool_choice`, assistant `tool_calls` and messages with role `tool` (see below).
+`tools`, `tool_choice`, `tool_mode`, assistant `tool_calls` and messages with role `tool` (see below).
 
 **Answer, without streaming:**
 
@@ -241,8 +241,14 @@ the generated call ID. Here is an example of the next request with a locally gen
   line break at each end. Strict schemas are unsupported.
 - Text before a call appears in `content` alongside `tool_calls`. Inline code and fenced examples stay
   text. A separate call after a closed example is still recognized.
-- If generation stops normally immediately after `</function>`, Connect accepts a missing final
-  `</tool_call>` only when the entire function and its required arguments pass the usual checks.
+- Qwen4 sometimes writes a call in another form than the one it is shown: without `<tool_call>` or the `<` of
+  `<function=`, without some of the closing tags, as `<tool_call> name: value </tool_call>`, with the function's name
+  as a tag, or as JSON with `name` and `arguments`. Connect reads these as the same call, only for functions this
+  request declares and only when the arguments pass the usual checks. As a tag or JSON, the call must be the whole
+  reply or follow `<tool_call>`. JSON alone in a fence counts only where the model can't answer in words: with
+  `required`, a named function or `tool_mode: "select"`. With `auto` it stays text, like any fenced example. Broken or
+  repeated tags after the call are dropped. Other text after it, a second call with parameters (even the same one again),
+  a value without its closing tag, or a call without any closing tag that leaves out a parameter makes the reply an error.
 - At the token limit, Connect returns `finish_reason: "length"` even for required calls. It keeps the
   preceding text and omits the unfinished call. Retry with more room. Otherwise, missing required calls,
   malformed function blocks and multiple calls produce an error. Never execute reply text.
@@ -253,6 +259,50 @@ the generated call ID. Here is an example of the next request with a locally gen
 - Tool definitions share the 4096-token context. Connect reserves space for the requested answer and
   fits recent whole turns. If the estimated system prompt, definitions and latest turn are too large,
   reduce the tool list, result size or requested reply length. A missing or unmatched result ID gets HTTP 400.
+
+### Many functions: `tool_mode: "select"`
+
+Reading long function schemas is most of the work on a phone. With `"tool_mode": "select"` the model first reads a
+short list, one line per function, and writes one line back: `set_timer {"minutes": 12}`, a name alone, or `skip`.
+Connect checks the values against the schema. If one is missing or wrong, it asks the model once more for the values
+alone, with that function's whole schema, and checks them the same way. The idea is Jensen Loke's: they measured choosing
+one of 20 phone tools this way against native calls in [omp-mobile](https://github.com/jensenloke/omp-mobile). Try both
+modes with your own functions.
+
+```bash
+curl http://127.0.0.1:8765/v1/chat/completions \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{
+    "tool_mode": "select",
+    "messages": [{"role": "user", "content": "How full is the battery?"}],
+    "tools": [
+      {"type": "function", "function": {"name": "battery", "description": "Charge, power and temperature now"}},
+      {"type": "function", "function": {"name": "find_file", "description": "Find a file by name",
+        "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}}
+    ]
+  }'
+```
+
+- **A function was chosen:** the same answer as without `tool_mode`, with `finish_reason: "tool_calls"`. A function
+  without parameters gets the arguments `"{}"` and no second reply.
+- Values are taken from the one line only if the list could show the whole schema: `string`, `integer`, `number` and
+  `boolean` parameters with at most a `description` and an `enum`, together not much longer than two lines. Functions
+  with other parameters, and a name without the values it may have, always get the second reply.
+- **None fits:** `finish_reason: "stop"`, empty content, and `"tool_selection": "skip"` at the top level of the answer
+  (with `stream: true`, of the last chunk). For an answer in words, send the messages again without `tools`.
+- `"tool_mode": "call"` is the default and works as described above. Any other value gets `400`.
+- `tool_choice: "required"` leaves `skip` out. A named function is asked for at once, with its schema, without
+  choosing. Except with `required`, a function can't itself be named `skip`.
+- After a tool result, selection still only selects: the model names another function or skips, and never answers in
+  words. To let it answer from the result, send the messages without `tools`.
+- The model may write at most 96 tokens to choose, or `max_tokens` if that is less. `max_tokens` covers both replies, and
+  `usage.completion_tokens` counts both.
+- A reply that is neither one declared name nor `skip` gives an error (`500`). So does a name or values after words that
+  refuse or announce an example ("I can't do that. Example: ..."), and most other words with "no" or "not" in them count
+  as a refusal. The exception is a second reply that only says an optional value wasn't given. Between the two replies
+  the phone may begin another answer: the request then gets `503` busy and can be sent again.
+- Send the functions in the same order each time. The list comes right after your own system message and stays the
+  same from one request to the next.
 
 **Limits**
 

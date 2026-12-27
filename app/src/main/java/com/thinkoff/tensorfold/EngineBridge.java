@@ -123,6 +123,9 @@ final class EngineBridge {
         }
     }
 
+    /** Changes with every stop: a run during which it changed may have written only half its answer. */
+    static int stops() { return stops.get(); }
+
     static void stop() {
         stops.incrementAndGet();
         if (loaded) stopNative();
