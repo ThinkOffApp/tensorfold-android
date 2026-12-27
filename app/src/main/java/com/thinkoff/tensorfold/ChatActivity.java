@@ -685,6 +685,10 @@ public final class ChatActivity extends Activity implements FaceStage {
     private ProgressBar statusSpinner;
 
     private LinearLayout composerBox;
+    private CodingWorkspace project;
+    private ProjectMenu projects;
+    private CodingProvider coding;
+    private McpSettings.Selected turnSuite;
     private View telemetryBar;
     private boolean keyboardCompactMode;
     private EditText input;
@@ -1803,6 +1807,20 @@ public final class ChatActivity extends Activity implements FaceStage {
         composerBox.setPadding(dp(14), dp(4), dp(6), dp(4));
 
         input = new EditText(this);
+        if ("github".equals(BuildConfig.FLAVOR)) {
+            coding = new NewTermuxCoding(this);
+            projects = new ProjectMenu(this, input, coding, () -> project, this::changeProject,
+                    () -> !busy && !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true));
+            TextView plus = new TextView(this);
+            plus.setText("+");
+            plus.setContentDescription("Project and chat tools");
+            plus.setGravity(Gravity.CENTER);
+            plus.setTextColor(LAVENDER);
+            plus.setTextSize(24);
+            plus.setOnClickListener(v -> showProjects());
+            composerBox.setPadding(dp(2), dp(4), dp(6), dp(4));
+            composerBox.addView(plus, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        }
         input.setHint(composerHint());
         input.setTextColor(Color.WHITE);
         input.setHintTextColor(TEXT_DIM);
@@ -1849,6 +1867,12 @@ public final class ChatActivity extends Activity implements FaceStage {
         actionBtn.setOnClickListener(v -> {
             if (busy) {
                 stoppedByUser = true;
+                if (pendingToolApproval != null) {
+                    Runnable deny = pendingToolApproval.deny;
+                    dismissToolApprovalCard();
+                    deny.run();
+                    return;
+                }
                 Thread pending=mcpWorker;if(pending!=null)pending.interrupt();
                 PhoneControl.stop();
                 voice.stop();
@@ -1905,12 +1929,61 @@ public final class ChatActivity extends Activity implements FaceStage {
         });
     }
 
+    private void changeProject(CodingWorkspace next) {
+        if (busy) return;
+        projects.clear();
+        project = next;
+        keptFrom = 0;
+        saveChat();
+        Toast.makeText(this, next == null ? "Project closed" : next.cwd(), Toast.LENGTH_SHORT).show();
+    }
+
+    private McpSettings.Selected projectSuite(McpSettings.Selected base) throws Exception {
+        if (project == null || coding == null || canvasMode) return base;
+        return CodingTools.attach(this, base, coding.catalog(), coderMode());
+    }
+
+    private void showProjects() {
+        projects.clear();
+        boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
+        if (tools && McpSettings.selected == null && !busy) {
+            new Thread(() -> {
+                ensureMcpSuiteForChat();
+                onUi(() -> { if (!destroyed && !busy) showProjectMenu(); });
+            }, "project-tools").start();
+            return;
+        }
+        showProjectMenu();
+    }
+
+    private void showProjectMenu() {
+        boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
+        try {
+            McpSettings.Selected base = tools ? McpSettings.selected : null;
+            McpSettings.Selected suite = projectSuite(base);
+            int reply = EngineSetup.replyLimit(this, CHAT_REPLY_TOKENS);
+            String config = ModelSpec.current(this).label + " · " + (coderMode() ? "Coder" : "Chat")
+                    + " · " + selectedEffort() + "\nContext  " + EngineSetup.contextTokens(this)
+                    + "\nInput  " + chatPromptBudget(reply) + "\nReply  " + reply
+                    + "\nTool calls  " + (coderMode() ? ChatOptions.read(getPreferences(0)).calls : McpToolChain.CHAT_LIMIT)
+                    + "\nMCP tools  " + (base == null ? 0 : base.bindings.size())
+                    + "\nProject tools  " + (suite == base ? "Off" : coderMode() ? "Core and on demand" : "On demand")
+                    + (project == null ? "" : "\nNewTermux  " + project.root + "\nWorking directory  " + project.cwd());
+            projects.show(suite, this::showPrompt, config, this::showVoiceSettings);
+        } catch (Exception e) {
+            Toast.makeText(this, "Tool setup failed. " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void showPrompt() {
         JSONObject first = (lastRequestContext.length() > 0 ? lastRequestContext : history).optJSONObject(0);
         boolean fresh = first == null;
         String text = fresh ? activePrompt().finish(activePrompt().body,
                 promptRisk(getPreferences(0).getBoolean(AgentTools.PREF, true), McpSettings.selected))
                 : "system".equals(first.optString("role")) ? first.optString("content") : "No system message";
+        if (project != null && !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true)
+                && !text.contains(project.instructions()))
+            text += "\n\nNext request" + project.instructions();
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                 .setTitle(fresh ? "Instructions before setup" : "Chat system prompt")
                 .setMessage(text).setPositiveButton("Close", null)
@@ -3651,7 +3724,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (busy || bubbles.length() == 0) return;
         if (chatId == null) chatId = ChatStore.newId();
         ChatStore.save(getFilesDir(), chatId, history, bubbles, canvasMode, lastCanvasHtml,
-                lastRequestContext, lastRequestBudget, lastRequestReplyLimit, lastRequestModel, lastRequestModelId);
+                lastRequestContext, lastRequestBudget, lastRequestReplyLimit, lastRequestModel, lastRequestModelId, project);
         ChatStore.setContextOverride(getFilesDir(), chatId, contextOverrideEnabled, contextOverridePercent);
     }
 
@@ -3695,6 +3768,10 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     /** Puts a saved chat on screen and in the model's history (the whole history is sent each turn). */
     private void drawChat(JSONObject saved) {
+        if (projects != null) projects.clear();
+        project = projects == null ? null : CodingWorkspace.restore(saved.optJSONObject("workspace"));
+        turnSuite = enabledMcp = null;
+        mcpHistory = null;
         oneShot = null;
         history = saved.optJSONArray("history");
         bubbles = saved.optJSONArray("bubbles");
@@ -3961,7 +4038,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         lastCheckpoint = pendingCheckpoint = null;
         contextOverrideEnabled = false;
         contextOverridePercent = 100;
-        enabledMcp = null;
+        if (projects != null) projects.clear();
+        project = null;
+        turnSuite = enabledMcp = null;
         mcpHistory = null;
         keptFrom = 0;
         bubbles = new JSONArray();
@@ -4471,6 +4550,12 @@ public final class ChatActivity extends Activity implements FaceStage {
             } catch (JSONException ignored) {
             }
         }
+        if (tools && !canvasMode && project != null && depth == 0) {
+            ensureMcpSuiteForChat();
+            enabledMcp = McpSettings.selected;
+            mcpHistory = history;
+        }
+        turnSuite = null;
         final int promptBudget = chatPromptBudget(replyTokens);
         final boolean mcpTurn = tools && !canvasMode && enabledMcp != null
                 && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty()
@@ -4479,7 +4564,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         int messageBudget = promptBudget;
         if (mcpTurn) {
             try {
-                mcpPlan = McpSettings.planLabTools(enabledMcp, promptBudget, withNotes);
+                turnSuite = projectSuite(enabledMcp);
+                if (turnSuite != enabledMcp) withNotes = project.forRequest(withNotes);
+                mcpPlan = McpSettings.planLabTools(turnSuite, promptBudget, withNotes);
             } catch (Exception planFailed) {
                 android.util.Log.w("TensorFold", "mcp prompt plan failed", planFailed);
             }
@@ -4530,7 +4617,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         pendingCheckpoint = null;
         lastCheckpoint = null;
         final String originalQuestion = turnPrompt;
-        boolean liveEnabled = plainFirstTurn && !canvasMode && turnNotes.isEmpty()
+        boolean liveEnabled = project == null && plainFirstTurn && !canvasMode && turnNotes.isEmpty()
                 && ModelSpec.current(this).isQwen4() && getPreferences(0).getBoolean(CalloTurn.PREF,true);
         boolean quick = liveEnabled && depth == 0 && turnHistoryMark == 0
                 && !mcpActive && enabledMcp == null && originalQuestion != null
@@ -4865,7 +4952,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                         AgentTools.Parsed parsed = (tools || mcpActive) && !stoppedByUser && !loopCut[0]
                                 ? AgentTools.parse(seen) : null;
                         boolean remoteCall = mcpActive && parsed != null && !parsed.calls.isEmpty()
-                                && McpSettings.matchesToolCall(enabledMcp, parsed.calls.get(0).name);
+                                && McpSettings.matchesToolCall(turnSuite, parsed.calls.get(0).name);
                         String display = coder ? seen
                                 : tools ? Musing.orWhole(AgentTools.visible(seen)) : seen;
                         // What the voice has already begun to read, the thinking included.
@@ -5356,7 +5443,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void handleMcp(AssistantBubble reply,int turn,int depth,AgentTools.Parsed parsed,String raw) {
         if(epoch!=turn)return;
         settleText();
-        McpSettings.Selected dest=enabledMcp;
+        McpSettings.Selected dest=turnSuite;
         AgentTools.Call c=parsed.calls.get(0);
         McpSettings.Binding binding = McpSettings.resolveBinding(dest, c.name);
         String name = binding == null ? c.name : binding.callName;
@@ -5405,7 +5492,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             end.accept(blocked.toString());
             return;
         }
-        if(dest==null||dest!=McpSettings.selected||dest.bindings.isEmpty()||mcpHistory!=history||parsed.calls.size()!=1){
+        if(dest==null||enabledMcp!=McpSettings.selected||dest.bindings.isEmpty()||mcpHistory!=history||parsed.calls.size()!=1){
             end.accept("MCP call blocked. Check the tool and start a new chat.");return;
         }
         if(binding==null||binding.operation==null){end.accept("MCP call blocked. Unknown tool "+c.name+".");return;}
@@ -5417,15 +5504,19 @@ public final class ChatActivity extends Activity implements FaceStage {
         String stop = McpToolChain.stopReason(history, binding.callName, arguments, limit);
         if (stop != null) { end.accept(stop); return; }
         final String callArgs = arguments.toString();
-        if (callArgs.length() > 4096) {end.accept("MCP call blocked. Arguments too large.");return;}
+        if (callArgs.length() > (binding.coding ? NewTermuxCoding.MAX_ARGS : 4096)) {end.accept("MCP call blocked. Arguments too large.");return;}
         final String serverUrl=binding.link.getUrl();
         final String toolName=binding.operation.getName();
-        Runnable runApproved=()->runMcpInvoke(reply,turn,depth,parsed.text,binding,callArgs,reasoning,end);
+        Runnable runApproved=()->runMcpInvoke(reply,turn,depth,parsed.text,binding,callArgs,reasoning,end,true);
         if(McpSettings.isToolDenied(this,serverUrl,toolName)){
             end.accept("MCP call denied by a saved tool permission rule.");
             return;
         }
         showTool(reply, new ChatDetails(reasoning, name, arguments, "Pending"));
+        if (binding.coding) {
+            runMcpInvoke(reply,turn,depth,parsed.text,binding,callArgs,reasoning,end,false);
+            return;
+        }
         if(McpSettings.isAutoApproved(this,serverUrl,toolName)){
             runApproved.run();
             return;
@@ -5439,6 +5530,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         final ToolApproval.Prompt prompt;
         final Runnable allow;
         final Runnable deny;
+        Runnable checkRules;
         View card;
         android.app.Dialog confirm;
         long confirmShownAt;
@@ -5451,12 +5543,18 @@ public final class ChatActivity extends Activity implements FaceStage {
     private int toolApprovalSeq;
 
     private void showToolApprovalCard(AssistantBubble reply,String server,String tool,String args,Runnable allow,Runnable deny){
+        showToolApprovalCard(reply, server, tool, args, allow, deny, null);
+    }
+
+    private void showToolApprovalCard(AssistantBubble reply,String server,String tool,String args,
+            Runnable allow,Runnable deny,Runnable checkRules) {
         dismissToolApprovalCard();
         final int token=++toolApprovalSeq;
         final long shownAt=android.os.SystemClock.elapsedRealtime();
-        ToolApproval.Prompt prompt=new ToolApproval.Prompt(server,tool,args);
+        ToolApproval.Prompt prompt=new ToolApproval.Prompt(server,tool,args,checkRules!=null);
         pendingToolApproval=new PendingToolApproval(token,shownAt,prompt,allow,deny);
-        setStatus("Waiting for MCP approval…",MAGENTA,true);
+        pendingToolApproval.checkRules = checkRules;
+        setStatus("Waiting for tool approval…",MAGENTA,true);
         View box=ToolApproval.card(this,prompt,null,(choice,clickAt)->chooseToolApproval(token,choice,clickAt,false));
         // The reply bubble wraps its text. A tool call leaves only "…", so a
         // match-parent approval card would collapse to that width and hide the actions.
@@ -5489,6 +5587,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         String choice=intent.getStringExtra(ToolApproval.EXTRA_CHOICE);
         intent.setAction(null);
         if(choice==null||pendingToolApproval==null||pendingToolApproval.token!=token)return true;
+        if (pendingToolApproval.prompt.project && !ToolApproval.CHOICE_DENY.equals(choice)) return true;
         chooseToolApproval(token,choice,android.os.SystemClock.elapsedRealtime(),false,true);
         return true;
     }
@@ -5516,6 +5615,21 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void finishToolApproval(int token,String choice){
         PendingToolApproval pending=pendingToolApproval;
         if(pending==null||pending.token!=token)return;
+        if (pending.prompt.project) {
+            if (ToolApproval.CHOICE_DIRECTORY.equals(choice)) {
+                if (pending.confirm != null) pending.confirm.dismiss();
+                projects.grant(pending.prompt.tool, () -> pendingToolApproval == pending, () -> {
+                    if (pendingToolApproval != pending) return;
+                    dismissToolApprovalCard();
+                    pending.checkRules.run();
+                });
+                return;
+            }
+            dismissToolApprovalCard();
+            if (ToolApproval.CHOICE_ONCE.equals(choice)) pending.allow.run();
+            else pending.deny.run();
+            return;
+        }
         pendingToolApproval=null;
         if(pending.confirm!=null)pending.confirm.dismiss();
         dismissToolApprovalCard(pending);
@@ -5568,19 +5682,65 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private void runMcpInvoke(AssistantBubble reply,int turn,int depth,String prose,McpSettings.Binding binding,
-            String callArgs,String reasoning,java.util.function.Consumer<String> end){
+            String callArgs,String reasoning,java.util.function.Consumer<String> end,boolean approved){
         if(epoch!=turn||stoppedByUser||binding==null){end.accept("Cancelled");return;}
         final Remote.Operation op=binding.operation;
-        setStatus("Waiting for MCP…",MAGENTA,true);
+        final McpSettings.Selected suite = turnSuite;
+        final CodingWorkspace workspace = project;
+        if (enabledMcp == null || enabledMcp != McpSettings.selected || suite == null
+                || !suite.bindings.contains(binding) || mcpHistory != history
+                || !getPreferences(0).getBoolean(AgentTools.PREF, true)
+                || McpSettings.isToolDenied(this, binding.link.getUrl(), op.getName())
+                || (binding.coding && workspace == null)) {
+            end.accept("Tool access changed. Review the current tools before retrying.");
+            return;
+        }
+        final JSONArray rules = binding.coding && !approved ? workspace.rules(op.getName()) : null;
+        Runnable ask = () -> {
+            if (epoch != turn || destroyed || workspace != project) return;
+            if (stoppedByUser) { end.accept("Cancelled"); return; }
+            showToolApprovalCard(reply, "NewTermux · " + workspace.cwd(), op.getName(), callArgs,
+                    () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,true),
+                    () -> end.accept("Project request denied."),
+                    () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,false));
+        };
+        if (rules != null && rules.length() == 0) { ask.run(); return; }
+        int budget = chatPromptBudget(EngineSetup.replyLimit(this, CHAT_REPLY_TOKENS));
+        setStatus("Waiting for tool…",MAGENTA,true);
         mcpWorker=new Thread(()->{
             try{
-                String rawResult=binding.link.invoke(op,callArgs);
+                String rawResult;
+                if (binding.coding) {
+                    JSONObject output;
+                    try {
+                        output = coding.call(workspace, op.getName(), new JSONObject(callArgs), rules, budget / 2);
+                    } catch (InterruptedException cancelled) {
+                        onUi(() -> end.accept("Cancelled. Check for partial changes."));
+                        return;
+                    } catch (Exception e) {
+                        output = new JSONObject().put("ok", false).put("error", new JSONObject()
+                                .put("code", "PROVIDER_ERROR").put("message", String.valueOf(e.getMessage()))
+                                .put("hint", "Check NewTermux and verify any partial changes before retrying."));
+                    }
+                    JSONObject error = output.optJSONObject("error");
+                    if (rules != null && error != null && "APPROVAL_REQUIRED".equals(error.optString("code"))) {
+                        onUi(ask);
+                        return;
+                    }
+                    rawResult = output.toString().replace("\\/", "/");
+                } else if (McpSettings.isDiscoveryTool(binding) && suite != enabledMcp) {
+                    rawResult = CodingTools.discover(suite, op.getName(), callArgs);
+                } else rawResult=binding.link.invoke(op,callArgs);
                 String result=McpSettings.isSchemaDiscovery(binding)
-                        ? ToolDiscovery.forModel(rawResult, chatPromptBudget(CHAT_REPLY_TOKENS)) : rawResult;
+                        ? ToolDiscovery.forModel(rawResult, budget) : rawResult;
                 onUi(()->{
                     if(epoch!=turn||destroyed)return;
                     if(stoppedByUser){end.accept("Result discarded.");return;}
                     try{
+                        if (binding.coding) {
+                            if (workspace != project) { end.accept("Project changed."); return; }
+                            workspace.accept(op.getName(), new JSONObject(result));
+                        }
                         JSONObject assistant = McpToolChain.appendResult(history, binding.callName, new JSONObject(callArgs), prose, reasoning, result);
                         appRanTool = true;
                         ChatDetails details = new ChatDetails(reasoning, binding.callName, new JSONObject(callArgs), result);
@@ -5607,7 +5767,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 android.util.Log.w("TensorFold", "MCP " + binding.callName + " failed with " + failure);
                 onUi(() -> end.accept(binding.callName + " failed (" + failure + "). Check the server before retrying."));
             }
-            finally{mcpWorker=null;}
+            finally{if (mcpWorker == Thread.currentThread()) mcpWorker=null;}
         },"mcp-call");
         mcpWorker.start();
     }
@@ -5709,7 +5869,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         long updated = saved.optLong("updated", summary.updated);
         String model = saved.optString("request_model", "Model not recorded");
         int replyLimit = saved.optInt("reply_limit", 0);
+        CodingWorkspace location = CodingWorkspace.restore(saved.optJSONObject("workspace"));
         String metadata = "Chat ID  " + summary.id
+                + (location == null ? "" : "\nNewTermux  " + location.root + "\nWorking directory  " + location.cwd())
                 + "\nCreated  " + date.format(new java.util.Date(created))
                 + "\nUpdated  " + date.format(new java.util.Date(updated))
                 + "\nModel  " + model
@@ -7628,7 +7790,11 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     @Override
     public void onDestroy() {
+        if (projects != null) projects.clear();
         destroyed = true;
+        dismissToolApprovalCard();
+        Thread pendingTool = mcpWorker;
+        if (pendingTool != null) pendingTool.interrupt();
         PhoneControl.attach(null);
         stage.destroy();
         uiHandler.removeCallbacks(elapsedTicker);

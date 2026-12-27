@@ -69,6 +69,13 @@ final class ChatStore {
 
     static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml,
             JSONArray requestContext, int requestBudget, int replyLimit, String requestModel, String requestModelId) {
+        save(dir, id, history, bubbles, canvas, canvasHtml, requestContext, requestBudget,
+                replyLimit, requestModel, requestModelId, null);
+    }
+
+    static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml,
+            JSONArray requestContext, int requestBudget, int replyLimit, String requestModel, String requestModelId,
+            CodingWorkspace workspace) {
         if (!validId(id)) return;
         try {
             File f = new File(chatsDir(dir), id + ".json");
@@ -87,6 +94,7 @@ final class ChatStore {
                     .put("reply_limit", replyLimit)
                     .put("request_model", requestModel == null ? "" : requestModel)
                     .put("request_model_id", requestModelId == null ? "" : requestModelId);
+            if (workspace != null) o.put("workspace", workspace.location());
             JSONObject previous = read(f);
             if (previous != null) {
                 for (String key : new String[]{"context_override_enabled", "context_override_percent", "kv_model_id",
@@ -170,6 +178,7 @@ final class ChatStore {
     /** Imports a new independent thread ID and stores the optional raw KV checkpoint beside it. */
     static String importChat(File dir, JSONObject chat, File kv, String modelId, String revision, int kvFormat)
             throws IOException, JSONException {
+        chat.remove("workspace"); // Imported chats cannot select a local project.
         String oldId = chat.optString("id", "");
         String id = newId();
         while (new File(chatsDir(dir), id + ".json").exists()) id = String.valueOf(Long.parseLong(id) + 1);

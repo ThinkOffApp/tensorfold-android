@@ -43,6 +43,7 @@ final class ToolApproval {
     static final String ACTION = "com.thinkoff.tensorfold.TOOL_APPROVAL";
     static final String EXTRA_CHOICE = "choice";
     static final String EXTRA_TOKEN = "token";
+    static final String CHOICE_DIRECTORY = "directory";
     static final String CHOICE_DENY = "deny";
     static final String CHOICE_ONCE = "once";
     static final String CHOICE_ALWAYS = "always";
@@ -90,13 +91,20 @@ final class ToolApproval {
         final String shownArgs;
         final boolean displayChanged;
 
+        final boolean project;
+
         Prompt(String server, String tool, String args) {
+            this(server, tool, args, false);
+        }
+
+        Prompt(String server, String tool, String args, boolean project) {
+            this.project = project;
             this.server = server == null ? "" : server;
             this.tool = tool == null ? "" : tool;
             this.args = args == null ? "" : args;
             Clean s = shownServer(this.server);
             Clean t = shownTool(this.tool);
-            Clean a = shownArgs(this.args);
+            Clean a = project ? sanitize(this.args, NewTermuxCoding.MAX_ARGS, true) : shownArgs(this.args);
             this.shownServer = s.text;
             this.shownTool = t.text;
             this.shownArgs = a.text;
@@ -108,6 +116,8 @@ final class ToolApproval {
         String body() {
             StringBuilder b = new StringBuilder();
             b.append(shownServer).append('\n').append(shownTool).append("\n\n").append(shownArgs);
+            if (project && CodingWorkspace.SHELL.equals(tool))
+                b.append("\n\nThis command can access everything NewTermux can, including files outside the project.");
             if (displayChanged) b.append("\n\n").append(HIDDEN_NOTE);
             return b.toString();
         }
@@ -314,11 +324,13 @@ final class ToolApproval {
         actions.setOrientation(LinearLayout.VERTICAL);
         LinearLayout denyRow = actionRow(a);
         denyRow.addView(button(a, "Deny once", CHOICE_DENY, sink));
-        denyRow.addView(scopeButton(a, sink, false));
+        if (!prompt.project) denyRow.addView(scopeButton(a, sink, false));
         actions.addView(denyRow);
         LinearLayout allowRow = actionRow(a);
         allowRow.addView(button(a, LABEL_ONCE, CHOICE_ONCE, sink));
-        allowRow.addView(scopeButton(a, sink, true));
+        if (!prompt.project) allowRow.addView(scopeButton(a, sink, true));
+        else if (CodingWorkspace.grantable(prompt.tool))
+            allowRow.addView(button(a, "Directory rule…", CHOICE_DIRECTORY, sink));
         actions.addView(allowRow);
         box.addView(actions);
         return box;
@@ -360,13 +372,13 @@ final class ToolApproval {
         b.setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle(prompt.title())
                 .setContentText(prompt.shownServer)
-                .setStyle(new Notification.BigTextStyle().bigText(prompt.body()))
+                .setStyle(new Notification.BigTextStyle().bigText(prompt.project ? "Review this project request in chat." : prompt.body()))
                 .setContentIntent(openChat(a, token, null))
                 .setAutoCancel(false)
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_STATUS)
-                .addAction(0, "Deny once", openChat(a, token, CHOICE_DENY))
-                .addAction(0, LABEL_ONCE, openChat(a, token, CHOICE_ONCE));
+                .addAction(0, "Deny once", openChat(a, token, CHOICE_DENY));
+        if (!prompt.project) b.addAction(0, LABEL_ONCE, openChat(a, token, CHOICE_ONCE));
         nm.notify(NOTIFICATION_ID, b.build());
         return true;
     }

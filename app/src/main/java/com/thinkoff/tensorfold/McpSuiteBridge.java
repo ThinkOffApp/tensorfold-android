@@ -13,9 +13,12 @@ final class McpSuiteBridge {
     }
 
     static String listServers(Context ctx, String argsJson) throws Exception {
+        return listServersIn(refreshSelected(ctx), argsJson);
+    }
+
+    static String listServersIn(McpSettings.Selected s, String argsJson) throws Exception {
         JSONObject args = argsJson == null || argsJson.isEmpty() ? new JSONObject() : new JSONObject(argsJson);
         String filter = args.optString("name", "").trim();
-        McpSettings.Selected s = refreshSelected(ctx);
         JSONObject result = new JSONObject();
         JSONArray servers = new JSONArray();
         for (McpSettings.ProviderInfo provider : s.providers) {
@@ -31,9 +34,12 @@ final class McpSuiteBridge {
     }
 
     static String listTools(Context ctx, String argsJson) throws Exception {
+        return listToolsIn(refreshSelected(ctx), argsJson);
+    }
+
+    static String listToolsIn(McpSettings.Selected s, String argsJson) throws Exception {
         JSONObject args = argsJson == null || argsJson.isEmpty() ? new JSONObject() : new JSONObject(argsJson);
         String filter = args.optString("name", "").trim();
-        McpSettings.Selected s = refreshSelected(ctx);
         JSONObject result = new JSONObject();
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
@@ -45,11 +51,14 @@ final class McpSuiteBridge {
     }
 
     static String searchTools(Context ctx, String argsJson) throws Exception {
+        return searchToolsIn(refreshSelected(ctx), argsJson);
+    }
+
+    static String searchToolsIn(McpSettings.Selected s, String argsJson) throws Exception {
         JSONObject args = argsJson == null || argsJson.isEmpty() ? new JSONObject() : new JSONObject(argsJson);
         String name = args.optString("name", "").trim();
         String description = args.optString("description", "").trim();
         name = normalizeToolPattern(name);
-        McpSettings.Selected s = refreshSelected(ctx);
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
             if (!name.isEmpty() && !glob(name, b.callName) && !glob(name, b.operation.getName())
