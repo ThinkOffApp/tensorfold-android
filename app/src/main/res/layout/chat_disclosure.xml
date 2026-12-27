@@ -1,0 +1,61 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/summary_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical|start"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/detail_toggle"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="48dp"
+            android:layout_height="40dp"
+            android:minWidth="48dp"
+            android:minHeight="40dp"
+            android:paddingHorizontal="4dp"
+            android:gravity="center"
+            android:textAllCaps="false"
+            android:textColor="#E3D7FA"
+            android:textSize="15sp"
+            android:contentDescription="Thinking details, tap to expand" />
+
+        <HorizontalScrollView
+            android:id="@+id/summary_scroller"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:fillViewport="false"
+            android:scrollbars="none"
+            android:fadeScrollbars="false">
+
+            <TextView
+                android:id="@+id/summary_preview"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:singleLine="true"
+                android:fontFamily="monospace"
+                android:textColor="#80EFA4"
+                android:textSize="12sp"
+                android:paddingEnd="6dp"
+                android:importantForAccessibility="no" />
+        </HorizontalScrollView>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/detail_body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#D2D0DC"
+        android:paddingHorizontal="6dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp"
+        android:textSize="@dimen/tool_approval_detail_text_size"
+        android:textIsSelectable="true"
+        android:visibility="gone" />
+</LinearLayout>

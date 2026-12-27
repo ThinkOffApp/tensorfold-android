@@ -30,6 +30,9 @@ public class LocalMcpServersTest {
         Assert.assertTrue(socket.contains("streamable-http"));
         String termux = LocalMcpServers.startTermuxScript();
         Assert.assertTrue(termux.contains("TERMUX_MCP_AUTH=on"));
+        Assert.assertTrue(termux.contains("export TERMUX_NATIVE_MCP_HOST=127.0.0.1\n"));
+        Assert.assertTrue(termux.contains("export TERMUX_NATIVE_MCP_PORT=" + LocalMcpServers.TERMUX_PORT + "\n"));
+        Assert.assertTrue(termux.contains("wait_http " + LocalMcpServers.TERMUX_PORT + " "));
         Assert.assertTrue(termux.contains("termux-native-mcp"));
         String adb = LocalMcpServers.startAdbScript("ab".repeat(32));
         Assert.assertTrue(adb.contains("node \"" + LocalMcpServers.ADBMCP_JS + "\" --http --host 127.0.0.1 --port " + LocalMcpServers.ADB_PORT));

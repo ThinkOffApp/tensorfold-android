@@ -38,7 +38,7 @@ final class AnswerLab {
     }
 
     CalloTurn session(){
-        return new CalloTurn(lab.a,lab.replyLimit,this::infer,()->lab.stop);
+        return new CalloTurn(lab.a,lab.replyLimit,this::infer,()->lab.stop,lab.options);
     }
 
     void routes()throws Exception{

@@ -105,7 +105,9 @@ final class ModelCheck {
     static Report sizes(File dir, List<ModelDownloader.ManifestFile> manifest) {
         List<FileResult> out = new ArrayList<>();
         for (ModelDownloader.ManifestFile m : manifest) {
-            File f = new File(dir, m.path);
+            File f;
+            try { f = ModelStore.resolveFile(dir, m); }
+            catch (Exception e) { out.add(new FileResult(m.path, State.MISSING, m.size, 0)); continue; }
             if (!f.isFile()) out.add(new FileResult(m.path, State.MISSING, m.size, 0));
             else if (f.length() != m.size) out.add(new FileResult(m.path, State.WRONG_SIZE, m.size, f.length()));
             else out.add(new FileResult(m.path, State.NOT_CHECKED, m.size, m.size));
@@ -134,7 +136,7 @@ final class ModelCheck {
             }
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             boolean cut = false;
-            try (InputStream in = new FileInputStream(new File(dir, m.path))) {
+            try (InputStream in = new FileInputStream(ModelStore.resolveFile(dir, m))) {
                 int n;
                 while ((n = in.read(buf)) != -1) {
                     md.update(buf, 0, n);

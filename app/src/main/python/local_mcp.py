@@ -34,23 +34,26 @@ _TOOLS = (
     },
     {
         "name": "list_servers",
-        "description": "List configured MCP servers with namespace prefixes, descriptions, and discoverable tool counts",
+        "description": "List registered MCP providers with names, namespace prefixes, descriptions, enabled status, and distinct tool-name counts observed so far; a null count means no tool list has been recorded",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "list_tools",
-        "description": "List every available MCP tool, or list tools from one MCP server by its configured name",
+        "description": "List currently available MCP tools. Optional name is an exact provider Name (such as yhuangsh/adbmcp) or namespace prefix (such as adbmcp or adbmcp__). Omit name to list tools from all providers.",
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "Optional configured MCP server name"}},
+            "properties": {"name": {"type": "string", "description": "Optional exact provider Name or namespace prefix, with or without its trailing double underscore"}},
         },
     },
     {
         "name": "search_tools",
-        "description": "Search enabled MCP tools by case-insensitive glob patterns for tool name and description",
+        "description": "Find a tool and see how to call it. If you know the tool name, pass only name. Both filters must match when supplied.",
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string"}, "description": {"type": "string"}},
+            "properties": {
+                "name": {"type": "string", "description": "Tool name, provider name or namespace. Use * for any text and ? for one character. Case is ignored."},
+                "description": {"type": "string", "description": "Optional filter on the tool's published description, like *weather*. Omit for a name lookup."}
+            },
         },
     },
 )

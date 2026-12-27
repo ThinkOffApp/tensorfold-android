@@ -14,8 +14,9 @@ public class AgentRpcTest {
         JSONObject body=request();
         AgentRpc rpc=new AgentRpc(body);
         assertEquals(CalloTurn.MAIN,rpc.policy());
-        assertTrue(rpc.messages.getJSONObject(0).has("lab_tools"));
-        assertEquals(2,rpc.tools.length());
+        assertTrue(rpc.request(49152,true).getJSONObject(0).has("lab_tools"));
+        assertFalse(rpc.messages.getJSONObject(0).has("lab_tools"));
+        assertEquals(1,rpc.tools.length());
         assertEquals(1,rpc.clientTools.length());
         assertEquals(0,rpc.calls(CALL,true).getJSONObject(0).getInt("index"));
         JSONArray calls=rpc.calls(CALL,false);
@@ -35,7 +36,13 @@ public class AgentRpcTest {
         String discover="<tool_call><function=list_tools></function></tool_call>";
         JSONArray internal=rpc.calls(discover,false);
         assertTrue(rpc.internalDiscovery(internal));
-        assertTrue(rpc.runDiscovery("list_tools",new JSONObject()).contains("test-1"));
+        assertTrue(rpc.internalDiscovery(rpc.calls(discover + discover,false)));
+        assertTrue(rpc.internalDiscovery(rpc.calls(discover + CALL,false)));
+        assertTrue(rpc.runDiscovery("list_tools",new JSONObject(),49152).contains("test-1"));
+        assertEquals(3,rpc.tools.length());
+        assertEquals("test-1",rpc.tools.getJSONObject(2).getJSONObject("function").getString("name"));
+        rpc.runDiscovery("list_tools",new JSONObject(),49152);
+        assertEquals(3,rpc.tools.length());
         JSONArray actual=rpc.calls(CALL,false);
         assertFalse(rpc.internalDiscovery(actual));
         assertEquals("test-1",actual.getJSONObject(0).getJSONObject("function").getString("name"));
@@ -59,6 +66,16 @@ public class AgentRpcTest {
         assertEquals(QuickAnswer.YESNO,new AgentRpc(body).policy());
         body.getJSONArray("messages").put(new JSONObject().put("role","user").put("content","What is 4?"));
         assertEquals(CalloTurn.MAIN,new AgentRpc(body).policy());
+    }
+    @Test public void clientOwnsDiscoveryNames() throws Exception {
+        for (String name : new String[]{"list_tools", "search_tools"}) {
+            AgentRpc rpc = new AgentRpc(new JSONObject(request().toString().replace("test-1", name)));
+            String call = "<tool_call><function=" + name + "><parameter=limit>3</parameter></function></tool_call>";
+            assertFalse(rpc.internalDiscovery(rpc.calls(call, false)));
+            rpc.request(49152, true);
+            assertEquals(name, rpc.tools.getJSONObject(0).getJSONObject("function").getString("name"));
+            assertNotNull(rpc.calls(call, true));
+        }
     }
     @Test public void retry()throws Exception{
         for(String mode:new String[]{"agree","disagree","weak","invalid","rejected"}){

@@ -87,6 +87,11 @@ final class ModelSpec {
         return this == QWEN4 || this == QWEN4_ADDED;
     }
 
+    /** The dense Vulkan runner owns a model-specific KV/RoPE context budget. */
+    boolean usesDenseContext() {
+        return this == MINICPM5_2B || this == LFM3_1_7B;
+    }
+
     /**
      * Gets the phone control tools. Qwen4 only: in a test on the Mac (17 Dec 2026) MiniCPM5-2B set a timer when asked
      * for dark mode and MiniCPM5-15B said it can't. Direct commands ("open Settings") need no model and always work.

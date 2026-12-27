@@ -235,7 +235,7 @@ final class ConnectServer {
             JSONObject body = new JSONObject(req.bodyText());
             rpc=new AgentRpc(body);
             int asked = body.has("max_completion_tokens") ? body.getInt("max_completion_tokens") : body.optInt("max_tokens", DEFAULT_REPLY_TOKENS);
-            maxTokens = Math.max(1, Math.min(asked, MAX_REPLY_TOKENS));
+            maxTokens = EngineSetup.replyLimit(app, Math.max(1, Math.min(asked, MAX_REPLY_TOKENS)));
             stream = body.optBoolean("stream", false);
         } catch (Exception e) {
             out.write(ConnectHttp.error(400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage()));
@@ -255,18 +255,17 @@ final class ConnectServer {
                     "Open LocalFrontier and ask one question first, so it can check this phone's GPU."));
             return;
         }
-        boolean qwen=ModelSpec.current(app)==ModelSpec.QWEN4;
+        boolean qwen=ModelSpec.current(app).isQwen4();
+        boolean thinking=qwen && EngineSetup.prefs(app).getBoolean("coder_mode",false);
         boolean buffered=rpc.tools.length()>0;
-        int room=EngineSetup.promptBudget(maxTokens)-(buffered?ChatContext.tokens(rpc.tools.toString()):0);
-        if((buffered || rpc.history) && (!qwen || room<128)){
+        int room=EngineSetup.promptBudget(app,maxTokens);
+        if((buffered || rpc.history) && !qwen){
             out.write(ConnectHttp.error(400,"invalid_request_error","Function tools require Qwen4 and a tool list that fits the context."));
             return;
         }
-        JSONArray sent = ChatContext.fit(rpc.messages,room);
-        if(buffered && sent.optJSONObject(0)!=rpc.messages.optJSONObject(0)){
-            try{sent.getJSONObject(0).put("lab_tools",rpc.tools);}
-            catch(Exception invalid){out.write(ConnectHttp.error(400,"invalid_request_error","No room for tools."));return;}
-        }
+        JSONArray sent;
+        try{sent=rpc.request(room,thinking);}
+        catch(Exception invalid){out.write(ConnectHttp.error(400,"invalid_request_error","No room for tools."));return;}
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
         StringBuilder text = new StringBuilder();
         int[] pieces = {0};
@@ -277,16 +276,18 @@ final class ConnectServer {
         final int replyTokens = maxTokens;
         boolean ran = false;
         String failed = null;
+        ConnectReply reply = new ConnectReply();
         EngineBridge.Stream sink=delta -> {
             if (gone.get()) return;
             // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
             // only the part after what was already sent is new.
             String full = new String(delta, StandardCharsets.UTF_8);
-            String piece = full.startsWith(text.toString()) ? full.substring(text.length()) : "";
             text.setLength(0);
             text.append(full);
             if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
-            if (stream && !buffered && !piece.isEmpty()) {
+            if (stream && !buffered) {
+                String piece = reply.delta(full, false);
+                if (piece == null) return;
                 try {
                     events.start();
                     out.write(ConnectHttp.event(chunk(id, created, piece, null)));
@@ -311,24 +312,57 @@ final class ConnectServer {
                 ran=true;
             }else{
                 try(CalloTurn.Agent lease=qwen?new CalloTurn.Agent(app,sent.toString()):null){
-                    for(int discovery=0;discovery<=4;discovery++){
+                    boolean corrected = false;
+                    int remaining = 4;
+                    while (true) {
                         text.setLength(0);pieces[0]=0;firstPieceNs[0]=0;
                         ran=EngineBridge.tryGenerate(model,sent.toString(),setup,sink);
                         if(!ran)break;
                         JSONArray generated=rpc.calls(text.toString(),false);
+                        String visible = Thoughts.answerContent(text.toString());
+                        if (buffered && generated == null && pieces[0] < maxTokens
+                                && (visible.contains("<tool_call") || visible.contains("<function="))) {
+                            if (corrected) {
+                                text.setLength(0);
+                                text.append("Tool call rejected after retry. ").append(rpc.correction());
+                                pieces[0] = 0;
+                                break;
+                            }
+                            corrected = true;
+                            rpc.messages.put(new JSONObject().put("role", "user").put("content", rpc.correction()));
+                            sent = rpc.request(room, thinking);
+                            continue;
+                        }
                         if(!rpc.internalDiscovery(generated))break;
-                        JSONObject call=generated.getJSONObject(0);
-                        String toolName=call.getJSONObject("function").getString("name");
-                        JSONObject args=new JSONObject(call.getJSONObject("function").getString("arguments"));
-                        String result=rpc.runDiscovery(toolName,args);
+                        JSONArray lookups = new JSONArray();
+                        for (int i = 0; i < generated.length(); i++) {
+                            JSONObject call = generated.getJSONObject(i);
+                            JSONObject fn = call.getJSONObject("function");
+                            if (!rpc.lookup(fn.getString("name"))) continue;
+                            fn.put("arguments", new JSONObject(fn.getString("arguments")));
+                            lookups.put(call);
+                        }
+                        if (lookups.length() > remaining) {
+                            text.setLength(0);
+                            text.append("Tool discovery limit reached. Please ask a narrower question.");
+                            pieces[0] = 0;
+                            break;
+                        }
+                        remaining -= lookups.length();
                         String reasoning=Thoughts.reasoning(text.toString());
-                        JSONObject assistantTurn=new JSONObject().put("role","assistant").put("content","").put("tool_calls",generated);
+                        // Wire calls use JSON strings. Qwen's template requires a JSON object.
+
+                        JSONObject assistantTurn=new JSONObject().put("role","assistant").put("content","").put("tool_calls",lookups);
                         if(!reasoning.isEmpty())assistantTurn.put("reasoning_content",reasoning);
-                        sent.put(assistantTurn);
-                        sent.put(new JSONObject().put("role","tool").put("tool_call_id",call.getString("id")).put("content",result));
-                        sent=ChatContext.fit(sent,room);
-                        if(buffered&&sent.length()>0)sent.getJSONObject(0).put("lab_tools",rpc.tools);
-                        if(discovery==4){text.setLength(0);text.append("Tool discovery limit reached. Please use the discovered tool or ask a narrower question.");pieces[0]=0;}
+                        rpc.messages.put(assistantTurn);
+                        for (int i = 0; i < lookups.length(); i++) {
+                            JSONObject call = lookups.getJSONObject(i);
+                            JSONObject fn = call.getJSONObject("function");
+                            String result = rpc.runDiscovery(fn.getString("name"), fn.getJSONObject("arguments"), room);
+                            rpc.messages.put(new JSONObject().put("role","tool")
+                                    .put("tool_call_id",call.getString("id")).put("content",result));
+                        }
+                        sent=rpc.request(room,thinking);
                     }
                 }
             }
@@ -353,18 +387,14 @@ final class ConnectServer {
         if(calls!=null)finish="tool_calls";
         if (stream) {
             events.start();
-            if (buffered) {
-                String delta = calls == null
-                        ? "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(text.toString()) + "}"
-                        : "{\"role\":\"assistant\",\"tool_calls\":" + calls + "}";
-                out.write(ConnectHttp.event(chunk(id, created, null, null).replace("\"delta\":{}", "\"delta\":" + delta)));
-            }
+            String delta = buffered ? ConnectReply.message(text.toString(), calls) : reply.delta(text.toString(), true);
+            if (delta != null) out.write(ConnectHttp.event(chunk(id, created, delta, null)));
             out.write(ConnectHttp.event(chunk(id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {
             String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
-                    + "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" + (calls==null?ConnectHttp.quote(text.toString()):"null,\"tool_calls\":"+calls)
-                    + "},\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
+                    + "\",\"choices\":[{\"index\":0,\"message\":" + ConnectReply.message(text.toString(), calls)
+                    + ",\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
         }
         Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
@@ -372,7 +402,7 @@ final class ConnectServer {
 
     private String chunk(String id, long created, String delta, String finish) {
         return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + modelId(app)
-                + "\",\"choices\":[{\"index\":0,\"delta\":" + (delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}")
+                + "\",\"choices\":[{\"index\":0,\"delta\":" + (delta == null ? "{}" : delta)
                 + ",\"finish_reason\":" + (finish == null ? "null" : "\"" + finish + "\"") + "}]}";
     }
 }

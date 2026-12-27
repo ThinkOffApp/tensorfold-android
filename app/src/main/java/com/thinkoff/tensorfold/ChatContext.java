@@ -11,8 +11,40 @@ import org.json.JSONObject;
 final class ChatContext {
     private ChatContext() {}
 
+    /** Options belong to this generation only. Never persist them or edit the chat's first message in place. */
+    static JSONArray request(JSONArray messages, JSONArray tools, boolean thinking) throws org.json.JSONException {
+        if (messages.length() == 0 || (!thinking && (tools == null || tools.length() == 0))) return messages;
+        JSONObject first = new JSONObject(messages.getJSONObject(0).toString());
+        if (thinking) first.put("enable_thinking", true);
+        if (tools != null && tools.length() > 0) first.put("lab_tools", tools);
+        JSONArray out = new JSONArray().put(first);
+        for (int i = 1; i < messages.length(); i++) out.put(messages.get(i));
+        return out;
+    }
+
+    static JSONArray request(JSONArray messages, JSONArray tools, String effort) throws org.json.JSONException {
+        JSONArray out = request(messages, tools, !"Off".equals(effort));
+        if (out.length() > 0 && ("Low".equals(effort) || "XHigh".equals(effort))) {
+            out.getJSONObject(0).put("lab_reasoning_effort", effort.toLowerCase(java.util.Locale.ROOT));
+        }
+        return out;
+    }
+
+    /** Per-turn override applied to a copied request; it never changes the saved system message. */
+    static JSONArray withThinking(JSONArray messages, boolean thinking) throws org.json.JSONException {
+        if (messages.length() == 0) return messages;
+        JSONArray out = new JSONArray();
+        JSONObject first = new JSONObject(messages.getJSONObject(0).toString());
+        first.put("enable_thinking", thinking);
+        if (!thinking) first.remove("lab_reasoning_effort");
+        out.put(first);
+        for (int i = 1; i < messages.length(); i++) out.put(messages.get(i));
+        return out;
+    }
+
     static int estimate(JSONObject m) {
         String text = m.optString("content");
+        if (m.has("reasoning_content")) text += m.optString("reasoning_content");
         JSONArray calls = m.optJSONArray("tool_calls");
         if (calls != null) text += calls.toString();
         JSONArray tools = m.optJSONArray("lab_tools");

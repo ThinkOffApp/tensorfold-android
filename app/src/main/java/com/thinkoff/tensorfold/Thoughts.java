@@ -3,13 +3,40 @@ package com.thinkoff.tensorfold;
 /**
  * A small model that thinks although thinking is off. LFM3-1.7B wrote an answer, then "&lt;/think&gt;", then the answer
  * again, and all of it was shown (OnePlus Ace 2 Pro, tensorfold-android#5, 23 Dec 2026). Liquid AI's model card says
- * that switching the thinking off "can be inconsistent". Used for the models other than Qwen4 only: a Qwen4 answer
- * that explains the tag stays whole. The same rules are in the iPhone app's Thoughts.swift.
+ * that switching the thinking off "can be inconsistent". That display fallback is separate from Qwen4's
+ * explicit reasoning frame. Only the content after that frame may be parsed as a tool call.
  */
 final class Thoughts {
     private static final String OPEN = "<think>", CLOSE = "</think>";
 
     private Thoughts() {
+    }
+
+    /** Check long repeated suffixes with a reversed Z array. Linear work bounded by the configured window.
+     * Return a UTF-16 cut point that leaves one copy of the repeated block, even with supplementary characters. */
+    static int repeatedBlock(String text, int maximum, int copies) {
+        int minimum = 241;  // BridgesCore already covers shorter patterns.
+        if (text.length() < minimum * copies) return -1;
+        int[] reversed = new int[Math.min(text.length(), maximum * copies)];
+        int n = 0;
+        for (int i = text.length(); i > 0 && n < reversed.length;) {
+            int cp = text.codePointBefore(i);
+            reversed[n++] = cp;
+            i -= Character.charCount(cp);
+        }
+        int[] z = new int[n];
+        int left = 0, right = 0;
+        for (int p = 1; p <= n / copies; p++) {
+            if (p < right) z[p] = Math.min(right - p, z[p - left]);
+            while (p + z[p] < n && reversed[z[p]] == reversed[p + z[p]]) z[p]++;
+            if (p + z[p] > right) {
+                left = p;
+                right = p + z[p];
+            }
+            if (p >= minimum && z[p] >= p * (copies - 1) && z[1] < p - 1)
+                return text.offsetByCodePoints(text.length(), -p * (copies - 1));
+        }
+        return -1;
     }
 
     /** What the screen shows: only what comes after the thinking. All of it, without the tags, when nothing does. */
@@ -25,18 +52,40 @@ final class Thoughts {
         return flow(t, true).trim();
     }
 
-    /** Thinking body, kept separate from assistant content in persisted history. */
+    /** The native stream is cumulative. Classify the prefix before drawing or sending any bytes. */
+    static final class Frame {
+        final String thought, answer;
+        final boolean thinking;
+
+        Frame(String text, boolean finished) {
+            if (text == null) text = "";
+            if (!text.startsWith(OPEN)) {
+                thought = "";
+                answer = !finished && OPEN.startsWith(text) ? "" : text;
+                thinking = false;
+                return;
+            }
+            int end = text.indexOf(CLOSE, OPEN.length());
+            thinking = end < 0;
+            if (thinking) {
+                int tail = text.lastIndexOf('<');
+                boolean partialClose = tail >= OPEN.length() && CLOSE.startsWith(text.substring(tail));
+                thought = text.substring(OPEN.length(), partialClose && !finished ? tail : text.length());
+                answer = "";
+            } else {
+                thought = text.substring(OPEN.length(), end);
+                answer = text.substring(end + CLOSE.length());
+            }
+        }
+    }
+
     static String reasoning(String reply) {
-        if (reply == null) return "";
-        int start = reply.indexOf(OPEN), end = start < 0 ? -1 : reply.indexOf(CLOSE, start + OPEN.length());
-        return end < 0 ? "" : reply.substring(start + OPEN.length(), end);
+        return new Frame(reply, true).thought;
     }
 
     /** Final assistant content without the separately stored reasoning block. */
     static String answerContent(String reply) {
-        if (reply == null) return "";
-        int start = reply.indexOf(OPEN), end = start < 0 ? -1 : reply.indexOf(CLOSE, start + OPEN.length());
-        return end < 0 ? reply : reply.substring(0, start) + reply.substring(end + CLOSE.length());
+        return new Frame(reply, true).answer;
     }
 
     /**

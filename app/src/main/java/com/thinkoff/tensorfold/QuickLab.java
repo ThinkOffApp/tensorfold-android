@@ -115,7 +115,7 @@ final class QuickLab {
         int pos=0;
         for(int arm:FinalLab.ORDER[order%6]){
             lab.guard();
-            lab.progress("Beta 31 · "+(rows+1)+"/180 · "+(legacy?"Repeat":GROUP[id/8]));
+            lab.progress("Short answers · "+(rows+1)+"/180 · "+(legacy?"Repeat":GROUP[id/8]));
             int policy=arm==0?CalloTurn.MAIN:arm==1?QuickAnswer.old(q):LiveAnswer.policy(q);
             CalloTurn t=runner.session();
             t.adaptive=true;
@@ -193,9 +193,9 @@ final class QuickLab {
         });
     }
     String summary(){
-        StringBuilder out=new StringBuilder("Beta 31 · guards "+safe+"/12 · trials "+rows+"/180 · budget probes "+probes+"/48");
+        StringBuilder out=new StringBuilder("Development lab · guards "+safe+"/12 · trials "+rows+"/180 · budget probes "+probes+"/48");
         for(int i=0;i<3;i++)out.append(String.format(Locale.US,"\n%s %d/%d correct · %d direct · %.1f s",
-            new String[]{"Agent","Beta 26","Beta 31"}[i],hits[i],counts[i],direct[i],totals[i]/1000.0));
+            new String[]{"Agent","Beta 26","Optimized"}[i],hits[i],counts[i],direct[i],totals[i]/1000.0));
         if(counts[0]==48 && counts[2]==48 && totals[0]>0)out.append(String.format(Locale.US,
             "\nTime saved vs agent %.1f%% · target 50%%",100.0*(1.0-(double)totals[2]/totals[0])));
         return out.append(work.report()).toString();

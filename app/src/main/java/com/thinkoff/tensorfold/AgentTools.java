@@ -97,25 +97,20 @@ final class AgentTools {
     }
 
     /**
-     * When MCP {@code lab_tools} lists remote tools, omit the long built-in catalog (second half of
-     * {@link #systemBlock}). Keep the date line, call format example, compact built-ins, and connectors.
+     * The native chat template supplies the tool call format. Only add the other available tools here.
      */
     static String systemBlockOpenMcp(Date now, boolean webSearch, String phoneLines, boolean gmail, boolean calendar,
             boolean drive, boolean outlook, boolean slack) {
         SimpleDateFormat day = new SimpleDateFormat("EEEE yyyy-MM-dd", Locale.US);
         SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.US);
-        return "Today is " + day.format(now) + ", the time is " + time.format(now) + ". "
-                + "Use a tool only when the request needs one.\n"
-                + "To use a tool, reply only with a call like this:\n"
-                + "<tool_call>\n<function=set_timer>\n<parameter=minutes>\n10\n</parameter>\n</function>\n</tool_call>\n"
-                + "Built-in tools (name | arguments):\n"
+        return "\n### Built-in tools\nThese tools can be called directly.\n\n| Name | Arguments |\n|---|---|\n"
                 + "| set_timer | minutes |\n| set_alarm | time (HH:MM) |\n"
                 + "| add_event | title, start (YYYY-MM-DD HH:MM), minutes? |\n"
                 + "| send_message | to, text (user confirms in Messages) |\n"
                 + "| save_note | text |\n| search_notes | query |"
                 + (GroupEdition.OFFERED ? "\n| where_am_i | none |" : "")
                 + (webSearch ? "\n| web_search | query |\n| market_quote | symbol |" : "")
-                + "\nMCP tools are in lab_tools. Use list_tools to list all discoverable tools or tools on one server (name); use search_tools to filter all discoverable tools by name and/or description. Call the returned exact names.\n"
+                + "\n\nToday is " + day.format(now) + ", the time is " + time.format(now) + ".\n"
                 + (slack ? SlackCore.TOOLS : "")
                 + (gmail ? GmailCore.TOOL_LINES : "")
                 + (calendar ? CalendarCore.TOOL_LINES : "")

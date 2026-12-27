@@ -24,6 +24,7 @@ public class McpSettingsTest {
             b.link = link;
             b.operation = new Remote.Operation(t, "d for " + t, "{\"type\":\"object\"}");
             b.serverName = "localfrontier";
+            b.projectName = "LocalFrontier Emmanuel Edition";
             b.callName = "localfrontier__" + t;
             s.bindings.add(b);
         }
@@ -69,20 +70,25 @@ public class McpSettingsTest {
         Assert.assertEquals(3, full.length());
     }
 
-    @Test public void planLabTools_omitsOverflowNamesWhenTight() throws Exception {
+    @Test public void planLabTools_reservesOnlyDiscoveryRegardlessOfCatalogSize() throws Exception {
         McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_tools", "search_tools", "get_current_time", "app_build_info");
         s.bindings.add(suite(LocalMcpServers.ADB_URL, "list_devices").bindings.get(0));
-        McpSettings.PromptPlan plan = McpSettings.planLabTools(s, 600);
+        McpSettings.PromptPlan plan = McpSettings.planLabTools(s, 600, new JSONArray());
         Assert.assertNotNull(plan);
         Assert.assertEquals(2, plan.labTools.length());
-        Assert.assertEquals(0, plan.omittedCount);
+        for (int i = 0; i < 200; i++) s.bindings.add(suite(LocalMcpServers.ADB_URL, "other_" + i).bindings.get(0));
+        McpSettings.PromptPlan large = McpSettings.planLabTools(s, 49152, new JSONArray());
+        Assert.assertEquals(plan.labTools.toString(), large.labTools.toString());
+        Assert.assertEquals(McpSettings.labToolsTokens(plan.labTools) + McpSettings.MCP_TOOL_TEMPLATE_MARGIN,
+                large.tokenReserve);
     }
 
     @Test public void prompt_omitsToolIndexWhenLabToolsUsed() {
         McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "get_current_time");
         String chat = McpSettings.prompt(s);
         String full = McpSettings.promptWithToolIndex(s);
-        Assert.assertTrue(chat.contains("list_tools"));
+        Assert.assertFalse(chat.contains("list_tools"));
+        Assert.assertFalse(chat.contains("search_tools"));
         Assert.assertFalse(chat.contains("MCP tools (call one per turn):"));
         Assert.assertTrue(full.contains("MCP tools (call one per turn):"));
         Assert.assertTrue(full.length() > chat.length());
@@ -101,7 +107,43 @@ public class McpSettingsTest {
         s.bindings.add(suite(LocalMcpServers.ADB_URL, "list_devices").bindings.get(0));
         String p = McpSettings.prompt(s);
         Assert.assertTrue(p.contains("Namespace prefix"));
-        Assert.assertTrue(p.contains("list_tools"));
+        Assert.assertFalse(p.contains("list_tools"));
+        Assert.assertTrue(p.contains("MCP servers"));
+    }
+
+    @Test public void promptUsesMarkdownAndExplainsFullAndBareNames() {
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_servers", "list_tools", "search_tools");
+        McpSettings.ProviderInfo provider = new McpSettings.ProviderInfo();
+        provider.name = "LocalFrontier Emmanuel Edition";
+        provider.namespace = "localfrontier";
+        provider.description = "On-device app status and MCP discovery";
+        provider.toolCount = 6;
+        s.providers.add(provider);
+        String p = McpSettings.prompt(s);
+        Assert.assertTrue(p.contains("### MCP servers\n| Namespace prefix | Name | Description | Tool count |"));
+        Assert.assertTrue(p.startsWith("\n### MCP discovery tools\n| Qualified name | Unqualified name | Purpose | Arguments |"));
+        Assert.assertTrue(p.contains("`localfrontier__list_servers` | `list_servers`"));
+        Assert.assertTrue(p.contains("`<namespace>__<tool>`"));
+        Assert.assertTrue(p.contains("globally unique among available tools"));
+        Assert.assertTrue(p.contains("with just `name`"));
+        Assert.assertTrue(p.contains("provider Name or Namespace prefix"));
+        Assert.assertTrue(p.contains("Include every required argument"));
+        Assert.assertTrue(p.contains("You may perform tool re-discovery on demand."));
+        Assert.assertFalse(p.contains(".py"));
+    }
+
+    @Test public void noAvailableToolsIsValidAndHasNoMcpPrompt() throws Exception {
+        McpSettings.Selected s = new McpSettings.Selected();
+        Assert.assertEquals("", McpSettings.prompt(s));
+        Assert.assertEquals(0, McpSettings.labTools(s).length());
+    }
+
+    @Test public void bareNameRejectedWhenProviderDiscoveryIsIncomplete() {
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "echo");
+        s.namesComplete = false;
+        Assert.assertNull(McpSettings.resolveBinding(s, "echo"));
+        Assert.assertEquals("localfrontier__echo", McpSettings.resolveBinding(s, "localfrontier__echo").callName);
+        Assert.assertEquals("?", McpSettings.shortToolName(s, s.bindings.get(0)));
     }
 
     @Test public void prompt_sanitizesToolDescriptionNewlines() {

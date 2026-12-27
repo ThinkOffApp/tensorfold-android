@@ -18,7 +18,12 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$skip_native" = 0 ]; then
-  if [ -z "${TENSORFOLD_ENGINE_DIR:-}" ] && [ -f "$ROOT/s26/TensorFold/vulkan_m1/build_lab.sh" ]; then
+  if [ -z "${TENSORFOLD_ENGINE_DIR:-}" ] && [ -f "$ROOT/../s26-engine/vulkan_m1/build_lab.sh" ]; then
+    export TENSORFOLD_ENGINE_DIR="$ROOT/../s26-engine"
+    if [ -f "$ROOT/s26/tools/lab5.profdata" ]; then
+      export LAB_PROFDATA="${LAB_PROFDATA:-$ROOT/s26/tools/lab5.profdata}"
+    fi
+  elif [ -z "${TENSORFOLD_ENGINE_DIR:-}" ] && [ -f "$ROOT/s26/TensorFold/vulkan_m1/build_lab.sh" ]; then
     export TENSORFOLD_ENGINE_DIR="$ROOT/s26/TensorFold"
     export LAB_PROFDATA="${LAB_PROFDATA:-$ROOT/s26/tools/lab5.profdata}"
   fi
@@ -26,7 +31,8 @@ if [ "$skip_native" = 0 ]; then
     echo "assemble: build-native.sh (engine=$TENSORFOLD_ENGINE_DIR)"
     sh "$ROOT/scripts/build-native.sh"
   else
-    echo "assemble: skip build-native (set TENSORFOLD_ENGINE_DIR or place libtensorfold_*.so + libhmx_prefill_skel.so under app/src/main/jniLibs/arm64-v8a/)" >&2
+    echo "assemble: native build requires TENSORFOLD_ENGINE_DIR; use --skip-native only when intentionally packaging an already-built engine" >&2
+    exit 1
   fi
 fi
 

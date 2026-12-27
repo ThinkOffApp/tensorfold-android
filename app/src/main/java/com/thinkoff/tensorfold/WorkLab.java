@@ -60,8 +60,7 @@ final class WorkLab {
         }
         else if(arm!=0){
             t.adaptive=true;
-            if(ask.startsWith("Which replacement"))t.threshold=CalloTurn.PATCH_THRESHOLD;
-            pick=t.select(state,ask,opts);
+            pick=t.select(state,ask,opts,ask.startsWith("Which replacement"));
             path=t.fast==null?"callo":"retry";
         }
         if(pick<0){

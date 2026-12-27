@@ -20,12 +20,14 @@ public class LabChartsTest {
         LabCharts.Metrics m = LabCharts.parse(sample);
         Assert.assertTrue(m.finished);
         String html = LabCharts.render(m);
-        Assert.assertTrue(html.contains("Christmas preview"));
+        Assert.assertTrue(html.contains("Development lab"));
         Assert.assertTrue(html.contains("Fork optimized"));
         File dir = Files.createTempDirectory("lf-charts").toFile();
         File lab = new File(dir, "lab.txt");
         Files.write(lab.toPath(), sample.getBytes(StandardCharsets.UTF_8));
-        File out = LabCharts.writeBeta31(lab);
+        File out = LabCharts.write(lab, "development");
+        Assert.assertEquals("LF-development-performance.html", out.getName());
+        Assert.assertTrue(LabCharts.parse(sample.replace("beta31", "development")).finished);
         Assert.assertTrue(out.isFile());
         Assert.assertTrue(out.length() > 200);
     }

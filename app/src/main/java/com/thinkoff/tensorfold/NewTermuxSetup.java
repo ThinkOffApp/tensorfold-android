@@ -233,9 +233,12 @@ final class NewTermuxSetup {
             return;
         }
         Uri tree = data.getData();
-        int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        int grantedFlags = data.getFlags();
         try {
-            activity.getContentResolver().takePersistableUriPermission(tree, flags);
+            if ((grantedFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+                activity.getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if ((grantedFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0)
+                activity.getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         } catch (Exception ignored) {}
         if (!looksLikeTermuxHome(activity.getContentResolver(), tree)) {
             EngineSetup.prefs(activity).edit().putBoolean(PREF_EXTERNAL, false).apply();

@@ -30,7 +30,8 @@ public final class ChatStoreTest {
         ChatStore.setCurrent(dir, null);   // New chat
         Thread.sleep(5);
         String id2 = ChatStore.newId();
-        ChatStore.save(dir, id2, new JSONArray(), bubbles("Second chat question"), false, null);
+        ChatStore.save(dir, id2, new JSONArray(), bubbles("Second chat question"), false, null,
+                new JSONArray(), 0, 0, "", "");
         check(id2.equals(ChatStore.current(dir)), "new chat not current");
         java.util.List<ChatStore.Summary> list = ChatStore.list(dir);
         check(list.size() == 2, "list size " + list.size());

@@ -7,6 +7,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * (ConnectServer) only tries it and answers "busy" when the chat or another app holds it.
  */
 final class EngineBridge {
+    static final int KV_FORMAT_VERSION = 1;
     interface Stream { void token(byte[] text); }
 
     private static final boolean loaded;
@@ -261,7 +262,32 @@ final class EngineBridge {
         finally { LOCK.unlock(); }
     }
 
+    /** Snapshot the live Vulkan KV checkpoint to a private file while holding the engine lock. */
+    static boolean exportKv(java.io.File destination) {
+        if (!loaded || destination == null) return false;
+        LOCK.lock();
+        try {
+            check();
+            return exportKvNative(destination.getAbsolutePath()) == 1;
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    /** Queue a compatible imported checkpoint for the next Qwen4 prompt-prefix match. */
+    static boolean queueKv(java.io.File source) {
+        if (!loaded || source == null || !source.isFile()) return false;
+        LOCK.lock();
+        try {
+            return queueKvNative(source.getAbsolutePath()) == 1;
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
     private static native void generateNative(String model, byte[] prompt, Stream stream);
     private static native void stopNative();
     private static native void resetNative();
+    private static native int exportKvNative(String path);
+    private static native int queueKvNative(String path);
 }

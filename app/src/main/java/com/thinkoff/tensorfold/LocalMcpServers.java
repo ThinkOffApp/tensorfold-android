@@ -52,7 +52,9 @@ final class LocalMcpServers {
     /** Saved bearer token from a prior start, without generating a new one. */
     static String optionalHttpToken(android.content.Context activity, String pref) {
         String saved = EngineSetup.prefs(activity).getString(pref, "");
-        return saved != null && saved.matches("[0-9a-f]{64}") ? saved : "";
+        if (saved == null) return "";
+        boolean valid = PREF_TERMUX_TOKEN.equals(pref) ? validTermuxToken(saved) : saved.matches("[0-9a-f]{64}");
+        return valid ? saved : "";
     }
 
     static void show(Activity activity) {
@@ -247,7 +249,8 @@ final class LocalMcpServers {
             + "set -e\n"
             + "mkdir -p \"$HOME/LocalFrontier-mcp\"\n"
             + "export TERMUX_MCP_AUTH=on\n"
-            + "export TERMUX_MCP_HOST=127.0.0.1\n"
+            + "export TERMUX_NATIVE_MCP_HOST=127.0.0.1\n"
+            + "export TERMUX_NATIVE_MCP_PORT=" + TERMUX_PORT + "\n"
             + "log=\"$HOME/LocalFrontier-mcp/termux-mcp.log\"\n"
             + "pidfile=\"$HOME/LocalFrontier-mcp/termux-mcp.pid\"\n"
             + "if http_ready " + TERMUX_PORT + "; then termux-mcp token; exit 0; fi\n"
@@ -343,10 +346,14 @@ final class LocalMcpServers {
             String candidate = trimmed;
             int space = trimmed.lastIndexOf(' ');
             if (space >= 0) candidate = trimmed.substring(space + 1).trim();
-            if (candidate.matches("[A-Za-z0-9._~+/=-]{8,200}")) found = candidate;
+            if (validTermuxToken(candidate)) found = candidate;
         }
         if (found.isEmpty()) throw new IllegalArgumentException("termux-mcp token was empty");
         return found;
+    }
+
+    private static boolean validTermuxToken(String token) {
+        return token.matches("[A-Za-z0-9._~+/=-]{8,200}");
     }
 
     private static Switch serverSwitch(Activity activity, String label) {
