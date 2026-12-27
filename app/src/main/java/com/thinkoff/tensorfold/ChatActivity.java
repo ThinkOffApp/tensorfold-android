@@ -4568,7 +4568,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         // Qwen4 coder mode deliberately shows its reasoning, but it must still be split from assistant content
         // before history is sent back. Otherwise the visible <think> trace becomes ordinary assistant prose.
         final boolean coder = coderMode() || !"Off".equals(effort);
-        final boolean mayThink = !ModelSpec.current(this).isQwen4() || coder;
+        final boolean qwenFrames = ModelSpec.current(this).isQwen4();
+        final boolean mayThink = !qwenFrames || coder;
 
         worker.execute(() -> {
             EngineBridge.bind(signal);
@@ -4637,8 +4638,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                     }
                     // Thoughts written in front of the answer ("The user just said hello...") are neither shown nor
                     // spoken (a tester on the S26, 19 Dec 2026).
-                    Thoughts.Frame frame = coder ? new Thoughts.Frame(text, false) : null;
-                    if (coder && (frame.thinking || reply.thought != null || !frame.thought.isEmpty())) {
+                    Thoughts.Frame frame = coder || qwenFrames ? new Thoughts.Frame(text, false) : null;
+                    if ((coder || qwenFrames) && (frame.thinking || reply.thought != null || !frame.thought.isEmpty())) {
                         if (!loopCut[0] && frame.thinking && frame.thought.length() >= nextThoughtCheck[0]) {
                             nextThoughtCheck[0] = frame.thought.length() + 512;
                             int thoughtTokens = ChatContext.tokens(frame.thought);
@@ -4794,7 +4795,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                         showThought(reply, loopCut[0] ? reply.loopStats : Thoughts.reasoning(answer.toString()), false);
                         reply.body.setVisibility(View.VISIBLE);
                     }
-                    String spoken = coder ? Thoughts.answerContent(answer.toString())
+                    String spoken = (coder || qwenFrames) ? Thoughts.answerContent(answer.toString())
                             : mayThink ? Thoughts.flow(answer.toString(), true) : answer.toString();
                     boolean followUp = false;
                     final java.util.List<AgentTools.Call> webCalls = new java.util.ArrayList<>();
@@ -4828,7 +4829,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                             }
                         }
                         // The chat keeps the reply as the model wrote it; the screen gets it without the thinking.
-                        final String seen = coder ? Thoughts.answerContent(fullReply)
+                        final String seen = (coder || qwenFrames) ? Thoughts.answerContent(fullReply)
                                 : mayThink ? Thoughts.answer(fullReply, true) : fullReply;
                         AgentTools.Parsed parsed = (tools || mcpActive) && !stoppedByUser && !loopCut[0]
                                 ? AgentTools.parse(seen) : null;
@@ -4861,7 +4862,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 // chat template writes past tool calls the same way). Its prompt plus this reply is what
                                 // the engine has read, and it reuses that next run only if the chat starts with exactly
                                 // those tokens; a call rebuilt from its parts did not match (Fold8, 21 Dec 2026).
-                                assistantMessage = historyAssistant(fullReply, coder,
+                                assistantMessage = historyAssistant(fullReply, coder || qwenFrames,
                                         reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN);
                                 history.put(assistantMessage);
                                 StringBuilder lines = new StringBuilder(parsed.text);
@@ -4927,7 +4928,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 reply.body.setText(styled(display));
                                 spoken = said.toString();
                             } else {
-                                assistantMessage = historyAssistant(fullReply, coder,
+                                assistantMessage = historyAssistant(fullReply, coder || qwenFrames,
                                         reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN);
                                 history.put(assistantMessage);
                                 if (tools) spoken = Musing.strip(told != null ? told : parsed == null ? AgentTools.visible(fullReply) : parsed.text, true);

@@ -59,23 +59,39 @@ final class Thoughts {
 
         Frame(String text, boolean finished) {
             if (text == null) text = "";
-            if (!text.startsWith(OPEN)) {
+            // Keep partial markers out of both streaming channels until they
+            // resolve. A repair pass can emit a fresh thought even with effort Off.
+            String body = whole(text, finished);
+            int start = body.indexOf(OPEN);
+            if (start < 0) {
                 thought = "";
-                answer = !finished && OPEN.startsWith(text) ? "" : text;
+                answer = body;
                 thinking = false;
                 return;
             }
-            int end = text.indexOf(CLOSE, OPEN.length());
-            thinking = end < 0;
-            if (thinking) {
-                int tail = text.lastIndexOf('<');
-                boolean partialClose = tail >= OPEN.length() && CLOSE.startsWith(text.substring(tail));
-                thought = text.substring(OPEN.length(), partialClose && !finished ? tail : text.length());
-                answer = "";
-            } else {
-                thought = text.substring(OPEN.length(), end);
-                answer = text.substring(end + CLOSE.length());
+            StringBuilder hidden = new StringBuilder();
+            StringBuilder visible = new StringBuilder();
+            int depth = 0, at = 0;
+            while (at < body.length()) {
+                int tag = body.indexOf('<', at);
+                if (tag < 0) tag = body.length();
+                StringBuilder target = depth > 0 ? hidden : visible;
+                target.append(body, at, tag);
+                if (tag == body.length()) break;
+                if (body.startsWith(OPEN, tag)) {
+                    if (depth++ == 0 && hidden.length() > 0) hidden.append('\n');
+                    at = tag + OPEN.length();
+                } else if (depth > 0 && body.startsWith(CLOSE, tag)) {
+                    depth--;
+                    at = tag + CLOSE.length();
+                } else {
+                    target.append('<');
+                    at = tag + 1;
+                }
             }
+            thought = hidden.toString();
+            answer = visible.toString();
+            thinking = depth > 0;
         }
     }
 

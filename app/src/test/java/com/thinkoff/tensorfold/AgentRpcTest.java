@@ -138,4 +138,12 @@ public class AgentRpcTest {
         try { new AgentRpc(request().put("reasoning_effort", "bogus")); fail(); }
         catch (IllegalArgumentException expected) {}
     }
+    @Test public void generatedAndRepeatedThoughtsNeverBecomeCalls() throws Exception {
+        AgentRpc rpc = new AgentRpc(request());
+        for (String prefix : new String[]{"", " ", "answer", "<think>first</think>", "<think>"}) {
+            assertNull(rpc.calls(prefix + "<think>" + CALL, false));
+            assertNull(rpc.calls(prefix + "<think>" + CALL + "</think>", false));
+        }
+        assertNotNull(rpc.calls("<think>" + CALL + "</think>" + CALL, false));
+    }
 }
