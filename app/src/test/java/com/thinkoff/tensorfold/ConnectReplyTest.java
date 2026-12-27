@@ -6,9 +6,14 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ConnectReplyTest {
+    private JSONObject message(String text) throws Exception {
+        Thoughts.Frame frame = new Thoughts.Frame(text, true);
+        return ConnectReply.message(frame, frame.answer, null);
+    }
+
     @Test public void splitEveryBoundary() throws Exception {
         for (String text : new String[]{"<think>plan</think>done", "<think>plan", "literal <think>", "<th"}) {
-            JSONObject expected = new JSONObject(ConnectReply.message(text, null));
+            JSONObject expected = message(text);
             for (int i=0; i<=text.length(); i++) {
                 ConnectReply stream = new ConnectReply();
                 String thought="", answer="";
@@ -25,11 +30,12 @@ public class ConnectReplyTest {
         }
     }
     @Test public void separateChannels() throws Exception {
-        JSONObject normal=new JSONObject(ConnectReply.message("<think>plan</think>done",null));
+        JSONObject normal=message("<think>plan</think>done");
         assertEquals("done",normal.getString("content"));
         assertEquals("plan",normal.getString("reasoning_content"));
-        assertEquals("",new JSONObject(ConnectReply.message("<think>partial",null)).getString("content"));
-        JSONObject tool=new JSONObject(ConnectReply.message("<think>plan</think>raw",new JSONArray("[{}]")));
+        assertEquals("",message("<think>partial").getString("content"));
+        JSONObject tool=ConnectReply.message(new Thoughts.Frame("<think>plan</think>raw", true), "raw",
+                new JSONObject().put("content", JSONObject.NULL).put("tool_calls", new JSONArray("[{}]")));
         assertTrue(tool.isNull("content"));
         assertEquals(1,tool.getJSONArray("tool_calls").length());
         assertEquals("plan",tool.getString("reasoning_content"));

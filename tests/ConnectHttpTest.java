@@ -1,6 +1,11 @@
 package com.thinkoff.tensorfold;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.nio.charset.StandardCharsets;
 
 /** TensorFold Connect's HTTP: whole requests read, bad ones refused with the right status, keys compared exactly. */
@@ -19,6 +24,47 @@ public final class ConnectHttpTest {
             return e.status;
         }
     }
+    private static void heartbeat() throws Exception {
+        CountDownLatch comments = new CountDownLatch(2);
+        AtomicInteger stops = new AtomicInteger();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream() {
+            @Override public void flush() { comments.countDown(); }
+        };
+        ConnectHttp.StreamReply reply = new ConnectHttp.StreamReply(bytes);
+        ConnectHttp.Heartbeat live = new ConnectHttp.Heartbeat(reply, stops::incrementAndGet);
+        live.start();
+        check(comments.await(5, TimeUnit.SECONDS), "heartbeats before any model output");
+        live.finish();
+        live.awaitWriter();
+        reply.start();
+        bytes.write(ConnectHttp.DONE);
+        String wire = bytes.toString("UTF-8");
+        check(wire.indexOf("HTTP/1.1", 1) == -1 && wire.contains(": waiting\n\n: waiting\n\n")
+                && wire.endsWith("data: [DONE]\n\n") && stops.get() == 0, "one stream, no late writes");
+
+        for (boolean late : new boolean[]{false, true}) {
+            CountDownLatch writing = new CountDownLatch(1), release = new CountDownLatch(1);
+            ByteArrayOutputStream broken = new ByteArrayOutputStream() {
+                @Override public void flush() throws IOException {
+                    writing.countDown();
+                    try {
+                        if (!release.await(4, TimeUnit.SECONDS)) throw new AssertionError("write timeout");
+                    } catch (InterruptedException e) { throw new AssertionError(e); }
+                    throw new IOException("client closed");
+                }
+            };
+            stops.set(0);
+            ConnectHttp.Heartbeat beat = new ConnectHttp.Heartbeat(new ConnectHttp.StreamReply(broken), stops::incrementAndGet);
+            beat.start();
+            check(writing.await(4, TimeUnit.SECONDS), "write began");
+            if (late) beat.finish(); // the engine is free for another request before the write fails
+            release.countDown();
+            beat.awaitWriter();
+            beat.finish();
+            check(stops.get() == (late ? 0 : 1), "disconnect stops only its own generation");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         String body = "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
         ConnectHttp.Request r = read("POST /v1/chat/completions?x=1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer lfc_abc\r\n"
@@ -63,6 +109,7 @@ public final class ConnectHttpTest {
         String late = bytes.toString("UTF-8");
         check(late.startsWith("HTTP/1.1 200 ") && late.indexOf("HTTP/1.1", 1) == -1, "one status only");
         check(late.contains("late error") && late.contains("[DONE]"), "in-stream failure terminates");
+        heartbeat();
         System.out.println("ConnectHttpTest OK");
     }
 }

@@ -57,6 +57,25 @@ public class McpSuiteBridgeTest {
         Assert.assertEquals("localfrontier__echo", tool.getString("full_name"));
     }
 
+    @Test public void unavailableCatalogIsDistinctFromNoMatches() throws Exception {
+        McpSettings.Selected s = McpSettingsTest.suite(McpConfig.BUILTIN_SPEC, "echo");
+        McpSettings.selected = s;
+        try {
+            String filter = "{\"name\":\"missing\"}";
+            Assert.assertFalse(new JSONObject(McpSuiteBridge.searchTools(null, filter)).has("errors"));
+            s.failed("missing__", "Provider unavailable");
+            for (String value : new String[]{McpSuiteBridge.searchTools(null, filter),
+                    McpSuiteBridge.listTools(null, filter), McpSuiteBridge.listServers(null),
+                    ToolDiscovery.forModel(McpSuiteBridge.listTools(null, "{}"), 512)}) {
+                JSONObject result = new JSONObject(value);
+                Assert.assertTrue(result.getBoolean("incomplete"));
+                Assert.assertEquals("Provider unavailable", result.getJSONObject("errors").getString("missing__"));
+            }
+        } finally {
+            McpSettings.selected = null;
+        }
+    }
+
     private static McpSettings.ProviderInfo provider(String name, String namespace, boolean active, int count) {
         McpSettings.ProviderInfo p = new McpSettings.ProviderInfo();
         p.name = name; p.namespace = namespace; p.description = "test provider";

@@ -100,3 +100,9 @@ sh ~/workspace/code-bootstraps-llama.cpp-v1.0.0/scripts/mcp-stack-verify.sh --sk
 Full chat UI path: `mcp-stack-verify.sh` without `--skip-ui` (taps **+ New**, not ‹ Rooms).
 
 For device tests, use the [accessibility harness](../README.md#device-tests). To send a prompt from ADB, use the [plain-text intent](../s26/BETA35.md#what-to-check). If you use `adb shell input text`, encode spaces as `%s`. Android inserts `%20` literally.
+
+## Distinguish a failed lookup from an empty match
+
+When a provider fails to load, discovery returns the available tools alongside `"incomplete": true` and an `errors` object keyed by namespace prefix or `catalog`. Check that provider before concluding a tool is missing. Use qualified names while the catalog is incomplete. A successful search with no matches returns an empty `tools` array without this warning.
+
+An MCP execution error appears in the tool result. Transport failures stop the turn and report the exception type. The app omits raw connection exceptions because they can contain credentials. A non-text result without structured data displays an explanation.

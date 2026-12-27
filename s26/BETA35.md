@@ -70,3 +70,15 @@ The coding probe runs Python and compiles a C program with NewTermux `clang`. VS
 In landscape, the keyboard can cover **Send**. **Done** may leave the prompt in the composer. Rotate to portrait and tap **Send**.
 
 See [BETA34.md](BETA34.md) and [BETA-CHRISTMAS.md](BETA-CHRISTMAS.md).
+
+## Test Connect with a client-owned function
+
+Ask one short question in the app after installing to run the GPU check. Wait for the answer, then enable Server mode on a trusted network. Set `OPENAI_API_KEY` in your environment to the server key. Use your server URL and the model ID from `/v1/models`.
+
+```sh
+python3 scripts/test-connect-tools.py http://PHONE:8765/v1 qwen4-listed
+```
+
+The client requires a streamed call to `get_test_code`, generates a fresh random value after the call, then submits it with the matching call ID. The non-streamed answer must contain exactly that value. No code from the model runs. See the [Connect function contract](../connect/README.md#client-functions-on-android) for a request example.
+
+On the S26+ with Qwen4 Listed, the merged build passed this round trip. A second test forced a named `read_file` call for a synthetic Python file. The answer kept the randomized function name and changed subtraction to addition. Its parsed syntax tree matched the expected edit. The longer coding session described above remains unverified on this build.

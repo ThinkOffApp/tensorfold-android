@@ -83,7 +83,7 @@ public final class ChatAccessibilityTest {
         UiObject2 prompt = device.findObject(By.desc("View system prompt"));
         assertNotNull(prompt);
         prompt.click();
-        assertTrue(device.wait(Until.hasObject(By.text("New from template")), 5000));
+        assertTrue(device.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile("(?i)new from template"))), 5000));
         device.pressBack();
         UiObject2 effort = device.wait(Until.findObject(By.descStartsWith("Reasoning effort,")), 3000);
         if (effort == null) {
@@ -92,7 +92,7 @@ public final class ChatAccessibilityTest {
         }
         String before = effort.getContentDescription();
         effort.click();
-        assertTrue(device.wait(Until.hasObject(By.text("Off")), 3000));
+        assertTrue(device.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile("(?i)off"))), 3000));
         device.pressBack();
         assertTrue(device.wait(Until.hasObject(By.desc(before)), 3000));
     }

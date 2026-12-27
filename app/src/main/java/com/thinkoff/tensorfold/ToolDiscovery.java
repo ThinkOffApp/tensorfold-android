@@ -22,10 +22,15 @@ final class ToolDiscovery {
     static String forModel(String result, int promptBudget, String searchName) throws JSONException {
         int budget = resultBudget(promptBudget);
         if (ChatContext.tokens(result) <= budget) return result;
-        JSONArray matches = new JSONObject(result).getJSONArray("tools");
+        JSONObject parsed = new JSONObject(result);
+        JSONArray matches = parsed.getJSONArray("tools");
         JSONArray names = new JSONArray();
         JSONObject index = new JSONObject().put("matched", matches.length()).put("names", names)
                 .put("details", "Pick one full name from names. Pass it to " + searchName + " as name. Omit description.");
+        if (parsed.optBoolean("incomplete")) {
+            index.put("incomplete", true);
+            index.put("errors", parsed.optJSONObject("errors"));
+        }
         int used = ChatContext.tokens(index.toString());
         for (int i = 0; i < matches.length(); i++) {
             String name = matches.getJSONObject(i).getString("full_name");

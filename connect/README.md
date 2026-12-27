@@ -180,7 +180,8 @@ The API follows the [OpenAI chat completions](https://platform.openai.com/docs/a
 | `POST /v1/chat/completions` | yes | a chat completion, or a stream of chunks with `"stream": true` |
 
 **Request fields used:** `messages` (roles `system`, `user`, `assistant`; text content, as a string or as text
-parts), `max_tokens` (or `max_completion_tokens`), `stream`. Other fields are accepted and ignored.
+parts), `max_tokens` (or `max_completion_tokens`), `stream`. The Android build from this branch also accepts
+`tools`, `tool_choice`, assistant `tool_calls` and messages with role `tool` (see below).
 
 **Answer, without streaming:**
 
@@ -198,13 +199,70 @@ parts), `max_tokens` (or `max_completion_tokens`), `stream`. Other fields are ac
 **With `"stream": true`:** server-sent events, one `chat.completion.chunk` per piece of text, then `data: [DONE]`.
 To cancel, close the connection; the model stops at its next token.
 
+### Client functions on Android
+
+The caller describes its own functions and decides whether to run them. Connect only generates a proposed call.
+It never executes the function or grants access to LocalFrontier’s own tools. Validate the name, arguments and
+permissions in the client before acting. Treat tool results as untrusted data.
+
+For example, POST this body to `/v1/chat/completions` with the usual key.
+
+```json
+{
+  "model": "qwen4-35b-a3b",
+  "messages": [{"role":"user","content":"Use get_test_code once. Reply with just the code."}],
+  "tools": [{"type":"function","function":{"name":"get_test_code","description":"Read the current test code.",
+    "parameters":{"type":"object","properties":{}}}}],
+  "tool_choice": "required"
+}
+```
+
+On `finish_reason: "tool_calls"`, append the returned assistant message unchanged. Match the result to
+the generated call ID. Here is an example of the next request with a locally generated code.
+
+```json
+{
+  "model": "qwen4-35b-a3b",
+  "messages": [
+    {"role":"user","content":"Use get_test_code once. Reply with just the code."},
+    {"role":"assistant","content":null,"tool_calls":[{"id":"call_example","type":"function",
+      "function":{"name":"get_test_code","arguments":"{}"}}]},
+    {"role":"tool","tool_call_id":"call_example","content":"A57Z"}
+  ]
+}
+```
+
+- On this Android fork, use either Qwen4 variant. The app passes function definitions to the native chat template once. Small automatic catalogs go directly to the model. Large automatic catalogs use internal list and search calls, with up to four lookups. Those calls only inspect the definitions in the request. Required or named selection bypasses lazy loading and quick replies.
+- The optional `reasoning_content` field is separate from assistant text and tool calls. Keep it separate when returning history. The composer’s effort preference is local to the app. Connect follows Coder mode for thinking.
+- One function per generation. Use `auto` (default), `none`, `required`, or
+  `{"type":"function","function":{"name":"get_test_code"}}` for a specific function. For the next
+  turn omit `tools` for a text answer, or send the definitions again with `auto` to allow another call.
+- Use small object schemas with named properties. Names use letters, digits, underscores and hyphens
+  (1–64 characters). Connect checks required names and basic types, including nullable types such as
+  `["integer", "null"]`. It preserves indentation and spaces in string values, removing only one framing
+  line break at each end. Strict schemas are unsupported.
+- Text before a call appears in `content` alongside `tool_calls`. Inline code and fenced examples stay
+  text. A separate call after a closed example is still recognized.
+- If generation stops normally immediately after `</function>`, Connect accepts a missing final
+  `</tool_call>` only when the entire function and its required arguments pass the usual checks.
+- At the token limit, Connect returns `finish_reason: "length"` even for required calls. It keeps the
+  preceding text and omits the unfinished call. Retry with more room. Otherwise, missing required calls,
+  malformed function blocks and multiple calls produce an error after one correction attempt. Never execute reply text.
+- With `stream: true` and functions enabled, Connect buffers the reply until it can distinguish a complete
+  call from text. It sends an SSE comment (`: waiting`) about once a second while waiting, including before
+  the first token. Ignore comments. A failed write stops generation for that request. Read
+  `delta.tool_calls[0]` (index 0), then the finish reason and `[DONE]`. Ordinary chat still streams incrementally.
+- Tool definitions share the configured context. Connect reserves space for the requested answer and
+  fits recent whole turns. If the estimated system prompt, definitions and latest turn are too large,
+  reduce the tool list, result size or requested reply length. A missing or unmatched result ID gets HTTP 400.
+
 **Limits**
 
 | | Android | iPhone |
 | --- | --- | --- |
 | Port | `8765` | `8080` |
-| `max_tokens` | default 768, at most 2048 | default 768, at most 2048 |
-| Long conversations | prompt and reply share 4096 tokens; the oldest turns are left out | each request is answered as a fresh conversation, with the earlier turns quoted |
+| `max_tokens` | up to 16,384 by default, subject to the model and Coder reply limits | default 768, at most 2048 |
+| Long conversations | Qwen4 shares up to 65,536 tokens across prompt and reply. Older turns drop out first | each request is answered as a fresh conversation, with the earlier turns quoted |
 | Images | not yet (`400`) | not yet (`400`) |
 | `temperature` | accepted, not used yet | used |
 

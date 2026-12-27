@@ -41,7 +41,7 @@ sh "$TENSORFOLD_ENGINE_DIR/vulkan_m1/build_lab.sh"
 
 "$ANDROID_CC" --target=aarch64-linux-android28 --sysroot="$TOOL/sysroot" -nostdlib -O2 -fPIC -shared "$ROOT/app/src/main/cpp/chat_jni.c" \
   -L "$VK_OUT_DIR" -L "$TOOL/sysroot/usr/lib/aarch64-linux-android/28" -ltensorfold_vulkan -llog -lc \
-  -Wl,-z,max-page-size=16384 -Wl,-soname,libtensorfold_chat.so -o "$VK_OUT_DIR/libtensorfold_chat.so"
+  -Wl,-z,defs -Wl,-z,max-page-size=16384 -Wl,-soname,libtensorfold_chat.so -o "$VK_OUT_DIR/libtensorfold_chat.so"
 
 # Debug info would carry the build machine's paths; the app ships stripped libraries.
 "$ANDROID_STRIP" --strip-debug -o "$JNI/libtensorfold_vulkan.so" "$VK_OUT_DIR/libtensorfold_vulkan.so"

@@ -59,6 +59,12 @@ final class McpSettings {
   final List<Binding> bindings = new ArrayList<>();
   final List<ProviderInfo> providers = new ArrayList<>();
   boolean namesComplete = true;
+  final Map<String, String> errors = new LinkedHashMap<>();
+
+  void failed(String namespace, String reason) {
+   namesComplete = false;
+   errors.put(namespace, reason);
+  }
  }
  McpSettings(Context a){
   host=a instanceof Activity?(Activity)a:null;
@@ -161,13 +167,14 @@ final class McpSettings {
    providers.put(namespace,p);
   }
   File[] files=ms.dir.listFiles();
-  if(files==null){suite.providers.addAll(providers.values());suite.namesComplete=false;return suite;}
+  if(files==null){suite.providers.addAll(providers.values());suite.failed("catalog", "Provider directory unavailable");return suite;}
   class Raw{File f;McpLink link;Remote.Operation op;String serverName;}
   ArrayList<Raw> raw=new ArrayList<>();
   HashSet<String> usedServerNames=new HashSet<>();
   usedServerNames.addAll(providers.keySet());
   Arrays.sort(files,Comparator.comparing(File::getName));
   for(File f:files){
+   String source = "catalog";
    try{
     McpConfig.Entry entry=ms.readStoredEntry(f);
     String url=entry.spec();
@@ -177,6 +184,7 @@ final class McpSettings {
     if(provider==null){provider=providerInfo(ms.a,url,serverName);providers.put(serverName,provider);}
     provider.active=!isServerOff(ms.a,url)&&(!baseline||ms.baselineRegistered(url));
     if(!provider.active)continue;
+    source = serverName + "__";
     McpLink link=McpLinks.open(entry.spec(),entry.getToken(),ms.a);
     List<Remote.Operation> operations=link.list();
     provider.contacted=true;
@@ -185,9 +193,14 @@ final class McpSettings {
      if(isToolDenied(ms.a,url,op.getName()))continue;
      Raw r=new Raw();r.f=f;r.link=link;r.op=op;r.serverName=serverName;raw.add(r);
     }
-   }catch(Exception ignored){suite.namesComplete=false;}
+   }catch(Exception failure){
+    // Arbitrary transport exception messages can include URLs and credentials.
+    suite.failed(source, "Could not load tool list (" + failure.getClass().getSimpleName() + ")");
+   }
   }
-  for(ProviderInfo provider:providers.values())if(provider.active&&!provider.contacted)suite.namesComplete=false;
+  for(ProviderInfo provider:providers.values())if(provider.active&&!provider.contacted
+      && !suite.errors.containsKey(provider.namespace + "__"))
+   suite.failed(provider.namespace + "__", "Provider unavailable");
   suite.providers.addAll(providers.values());
   for(Raw r:raw){
    Binding b=new Binding();

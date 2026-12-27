@@ -12,9 +12,10 @@ After building the native libraries, run the host checks and assemble the debug 
 
 ```sh
 ./gradlew testGithubDebugUnitTest assembleGithubDebug lintGithubDebug
+sh scripts/verify-engine-abi.sh app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
 
-The lab package is `com.thinkoff.tensorfold.lab`. Keep the same signing key for in-place upgrades. The repository includes aggregate C profiling counters for compiler optimization. Supply your own signing key, model weights and Hexagon binary. The original licenses, notices and trademark terms apply.
+The ABI check compares the JNI bridge imports with the packaged engine exports. Set `ANDROID_NM` to the NDK’s `llvm-nm` if needed. The lab package is `com.thinkoff.tensorfold.lab`. Keep the same signing key for in-place upgrades. The repository includes aggregate C profiling counters for compiler optimization. Supply your own signing key, model weights and Hexagon binary. The original licenses, notices and trademark terms apply.
 
 ## Earlier releases
 

@@ -227,6 +227,26 @@ final class ConnectServer {
         out.write(ConnectHttp.response(200,response));
     }
 
+    // A discovery or correction pass re-enters the engine. Each lease needs its own
+    // heartbeat, disarmed under the lock and joined outside it before the next write.
+    private static boolean generate(String model, String input, Runnable setup, EngineBridge.Stream sink,
+                                    ConnectHttp.StreamReply events, AtomicBoolean gone) throws IOException {
+        if (gone.get()) return false;
+        if (events == null) return EngineBridge.tryGenerate(model, input, setup, sink);
+        ConnectHttp.Heartbeat heartbeat = new ConnectHttp.Heartbeat(events, () -> {
+            gone.set(true);
+            EngineBridge.stop();
+        });
+        try {
+            return EngineBridge.tryGenerate(model, input, () -> {
+                setup.run();
+                heartbeat.start();
+            }, sink, heartbeat::finish);
+        } finally {
+            heartbeat.awaitWriter();
+        }
+    }
+
     private void chat(ConnectHttp.Request req, OutputStream out, String pkg, long created) throws IOException {
         AgentRpc rpc;
         int maxTokens;
@@ -242,7 +262,11 @@ final class ConnectServer {
             return;
         }
         String model = EngineSetup.modelPath(app);
-        if (!EngineBridge.ready() || model == null || !new java.io.File(model).isDirectory()) {
+        if (!EngineBridge.ready()) {
+            out.write(ConnectHttp.error(503, "server_error", "The native engine failed to load. Check the APK and native libraries."));
+            return;
+        }
+        if (model == null || !new java.io.File(model).isDirectory()) {
             out.write(ConnectHttp.error(503, "server_error", "The model is not installed in LocalFrontier yet."));
             return;
         }
@@ -304,7 +328,7 @@ final class ConnectServer {
             Runnable setup=()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),replyTokens);
             if(policy!=CalloTurn.MAIN){
                 CalloTurn t=new CalloTurn(app,replyTokens,(input,capture)->{
-                    if(!EngineBridge.tryGenerate(model,input,setup,capture))throw new IllegalStateException("busy");
+                    if(!generate(model, input, setup, capture, buffered ? events : null, gone))throw new IllegalStateException("busy");
                 },()->gone.get() || PhoneLab.active.get());
                 t.allowInterrupt=EngineSetup.fastModeOn(app);
                 t.adaptive=EngineSetup.prefs(app).getBoolean(CalloTurn.REASON,true);
@@ -316,18 +340,13 @@ final class ConnectServer {
                     int remaining = 4;
                     while (true) {
                         text.setLength(0);pieces[0]=0;firstPieceNs[0]=0;
-                        ran=EngineBridge.tryGenerate(model,sent.toString(),setup,sink);
-                        if(!ran)break;
+                        ran = generate(model, sent.toString(), setup, sink, buffered ? events : null, gone);
+                        if (!ran || gone.get() || pieces[0] >= maxTokens) break;
                         JSONArray generated=rpc.calls(text.toString(),false);
                         String visible = Thoughts.answerContent(text.toString());
                         if (buffered && generated == null && pieces[0] < maxTokens
-                                && (visible.contains("<tool_call") || visible.contains("<function="))) {
-                            if (corrected) {
-                                text.setLength(0);
-                                text.append("Tool call rejected after retry. ").append(rpc.correction());
-                                pieces[0] = 0;
-                                break;
-                            }
+                                && (rpc.client.required || ConnectTools.hasMarkup(visible))) {
+                            if (corrected) break;
                             corrected = true;
                             rpc.messages.put(new JSONObject().put("role", "user").put("content", rpc.correction()));
                             sent = rpc.request(room, thinking);
@@ -368,7 +387,8 @@ final class ConnectServer {
             }
         } catch (Exception | LinkageError e) {
             // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
-            Log.w(TAG, "engine: " + e.getMessage());
+            ran = false;
+            Log.w(TAG, "engine: " + e.getClass().getSimpleName());
             failed = "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
         }
         if (gone.get()) return;
@@ -383,17 +403,28 @@ final class ConnectServer {
         Runnable r = onServed;
         if (r != null) r.run();
         String finish = pieces[0] >= maxTokens ? "length" : "stop";
-        JSONArray calls=buffered && finish.equals("stop")?rpc.calls(text.toString(),stream):null;
-        if(calls!=null)finish="tool_calls";
+        String message;
+        try {
+            JSONObject result = rpc.response(text.toString(), stream, finish.equals("length"));
+            if (result.has("tool_calls")) finish = "tool_calls";
+            message = result.toString();
+        } catch (org.json.JSONException | IllegalArgumentException invalid) {
+            String reason = "The model did not produce a valid single function call.";
+            if (stream) {
+                events.start();
+                events.fail(reason);
+            } else out.write(ConnectHttp.error(500, "server_error", reason));
+            return;
+        }
         if (stream) {
             events.start();
-            String delta = buffered ? ConnectReply.message(text.toString(), calls) : reply.delta(text.toString(), true);
+            String delta = buffered ? message : reply.delta(text.toString(), true);
             if (delta != null) out.write(ConnectHttp.event(chunk(id, created, delta, null)));
             out.write(ConnectHttp.event(chunk(id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {
             String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
-                    + "\",\"choices\":[{\"index\":0,\"message\":" + ConnectReply.message(text.toString(), calls)
+                    + "\",\"choices\":[{\"index\":0,\"message\":" + message
                     + ",\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
         }

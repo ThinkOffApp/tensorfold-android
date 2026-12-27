@@ -36,8 +36,8 @@ public class AgentRpcTest {
         String discover="<tool_call><function=list_tools></function></tool_call>";
         JSONArray internal=rpc.calls(discover,false);
         assertTrue(rpc.internalDiscovery(internal));
-        assertTrue(rpc.internalDiscovery(rpc.calls(discover + discover,false)));
-        assertTrue(rpc.internalDiscovery(rpc.calls(discover + CALL,false)));
+        assertNull(rpc.calls(discover + discover,false));
+        assertNull(rpc.calls(discover + CALL,false));
         assertTrue(rpc.runDiscovery("list_tools",new JSONObject(),49152).contains("test-1"));
         assertEquals(3,rpc.tools.length());
         assertEquals("test-1",rpc.tools.getJSONObject(2).getJSONObject("function").getString("name"));
@@ -55,10 +55,44 @@ public class AgentRpcTest {
     }
     @Test public void rejectUnsafe()throws Exception{
         AgentRpc rpc=new AgentRpc(request());
-        for(String bad:new String[]{"example "+CALL,CALL.replace("test-1","other"),CALL.replace("3","abc"),CALL.replace("</tool_call>","")})
+        for(String bad:new String[]{"Example: `"+CALL+"`",CALL.replace("test-1","other"),CALL.replace("3","abc"),CALL.replace("</function>","")})
             assertNull(rpc.calls(bad,false));
         assertNull(new AgentRpc(request().put("tool_choice","none")).calls(CALL,false));
     }
+    @Test public void requiredCallsAreNativeAndBounded() throws Exception {
+        AgentRpc rpc = new AgentRpc(request().put("tool_choice", "required"));
+        JSONArray sent = rpc.request(4096, true);
+        assertEquals("Call one function.", sent.getJSONObject(0).getString("content"));
+        assertEquals(1, sent.getJSONObject(0).getJSONArray("lab_tools").length());
+        assertEquals(1, rpc.messages.length());
+        assertEquals(CalloTurn.MAIN, rpc.policy());
+        assertThrows(IllegalArgumentException.class, () -> rpc.response("no", false, false));
+        assertThrows(IllegalArgumentException.class, () -> rpc.request(130, false));
+        for (boolean stream : new boolean[]{true, false}) {
+            String text = "<think>plan</think>Checking.\n" + CALL.replace("</tool_call>", "");
+            JSONObject result = rpc.response(text, stream, false);
+            assertEquals("Checking.", result.getString("content"));
+            assertEquals("plan", result.getString("reasoning_content"));
+            assertEquals(stream, result.getJSONArray("tool_calls").getJSONObject(0).has("index"));
+            JSONObject limited = rpc.response(text, stream, true);
+            assertFalse(limited.has("tool_calls"));
+            assertEquals("Checking.", limited.getString("content"));
+        }
+    }
+
+    @Test public void forcedToolRejectsOtherNamesAndExamplesStayText() throws Exception {
+        JSONObject body = request();
+        JSONObject selected = body.getJSONArray("tools").getJSONObject(0);
+        body.getJSONArray("tools").put(new JSONObject(selected.toString().replace("test-1", "other")));
+        AgentRpc rpc = new AgentRpc(body.put("tool_choice", selected));
+        assertEquals(1, rpc.clientTools.length());
+        assertNull(rpc.calls(CALL.replace("test-1","other"), false));
+        AgentRpc auto = new AgentRpc(request());
+        String example = "~~~\n" + CALL + "\n~~~";
+        assertEquals(example, auto.response(example, false, false).getString("content"));
+        assertNull(auto.calls("<think>" + CALL + "</think>", false));
+    }
+
     @Test public void plain()throws Exception{
         JSONObject body=request();
         body.remove("tools");

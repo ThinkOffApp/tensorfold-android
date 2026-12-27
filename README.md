@@ -30,7 +30,7 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 ### Connect and control tools
 
 - **Local MCP servers** run in NewTermux. Use Termux for commands and files, adbmcp for connected Android devices, zword for documents and binaries, and mcp-socket for TCP connections. Each service has its own switch and progress indicator.
-- **Bring your own agent.** Connect an OpenAI-compatible Chat Completions client to port 8765. The phone generates replies and function calls. The client executes its own functions and returns results by call ID. The endpoint supports streaming text and buffered tool responses. LAN access is optional and uses a server key.
+- **Bring your own agent.** Connect an OpenAI-compatible Chat Completions client to port 8765. The phone generates replies and function calls. The client executes its own functions and returns results by call ID. The endpoint supports [required and named functions](connect/README.md#client-functions-on-android), streaming text and buffered tool responses with keepalives. Request one call at a time. LAN access is optional and uses a server key.
 - **Review tool calls.** Tap a call to see its arguments and result, or turn on **Expand tool calls**. Approve a request from the chat or an Android notification. Save allow or deny rules for a tool, a provider or all providers. The **Tools** switch turns off built-in and MCP tools together.
 
 <details>

@@ -1,16 +1,16 @@
 package com.thinkoff.tensorfold;
 
-import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONException;
 
 /** Split cumulative engine output before exposing either channel to a client. */
 final class ConnectReply {
     private int reasoningSent, contentSent;
 
-    static String message(String text, JSONArray calls) {
-        Thoughts.Frame frame = new Thoughts.Frame(text, true);
-        String body = calls == null ? ConnectHttp.quote(frame.answer) : "null,\"tool_calls\":" + calls;
-        return "{\"role\":\"assistant\",\"content\":" + body
-                + (frame.thought.isEmpty() ? "" : ",\"reasoning_content\":" + ConnectHttp.quote(frame.thought)) + "}";
+    static JSONObject message(Thoughts.Frame frame, String visible, JSONObject call) throws JSONException {
+        JSONObject result = call == null ? new JSONObject().put("role", "assistant").put("content", visible) : call;
+        if (!frame.thought.isEmpty()) result.put("reasoning_content", frame.thought);
+        return result;
     }
 
     String delta(String text, boolean finished) {

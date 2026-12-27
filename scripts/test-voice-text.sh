@@ -8,6 +8,7 @@ ANDROID_JAR="${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 "${JAVA_HOME:+$JAVA_HOME/bin/}javac" -cp "$ANDROID_JAR" -d "$voice_test_dir" \
   app/src/main/java/com/thinkoff/tensorfold/ConnectionEpoch.java tests/ConnectionEpochTest.java \
   app/src/main/java/com/thinkoff/tensorfold/DownloadPolicy.java tests/DownloadPolicyTest.java \
+  app/src/main/java/com/thinkoff/tensorfold/ChatContext.java app/src/main/java/com/thinkoff/tensorfold/ConnectTools.java tests/ConnectToolsTest.java \
   app/src/main/java/com/thinkoff/tensorfold/ConnectHttp.java tests/ConnectHttpTest.java \
   app/src/main/java/com/thinkoff/tensorfold/SpeechText.java tests/SpeechTextTest.java \
   app/src/main/java/com/thinkoff/tensorfold/Musing.java tests/MusingTest.java \
@@ -43,6 +44,7 @@ ANDROID_JAR="${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.SketchTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.DownloadPolicyTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.ConnectHttpTest
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir:app/libs/json.jar" com.thinkoff.tensorfold.ConnectToolsTest
 sh scripts/test-slack.sh
 
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.ConnectionEpochTest

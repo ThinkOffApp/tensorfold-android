@@ -2,7 +2,6 @@ package com.thinkoff.tensorfold;
 
 import org.json.*;
 import java.util.*;
-import java.util.regex.*;
 
 /** Translate client-owned functions. This adapter has no access to phone tools or MCP credentials. */
 final class AgentRpc {
@@ -23,26 +22,24 @@ final class AgentRpc {
     static void require(boolean ok,String reason){
         if(!ok)throw new IllegalArgumentException(reason);
     }
+    final ConnectTools client;
+    private ConnectTools discovery;
+
     AgentRpc(JSONObject body)throws Exception{
-        String mode=body.optString("tool_choice","auto");
-        require(mode.equals("auto") || mode.equals("none"),"Use tool_choice auto or none.");
-        if(body.has("tools") && !body.isNull("tools") && mode.equals("auto")){
-            JSONArray list=body.getJSONArray("tools");
-            for(int i=0;i<list.length();i++){
-                JSONObject tool=list.getJSONObject(i),fn=tool.getJSONObject("function");
-                String name=fn.getString("name");
-                require("function".equals(tool.getString("type")) && name.matches("[a-zA-Z0-9_-]{1,64}")
-                        && !schemas.containsKey(name),"Invalid or duplicate function.");
-                JSONObject schema=fn.optJSONObject("parameters");
-                schemas.put(name,schema==null?new JSONObject():schema);
-                clientTools.put(tool);
-            }
-            if (clientTools.length() > 0) {
-                listName = unusedName("list_tools");
-                searchName = unusedName("search_tools");
-                tools.put(discoveryTool(listName));
-                tools.put(discoveryTool(searchName));
-            }
+        client = new ConnectTools(body);
+        JSONArray list = client.definitions();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject tool = list.getJSONObject(i), fn = tool.getJSONObject("function");
+            JSONObject schema = fn.optJSONObject("parameters");
+            schemas.put(fn.getString("name"), schema == null ? new JSONObject() : schema);
+            clientTools.put(tool);
+        }
+        if (client.enabled()) {
+            listName = unusedName("list_tools");
+            searchName = unusedName("search_tools");
+            tools.put(discoveryTool(listName));
+            tools.put(discoveryTool(searchName));
+            discovery = new ConnectTools(new JSONObject().put("tools", tools));
         }
         Set<String> pending=new HashSet<>();
         JSONArray raw=body.getJSONArray("messages");
@@ -52,7 +49,6 @@ final class AgentRpc {
             String role=m.getString("role");
             if(role.equals("developer"))role="system";
             require(Arrays.asList("system","user","assistant","tool").contains(role),"Unsupported message role.");
-            require(pending.isEmpty() || role.equals("tool"),"Missing tool result.");
             Object content=m.opt("content");
             StringBuilder text=new StringBuilder();
             if(content instanceof JSONArray){
@@ -70,93 +66,61 @@ final class AgentRpc {
             if(role.equals("assistant") && m.opt("reasoning_content") instanceof String)
                 msg.put("reasoning_content",m.getString("reasoning_content"));
             if(role.equals("user"))prompt=text.toString();
-            if(role.equals("tool")){
-                String id=m.getString("tool_call_id");
-                require(pending.remove(id),"Unknown tool_call_id.");
-                msg.put("tool_call_id",id);
-                if(singleResult && i==raw.length()-1 && i==2 && "user".equals(raw.getJSONObject(0).optString("role")))
-                    literal=LiveAnswer.afterTool(prompt,text.toString());
+            require(role.equals("assistant") || m.isNull("tool_calls"), "Expected assistant tool call.");
+            ConnectTools.history(m, msg, pending);
+            if (msg.has("tool_calls")) {
+                history = true;
+                singleResult = msg.getJSONArray("tool_calls").length() == 1;
             }
-            if(!m.isNull("tool_calls") && m.has("tool_calls")){
-                require(role.equals("assistant"),"Expected assistant tool call.");
-                JSONArray calls=m.getJSONArray("tool_calls");
-                singleResult=calls.length()==1;
-                for(int k=0;k<calls.length();k++){
-                    JSONObject c=calls.getJSONObject(k),fn=c.getJSONObject("function");
-                    require("function".equals(c.getString("type")) && pending.add(c.getString("id")),"Invalid tool call.");
-                    if(fn.get("arguments") instanceof String)fn.put("arguments",new JSONObject(fn.getString("arguments")));
-                    fn.getJSONObject("arguments");
-                }
-                if(calls.length()>0){msg.put("tool_calls",calls);history=true;}
-            }
+            if (role.equals("tool") && singleResult && i == raw.length()-1 && i == 2
+                    && "user".equals(raw.getJSONObject(0).optString("role")))
+                literal = LiveAnswer.afterTool(prompt, text.toString());
             messages.put(msg);
         }
         require(messages.length()>0 && pending.isEmpty() && Arrays.asList("user","tool").contains(messages.getJSONObject(messages.length()-1).getString("role")),"End with user text or matched tool results.");
     }
     JSONArray request(int promptBudget, boolean thinking) throws JSONException {
-        if (listName != null && ChatContext.tokens(clientTools.toString()) <= ToolDiscovery.resultBudget(promptBudget)) {
+        if (listName != null && (client.required || ChatContext.tokens(clientTools.toString()) <= ToolDiscovery.resultBudget(promptBudget))) {
             while (tools.length() > 0) tools.remove(tools.length() - 1);
             for (int i = 0; i < clientTools.length(); i++) tools.put(clientTools.getJSONObject(i));
             listName = searchName = null;
         }
-        int reserve = tools.length() == 0 ? 0 : ChatContext.tokens(tools.toString());
-        require(promptBudget - reserve >= 128, "No room for tools.");
-        return ChatContext.request(ChatContext.fit(messages, promptBudget - reserve), tools, thinking);
+        return client.prepare(messages, promptBudget, tools, thinking);
     }
     int policy(){
+        if (client.required) return CalloTurn.MAIN;
         if(!literal.isEmpty())return LiveAnswer.RESULT;
         if(messages.length()!=1)return CalloTurn.MAIN;
         int p=LiveAnswer.policy(prompt);
         if(tools.length()>0 && p!=LiveAnswer.LOCAL && p!=LiveAnswer.PATCH && p!=CalloTurn.CALLO)return CalloTurn.MAIN;
         return p;
     }
-    static final Pattern CALL=Pattern.compile("(?s)<tool_call>\\s*<function=([A-Za-z0-9_.-]+)>(.*?)</function>\\s*</tool_call>");
-    static final Pattern ARG=Pattern.compile("(?s)<parameter=([\\w.-]+)>(.*?)</parameter>");
-    // Only complete, declared function calls. Malformed output remains inert text.
-    JSONArray calls(String answer,boolean stream){
-        JSONArray calls=new JSONArray();
-        try{
-            if (tools.length() == 0) return null;
-            answer=Thoughts.answerContent(answer);
-            Matcher m=CALL.matcher(answer);
-            int at=0;
-            while(m.find()){
-                if(!answer.substring(at,m.start()).trim().isEmpty())return null;
-                String name=m.group(1),body=m.group(2);
-                JSONObject schema=schemas.get(name);
-                if(schema==null && name.equals(listName))schema=discoverySchema(name);
-                if(schema==null && name.equals(searchName))schema=discoverySchema(name);
-                if(schema==null)return null;
-                JSONObject props=schema.optJSONObject("properties"),args=new JSONObject();
-                Matcher p=ARG.matcher(body);
-                int end=0;
-                while(p.find()){
-                    String key=p.group(1),v=p.group(2).trim();
-                    if(!body.substring(end,p.start()).trim().isEmpty() || args.has(key))return null;
-                    JSONObject field=props==null?null:props.optJSONObject(key);
-                    String type=field==null?"string":field.optString("type","string");
-                    if(field==null && !schema.optBoolean("additionalProperties",true))return null;
-                    switch(type){
-                        case "integer":args.put(key,Long.parseLong(v));break;
-                        case "number":args.put(key,Double.parseDouble(v));break;
-                        case "boolean":if(!v.equals("true")&&!v.equals("false"))return null;args.put(key,Boolean.parseBoolean(v));break;
-                        case "object":args.put(key,new JSONObject(v));break;
-                        case "array":args.put(key,new JSONArray(v));break;
-                        default:args.put(key,v);
-                    }
-                    end=p.end();
-                }
-                if(!body.substring(end).trim().isEmpty())return null;
-                JSONArray required=schema.optJSONArray("required");
-                if(required!=null)for(int k=0;k<required.length();k++)if(!args.has(required.getString(k)))return null;
-                JSONObject call=new JSONObject().put("id","call_"+UUID.randomUUID().toString().replace("-",""))
-                    .put("type","function").put("function",new JSONObject().put("name",name).put("arguments",args.toString()));
-                if(stream)call.put("index",calls.length());
-                calls.put(call);
-                at=m.end();
+    // Keep the upstream single-call contract. Discovery functions are private to this request.
+    JSONObject parse(String text, boolean stream) {
+        String answer = Thoughts.answerContent(text);
+        JSONObject result = client.parse(answer, stream);
+        if (result == null && listName != null) result = discovery.parse(answer, stream);
+        return result;
+    }
+
+    JSONArray calls(String text, boolean stream) {
+        JSONObject result = parse(text, stream);
+        return result == null ? null : result.optJSONArray("tool_calls");
+    }
+
+    JSONObject response(String text, boolean stream, boolean length) throws JSONException {
+        Thoughts.Frame frame = new Thoughts.Frame(text, true);
+        String visible = frame.answer;
+        JSONObject message = null;
+        if (client.enabled()) {
+            if (length) visible = ConnectTools.truncatedContent(visible);
+            else {
+                message = client.parse(visible, stream);
+                if (message == null && (client.required || ConnectTools.hasMarkup(visible)))
+                    throw new IllegalArgumentException("Invalid tool call");
             }
-            return calls.length()>0 && answer.substring(at).trim().isEmpty()?calls:null;
-        }catch(Exception malformed){return null;}
+        }
+        return ConnectReply.message(frame, visible, message);
     }
 
     String correction() throws JSONException {

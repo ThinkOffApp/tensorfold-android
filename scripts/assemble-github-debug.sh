@@ -39,4 +39,5 @@ fi
 sh "$ROOT/scripts/gradlew-linux.sh" assembleGithubDebug
 APK="$ROOT/app/build/outputs/apk/github/debug/app-github-debug.apk"
 sh "$ROOT/scripts/verify-hmx-packaging.sh" "$APK"
+sh "$ROOT/scripts/verify-engine-abi.sh" "$APK"
 echo "assemble: OK $APK"

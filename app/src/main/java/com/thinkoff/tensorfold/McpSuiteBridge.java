@@ -20,7 +20,7 @@ final class McpSuiteBridge {
                     .put("tool_count", provider.toolCount == null ? JSONObject.NULL : provider.toolCount));
         }
         result.put("servers", servers);
-        return result.toString();
+        return report(s, result);
     }
 
     static String listTools(Context ctx, String argsJson) throws Exception {
@@ -34,7 +34,7 @@ final class McpSuiteBridge {
             tools.put(toolJson(s, b));
         }
         result.put("tools", tools);
-        return result.toString();
+        return report(s, result);
     }
 
     static String searchTools(Context ctx, String argsJson) throws Exception {
@@ -50,7 +50,7 @@ final class McpSuiteBridge {
             if (!description.isEmpty() && !glob(description, b.operation.getDescription())) continue;
             tools.put(toolJson(s, b));
         }
-        return ToolDiscovery.searchResult(tools, args);
+        return report(s, new JSONObject(ToolDiscovery.searchResult(tools, args)));
     }
 
     private static JSONObject toolJson(McpSettings.Selected s, McpSettings.Binding b) throws Exception {
@@ -96,15 +96,11 @@ final class McpSuiteBridge {
         return s;
     }
 
-    private static JSONArray nearbyNames(McpSettings.Selected s, String tool, int cap) throws Exception {
-        JSONArray out = new JSONArray();
-        String lower = tool.toLowerCase();
-        for (McpSettings.Binding b : s.bindings) {
-            if (out.length() >= cap) break;
-            if (b.callName.toLowerCase().contains(lower) || b.operation.getName().toLowerCase().contains(lower)) {
-                out.put(b.callName);
-            }
+    private static String report(McpSettings.Selected suite, JSONObject result) throws Exception {
+        if (!suite.namesComplete) {
+            result.put("incomplete", true);
+            result.put("errors", new JSONObject(suite.errors));
         }
-        return out;
+        return result.toString();
     }
 }
