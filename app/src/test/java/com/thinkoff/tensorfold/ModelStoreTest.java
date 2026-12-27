@@ -87,4 +87,21 @@ public final class ModelStoreTest {
             // Expected: native and Java readers must not disagree about duplicate entries.
         }
     }
+    @Test public void pausedShardsRemainReferencedWithoutReplacingInstalledMap() throws Exception {
+        File dir = labFolder.newFolder("model");
+        String hash = "a".repeat(64);
+        String name = "model-00001-of-00001.safetensors";
+        File old = labFolder.newFile("old");
+        ModelStore.writeMap(dir, Map.of(name, new ModelStore.Mapping("b".repeat(64), 1, old)));
+        ModelDownloader.Manifest manifest = new ModelDownloader.Manifest("Qwen4","owner/model",
+                "revision","","",1,java.util.List.of(new ModelDownloader.ManifestFile(name,1,hash)),java.util.List.of());
+        ModelStore.reserveDownload(dir, manifest);
+        File shard = ModelStore.objectFile(dir, hash, 1);
+        assertEquals(true, ModelStore.references(dir).contains(shard.getCanonicalPath()));
+        assertEquals(old, ModelStore.readMap(dir).get(name).file);
+        assertEquals(true, shard.getParentFile().mkdirs());
+        Files.write(shard.toPath(), new byte[]{1});
+        ModelStore.writeMapFromManifest(dir, manifest);
+        assertEquals(java.util.Set.of(shard.getCanonicalPath()), ModelStore.references(dir));
+    }
 }

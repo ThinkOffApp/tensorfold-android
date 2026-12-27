@@ -20,6 +20,7 @@ import java.util.Set;
 
 /** Qwen4's logical model folders backed by a content-addressed shard store. */
 final class ModelStore {
+    private static final String PENDING = "model-pending.tsv";
     static final String MAP_FILE = "model-files.tsv";
     private static final String STORE_DIR = "model-store/sha256";
 
@@ -104,8 +105,6 @@ final class ModelStore {
     }
 
     static File resolveFile(File modelDir, ModelDownloader.ManifestFile manifestFile) throws IOException {
-        Mapping mapped = isQwenDir(modelDir) ? readMap(modelDir).get(manifestFile.path) : null;
-        if (mapped != null && mapped.file.isFile()) return mapped.file;
         File content = target(modelDir, manifestFile);
         if (content.isFile() || isQwenDir(modelDir) && isCheckpointShard(manifestFile.path)) return content;
         return resolveNamedFile(modelDir, manifestFile.path);
@@ -114,7 +113,11 @@ final class ModelStore {
     static void writeMap(File modelDir, Map<String, Mapping> files) throws IOException {
         if (!isQwenDir(modelDir)) return;
         if (!modelDir.isDirectory() && !modelDir.mkdirs()) throw new IOException("Could not create model folder for its shard map");
-        File tmp = new File(modelDir, MAP_FILE + ".tmp");
+        writeRows(modelDir, MAP_FILE, files);
+    }
+
+    private static void writeRows(File modelDir, String filename, Map<String, Mapping> files) throws IOException {
+        File tmp = new File(modelDir, filename + ".tmp");
         try (OutputStream out = new FileOutputStream(tmp)) {
             out.write("schema\t1\nlogical_name\tsha256\tsize\tphysical_path\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             List<String> names = new ArrayList<>(files.keySet());
@@ -132,7 +135,7 @@ final class ModelStore {
             out.flush();
             ((FileOutputStream) out).getFD().sync();
         }
-        File dest = new File(modelDir, MAP_FILE);
+        File dest = new File(modelDir, filename);
         try {
             java.nio.file.Files.move(tmp.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
@@ -142,8 +145,28 @@ final class ModelStore {
     }
 
     static Map<String, Mapping> readMap(File modelDir) throws IOException {
+        return readRows(new File(modelDir, MAP_FILE));
+    }
+
+    // Keep the installed map intact during updates. Reserve every target before
+    // publishing the first completed shard, including across process death.
+    static void reserveDownload(File dir, ModelDownloader.Manifest manifest) throws IOException {
+        Map<String, Mapping> rows = new HashMap<>();
+        for (ModelDownloader.ManifestFile f : manifest.files)
+            if (isCheckpointShard(f.path))
+                rows.put(f.path, new Mapping(f.sha256, f.size, target(dir, f)));
+        writeRows(dir, PENDING, rows);
+    }
+
+    static Set<String> references(File dir) throws IOException {
+        Set<String> refs = new HashSet<>();
+        for (String name : new String[]{MAP_FILE, PENDING})
+            for (Mapping m : readRows(new File(dir, name)).values()) refs.add(canonical(m.file));
+        return refs;
+    }
+
+    private static Map<String, Mapping> readRows(File file) throws IOException {
         Map<String, Mapping> out = new HashMap<>();
-        File file = new File(modelDir, MAP_FILE);
         if (!file.isFile()) return out;
         try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), java.nio.charset.StandardCharsets.UTF_8))) {
             String line;
@@ -187,6 +210,7 @@ final class ModelStore {
             if (target.isFile() && target.length() == f.size) files.put(f.path, new Mapping(f.sha256, f.size, target));
         }
         writeMap(modelDir, files);
+        java.nio.file.Files.deleteIfExists(new File(modelDir, PENDING).toPath());
     }
 
     static boolean hasLegacyQwenShards(Context context) {
@@ -215,6 +239,12 @@ final class ModelStore {
 
     /** Moves the old per-model shard files into the content store and keeps a verified logical map in each folder. */
     static void migrateLegacyQwen(Context context, MigrationProgress progress) throws IOException {
+        if (!ModelDownloader.acquireStore()) throw new IOException("Qwen4 storage is busy");
+        try { migrateLocked(context, progress); }
+        finally { ModelDownloader.releaseStore(); }
+    }
+
+    private static void migrateLocked(Context context, MigrationProgress progress) throws IOException {
         List<File> sources = new ArrayList<>();
         long total = 0;
         for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
@@ -291,6 +321,12 @@ final class ModelStore {
     }
 
     static long deleteOrphans(Context context) {
+        if (!ModelDownloader.acquireStore()) return 0;
+        try { return deleteOrphansLocked(context); }
+        finally { ModelDownloader.releaseStore(); }
+    }
+
+    private static long deleteOrphansLocked(Context context) {
         Set<String> referenced = referencedObjects(context);
         File root = storeRoot(context);
         File[] files = root.listFiles();
@@ -325,6 +361,12 @@ final class ModelStore {
     }
 
     static long deleteVariantOnlyFiles(Context context, ModelSpec keep, ModelSpec remove) {
+        if (!ModelDownloader.acquireStore()) return 0;
+        try { return deleteVariantLocked(context, keep, remove); }
+        finally { ModelDownloader.releaseStore(); }
+    }
+
+    private static long deleteVariantLocked(Context context, ModelSpec keep, ModelSpec remove) {
         try {
             Set<String> retained = identities(ModelDownloader.loadManifest(context, keep));
             File dir = remove.dir(context);
@@ -333,11 +375,14 @@ final class ModelStore {
             for (ModelDownloader.ManifestFile f : ModelDownloader.loadManifest(context, remove).files) {
                 if (!isCheckpointShard(f.path) || retained.contains(identity(f))) continue;
                 File candidate = target(context, remove, f);
-                if (!candidate.isFile()) candidate = new File(dir, f.path);
-                if (!candidate.isFile() || !canDeleteObjectForVariant(context, remove, candidate)) continue;
-                long size = candidate.length();
-                if (candidate.delete()) bytes += size;
-                map.remove(f.path);
+                if (!canDeleteObjectForVariant(context, remove, candidate)) continue;
+                if (candidate.isFile()) {
+                    long size = candidate.length();
+                    if (!candidate.delete()) continue;
+                    bytes += size;
+                    Mapping row = map.get(f.path);
+                    if (row != null && canonical(candidate).equals(canonical(row.file))) map.remove(f.path);
+                }
                 File part = new File(candidate.getPath() + ".part");
                 if (part.isFile()) {
                     long partSize = part.length();
@@ -399,18 +444,17 @@ final class ModelStore {
     }
 
     private static boolean canDeleteObjectForVariant(Context context, ModelSpec remove, File candidate) {
-        int refs = 0;
         String path = canonical(candidate);
         for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
             File dir = spec.dir(context);
             if (dir == null) continue;
             try {
-                for (Mapping mapped : readMap(dir).values()) if (path.equals(canonical(mapped.file))) refs++;
+                if (spec != remove && references(dir).contains(path)) return false;
             } catch (IOException ignored) {
                 return false;
             }
         }
-        return refs <= 1;
+        return true;
     }
 
     private static Set<String> referencedObjects(Context context) {
@@ -419,7 +463,7 @@ final class ModelStore {
             File dir = spec.dir(context);
             if (dir == null) continue;
             try {
-                for (Mapping mapped : readMap(dir).values()) if (mapped.file.isFile()) out.add(canonical(mapped.file));
+                out.addAll(references(dir));
             } catch (IOException ignored) {
                 // An unreadable map is treated as no GC authority: preserve all store files.
                 File root = storeRoot(context);

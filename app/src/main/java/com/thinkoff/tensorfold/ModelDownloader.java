@@ -253,6 +253,9 @@ final class ModelDownloader {
         return true;
     }
 
+    static boolean acquireStore() { return qwenStoreBusy.compareAndSet(false, true); }
+    static void releaseStore() { qwenStoreBusy.set(false); }
+
     static synchronized boolean qwenStoreBusy() {
         return qwenStoreBusy.get();
     }
@@ -407,7 +410,7 @@ final class ModelDownloader {
 
     void start(Listener listener) {
         if (!running.compareAndSet(false, true)) return;
-        if (spec.isQwen4() && !qwenStoreBusy.compareAndSet(false, true)) {
+        if (spec.isQwen4() && !acquireStore()) {
             running.set(false);
             listener.onError("Another Qwen4 download is using the shared model store. Let it finish or pause it first.");
             return;
@@ -418,7 +421,7 @@ final class ModelDownloader {
                 runDownload(listener);
             } finally {
                 running.set(false);
-                if (spec.isQwen4()) qwenStoreBusy.set(false);
+                if (spec.isQwen4()) releaseStore();
             }
         }, "tf-model-dl");
         worker.start();
@@ -441,6 +444,7 @@ final class ModelDownloader {
                 return;
             }
 
+            if (spec.isQwen4()) ModelStore.reserveDownload(destDir, manifest);
             long completedBeforeCurrent = 0;
             // Pre-sum already finished files
             for (ManifestFile f : manifest.files) {
