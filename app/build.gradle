@@ -72,6 +72,8 @@ android {
         }
     }
     sourceSets {
+        test.java.srcDirs += "src/storageTest/java"
+        androidTest.java.srcDirs += "src/storageTest/java"
         // Lab and control carry "Control my phone". Play stays on the stub: Play may refuse an accessibility service.
         github.java.srcDirs += 'src/phonecontrol/java'
         github.res.srcDirs += 'src/phonecontrol/res'

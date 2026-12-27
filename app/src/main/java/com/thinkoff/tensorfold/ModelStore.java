@@ -46,7 +46,7 @@ final class ModelStore {
     }
 
     static boolean isCheckpointShard(String path) {
-        return path != null && path.startsWith("model-") && path.endsWith(".safetensors");
+        return path != null && path.indexOf('/') < 0 && path.startsWith("model-") && path.endsWith(".safetensors");
     }
 
     static File target(Context context, ModelSpec spec, ModelDownloader.ManifestFile manifestFile) {
@@ -161,14 +161,14 @@ final class ModelStore {
     static Set<String> references(File dir) throws IOException {
         Set<String> refs = new HashSet<>();
         for (String name : new String[]{MAP_FILE, PENDING})
-            for (Mapping m : readRows(new File(dir, name)).values()) refs.add(canonical(m.file));
+            for (Mapping m : readRows(new File(dir, name)).values()) refs.add(m.file.getCanonicalPath());
         return refs;
     }
 
     private static Map<String, Mapping> readRows(File file) throws IOException {
         Map<String, Mapping> out = new HashMap<>();
-        if (!file.exists()) return out;
-        if (!file.isFile()) throw new IOException("Expected mapping file at " + file);
+        if (java.nio.file.Files.notExists(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return out;
+        if (!file.isFile() || java.nio.file.Files.isSymbolicLink(file.toPath())) throw new IOException("Expected mapping file at " + file);
         try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), java.nio.charset.StandardCharsets.UTF_8))) {
             String line;
             boolean schema = false;
@@ -313,89 +313,122 @@ final class ModelStore {
         return base == null ? null : new File(base, STORE_DIR);
     }
 
-    static long orphanBytes(Context context) {
-        Set<String> referenced = referencedObjects(context);
-        File root = storeRoot(context);
-        File[] files = root.listFiles();
-        if (files == null) return 0;
-        long bytes = 0;
-        for (File file : files) if (file.isFile() && isStoredObject(file) && !referenced.contains(canonical(file))) bytes += file.length();
-        return bytes;
-    }
+    // Preview and commit use the same eligibility rules. Never expand an already
+    // confirmed list, even if a concurrent update makes more objects eligible.
+    enum Kind { ORPHAN, VARIANT, PACKED }
 
-    static long deleteOrphans(Context context) {
-        if (!ModelDownloader.acquireStore()) return 0;
-        try { return deleteOrphansLocked(context); }
-        finally { ModelDownloader.releaseStore(); }
-    }
+    static final class Cleanup {
+        final Kind kind;
+        final File owner;
+        final Map<File, java.nio.file.attribute.BasicFileAttributes> files = new HashMap<>();
+        long bytes;
 
-    private static long deleteOrphansLocked(Context context) {
-        Set<String> referenced = referencedObjects(context);
-        File root = storeRoot(context);
-        File[] files = root.listFiles();
-        if (files == null) return 0;
-        long bytes = 0;
-        for (File file : files) {
-            if (file.isFile() && isStoredObject(file) && !referenced.contains(canonical(file))) {
-                long size = file.length();
-                if (file.delete()) bytes += size;
-            }
+        Cleanup(Kind kind, File owner) {
+            this.kind = kind;
+            this.owner = owner;
         }
-        return bytes;
-    }
 
-    static long variantOnlyBytes(Context context, ModelSpec keep, ModelSpec remove) {
-        try {
-            Set<String> retained = identities(ModelDownloader.loadManifest(context, keep));
-            long bytes = 0;
-            for (ModelDownloader.ManifestFile f : ModelDownloader.loadManifest(context, remove).files) {
-                if (!isCheckpointShard(f.path) || retained.contains(identity(f))) continue;
-                File candidate = target(context, remove, f);
-                if (canDeleteObjectForVariant(context, remove, f, candidate)) {
-                    if (candidate.isFile()) bytes += candidate.length();
-                    File part = new File(candidate.getPath() + ".part");
-                    if (part.isFile()) bytes += part.length();
-                }
-            }
-            return bytes;
-        } catch (Exception ignored) {
-            return 0;
+        void add(File file, Set<String> protectedPaths) throws IOException {
+            if (files.containsKey(file) || !file.isFile() || protectedPaths.contains(file.getCanonicalPath())) return;
+            java.nio.file.attribute.BasicFileAttributes attrs = java.nio.file.Files.readAttributes(
+                    file.toPath(), java.nio.file.attribute.BasicFileAttributes.class,
+                    java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile()) return;
+            files.put(file, attrs);
+            bytes += attrs.size();
         }
     }
 
-    static long deleteVariantOnlyFiles(Context context, ModelSpec keep, ModelSpec remove) {
-        if (!ModelDownloader.acquireStore()) return 0;
-        try { return deleteVariantLocked(context, keep, remove); }
-        finally { ModelDownloader.releaseStore(); }
+    static Cleanup preview(Context context, Kind kind, ModelSpec owner) throws Exception {
+        File dir = owner.dir(context);
+        File other = (owner == ModelSpec.QWEN4 ? ModelSpec.QWEN4_ADDED : ModelSpec.QWEN4).dir(context);
+        if (dir == null || other == null) throw new IOException("Model storage is unavailable.");
+        ModelSpec keep = owner == ModelSpec.QWEN4 ? ModelSpec.QWEN4_ADDED : ModelSpec.QWEN4;
+        return plan(kind, dir, other,
+                kind == Kind.VARIANT ? ModelDownloader.loadManifest(context, owner) : null,
+                kind == Kind.VARIANT ? ModelDownloader.loadManifest(context, keep) : null);
     }
 
-    private static long deleteVariantLocked(Context context, ModelSpec keep, ModelSpec remove) {
-        try {
-            Set<String> retained = identities(ModelDownloader.loadManifest(context, keep));
-            File dir = remove.dir(context);
-            Map<String, Mapping> map = readMap(dir);
-            long bytes = 0;
-            for (ModelDownloader.ManifestFile f : ModelDownloader.loadManifest(context, remove).files) {
-                if (!isCheckpointShard(f.path) || retained.contains(identity(f))) continue;
-                File candidate = target(context, remove, f);
-                if (!canDeleteObjectForVariant(context, remove, f, candidate)) continue;
-                if (candidate.isFile()) {
-                    long size = candidate.length();
-                    if (!candidate.delete()) continue;
-                    bytes += size;
-                    Mapping row = map.get(f.path);
-                    if (row != null && canonical(candidate).equals(canonical(row.file))) map.remove(f.path);
-                }
-                File part = new File(candidate.getPath() + ".part");
-                if (part.isFile()) {
-                    long partSize = part.length();
-                    if (part.delete()) bytes += partSize;
+    static Cleanup plan(Kind kind, File dir, File other, ModelDownloader.Manifest remove,
+                        ModelDownloader.Manifest keep) throws IOException {
+        Cleanup result = new Cleanup(kind, dir);
+        File base = dir.getParentFile().getCanonicalFile();
+        File root = new File(base, STORE_DIR);
+        for (File folder : new File[]{dir, other, root}) {
+            File expected = folder == root ? root : new File(base, folder.getName());
+            if (!folder.getCanonicalFile().equals(expected) || (folder.exists() && !folder.isDirectory()))
+                throw new IOException("Check the model storage folders before cleanup.");
+        }
+        Set<String> protectedPaths = references(other);
+        if (kind != Kind.VARIANT) protectedPaths.addAll(references(dir));
+        if (kind == Kind.ORPHAN) {
+            File[] files = root.listFiles();
+            if (files == null && root.exists()) throw new IOException("Cannot inspect the shared store.");
+            if (files != null) for (File file : files)
+                if (isStoredObject(file)) result.add(file, protectedPaths);
+        } else if (kind == Kind.PACKED) {
+            result.add(new File(dir, "experts_q2.bin"), protectedPaths);
+            result.add(new File(dir, "experts_q2.bin.tmp"), protectedPaths);
+        } else {
+            Set<String> retained = identities(keep);
+            // An older installed revision and an unfinished update can coexist.
+            // Protect any row the selected manifest cannot identify as its own.
+            Set<String> eligible = identities(remove);
+            for (String name : new String[]{MAP_FILE, PENDING}) {
+                for (Mapping m : readRows(new File(dir, name)).values()) {
+                    String id = m.sha256 + ":" + m.size;
+                    if (!eligible.contains(id) || retained.contains(id))
+                        protectedPaths.add(m.file.getCanonicalPath());
                 }
             }
-            writeMap(dir, map);
-            return bytes;
-        } catch (Exception ignored) {
-            return 0;
+            for (ModelDownloader.ManifestFile f : remove.files) {
+                if (!isCheckpointShard(f.path) || retained.contains(identity(f))) continue;
+                File target = target(dir, f);
+                if (!managedTarget(dir, f, target)) continue;
+                if (protectedPaths.contains(target.getCanonicalPath())) continue;
+                result.add(target, protectedPaths);
+                result.add(part(target), protectedPaths);
+            }
+        }
+        return result;
+    }
+
+    interface Refresh { Cleanup get() throws Exception; }
+
+    static long execute(Cleanup approved, Refresh refresh) throws Exception {
+        if (!ModelDownloader.acquireStore()) throw new IOException("Model storage is busy. Please retry.");
+        try {
+            Cleanup current = refresh.get();
+            if (current.kind != approved.kind || !current.owner.equals(approved.owner))
+                throw new IOException("The selected model changed. Review cleanup again.");
+            Set<String> removed = new HashSet<>();
+            long freed = 0;
+            for (File file : approved.files.keySet()) {
+                var was = approved.files.get(file);
+                var now = current.files.get(file);
+                if (now == null || was.size() != now.size()
+                        || !was.lastModifiedTime().equals(now.lastModifiedTime())
+                        || !java.util.Objects.equals(was.fileKey(), now.fileKey())) continue;
+                String path = file.getCanonicalPath();
+                if (file.delete()) {
+                    removed.add(path);
+                    freed += now.size();
+                }
+            }
+            if (current.kind == Kind.VARIANT && !removed.isEmpty()) {
+                for (String name : new String[]{MAP_FILE, PENDING}) {
+                    File index = new File(current.owner, name);
+                    Map<String, Mapping> rows = readRows(index);
+                    if (rows.values().removeIf(row -> removed.contains(canonical(row.file))))
+                        writeRows(current.owner, name, rows);
+                }
+            }
+            if (removed.size() != approved.files.size())
+                throw new IOException("Freed " + ModelDownloader.formatBytes(freed)
+                        + ". Some files changed, are in use or could not be removed. Review cleanup again.");
+            return freed;
+        } finally {
+            ModelDownloader.releaseStore();
         }
     }
 
@@ -458,57 +491,13 @@ final class ModelStore {
                 || actual.equals(new File(new File(base, dir.getName()), legacy.getName()));
     }
 
-    private static boolean canDeleteObjectForVariant(Context context, ModelSpec remove,
-                                                     ModelDownloader.ManifestFile f, File candidate) {
-        try {
-            if (!managedTarget(remove.dir(context), f, candidate)) return false;
-        } catch (IOException e) {
-            return false;
-        }
-        String path = canonical(candidate);
-        for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
-            File dir = spec.dir(context);
-            if (dir == null) continue;
-            try {
-                if (spec == remove) continue;
-                Set<String> refs = references(dir);
-                if (refs.contains(path) || refs.contains(canonical(part(candidate)))) return false;
-            } catch (IOException ignored) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static Set<String> referencedObjects(Context context) {
-        Set<String> out = new HashSet<>();
-        for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
-            File dir = spec.dir(context);
-            if (dir == null) continue;
-            try {
-                out.addAll(references(dir));
-            } catch (IOException ignored) {
-                // An unreadable map is treated as no GC authority: preserve all store files.
-                File root = storeRoot(context);
-                File[] all = root.listFiles();
-                if (all != null) for (File f : all) if (f.isFile()) out.add(canonical(f));
-            }
-        }
-        return out;
-    }
-
     private static boolean isWithinStore(Context context, File file) {
         String root = canonical(storeRoot(context)) + File.separator;
         return canonical(file).startsWith(root);
     }
 
     private static boolean isStoredObject(File file) {
-        String name = file.getName();
-        int dash = name.indexOf('-');
-        if (dash != 64 || name.length() <= dash + 1) return false;
-        for (int i = 0; i < dash; i++) if (Character.digit(name.charAt(i), 16) < 0) return false;
-        try { return Long.parseLong(name.substring(dash + 1)) >= 0; }
-        catch (NumberFormatException e) { return false; }
+        return file.getName().matches("[0-9a-f]{64}-(0|[1-9][0-9]*)");
     }
 
     private static Set<String> identities(ModelDownloader.Manifest manifest) {

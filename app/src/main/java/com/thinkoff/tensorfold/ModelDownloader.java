@@ -370,7 +370,6 @@ final class ModelDownloader {
         }
     }
 
-    /** Returns how many bytes of the manifest are already present on disk (finished + .part). */
     static void checkReplacementOwned(File dir, ModelSpec spec, ManifestFile file, File target) throws IOException {
         if (spec.isQwen4() && ModelStore.isCheckpointShard(file.path)
                 && !ModelStore.managedTarget(dir, file, target)) {
@@ -632,16 +631,6 @@ final class ModelDownloader {
                 listener.onError((msg == null || msg.isEmpty()) ? t.getClass().getSimpleName() : msg);
             }
         }
-    }
-
-    /** Bytes in the other Qwen4 variant that are not referenced by the model being downloaded. */
-    static long variantOnlyBytes(Context context, ModelSpec keep, ModelSpec remove) {
-        return ModelStore.variantOnlyBytes(context, keep, remove);
-    }
-
-    /** Removes only files unique by hash and size to remove; shared shards remain linked/in place. */
-    static long deleteVariantOnlyFiles(Context context, ModelSpec keep, ModelSpec remove) {
-        return ModelStore.deleteVariantOnlyFiles(context, keep, remove);
     }
 
     /** One for the whole download, so the speed does not start over with every file. */

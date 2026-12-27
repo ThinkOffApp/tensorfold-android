@@ -21,8 +21,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 
 /** App-owned model cleanup, also opened from Android's per-app Manage space screen. */
@@ -168,19 +166,15 @@ public final class StorageCleanupActivity extends Activity {
             busyLp.topMargin = dp(16);
             content.addView(busy, busyLp);
         } else {
-            addPackedCards();
-            addVariantCard();
-            long orphanBytes = ModelStore.orphanBytes(this);
-            if (orphanBytes > 0) {
-                addCard("Remove unused stored shards", ModelDownloader.formatBytes(orphanBytes)
-                                + " is no longer referenced by a Qwen4 model map. This can include shards left after a model update.",
-                        "Review", () -> confirm("Remove unused stored shards?", "Free "
-                                + ModelDownloader.formatBytes(ModelStore.orphanBytes(this)) + " without touching mapped model files.", () -> {
-                            long freed = ModelStore.deleteOrphans(this);
-                            Toast.makeText(this, "Freed " + ModelDownloader.formatBytes(freed), Toast.LENGTH_LONG).show();
-                            render();
-                        }));
+            for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
+                addCleanup(ModelStore.Kind.PACKED, spec, "Clear packed experts · " + spec.label,
+                        "Packed experts can be rebuilt from the installed weights.", "Clear");
+                if (spec != keep && keep.isQwen4() && ModelList.addedManifest(this) != null)
+                    addCleanup(ModelStore.Kind.VARIANT, spec, "Remove unused " + spec.label + " weights",
+                            "Files used by " + keep.label + " stay installed. Download the unique weights again to use this model.", "Remove");
             }
+            addCleanup(ModelStore.Kind.ORPHAN, ModelSpec.QWEN4, "Remove unused stored shards",
+                    "These files have no installed or pending mapping.", "Review");
         }
 
         addCard("Open Android storage manager", "Review other apps and device files in Android Settings.", "Open Settings", () -> {
@@ -246,48 +240,26 @@ public final class StorageCleanupActivity extends Activity {
         card.addView(row, rowLp);
     }
 
-    private void addPackedCards() {
-        for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
-            File dir = spec.dir(this);
-            if (dir == null) continue;
-            File packed = new File(dir, "experts_q2.bin");
-            File partial = new File(dir, "experts_q2.bin.tmp");
-            long bytes = (packed.isFile() ? packed.length() : 0) + (partial.isFile() ? partial.length() : 0);
-            if (bytes <= 0) continue;
-            addCard("Clear packed experts · " + spec.label, ModelDownloader.formatBytes(bytes)
-                            + " recoverable. Model files stay installed; packed experts can be rebuilt.", "Clear",
-                    () -> confirm("Clear packed experts for " + spec.label + "?", "Free "
-                            + ModelDownloader.formatBytes(bytes) + ". The model will rebuild this file when needed.", () -> {
-                        long freed = 0;
-                        for (File f : new File[]{packed, partial}) if (f.isFile()) {
-                            long n = f.length();
-                            if (f.delete()) freed += n;
-                        }
-                        EngineBridge.reset();
-                        Toast.makeText(this, "Freed " + ModelDownloader.formatBytes(freed), Toast.LENGTH_LONG).show();
-                        render();
-                    }));
+    private void addCleanup(ModelStore.Kind kind, ModelSpec owner, String title, String detail, String action) {
+        ModelStore.Refresh refresh = () -> ModelStore.preview(this, kind, owner);
+        final ModelStore.Cleanup plan;
+        try {
+            plan = refresh.get();
+        } catch (Exception e) {
+            content.addView(label(this, title + " unavailable. " + e.getMessage(), 13, 0xffffc978, false));
+            return;
         }
-    }
-
-    private void addVariantCard() {
-        List<ModelSpec> qwen = new ArrayList<>();
-        qwen.add(ModelSpec.QWEN4);
-        if (ModelList.addedManifest(this) != null || ModelStore.hasLegacyQwenShards(this)
-                && new File(getExternalFilesDir(null), "model-listed").isDirectory()) qwen.add(ModelSpec.QWEN4_ADDED);
-        for (ModelSpec remove : qwen) {
-            if (remove == keep) continue;
-            long bytes = ModelDownloader.variantOnlyBytes(this, keep, remove);
-            if (bytes <= 0) continue;
-            addCard("Remove unused " + remove.label + " weights", ModelDownloader.formatBytes(bytes)
-                            + " recoverable. Files used by " + keep.label + " remain.", "Remove",
-                    () -> confirm("Remove " + remove.label + " weights?", "Files are matched by SHA-256 and size. "
-                            + remove.label + " will need its unique shard files downloaded again.", () -> {
-                        long freed = ModelDownloader.deleteVariantOnlyFiles(this, keep, remove);
-                        Toast.makeText(this, "Freed " + ModelDownloader.formatBytes(freed), Toast.LENGTH_LONG).show();
-                        render();
-                    }));
-        }
+        if (plan.files.isEmpty()) return;
+        String message = "Free " + ModelDownloader.formatBytes(plan.bytes) + ". " + detail;
+        addCard(title, message, action, () -> confirm(title + "?", message, () -> {
+            try {
+                long freed = EngineBridge.cleanModels(plan, refresh);
+                Toast.makeText(this, "Freed " + ModelDownloader.formatBytes(freed), Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+            render();
+        }));
     }
 
     private void addCard(String title, String detail, String actionLabel, Runnable action) {

@@ -297,6 +297,14 @@ final class EngineBridge {
         finally { LOCK.unlock(); }
     }
 
+    static long cleanModels(ModelStore.Cleanup approved, ModelStore.Refresh refresh) throws Exception {
+        if (!LOCK.tryLock()) throw new java.io.IOException("The model is in use. Try again when it finishes.");
+        try {
+            if (approved.kind != ModelStore.Kind.ORPHAN) reset();
+            return ModelStore.execute(approved, refresh);
+        } finally { LOCK.unlock(); }
+    }
+
     static void reset() {
         if (!loaded) return;
         LOCK.lock();
