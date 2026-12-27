@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -169,8 +170,12 @@ final class ConnectServer {
         long created = System.currentTimeMillis() / 1000;
         if (req.path.equals("/v1/models")) {
             if (!req.method.equals("GET")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
+            int maxCtx = EngineSetup.MAX_CTX;
             out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + modelId(app)
-                    + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\"}]}"));
+                    + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\""
+                    + ",\"context_length\":" + maxCtx + ",\"max_model_len\":" + maxCtx
+                    + ",\"capabilities\":{\"text_generation\":true,\"tools\":true,\"limits\":{\"context_window\":" + maxCtx
+                    + "}}}]}"));
             return;
         }
         if (req.path.equals("/v1/chat/completions")) {
@@ -226,9 +231,8 @@ final class ConnectServer {
             int asked = body.has("max_completion_tokens") ? body.getInt("max_completion_tokens") : body.optInt("max_tokens", DEFAULT_REPLY_TOKENS);
             maxTokens = Math.max(1, Math.min(asked, MAX_REPLY_TOKENS));
             stream = body.optBoolean("stream", false);
-            // The short-chat cap would discard much of the room needed for function schemas.
-            // For tool requests reserve the requested reply and the usual 64 template tokens.
-            int budget = tools.enabled() ? EngineSetup.MAX_CTX - maxTokens - 64 : EngineSetup.promptBudget(maxTokens);
+            // Match the advertised MAX_CTX window for both tool and non-tool Connect requests.
+            int budget = EngineSetup.MAX_CTX - maxTokens - 64;
             sent = tools.prepare(messages, budget);
         } catch (Exception e) {
             out.write(ConnectHttp.error(400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage()));
@@ -255,10 +259,13 @@ final class ConnectServer {
         int[] pieces = {0};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
+        AtomicBoolean earlyStopped = new AtomicBoolean(false);
+        AtomicLong activeRunId = new AtomicLong(0);
+        boolean[] roleSent = {false};
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
         Runnable disconnect = () -> {
             gone.set(true);
-            EngineBridge.stop();
+            EngineBridge.stopRun(activeRunId.get());
         };
         ConnectHttp.Heartbeat heartbeat = stream && tools.enabled() ? new ConnectHttp.Heartbeat(events, disconnect) : null;
         Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
@@ -271,7 +278,7 @@ final class ConnectServer {
                     EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens);
                     if (heartbeat != null) heartbeat.start();
                 }, delta -> {
-                    if (gone.get()) return;
+                    if (gone.get() || earlyStopped.get()) return;
                     // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
                     // only the part after what was already sent is new.
                     String full = new String(delta, StandardCharsets.UTF_8);
@@ -279,18 +286,25 @@ final class ConnectServer {
                     text.setLength(0);
                     text.append(full);
                     if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
+                    if (tools.enabled() && tools.shouldStopEarly(full)) {
+                        earlyStopped.set(true);
+                        EngineBridge.stopRun(activeRunId.get());
+                        return;
+                    }
                     // A partial function block is not safe to dispatch or display. Hold tool-enabled
                     // replies until we know whether to emit content or a structured tool call.
                     if (stream && !tools.enabled() && !piece.isEmpty()) {
                         try {
                             events.start();
-                            out.write(ConnectHttp.event(chunk(id, created, piece, null)));
+                            boolean includeRole = !roleSent[0];
+                            roleSent[0] = true;
+                            out.write(ConnectHttp.event(chunk(id, created, piece, null, includeRole)));
                             out.flush();
                         } catch (IOException e) {
                             disconnect.run();
                         }
                     }
-                }, heartbeat == null ? null : heartbeat::finish);
+                }, heartbeat == null ? null : heartbeat::finish, activeRunId);
         } catch (RuntimeException e) {
             // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
             Log.w(TAG, "engine: " + e.getMessage());
@@ -308,7 +322,7 @@ final class ConnectServer {
         served++;
         Runnable r = onServed;
         if (r != null) r.run();
-        String finish = pieces[0] >= maxTokens ? "length" : "stop";
+        String finish = (!earlyStopped.get() && pieces[0] >= maxTokens) ? "length" : "stop";
         String reply = text.toString();
         JSONObject call = tools.enabled() && finish.equals("stop") ? tools.parse(reply, stream) : null;
         if (call != null) finish = "tool_calls";
@@ -329,11 +343,14 @@ final class ConnectServer {
         if (stream) {
             events.start();
             if (call != null) {
+                // call already carries "role":"assistant"; emit it once.
                 out.write(ConnectHttp.event(event(id, created, call.toString(), null)));
             } else if (tools.enabled()) {
-                out.write(ConnectHttp.event(chunk(id, created, reply, null)));
+                boolean includeRole = !roleSent[0];
+                roleSent[0] = true;
+                out.write(ConnectHttp.event(chunk(id, created, reply, null, includeRole)));
             }
-            out.write(ConnectHttp.event(chunk(id, created, null, finish)));
+            out.write(ConnectHttp.event(chunk(id, created, null, finish, false)));
             out.write(ConnectHttp.DONE);
         } else {
             String message = call != null ? call.toString()
@@ -346,8 +363,12 @@ final class ConnectServer {
         Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
     }
 
-    private String chunk(String id, long created, String delta, String finish) {
-        return event(id, created, delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}", finish);
+    private String chunk(String id, long created, String delta, String finish, boolean includeRole) {
+        if (delta == null) return event(id, created, "{}", finish);
+        String body = includeRole
+                ? "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(delta) + "}"
+                : "{\"content\":" + ConnectHttp.quote(delta) + "}";
+        return event(id, created, body, finish);
     }
 
     private String event(String id, long created, String delta, String finish) {

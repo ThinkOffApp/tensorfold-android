@@ -36,6 +36,8 @@ final class EngineBridge {
         loaded = ok;
     }
     private static final ReentrantLock LOCK = new ReentrantLock();
+    private static final java.util.concurrent.atomic.AtomicLong RUN_SEQ = new java.util.concurrent.atomic.AtomicLong();
+    private static volatile long activeRunId;
 
     static boolean ready() { return loaded; }
 
@@ -64,13 +66,24 @@ final class EngineBridge {
 
     /** Like generate, but returns false at once when another generation is running. */
     static boolean tryGenerate(String model, String prompt, Runnable setup, Stream stream, Runnable cleanup) {
+        return tryGenerate(model, prompt, setup, stream, cleanup, null);
+    }
+
+    /** Like tryGenerate, recording a per-run ID so stopRun() cancels only this Connect run. */
+    static boolean tryGenerate(String model, String prompt, Runnable setup, Stream stream, Runnable cleanup,
+                               java.util.concurrent.atomic.AtomicLong runIdOut) {
         if (!loaded) throw new IllegalStateException("Native engine unavailable");
         if (!LOCK.tryLock()) return false;
+        long id = RUN_SEQ.incrementAndGet();
+        activeRunId = id;
+        if (runIdOut != null) runIdOut.set(id);
         try {
             if (setup != null) setup.run();
             run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
             return true;
         } finally {
+            if (activeRunId == id) activeRunId = 0;
+            if (runIdOut != null) runIdOut.compareAndSet(id, 0);
             // Disarm this request's disconnect handler before another caller can own the engine.
             try {
                 if (cleanup != null) cleanup.run();
@@ -78,6 +91,11 @@ final class EngineBridge {
                 LOCK.unlock();
             }
         }
+    }
+
+    /** Stops only the specified Connect run without touching a waiting in-app chat turn. */
+    static void stopRun(long runId) {
+        if (runId != 0 && activeRunId == runId && loaded) stopNative();
     }
 
     /**

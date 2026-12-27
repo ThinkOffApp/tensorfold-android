@@ -174,6 +174,95 @@ public final class ConnectToolsTest {
             new ConnectTools(body);
             throw new AssertionError("undeclared named choice accepted");
         } catch (IllegalArgumentException expected) {}
+        // Compact deterministic 48-tool prompt & early stop checks.
+        JSONArray many = new JSONArray();
+        for (int i = 0; i < 48; i++) {
+            many.put(new JSONObject().put("type", "function").put("function",
+                    new JSONObject().put("name", "tool_" + i)
+                            .put("description", "Do action " + i + " with coordinates and options.")
+                            .put("parameters", new JSONObject().put("type", "object")
+                                    .put("properties", new JSONObject()
+                                            .put("z", new JSONObject().put("type", "integer"))
+                                            .put("a", new JSONObject().put("type", "string")))
+                                    .put("required", new JSONArray().put("z")))));
+        }
+        ConnectTools tools48 = new ConnectTools(new JSONObject().put("tools", many));
+        JSONArray prep48 = tools48.prepare(new JSONArray().put(message("user").put("content", "Go.")), 1500);
+        String sys48 = prep48.getJSONObject(0).getString("content");
+        check(ChatContext.estimate(prep48.getJSONObject(0)) <= 1500, "compact 48 tools fit within 1500 est tokens");
+        check(sys48.contains("<function=get_weather>"), "concrete XML example");
+        check(!sys48.contains("PARAM_NAME") && !sys48.contains("<function=NAME>"), "no placeholder example");
+        check(sys48.indexOf("a:string") > sys48.indexOf("z:integer*"), "required params sorted before optional");
+
+        // Budget-driven full vs compact switch: 13+ tools stay detailed when budget fits, compact when tight.
+        JSONArray fourteen = new JSONArray();
+        for (int i = 0; i < 14; i++) {
+            fourteen.put(new JSONObject().put("type", "function").put("function",
+                    new JSONObject().put("name", "t_" + i)
+                            .put("description", "Action " + i)
+                            .put("parameters", new JSONObject().put("type", "object")
+                                    .put("properties", new JSONObject()
+                                            .put("arg", new JSONObject().put("type", "string").put("description", "Unique detail " + i))))));
+        }
+        ConnectTools tools14 = new ConnectTools(new JSONObject().put("tools", fourteen));
+        String sys14Full = tools14.prepare(new JSONArray().put(message("user").put("content", "Go.")), 3000)
+                .getJSONObject(0).getString("content");
+        check(sys14Full.contains("Unique detail 13"), "14 tools keep detailed descriptions when budget fits");
+        String sys14Compact = tools14.prepare(new JSONArray().put(message("user").put("content", "Go.")), 400)
+                .getJSONObject(0).getString("content");
+        check(sys14Compact.contains("t_13(arg:string)"), "14 tools switch to compact when budget is tight");
+
+        // Required wording matches single-call behavior.
+        ConnectTools reqTool = new ConnectTools(new JSONObject("""
+                {"tool_choice":"required","tools":[{"type":"function","function":{"name":"ping","parameters":{"type":"object","properties":{}}}}]}"""));
+        String reqSys = reqTool.prepare(new JSONArray().put(message("user").put("content", "Go.")), 1000)
+                .getJSONObject(0).getString("content");
+        check(reqSys.contains("exactly one tool"), "required prompt asks for exactly one tool");
+
+        // $ref / $defs, const, allOf preservation, and full JSON fallback on unsupported keywords.
+        ConnectTools refTools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"set_mode","description":"Mode","parameters":{
+                    "type":"object",
+                    "$defs":{"Mode":{"type":"string","enum":["fast","safe"]},"Tag":{"const":"v1"}},
+                    "properties":{
+                      "mode":{"$ref":"#/$defs/Mode"},
+                      "tag":{"$ref":"#/$defs/Tag"},
+                      "combo":{"allOf":[{"type":"string"},{"const":"ok"}]}
+                    },
+                    "required":["mode"]}}},
+                  {"type":"function","function":{"name":"complex","description":"Complex","parameters":{
+                    "type":"object",
+                    "properties":{"x":{"not":{"type":"null"}}}}}}
+                ]}"""));
+        String refSys = refTools.prepare(new JSONArray().put(message("user").put("content", "Go.")), 2000)
+                .getJSONObject(0).getString("content");
+        check(refSys.contains("enum[fast|safe]"), "$ref enum resolved");
+        check(refSys.contains("\"v1\""), "$ref const resolved");
+        check(refSys.contains("string&\"ok\""), "allOf preserved");
+        check(refSys.contains("\"not\":{\"type\":\"null\"}"), "unsupported keyword falls back to full JSON");
+
+        // Hardened shouldStopEarly checks.
+        ConnectTools oneTool = new ConnectTools(new JSONObject("""
+                {"tools":[{"type":"function","function":{"name":"find-2","description":"Find",
+                 "parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}]}"""));
+        check(oneTool.shouldStopEarly("<tool_call>\n<function=find-2>\n<parameter=path>a</parameter>\n</function>\n</tool_call>"),
+                "early stop on line-start tool_call and line-start closer");
+        check(!oneTool.shouldStopEarly("<tool_call>\n<function=find-2>\n<parameter=path>a</parameter>\n</function>"),
+                "no early stop on bare </function>");
+        check(!oneTool.shouldStopEarly("```xml\n<tool_call>\n<function=find-2>\n<parameter=path>a</parameter>\n</function>\n</tool_call>\n```"),
+                "no early stop on fenced example");
+        check(!oneTool.shouldStopEarly("`reply <tool_call>\n<function=find-2>\n<parameter=path>a</parameter>\n</function>\n</tool_call>"),
+                "no early stop inside unclosed inline backtick");
+        check(!oneTool.shouldStopEarly("<think>\n<tool_call>\n<function=find-2>\n<parameter=path>a</parameter>\n</function>\n</tool_call>"),
+                "no early stop inside unclosed think block");
+        check(!oneTool.shouldStopEarly("Midline <tool_call>\n<function=find-2>\n<parameter=path>a</parameter>\n</function>\n</tool_call>"),
+                "no early stop when <tool_call> is not on its own line");
+        check(!oneTool.shouldStopEarly("<tool_call>\n<function=find-2>\n<parameter=path>a"),
+                "no early stop on incomplete call");
+        check(!oneTool.shouldStopEarly("<tool_call>\n<function=find-2>\n<parameter=path>doc </tool_call> end</parameter>\n</function>\n</tool_call>"),
+                "no early stop when closer appears inside value");
+
         System.out.println("ConnectToolsTest ok");
     }
 }
