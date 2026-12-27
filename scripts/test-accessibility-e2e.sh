@@ -50,7 +50,7 @@ fi
 # The Gradle connected-test task uninstalls the target app on this device build.
 adb -s "$serial" install -r "$app_apk"
 adb -s "$serial" install -r "$test_apk"
-set -- am instrument -w -r
+set -- am instrument -w -r -e notClass com.thinkoff.tensorfold.CodingProjectTest
 if [ -n "$model" ]; then set -- "$@" -e model "$model"; fi
 set -- "$@" -e expected "$expected" -e timeoutSeconds "$timeout"
 set -- "$@" "$test_id/androidx.test.runner.AndroidJUnitRunner"

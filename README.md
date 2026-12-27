@@ -14,6 +14,8 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 ### Code with Qwen4
 
 - **Reasoning effort** sits in the status row above the composer. Select Off, Low, High or XHigh for Qwen4. The app remembers separate choices for each model and mode. [See defaults and small-model support](s26/BETA35.md#reasoning-controls).
+- **Open a coding project** from **+ → Working directory**. Choose a NewTermux folder, reference files with `@` and let the model search, edit and verify changes. The chat remembers its working directory. [Project tools and examples](docs/local-dev-mcp.md#coding-projects)
+- **Directory rules** can allow a specific file operation on a pattern such as `src/**/*.kt`. Review and revoke rules under **+ → Directory rules**. Shell commands always need individual approval.
 - **Prompt templates** let you choose separate defaults for Chat and Coder. Long-press **+ New** to edit instructions for one chat or save a named template. Tap **System prompt** under the model name to inspect the instructions.
 - **Raw tool output** shows the full call name, compact JSON arguments and original stored result. Choose **Settings → Chat & coding options → Tool display → Raw**. Expand or collapse calls independently.
 - **Coder mode** defaults to High and uses a shorter default coding prompt. Your custom instructions take precedence. Changing modes starts a new chat. A coding request can use up to 12 MCP calls by default, adjustable from 2 to 16.
@@ -31,12 +33,12 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 
 - **Local MCP servers** run in NewTermux. Use Termux for commands and files, adbmcp for connected Android devices, zword for documents and binaries, and mcp-socket for TCP connections. Each service has its own switch and progress indicator.
 - **Bring your own agent.** Connect an OpenAI-compatible Chat Completions client to port 8765. The phone generates replies and function calls. The client executes its own functions and returns results by call ID. The endpoint supports [required and named functions](connect/README.md#client-functions-on-android), streaming text and buffered tool responses with keepalives. Request one call at a time. LAN access is optional and uses a server key.
-- **Review tool calls.** Tap a call to see its arguments and result, or turn on **Expand tool calls**. Approve a request from the chat or an Android notification. Save allow or deny rules for a tool, a provider or all providers. The **Tools** switch turns off built-in and MCP tools together.
+- **Review tool calls.** Tap a call to see its arguments and result, or turn on **Expand tool calls**. Review project requests in chat. Other MCP requests also accept notification approvals and saved rules for a tool, a provider or all providers. The **Tools** switch turns off built-in and MCP tools together.
 
 <details>
 <summary>How Qwen4 discovers and calls MCP tools</summary>
 
-- **On-demand discovery** starts with a provider table and three functions. `list_servers` shows providers and observed counts. `list_tools` lists available tools for one provider or all of them. `search_tools` filters names and descriptions with case-insensitive patterns; `foo`, `*foo`, `__foo` and `*__foo` can all find tool `foo`. Large results become a compact name index for the model.
+- **On-demand discovery** starts with three functions and a provider table. Coder mode also includes eight core functions when a project is open. `list_servers` shows providers and observed counts. `list_tools` lists available tools for one provider or all of them. `search_tools` filters names and descriptions with case-insensitive patterns; `foo`, `*foo`, `__foo` and `*__foo` can all find tool `foo`. Large results become a compact name index for the model.
 - **Tool names.** Use the qualified name, such as `adbmcp__list_devices`. Its unqualified name, `list_devices`, works only when unique across available tools. Look up the arguments with `search_tools` and `{"name":"adbmcp__list_devices"}`.
 - **Visibility.** Disabled or fully denied providers remain visible in `list_servers`. Their tools are excluded from listings and searches.
 

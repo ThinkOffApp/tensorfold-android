@@ -39,6 +39,47 @@ adb shell run-as com.thinkoff.tensorfold.lab cat cache/mcp-suite-probe.json
 
 Wait for the probe to finish before reading its report. For custom providers, use `command` and `args` for stdio or `url` for HTTP. The bootstrap script accepts `mcpServers` and VS Code’s `servers` format. The app uses `newtermux_mcp.py` internally to start and check services. Register only the Termux provider shown above for Termux APIs.
 
+## Coding projects
+
+Open **+ → Working directory** in a lab chat. Complete NewTermux setup if prompted. NewTermux needs Python, the command permission and external apps enabled. Choose an existing project such as `~/projects/demo`, or choose **Create and open**. The selected directory is the project root. Use **Working directory** again to move within it. Close the project before choosing a different root.
+
+Use **Reference file** for a filename glob, **Search project files** for literal text, or type `@` and part of a filename in the composer. Choosing a result inserts a quoted absolute path. File contents stay on disk until read. **Browse tools** shows the active names, arguments and approvals. **Chat configuration** shows the effective limits. **System instructions** includes the project information sent to the model.
+
+The saved chat retains the root and current directory. Directory rules last only while this chat stays open. Switching chats or restarting the app clears them. Imported archives require a new root selection. Previous paths, arguments and file contents can remain in an exported transcript.
+
+### Project approvals
+
+The project uses the registered LocalFrontier provider and the chat's Tools switch. Its file operations resolve relative paths against the chat directory. A resolved path outside the project fails. An existing MCP auto-approval never authorizes a project operation.
+
+- **Allow once** covers the displayed request. **Directory rule** allows the same operation under a chosen directory. Both the project and the grant record the directory's filesystem identity. Replacing that directory invalidates the grant.
+- File patterns are case-sensitive. `**` covers the entire subtree, `*.kt` matches a basename at any depth and `src/**/*.kt` covers Kotlin files under `src`. Moves, copies, batches and patches check every operand. Tree searches and directory changes cover whole subtrees. Revoke an entry under **+ → Directory rules**.
+- **Shell commands** require review in the chat for each call. A shell runs with NewTermux's access, including outside the project. Review the command, input, environment and files it may execute. A command prefix never earns an approval. Other MCP providers have their own permissions and can have wider access.
+
+### Coding API
+
+The three discovery functions stay first. With a project open, Coder mode also advertises the following eight functions as space permits. Other chat profiles discover them on demand. Use the `localfrontier__` prefix when an unqualified name is ambiguous. Connect clients continue to execute their own tools.
+
+| Tool | Example arguments | Behavior |
+|---|---|---|
+| `get_info` | `{}` | Provider, root, current directory, shell and capabilities |
+| `set_working_directory` | `{"path":"lib"}` | Updates only this chat after a successful response |
+| `file_glob_search` | `{"include":"**/*.py","limit":40}` | Find files, directories or both |
+| `grep_search` | `{"pattern":"total(","literal":true,"context_lines":2}` | Search text by regex or literal, with optional context, counts or filenames |
+| `read_file` | `{"path":"price.py","start_line":1,"end_line":80}` | Inclusive 1-based lines, version, encoding, indentation and line endings |
+| `write_file` | `{"path":"notes.txt","content":"Done\n","create_only":true}` | Create parents and publish a complete file |
+| `edit_file` | `{"path":"price.py","edits":[{"old_text":"sum(items)-1","new_text":"sum(items)"}],"dry_run":true}` | Check every replacement against the original. Each match must be unique and edits cannot overlap |
+| `exec_shell_command` | `{"command":"python -m unittest","cwd":"..","timeout":90}` | Temporary working directory, separate output streams, exit status and elapsed milliseconds |
+
+Discover `get_file_info`, `read_multiple_files`, `directory_tree`, `create_directory`, `append_file`, `copy_file`, `move_file` and `apply_patch` as needed. The [input definitions](../app/src/main/assets/coding/tools.json) include every option. A unified diff can create or edit text files. All hunks are checked before writing. Each file publishes atomically. A failure during a multi-file publish can leave earlier files changed.
+
+Standard line handling accepts CR, LF and CRLF. Set `line_mode` to `unicode` for VT, FF, NEL, LS and PS as well. Edits preserve untouched line endings, the byte order mark and file permissions. New files default to UTF-8 and LF with basic local EditorConfig charset and line-ending support and Git attribute `eol` rules. Use `expected_version` from a read to reject stale edits. Search skips hidden paths and common local `.gitignore` patterns by default. Use `next_offset` or `next_line` for truncated results.
+
+Text operations are limited to 8 MiB per file. Shell timeouts default to 60 seconds and can reach 600. Output is bounded by the chat budget and the bridge limit. Failures have `ok:false` with an error code, message and hint. Check for partial changes after timeouts or command failures.
+
+### Repeat the device test
+
+Run `sh scripts/test-coding-project.sh SERIAL 3` on an unlocked test phone with the lab app and NewTermux already configured. The runner installs a debug build in place, exercises the packaged tools through scripted model frames, and checks the composer and permission UI through accessibility. Each round uses a fresh temporary project. Use `continuous` in place of the round count for a soak test. Create `stop` in the printed log directory to finish after the current round and restore display settings. This checks tool handling independently of inference. Run a separate generated coding task to measure a model's ability to choose and use tools.
+
 ## Host tools
 
 An IDE can launch adbmcp over stdio and connect to zword over HTTP. The host has its own ADB device list. Pairing a phone with the host does not pair it with NewTermux.

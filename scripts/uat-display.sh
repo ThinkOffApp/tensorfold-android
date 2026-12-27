@@ -14,6 +14,11 @@ restore_display() {
     adb -s "$serial" shell settings put system screen_brightness_mode "$old_brightness_mode" || restore_failed=1
     restored_brightness=$(adb -s "$serial" shell settings get system screen_brightness | tr -d '\r')
     restored_mode=$(adb -s "$serial" shell settings get system screen_brightness_mode | tr -d '\r')
+    # Some displays immediately replace the saved slider position on switching back to auto.
+    if [ "$old_brightness_mode" = 1 ] && [ "$restored_mode" = 1 ] && [ "$restored_brightness" != "$old_brightness" ]; then
+        adb -s "$serial" shell settings put system screen_brightness "$old_brightness" || restore_failed=1
+        restored_brightness=$(adb -s "$serial" shell settings get system screen_brightness | tr -d '\r')
+    fi
     if [ "$restored_brightness" = "$old_brightness" ] && [ "$restored_mode" = "$old_brightness_mode" ]; then
         echo "Display restored: mode=$restored_mode brightness=$restored_brightness"
     else
