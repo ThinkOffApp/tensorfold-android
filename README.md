@@ -318,7 +318,7 @@ The lab packaging check requires `libhmx_prefill_skel.so`. To build it yourself,
 export ANDROID_HOME=...          # Android SDK
 export ANDROID_NDK_HOME=...      # NDK 27.2
 export ZIG=...                   # Zig 0.17.1
-git clone --branch codex/android-0.6-memory-context https://github.com/brianreborn/TensorFold ../TensorFold
+git clone --branch main https://github.com/brianreborn/TensorFold ../TensorFold
 git -C ../TensorFold checkout --detach "$(sed -n 's/.*"commit": *"\([0-9a-f]*\)".*/\1/p' engine-pin.json)"
 export LAB_PROFDATA="$PWD/s26/tools/lab5.profdata"
 export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold

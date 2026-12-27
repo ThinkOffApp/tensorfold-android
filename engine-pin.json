@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/brianreborn/TensorFold",
-  "branch": "codex/android-0.6-memory-context",
+  "branch": "main",
   "commit": "1ae72b48402eaf0b012131f48c464f0bb4297c01",
   "zig_version": "0.17.1",
   "ndk_version": "27.2",
