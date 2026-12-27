@@ -3,6 +3,16 @@ plugins {
     id 'com.chaquo.python' version '17.2.0'
 }
 
+// Include the executable and both acceleration paths. Java-only updates can reuse a pass.
+def gpuLibraries = ['libtensorfold_chat.so', 'libtensorfold_vulkan.so', 'libhmx_prefill_skel.so']
+        .collect { file("src/main/jniLibs/arm64-v8a/$it") }
+def gpuRuntime = ''
+if (gpuLibraries.every { it.isFile() && it.length() > 0 }) {
+    def hash = java.security.MessageDigest.getInstance('SHA-256')
+    gpuLibraries.each { hash.update(java.security.MessageDigest.getInstance('SHA-256').digest(it.bytes)) }
+    gpuRuntime = hash.digest().encodeHex().toString()
+}
+
 android {
     // The NPU (Hexagon) loads its kernel library from the extracted native library folder.
     packaging { jniLibs { useLegacyPackaging = true } }
@@ -18,6 +28,7 @@ android {
         applicationId 'com.thinkoff.tensorfold.lab'
         minSdk 28
         buildConfigField 'String', 'SLACK_CLIENT_ID', '"' + slackId + '"'
+        buildConfigField 'String', 'GPU_RUNTIME_ID', '"' + gpuRuntime + '"'
         targetSdk 36
         versionCode 49
         versionName '0.7.3-beta35'

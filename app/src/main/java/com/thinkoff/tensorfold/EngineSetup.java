@@ -60,32 +60,50 @@ final class EngineSetup {
         return p.getBoolean("fast_mode_q2", true);
     }
 
-    /** True when this install passed the chat's GPU check (or the user chose Try anyway in the chat). */
+    private static final String PROCESS_ID = java.util.UUID.randomUUID().toString();
+
     static boolean gpuChecked(Context c) {
+        String key = gpuCheckKey(c);
         SharedPreferences p = prefs(c);
-        return "ok".equals(p.getString(gpuCheckKey(c), null)) || p.getBoolean(gpuOverrideKey(c), false);
+        return "ok".equals(p.getString(key, null)) || p.getBoolean(overrideFor(key), false);
     }
 
-    /** Where this install's GPU verdict for the current model is kept. */
-    static String gpuCheckKey(Context c) {
-        long installed = 0;
+    // Bump when the test input, expected answer or validation algorithm changes.
+    static String validationKey(String runtime, String firmware, String driver, String model,
+                                boolean fast, boolean npu, int mode, String process) {
+        boolean known = runtime.matches("[a-f0-9]{64}") && firmware != null && !firmware.trim().isEmpty()
+                && !"unknown".equalsIgnoreCase(firmware) && driver != null
+                && driver.contains(", OpenGL ES ") && !driver.contains("null");
+        String identity = String.join("\n", runtime, firmware, driver, model, Boolean.toString(fast),
+                Boolean.toString(npu), Integer.toString(mode), known ? "" : process);
         try {
-            installed = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
-        } catch (Exception ignored) {
-            // 0: one verdict for an install whose time cannot be read.
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return "gpu_check_v2@" + new java.math.BigInteger(1, hash).toString(16);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
         }
-        return "gpu_check@" + installed + checkedEngine(c);
     }
 
-    /** "Try anyway", for the current model. */
+    static String gpuCheckKey(Context c) {
+        boolean fast = fastModeOn(c);
+        return validationKey(BuildConfig.GPU_RUNTIME_ID, android.os.Build.FINGERPRINT, GpuInfo.describe(),
+                ModelSpec.current(c).id, fast, fast && npuChipKnown(), mode(c), PROCESS_ID);
+    }
+
+    static String overrideFor(String key) {
+        return key + "_override";
+    }
+
     static String gpuOverrideKey(Context c) {
-        return "gpu_check_override" + checkedEngine(c);
+        return overrideFor(gpuCheckKey(c));
     }
 
-    /** The small models run other GPU code than Qwen4, so each of them has a verdict of its own. */
-    private static String checkedEngine(Context c) {
-        ModelSpec m = ModelSpec.current(c);
-        return m.isQwen4() ? "" : "@" + m.id;
+    static String gpuGateMessage(Context c) {
+        String result = prefs(c).getString(gpuCheckKey(c), null);
+        if ("fail".equals(result) || "crash".equals(result))
+            return "GPU validation failed for the selected model. Open LocalFrontier to review the result or select another model.";
+        return "GPU validation is required for this model and runtime. Ask one question in LocalFrontier first.";
     }
 
     static String modelPath(Context c) {

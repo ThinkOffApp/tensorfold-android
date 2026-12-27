@@ -276,7 +276,7 @@ final class ConnectServer {
         }
         if (!EngineSetup.gpuChecked(app)) {
             out.write(ConnectHttp.error(503, "server_error",
-                    "Open LocalFrontier and ask one question first, so it can check this phone's GPU."));
+                    EngineSetup.gpuGateMessage(app)));
             return;
         }
         boolean qwen=ModelSpec.current(app).isQwen4();

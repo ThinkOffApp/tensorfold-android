@@ -147,7 +147,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private static final String GPU_CHECK_EXPECT = "Helsinki";
     /** The GPU check's saved verdict when the app closed during it (see markEngineStart). */
     private static final String GPU_CHECK_CRASH = "crash";
-    private static final String GPU_CHECK_ANSWER = "gpu_check_answer";
+    private static final Object GPU_CHECK_LOCK = new Object();
 
     /**
      * What a tester can copy and send us when replies are garbage: app version, chip, GPU driver build, Android
@@ -161,7 +161,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         } catch (Exception ignored) {
         }
         String verdict = getPreferences(0).getString(gpuCheckKey(), "not run yet");
-        String answer = getPreferences(0).getString(GPU_CHECK_ANSWER, "");
+        String answer = getPreferences(0).getString(gpuCheckKey() + "_answer", "");
         return "LocalFrontier diagnostics\n"
                 + "App: " + getPackageName() + " " + version + "\n"
                 + "Phone: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "\n"
@@ -255,36 +255,39 @@ public final class ChatActivity extends Activity implements FaceStage {
      * failed, and null when the user pressed stop during the check (nothing is saved then).
      */
     private Boolean gpuSelfCheck(String modelPath) {
-        String key = gpuCheckKey();
+        synchronized (GPU_CHECK_LOCK) {
+            if (stoppedByUser || !modelPath.equals(EngineSetup.modelPath(this))) return null;
+            return checkCurrentGpu(modelPath, gpuCheckKey());
+        }
+    }
+
+    private Boolean checkCurrentGpu(String modelPath, String key) {
         String verdict = getPreferences(0).getString(key, null);
         if (verdict == null) {
             onUi(() -> setStatus("Checking this phone's GPU (once)…", MAGENTA, true));
             final StringBuilder out = new StringBuilder();
-            markEngineStart("GPU self-check (first question)");
+            markEngineStart("GPU self-check " + key);
             try {
-                EngineBridge.generate(modelPath, GPU_CHECK_MESSAGES, delta -> {
+                EngineBridge.generate(modelPath, GPU_CHECK_MESSAGES, () -> {
+                    if (!key.equals(gpuCheckKey())) throw new IllegalStateException("Model settings changed. Try again.");
+                    applyEngineEnv(fastModeOn());
+                }, delta -> {
                     out.setLength(0);
                     out.append(new String(delta, StandardCharsets.UTF_8));
                     if (out.indexOf(GPU_CHECK_EXPECT) >= 0 || out.length() > 120) EngineBridge.stop();
                 });
-            } catch (RuntimeException e) {
-                return true; // an engine error is reported by the real turn; the check judges only wrong answers
             } finally {
                 clearEngineStart();
             }
-            if (stoppedByUser) return null;
-            // No answer at all is no wrong answer: the check was cut off (the Fold8 was unlocked while it ran and
-            // it ended empty after 1.3 s, 19 Dec 2026), so nothing is saved and it runs again next time.
-            if (out.toString().trim().isEmpty()) {
-                android.util.Log.i("TensorFold", "GPU self-check gave no answer; not judged, runs again next time");
-                return true;
-            }
+            if (stoppedByUser || !key.equals(gpuCheckKey())) return null;
+            if (out.toString().trim().isEmpty())
+                throw new IllegalStateException("GPU validation returned no answer. Try again.");
             verdict = out.indexOf(GPU_CHECK_EXPECT) >= 0 ? "ok" : "fail";
             onUi(() -> setStatus("Thinking on device…", MAGENTA, true));
-            getPreferences(0).edit().putString(key, verdict).putString(GPU_CHECK_ANSWER, out.toString()).apply();
+            getPreferences(0).edit().putString(key, verdict).putString(key + "_answer", out.toString()).remove(EngineSetup.overrideFor(key)).commit();
             android.util.Log.i("TensorFold", "GPU self-check " + verdict + " on " + socName() + " (" + GpuInfo.describe() + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "): " + out);
         }
-        return "ok".equals(verdict) || getPreferences(0).getBoolean(EngineSetup.gpuOverrideKey(this), false);
+        return "ok".equals(verdict) || getPreferences(0).getBoolean(EngineSetup.overrideFor(key), false);
     }
 
     /**
@@ -326,7 +329,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         // Only the self-check marks the GPU: a first load on a phone that passed can also end when Android closes the
         // app for memory while it is in the background, which says nothing about the GPU.
         boolean inCheck = text.contains("Stage: GPU self-check");
-        if (inCheck) getPreferences(0).edit().putString(gpuCheckKey(), GPU_CHECK_CRASH).remove(EngineSetup.gpuOverrideKey(this)).apply();
+        String key = gpuCheckKey();
+        if (inCheck && text.endsWith("Stage: GPU self-check " + key + "\n"))
+            getPreferences(0).edit().putString(key, GPU_CHECK_CRASH).remove(EngineSetup.overrideFor(key)).apply();
         final String details = text;
         new AlertDialog.Builder(this)
                 .setTitle(inCheck ? "The model crashed on this phone" : "The app closed while loading the model")
@@ -630,7 +635,8 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void showGpuUnsupported(AssistantBubble reply) {
         reply.body.setTextColor(DOT_ERROR);
         reply.body.setTypeface(null, Typeface.NORMAL);
-        boolean crashed = GPU_CHECK_CRASH.equals(getPreferences(0).getString(gpuCheckKey(), null));
+        String key = gpuCheckKey();
+        boolean crashed = GPU_CHECK_CRASH.equals(getPreferences(0).getString(key, null));
         reply.body.setText("This phone's GPU isn't supported yet (chip " + socName() + ", " + GpuInfo.describe()
                 + "). " + (crashed ? "The model's start-up check closed the app here, so it can't run on this phone yet. "
                                    : "The model's start-up check gave a wrong answer, so its replies here would be garbage. ")
@@ -648,7 +654,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 .setPositiveButton("OK", null)
                 .setNeutralButton("Copy details", (d, w) -> copyDiagnostics())
                 .setNegativeButton("Try anyway", (d, w) ->
-                        getPreferences(0).edit().putBoolean(EngineSetup.gpuOverrideKey(this), true).apply())
+                        getPreferences(0).edit().putBoolean(EngineSetup.overrideFor(key), true).apply())
                 .show();
     }
 
