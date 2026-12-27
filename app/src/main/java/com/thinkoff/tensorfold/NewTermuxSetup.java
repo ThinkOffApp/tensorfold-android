@@ -73,7 +73,9 @@ final class NewTermuxSetup {
             String fileId = childId(childId(homeId, ".termux"), "termux.properties");
             if (!documentExists(resolver, tree, fileId)) return false;
             String text = readUtf8(resolver, documentUri(tree, fileId));
-            return text.contains("allow-external-apps = true");
+            java.util.Properties settings = new java.util.Properties();
+            settings.load(new java.io.StringReader(text));
+            return Boolean.parseBoolean(settings.getProperty("allow-external-apps", "").trim());
         } catch (Exception e) {
             return false;
         }
@@ -263,7 +265,11 @@ final class NewTermuxSetup {
     private static void applyExternal(Activity activity, boolean allow, Runnable paint) {
         if (!allow) {
             Uri tree = savedTree(activity);
-            if (tree != null) writeProperties(activity, tree, false);
+            if (tree == null || !writeProperties(activity, tree, false)) {
+                paint.run();
+                offerManual(activity, false, "Could not update NewTermux settings.");
+                return;
+            }
             finishExternal(activity, false);
             paint.run();
             return;
@@ -312,53 +318,29 @@ final class NewTermuxSetup {
         }
     }
 
+    private static boolean reloading;
+
     private static void finishExternal(Activity activity, boolean allow) {
-        // Reload while the command gate is still open, then store the new choice.
-        boolean canReload = commandsEnabled(activity)
-            && activity.checkSelfPermission(NewTermuxBridge.PERMISSION) == PackageManager.PERMISSION_GRANTED
-            && externalAppsEnabled(activity);
-        if (!allow && canReload) {
-            reloadThenStore(activity, false);
-            return;
-        }
         EngineSetup.prefs(activity).edit().putBoolean(PREF_EXTERNAL, allow).apply();
         if (refresh != null) refresh.run();
-        if (allow && commandsEnabled(activity)
-                && activity.checkSelfPermission(NewTermuxBridge.PERMISSION) == PackageManager.PERMISSION_GRANTED) {
-            reloadThenStore(activity, true);
-            return;
-        }
-        Toast.makeText(activity, "Dotfile saved. Open NewTermux and run termux-reload-settings.", Toast.LENGTH_LONG).show();
+        // RUN_COMMAND still uses the old setting. The reload receiver is registered only
+        // while NewTermux is visible. Bring it forward before sending the same package-
+        // scoped broadcast used by termux-reload-settings, including when turning off.
+        reloading = true;
+        Toast.makeText(activity, "NewTermux settings saved. Return here after NewTermux opens.",
+                Toast.LENGTH_LONG).show();
         openTermux(activity);
     }
 
-    private static void reloadThenStore(Activity activity, boolean allow) {
-        String state = allow ? "on" : "off";
-        new Thread(() -> {
-            String note;
-            try {
-                String result = NewTermuxBridge.executeJson(
-                    "{\"command\":\"termux-reload-settings\",\"args\":[],\"background\":true,\"capture\":true,\"timeout_ms\":15000}");
-                boolean bad = result.contains("\"errmsg\"")
-                    || result.contains("allow-external-apps")
-                    || result.contains("\"timedOut\":true");
-                note = bad
-                    ? "Dotfile saved but NewTermux did not reload. Run termux-reload-settings in NewTermux or re-grant home folder access."
-                    : "NewTermux external apps turned " + state + ".";
-                if (allow && bad) {
-                    activity.runOnUiThread(() -> offerManual(activity, true,
-                        "NewTermux still requires allow-external-apps in termux.properties."));
-                }
-            } catch (Exception e) {
-                note = "Dotfile saved. Open NewTermux and run termux-reload-settings.";
-            }
-            if (!allow) EngineSetup.prefs(activity).edit().putBoolean(PREF_EXTERNAL, false).apply();
-            String text = note;
-            activity.runOnUiThread(() -> {
-                if (refresh != null) refresh.run();
-                Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
-            });
-        }, "newtermux-reload").start();
+    static void onStop(Activity activity) {
+        if (!reloading) return;
+        reloading = false;
+        try {
+            activity.sendBroadcast(new Intent("com.termux.app.reload_style")
+                    .setPackage(NewTermuxBridge.PACKAGE));
+        } catch (SecurityException blocked) {
+            Toast.makeText(activity, "Run termux-reload-settings in NewTermux.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private static void offerManual(Activity activity, boolean allow, String reason) {

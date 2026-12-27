@@ -7582,6 +7582,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     @Override
     protected void onStop() {
+        NewTermuxSetup.onStop(this);
         stage.stop();
         super.onStop();
     }

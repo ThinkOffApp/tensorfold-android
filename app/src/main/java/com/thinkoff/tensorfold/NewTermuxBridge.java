@@ -112,8 +112,9 @@ public final class NewTermuxBridge {
             return out.toString();
         }
 
-        boolean finished = wait.done.await(timeout, TimeUnit.MILLISECONDS);
-        WAITS.remove(id);
+        boolean finished;
+        try { finished = wait.done.await(timeout, TimeUnit.MILLISECONDS); }
+        finally { WAITS.remove(id); }
         if (!finished || wait.result == null) {
             out.put("started", true);
             out.put("timedOut", true);
