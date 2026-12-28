@@ -54,12 +54,12 @@ def main():
     apk = shell("sha256sum",app).split()[0]
     abi = shell("dumpsys","package",args.package)
     native = re.search(r"nativeLibraryDir=([^\s]+)",abi)
-    lib = None
-    if native:
-        try:
-            lib = shell("sha256sum",native[1]+"/libtensorfold_vulkan.so").split()[0]
-        except subprocess.CalledProcessError:
-            pass
+    # Some package managers only expose legacyNativeLibraryDir, the parent of the ABI folder.
+    # This install channel packages and extracts arm64-v8a exclusively.
+    library_dir = native[1] if native else str(Path(app).parent / "lib/arm64")
+    lib = shell("sha256sum", library_dir + "/libtensorfold_vulkan.so").split()[0]
+    if not re.fullmatch("[a-f0-9]{64}", lib):
+        raise RuntimeError("Could not identify the installed Vulkan library")
     build = output("git","-C",ROOT,"rev-parse",args.revision)
     pin = json.loads(output("git","-C",ROOT,"show",build+":engine-pin.json"))["commit"]
     harness = digest({p.name:p.read_text() for p in HERE.glob("*.py")})
