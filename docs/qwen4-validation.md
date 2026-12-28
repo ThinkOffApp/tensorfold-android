@@ -2,6 +2,8 @@
 
 [Release tracker #6](https://github.com/brianreborn/tensorfold-android/issues/6) owns the schedule and links to each test matrix. Keep the three milestones. Start with shared model storage and finish with KV archive restore. **Judge a coding repair by the final tested change.** An extra edit, tool call or retry carries no correctness penalty. Measure performance separately.
 
+The [A57 checks](a57-validation.md) cover the shared app UI, scripted project tools and smaller engines. Keep them separate from S26+ Qwen4 Connect readiness, autonomous tool replay and graded Hermes repairs.
+
 | Sprint | Implementation order | What to establish before moving on |
 | --- | --- | --- |
 | 1 | [#7](https://github.com/brianreborn/tensorfold-android/issues/7) ownership → [#8](https://github.com/brianreborn/tensorfold-android/issues/8) recovery → [#7](https://github.com/brianreborn/tensorfold-android/issues/7) cleanup UI. Start [#9](https://github.com/brianreborn/tensorfold-android/issues/9) measurements and [#10](https://github.com/brianreborn/tensorfold-android/issues/10) fixtures alongside this work. | Exact survivor inventory on disposable data, safe restart, verified grader and six recorded baseline outcomes |

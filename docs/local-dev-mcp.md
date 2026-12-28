@@ -28,7 +28,11 @@ For `list_servers` and `list_tools`, `name` optionally filters by provider name 
 
 For `search_tools`, `name` optionally matches a tool's unqualified name, qualified name, provider name or namespace. A bare `foo`, `*foo`, `__foo` and `*__foo` can all find a tool named `foo`. `description` optionally matches the published description. Patterns ignore case; `*` matches any text and `?` matches one character. If both filters are supplied, both must match.
 
-Search the whole field with a glob. For example, `{"description":"*fetch*"}` finds descriptions containing “fetch”. Chat accepts a group of independent built-in discovery calls. It validates the group first, then processes each lookup in order with its own permission check and saved result. The model resumes after the last result. Denial, cancellation or a provider exception stops the remaining lookups. Send project actions and other MCP calls individually. Mixed or malformed groups fail before dispatch. Connect clients still request one function at a time.
+Search the whole field with a glob. For example, `{"description":"*fetch*"}` finds descriptions containing “fetch”.
+
+Chat accepts a group of independent built-in discovery calls. It validates the group first, then processes each lookup in order with its own permission check and saved result. The model resumes after the last result. An earlier completed lookup stays in the chat if a later step stops. Denial, cancellation or a provider exception stops the remaining lookups. Send project actions and other MCP calls individually. Mixed or malformed groups fail before dispatch. Connect clients still request one function at a time.
+
+When a lookup needs approval, the chat waits for a decision. The [reply smoke test](a57-validation.md#device-coverage) checks for the approval buttons and leaves the decision to the operator.
 
 Thinking text that says “I will call …” is only model narration. A tool runs only when the response contains a parsed tool-call block. The chat keeps thinking separate from the answer and does not treat hypothetical tool names in thinking as calls.
 

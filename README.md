@@ -9,6 +9,8 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 > [!TIP]
 > **Trying this fork?** The launcher shows **Emmanuel Edition**. This is a debug-signed testing build. Install the `githubDebug` APK (`com.thinkoff.tensorfold.lab`) and select Qwen4. The Play app stores its models separately. For local commands, open **Settings → MCP servers → Local MCP servers and setup** and follow the [NewTermux setup guide](s26/BETA35.md#in-app).
 
+**Testing the development branch on a Galaxy A57?** Read the [model results and limits](docs/a57-validation.md). MiniCPM5-2B can return garbled text. MiniCPM5-15B took over six minutes to answer a short request.
+
 ## What this fork adds
 
 ### Code with Qwen4
@@ -347,15 +349,15 @@ sh scripts/test-voice-text.sh
 
 The JUnit and UI Automator suite checks chat controls, the model picker and MCP settings through Android accessibility. It saves the test log and XML hierarchy under `build/accessibility-e2e/<device>/`. It captures no screenshots.
 
-Pair and unlock the phone, install the lab APK, and replace `SERIAL` with its identifier from `adb devices -l`. Run the first command for UI checks alone. For inference, install and select the named model first.
+Pair and unlock the phone, install the lab APK, and replace `SERIAL` with its identifier from `adb devices -l`. Run the first command for UI, storage, transfer and GPU identity checks without inference. For inference, install and select the named model first.
 
 ```sh
 sh scripts/test-accessibility-e2e.sh SERIAL
 sh scripts/test-accessibility-e2e.sh SERIAL LFM3-1.7B orange 300
-sh scripts/test-accessibility-e2e.sh SERIAL MiniCPM5-2B orange 300
+sh scripts/test-coding-project.sh SERIAL 1
 ```
 
-The last two arguments specify the expected word and timeout in seconds. The wrapper dims the display, keeps it awake during testing and checks that the original settings are restored afterward.
+The second command checks for the word `orange` in the answer and allows 300 seconds for generation. It also checks Copy. The last command runs one scripted project repair and requires NewTermux. See the [device test notes](docs/a57-validation.md#device-coverage). The wrappers dim the display, keep it awake during testing and check that the original settings are restored afterward.
 
 **Use the wrapper on phones with saved data.** It builds both APKs, updates them in place with `adb install -r` and launches AndroidJUnitRunner directly. Gradle’s `connectedGithubDebugAndroidTest` can uninstall the app and delete its models and chats. Reserve that task for disposable devices.
 

@@ -61,6 +61,8 @@ The coding probe runs Python and compiles a C program with NewTermux `clang`. VS
 
 ## Test limits
 
+These results apply to the published Beta 35 build. The [A57 development results](../docs/a57-validation.md) cover later shader changes under the same displayed version.
+
 - Coder mode is available on the two Qwen4 variants. Dense models use a 4K context. The larger dense settings from earlier builds exceeded the shader limit.
 - In pre-release testing on two Galaxy A57 devices, LFM3-1.7B and MiniCPM5-2B missed all 24 exact-answer checks across plain and profile-guided Vulkan. Treat the reasoning controls as experimental. Both paths use the GPU.
 - Avoid MiniCPM5-15B stress tests on these phones. Android restarted on one device during a load after the network stack died. The cause is unresolved. The paired benchmark excludes 15B.

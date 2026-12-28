@@ -2,6 +2,8 @@
 
 This fork adds coding and agent tools to LocalFrontier for Android. Start with the [Beta 35 setup guide](BETA35.md) or review the [Galaxy S26+ results](../README.md#performance-figures).
 
+For Galaxy A57 testing, check the [model results and known limitations](../docs/a57-validation.md) before running inference.
+
 ## Build from this fork
 
 Follow [Build from Source](../README.md#build-from-source) from the repository root. Use the engine fork and commit in [engine-pin.json](../engine-pin.json). The build checks that revision. The pinned engine already includes the lab changes, so leave the archived sources under `s26/TensorFold/` out of the checkout.
