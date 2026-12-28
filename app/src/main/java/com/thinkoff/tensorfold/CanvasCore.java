@@ -62,6 +62,16 @@ final class CanvasCore {
     }
 
     /**
+     * The text with A to Z in lower case and nothing else changed, to find tags in. A place found in it is the same place
+     * in the text: toLowerCase() makes two characters of the Turkish İ, and the app closed on such a page.
+     */
+    static String lower(String text) {
+        char[] c = text.toCharArray();
+        for (int i = 0; i < c.length; i++) if (c[i] >= 'A' && c[i] <= 'Z') c[i] += 'a' - 'A';
+        return new String(c);
+    }
+
+    /**
      * The shared file's name: the first words of the question ("Make fireworks I can launch by.html"), letters, digits
      * and spaces only, at most 6 words and 40 characters; "Canvas page.html" when nothing is left.
      */
@@ -93,7 +103,7 @@ final class CanvasCore {
         String footer = "<div style=\"position:fixed;left:0;right:0;bottom:4px;text-align:center;font:11px -apple-system,"
                 + "system-ui,sans-serif;color:rgba(255,255,255,.6);text-shadow:0 1px 2px #000;pointer-events:none;"
                 + "z-index:2147483647\">" + SHARE_FOOTER.replace("·", "&middot;") + "</div>";
-        int end = html.toLowerCase(java.util.Locale.ROOT).lastIndexOf("</body>");
+        int end = lower(html).lastIndexOf("</body>");
         if (end >= 0) return html.substring(0, end) + footer + html.substring(end);
         return html + "\n" + footer + "\n";
     }
@@ -121,7 +131,7 @@ final class CanvasCore {
             if (block.contains("<") && block.contains(">")) blocks.add(block);
         }
         if (blocks.isEmpty()) {
-            String lower = text.toLowerCase();
+            String lower = lower(text);
             int idx = lower.lastIndexOf("<!doctype html");
             if (idx < 0) idx = lower.lastIndexOf("<html");
             if (idx >= 0) {
@@ -130,7 +140,7 @@ final class CanvasCore {
             }
         }
         for (int i = blocks.size() - 1; i >= 0; i--) {
-            String block = blocks.get(i), lower = block.toLowerCase();
+            String block = blocks.get(i), lower = lower(block);
             if (PLACEHOLDER.matcher(block).find()) continue;
             boolean whole = lower.contains("</html>") || lower.contains("</body>");
             // A cut-off page runs only if it got far into its script: a few lines draw nothing (S26, 14 Dec: the
@@ -155,16 +165,45 @@ final class CanvasCore {
             + "try{Object.defineProperty(window,n,{value:s,configurable:true});}catch(e){}});})();";
 
     /**
-     * A page that has started to repeat itself: the same block of 60 to 600 characters three times in a row at the end
-     * (Qwen4 wrote Tetris' list of pieces again and again until the reply limit, RedMagic, 22 Dec 2026). A block made
-     * of a shorter repeat does not count, so the equal rows of an empty board are fine.
+     * A page that has started to repeat itself: the same block of 60 to 600 characters again and again at the end
+     * (Qwen4 wrote Tetris' list of pieces until the reply limit, RedMagic, 22 Dec 2026). A good page repeats too: the
+     * rows of a map, the cards of a memory game (review, 25 Dec 2026). So a loop is about 2400 characters of it, in at
+     * least 6 copies, or 25 when the block is one line or whole HTML elements over several lines (the rows of a board, a
+     * page of equal cards), or 90 when it is one line with an element: a sudoku has 81 equal inputs, a chess board 64
+     * equal squares. A block made of a shorter repeat does not count, so the equal
+     * rows of an empty board are fine.
      */
-    static boolean pageLoops(String text) {
+    static boolean pageLoops(String text) { return loopEnd(text) >= 0; }
+
+    /** {@code text} with one copy of the block that loops at its end; unchanged when none does. */
+    static String withoutLoop(String text) {
+        int end = loopEnd(text);
+        return end < 0 ? text : text.substring(0, end).trim();
+    }
+
+    /** Where the first copy of the looping block ends, with its last line whole; -1: no loop. */
+    private static int loopEnd(String text) {
         int n = text.length();
-        for (int p = 60; p <= 600 && 3 * p <= n; p++) {
-            if (!text.regionMatches(n - p, text, n - 2 * p, p) || !text.regionMatches(n - p, text, n - 3 * p, p)) continue;
+        for (int p = 60; p <= 600 && 6 * p <= n; p++) {
+            int from = n - p;
+            while (from > 0 && text.charAt(from - 1) == text.charAt(from - 1 + p)) from--;
+            if (n - from < 6 * p || n - from < 2400) continue;
             String block = text.substring(n - p);
-            if ((block + block).indexOf(block, 1) == p) return true;
+            boolean oneLine = block.indexOf('\n') == block.lastIndexOf('\n'), element = isElement(block);
+            int copies = oneLine && element ? 90 : oneLine || element ? 25 : 6;
+            if (n - from < copies * p || (block + block).indexOf(block, 1) != p) continue;
+            int line = text.indexOf('\n', from + p - 1);
+            return line >= 0 && line < from + 2 * p ? line : from + p;
+        }
+        return -1;
+    }
+
+    /** The repeated block is whole HTML elements. It may begin anywhere in them, so it is read from the start of any line, or of a tag. */
+    private static boolean isElement(String block) {
+        char start = block.indexOf('\n') < 0 ? '<' : '\n';
+        for (int i = block.indexOf(start); i >= 0; i = block.indexOf(start, i + 1)) {
+            String whole = (block.substring(i) + block.substring(0, i)).trim();
+            if (whole.startsWith("<") && whole.endsWith(">")) return true;
         }
         return false;
     }
@@ -196,7 +235,7 @@ final class CanvasCore {
         Pages found = new Pages();
         found.half = reply.length();
         Matcher bare = BARE_PAGE.matcher(reply);
-        String lower = reply.toLowerCase(java.util.Locale.ROOT);
+        String lower = lower(reply);
         int pos = 0;
         while (pos < reply.length()) {
             int fence = reply.indexOf("```", pos);
@@ -256,8 +295,15 @@ final class CanvasCore {
 
     /** The page has its own end, or is a closed block of a page that names no html or body. */
     private static boolean complete(String code, boolean closed) {
-        String lower = code.toLowerCase(java.util.Locale.ROOT);
+        String lower = lower(code);
         return lower.contains("</html>") || lower.contains("</body>") || (closed && !lower.contains("<html") && !lower.contains("<body"));
+    }
+
+    private static final Pattern NO_PAGE = Pattern.compile("(?i)```html?[ \\t]*\\r?\\n([^<]*?)\\s*(?:```|\\z)");
+
+    /** With Canvas on, the model sometimes puts a plain answer in an html block ("html / Oslo"): shown as words. */
+    static String unfenced(String reply) {
+        return reply == null ? null : NO_PAGE.matcher(reply).replaceAll("$1").trim();
     }
 
     /**
@@ -282,11 +328,20 @@ final class CanvasCore {
             add(out, state == READY && complete ? "✅ Your page is ready: " + count
                     : state != WRITING ? "⚠️ The page isn't finished: " + count
                     : page.closed ? "🛠 Your page is written: " + count
-                    : "🛠 Building your page: " + count + " so far\n" + (code.toLowerCase(java.util.Locale.ROOT).contains("<script")
+                    : "🛠 Building your page: " + count + " so far\n" + (lower(code).contains("<script")
                         ? "Now how it works." : "First how it looks. This can take a few minutes."));
         }
         add(out, reply.substring(from, Math.max(from, pages.half)));
         return out.toString();
+    }
+
+    /**
+     * The message for a request about a page the model no longer has in its memory: the whole page, then the request as
+     * the user sent it. It may also ask for another page, so the model is told what to do in both cases.
+     */
+    static String changePrompt(String page, String request) {
+        return "This is the page on the Canvas now:\n```html\n" + page + "\n```\n\n" + request
+                + "\n\n(If this asks for a change, keep the rest of the page as it is and answer with the whole page.)";
     }
 
     private static void add(StringBuilder out, String words) {
@@ -305,7 +360,7 @@ final class CanvasCore {
     /** True when a reply has page code but no block worth running: only drafts, or a page cut off before its script. */
     static boolean onlyDrafts(String text) {
         if (text == null || pickPage(text) != null) return false;
-        String lower = text.toLowerCase();
+        String lower = lower(text);
         return lower.contains("<!doctype html") || lower.contains("<html") || lower.contains("```html");
     }
 
@@ -315,7 +370,7 @@ final class CanvasCore {
      * script, body and html, so a page whose code is complete runs.
      */
     static String closeCutPage(String html) {
-        String lower = html.toLowerCase();
+        String lower = lower(html);
         StringBuilder tail = new StringBuilder();
         if (lower.lastIndexOf("<script") > lower.lastIndexOf("</script>")) tail.append("\n</script>");
         if (lower.contains("<body") && !lower.contains("</body>")) tail.append("</body>");

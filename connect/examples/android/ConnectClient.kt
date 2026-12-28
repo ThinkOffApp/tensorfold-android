@@ -8,7 +8,7 @@ import java.net.URL
 
 class ConnectClient(private val baseUrl: String, private val key: String) {
 
-    class Busy : Exception("The model is answering another question. Try again in a moment.")
+    class Busy : Exception("The server is busy or its queue is full. Try again in a moment.")
     class NoAccess : Exception("Ask LocalFrontier for access again.")
 
     fun ask(messages: JSONArray, maxTokens: Int = 768, onPiece: (String) -> Unit): String {

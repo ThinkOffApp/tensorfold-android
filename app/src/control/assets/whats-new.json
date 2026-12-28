@@ -1,0 +1,34 @@
+{
+  "version": "0.8",
+  "title": "What's new in LocalFrontier 0.8",
+  "items": [
+    {
+      "title": "Remote: use your phone by voice",
+      "text": "Say \"open Chrome\", \"scroll down\", \"go back\" or \"take a screenshot\", in any app. It listens on the phone and shows what it heard. Set it up in Settings, Hardware, Remote: the app opens each page you need and checks that it works."
+    },
+    {
+      "title": "Call by name",
+      "text": "Say or write \"call Anna\". The app asks before it uses your contacts and the phone. Voice waits during the call and listens again after it."
+    },
+    {
+      "title": "For other apps",
+      "text": "Apps that you connect can let the model choose one of their functions. Their questions now wait in line, and your own chat goes first."
+    },
+    {
+      "title": "Server mode",
+      "text": "After an install or update, open the app once. It then checks the phone's GPU by itself."
+    },
+    {
+      "title": "Faster on some phones",
+      "text": "RedMagic, nubia and ZTE phones use more memory while the app is open and give it back when you leave it. Phones with Snapdragon 8 Gen 3 read long questions faster in Fast mode."
+    },
+    {
+      "title": "Easier to read",
+      "text": "Settings are in seven short pages. Answers show headings, points and italic words."
+    },
+    {
+      "title": "Small fixes",
+      "text": "In email, Fleet and voice."
+    }
+  ]
+}

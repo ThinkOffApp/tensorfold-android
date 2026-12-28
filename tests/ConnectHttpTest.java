@@ -74,7 +74,7 @@ public final class ConnectHttpTest {
         check("lfc_abc".equals(r.bearer()), "bearer");
         check(read("GET / HTTP/1.1\r\nauthorization: bearer k2\r\n\r\n").bearer().equals("k2"), "bearer any case");
         check(read("GET / HTTP/1.1\r\n\r\n").bearer() == null, "no auth");
-        check(status("\r\n\r\n") == 400, "an empty request, as port scanners send");
+        check(status("\r\n\r\n") == 400 && status("\r\n\r\nGET / HTTP/1.1\r\n\r\n") == 400, "an empty request, as port scanners send");
         check(status("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") == 411, "chunked refused");
         check(status("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n") == 413, "too large");
         check(status("POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc") == 400, "short body");
@@ -110,6 +110,13 @@ public final class ConnectHttpTest {
         String late = bytes.toString("UTF-8");
         check(late.startsWith("HTTP/1.1 200 ") && late.indexOf("HTTP/1.1", 1) == -1, "one status only");
         check(late.contains("late error") && late.contains("[DONE]"), "in-stream failure terminates");
+        // Two editions on one phone want the same port: the second is told so.
+        try (java.net.ServerSocket first = new java.net.ServerSocket(0); java.net.ServerSocket second = new java.net.ServerSocket()) {
+            Exception taken = null;
+            try { second.bind(new java.net.InetSocketAddress(first.getLocalPort())); } catch (java.io.IOException e) { taken = e; }
+            check(taken != null && ConnectHttp.startProblem(taken, 8765).equals("Port 8765 is used by another app"), "port taken: " + taken);
+        }
+        check(ConnectHttp.startProblem(new java.io.IOException("x"), 8765).equals("The server could not start"), "another failure");
         heartbeat();
         System.out.println("ConnectHttpTest OK");
     }

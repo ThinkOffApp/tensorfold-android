@@ -42,6 +42,8 @@ public final class OutlookCoreTest {
         // 4. HTML stripping & formatting
         String stripped = OutlookCore.stripHtml("<html><script>evil()</script><body><p>Hello &amp; welcome!</p></body></html>");
         check(stripped.contains("Hello & welcome!") && !stripped.contains("evil()"), "strips html & scripts");
+        String letters = OutlookCore.stripHtml("<p>3. M&auml;rz,&nbsp;G&uuml;ltig &#8364; &quot;ok&quot; it&#39;s &lt;b&gt;</p>");
+        check("3. M\u00e4rz, G\u00fcltig \u20ac \"ok\" it's <b>".equals(letters.trim()), "letters and signs by name: " + letters);
 
         OutlookCore.Summary s = new OutlookCore.Summary("AAMk1", "Alice <a@b.com>", "Q4 Plan", "2026-12-19 14:30", "Looks good");
         String searchText = OutlookCore.formatSearch("Q4", Collections.singletonList(s));
@@ -49,7 +51,22 @@ public final class OutlookCoreTest {
 
         OutlookCore.CalendarEvent ev = new OutlookCore.CalendarEvent("Design Review", "2026-12-20 10:00", "2026-12-20 11:00", "Room 4B", "Carol", false);
         String calText = OutlookCore.formatCalendar(7, Arrays.asList(ev));
+        String days = OutlookCore.formatCalendar(7, Arrays.asList(
+                new OutlookCore.CalendarEvent("Holiday", "2026-12-22 00:00", "2027-01-02 00:00", "", "", true),
+                new OutlookCore.CalendarEvent("Birthday", "2026-12-26 00:00", "2026-12-27 00:00", "", "", true),
+                new OutlookCore.CalendarEvent("No end", "2026-12-28 00:00", "", "", "", true)));
+        check(days.contains("2026-12-22 to 2027-01-01 (all day) | Holiday") && days.contains(". 2026-12-26 (all day) | Birthday")
+                && days.contains(". 2026-12-28 (all day) | No end"), "all-day events name their last day: " + days);
         check(calText.contains("Design Review") && calText.contains("Room 4B"), "formats calendar");
+
+        // 5. Microsoft's UTC times in the phone's time zone, summer and winter
+        java.util.TimeZone berlin = java.util.TimeZone.getTimeZone("Europe/Berlin"), helsinki = java.util.TimeZone.getTimeZone("Europe/Helsinki");
+        check("2026-12-25 10:00".equals(OutlookCore.localTime("2026-12-25T09:00:00.0000000", berlin)), "Berlin winter");
+        check("2026-07-01 10:00".equals(OutlookCore.localTime("2026-07-01T08:00:00.0000000", berlin)), "Berlin summer");
+        check("2026-12-25 10:00".equals(OutlookCore.localTime("2026-12-25T08:00:00Z", helsinki)), "Helsinki mail");
+        check("2026-12-26 01:30".equals(OutlookCore.localTime("2026-12-25T23:30:00Z", helsinki)), "over midnight");
+        check("".equals(OutlookCore.localTime("", berlin)) && "2026-12-25 09:00".equals(OutlookCore.localTime("2026-12-25T09:00", berlin)), "short times as they are");
+        check(!calText.contains("UTC;") && calText.contains(java.util.TimeZone.getDefault().getID()), "the list names the phone's time zone: " + calText);
 
         System.out.println("OutlookCoreTest: " + checks + " checks passed");
     }

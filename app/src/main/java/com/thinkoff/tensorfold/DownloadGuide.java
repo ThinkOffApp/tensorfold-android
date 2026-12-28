@@ -13,10 +13,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * How to use the app, on the download card while the model downloads: six short steps, one at a time (a tester,
+ * How to use the app, on the download card while the model downloads: seven short steps, one at a time (a tester,
  * 22 Dec 2026, in place of the game, which is now a link on the last step). The first step says what leaves the phone
  * and must stay true: no analytics or account in the app; it goes online for the models and the model list, and for
- * what the person asks for or turns on (web search, stock prices, the bridges). "Get updates" opens the sign-up form on
+ * what the person asks for or turns on (web search, stock prices, the bridges). The built-in web search is the one thing
+ * that goes through our own server, so the builds that have it say so. "Get updates" opens the sign-up form on
  * localfrontier.app in the browser; the app itself never asks for an address.
  */
 final class DownloadGuide {
@@ -24,7 +25,8 @@ final class DownloadGuide {
 
     static final String[][] STEPS = {
             {"Your chats stay on this phone",
-                    "Nothing you type or say is sent to us. No account, no ads, no tracking. The app goes online to download "
+                    (BuiltInSearch.EDITION ? "Nothing you type or say is sent to us, except search words if you turn on the built-in web search. "
+                            : "Nothing you type or say is sent to us. ") + "No account, no ads, no tracking. The app goes online to download "
                             + "models and check the model list, and for things you ask for or turn on, like web search."},
             {"Type or talk",
                     "When the model is ready, type a question, or tap Mic and speak. It answers when you stop talking."},
@@ -33,15 +35,19 @@ final class DownloadGuide {
             {"Pick your model",
                     "Tap the model's name at the top. Small models download sooner. Bigger ones know more."},
             {"Check what matters",
-                    "It works without internet, and it sometimes gets facts wrong. You can add web search in Settings, "
-                            + "with your own key."},
+                    "It works without internet, and it sometimes gets facts wrong. "},   // and WEB_STEP's last sentence, below
+            {"Set it up while you wait",
+                    "In Settings you can choose your voice language and the Canvas avatar, add web search or connect Slack. "
+                            + "The download goes on."},
             {"Hear about new versions",
                     "Leave your email on localfrontier.app. It opens in your browser, the app never asks for it."},
     };
 
+    static final int SETTINGS_STEP = STEPS.length - 2, WEB_STEP = STEPS.length - 3;
+
     private DownloadGuide() {}
 
-    static View build(Activity a, int accent, int muted, Runnable playGame) {
+    static View build(Activity a, int accent, int muted, Runnable playGame, Runnable openSettings) {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
@@ -87,6 +93,22 @@ final class DownloadGuide {
         last.addView(game);
         box.addView(last);
 
+        // Only on the step about settings. Gmail is not named there: Google lets in only accounts approved one by one
+        // until it has verified the app (a tester got "Access blocked", 23 Dec 2026).
+        TextView settings = text(a, 14f, Color.WHITE, true);
+        settings.setText("Open Settings");
+        settings.setGravity(Gravity.CENTER);
+        settings.setMinHeight(dp(a, 44));
+        settings.setPadding(dp(a, 20), 0, dp(a, 20), 0);
+        GradientDrawable settingsPill = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFFFF3FB4, 0xFF9B5CFF});
+        settingsPill.setCornerRadius(dp(a, 22));
+        settings.setBackground(settingsPill);
+        settings.setOnClickListener(v -> openSettings.run());
+        LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        settingsLp.topMargin = dp(a, 10);
+        box.addView(settings, settingsLp);
+
         LinearLayout nav = new LinearLayout(a);
         TextView back = button(a, "Back", muted);
         nav.addView(back);
@@ -100,8 +122,11 @@ final class DownloadGuide {
             boolean end = at[0] == STEPS.length - 1;
             count.setText("How to use the app · " + (at[0] + 1) + " of " + STEPS.length);
             title.setText(STEPS[at[0]][0]);
-            body.setText(STEPS[at[0]][1]);
-            body.setMinLines(end ? 2 : 4);
+            // Asked when it is shown: Google Play may give its answer while the model downloads.
+            body.setText(STEPS[at[0]][1] + (at[0] == WEB_STEP ? BuiltInSearchCore.guide(BuiltInSearch.offered(a)) : ""));
+            boolean setUp = at[0] == SETTINGS_STEP;
+            body.setMinLines(end || setUp ? 2 : 4);
+            settings.setVisibility(setUp ? View.VISIBLE : View.GONE);
             last.setVisibility(end ? View.VISIBLE : View.GONE);
             back.setVisibility(at[0] == 0 ? View.INVISIBLE : View.VISIBLE);
             next.setText(end ? "Start over" : "Next");

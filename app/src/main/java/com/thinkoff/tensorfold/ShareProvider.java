@@ -61,7 +61,7 @@ public final class ShareProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return "text/html";
+        return uri.getPath() != null && uri.getPath().endsWith(".jpg") ? "image/jpeg" : "text/html";
     }
 
     @Override

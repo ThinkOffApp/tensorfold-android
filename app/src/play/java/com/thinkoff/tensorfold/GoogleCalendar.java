@@ -25,7 +25,7 @@ final class GoogleCalendar {
         GoogleAccess.connect(a, CalendarCore.SCOPE, CalendarCore.TITLE, CalendarApi::email, done);
     }
 
-    static String token(Context c, boolean fresh) {
+    static String token(Context c, boolean fresh) throws GoogleHttp.Failure {
         return GoogleAccess.token(c, CalendarCore.SCOPE, fresh);
     }
 

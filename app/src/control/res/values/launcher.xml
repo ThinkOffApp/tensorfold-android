@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Yellow, so the control edition can be told from the Google Play app at a glance. -->
+    <color name="launcher_background">#FFDF34</color>
+</resources>

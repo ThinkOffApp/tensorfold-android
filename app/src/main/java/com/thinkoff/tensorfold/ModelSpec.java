@@ -155,6 +155,7 @@ final class ModelSpec {
     void deleteFiles(Context c) {
         File d = dir(c);
         if (d != null) deleteInside(d);
+        EngineSetup.deletePack(c, this);
     }
 
     private static void deleteInside(File dir) {

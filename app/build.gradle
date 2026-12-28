@@ -11,14 +11,42 @@ android {
     def slackId = (project.findProperty('SLACK_CLIENT_ID') ?: System.getenv('SLACK_CLIENT_ID') ?: '').trim()
     if (slackId && !(slackId ==~ /[0-9]+\.[0-9]+/)) throw new GradleException('Invalid Slack client ID')
 
+    // A Play release without the Slack id would sell a Slack that cannot connect.
+    if (!slackId && gradle.startParameter.taskNames.any { it.toLowerCase().contains('playrelease') })
+        throw new GradleException('A Play release needs SLACK_CLIENT_ID')
+
+    // A Play release says which one it is: -PTF_BRIDGES_FREE=1 for the test tracks, where the bridges stay open for the
+    // testers, or -PTF_BRIDGES_FREE=0 for production (one free day, then Premium). The wrong one locks the testers out
+    // or gives Premium away, and the bundle does not show it. The task list is looked at, so ./gradlew build and short
+    // task names are caught too.
+    def bridgesFree = project.findProperty('TF_BRIDGES_FREE')
+    if (bridgesFree != null && !(bridgesFree in ['0', '1'])) throw new GradleException('TF_BRIDGES_FREE is 1 or 0')
+    gradle.taskGraph.whenReady { graph ->
+        if (bridgesFree == null && graph.allTasks.any { it.project == project && it.name.contains('PlayRelease') })
+            throw new GradleException('A Play release needs -PTF_BRIDGES_FREE=1 (test tracks: the bridges stay open) '
+                    + 'or -PTF_BRIDGES_FREE=0 (production: one free day, then Premium)')
+    }
+
+    // Built-in web search against a server on this computer, with made-up proofs: debug builds only, and only a local
+    // address (-PTF_SEARCH_BASE=http://10.0.2.2:PORT is this computer seen from the emulator). A debug build
+    // without it has no built-in search and never asks the live server.
+    def searchBase = (project.findProperty('TF_SEARCH_BASE') ?: '').trim()
+    if (searchBase && !(searchBase ==~ /http:\/\/(10\.0\.2\.2|127\.0\.0\.1|localhost)(:[0-9]+)?/))
+        throw new GradleException('TF_SEARCH_BASE must be a local address, for example http://10.0.2.2:8787')
+
     defaultConfig {
         // Each install channel has its own id: see productFlavors below.
         applicationId 'com.thinkoff.tensorfold'
         minSdk 28
         buildConfigField 'String', 'SLACK_CLIENT_ID', '"' + slackId + '"'
+        // Bridges open without the free day and Premium: test builds only (-PTF_BRIDGES_FREE=1), never a public one.
+        buildConfigField 'boolean', 'BRIDGES_FREE', (bridgesFree == '1').toString()
+        // A debug build that locks as a public one does (-PTF_PREMIUM_REAL=1), to see the free day end.
+        buildConfigField 'boolean', 'PREMIUM_REAL', (project.findProperty('TF_PREMIUM_REAL') == '1').toString()
         targetSdk 36
-        versionCode 20
-        versionName '0.7.3'
+        versionCode 81
+        // The mark shows in Settings and in Play Console: such a build must never be promoted to production.
+        versionName '0.8' + (bridgesFree == '1' ? '-test' : '')
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -37,7 +65,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField 'String', 'SEARCH_BASE', '"' + searchBase + '"'
+        }
         release {
+            // Always empty, whatever was given on the command line.
+            buildConfigField 'String', 'SEARCH_BASE', '""'
             minifyEnabled false
             if (signingConfigs.release.storeFile != null) {
                 signingConfig signingConfigs.release
@@ -49,23 +82,32 @@ android {
     //   github: the GitHub release APK (./gradlew assembleGithubDebug). Updates by downloading the next release APK
     //           named in the model list and handing it to the system installer: REQUEST_INSTALL_PACKAGES, only in
     //           src/github.
-    //   play:   Google Play (./gradlew bundlePlayRelease, upload key as before). Updates through Play In-App Updates;
-    //           Play does not allow REQUEST_INSTALL_PACKAGES, so this build never has it.
+    //   play:   Google Play, with the upload key as before. Updates through Play In-App Updates; Play does not allow
+    //           REQUEST_INSTALL_PACKAGES, so this build never has it. Two bundles for one release:
+    //             ./gradlew bundlePlayRelease -PTF_BRIDGES_FREE=1    internal and closed testing, named "0.8-test"
+    //             ./gradlew bundlePlayRelease -PTF_BRIDGES_FREE=0    production
+    //           Never promote the test bundle to production. Each needs its own versionCode: Play takes a number once.
     // The Play id used to come from -PTF_APP_ID=app.localfrontier.android; the play flavor sets it now.
+    //   control: the GitHub build plus "Control my phone" (./gradlew assembleControlDebug): an accessibility service
+    //           that lets the model read the screen and act in other apps. Everything for it is in src/control; the
+    //           github and play builds get the stub in src/nocontrol and never declare the service (Play may refuse
+    //           an app with BIND_ACCESSIBILITY_SERVICE). Same package and key as github, so it installs over the GitHub
+    //           build and keeps the downloaded model. No self-update yet (its ChannelUpdates offers nothing).
     flavorDimensions = ['channel']
     productFlavors {
         github {
             dimension 'channel'
+            buildConfigField 'boolean', 'PENDANT_REMOTE', 'true'
             applicationId 'com.thinkoff.tensorfold'
         }
         play {
             dimension 'channel'
+            buildConfigField 'boolean', 'PENDANT_REMOTE', 'false'
             applicationId 'app.localfrontier.android'
         }
-        // The GitHub app plus "Control my phone" (preview): an accessibility service that reads the screen and acts in
-        // other apps when the user asks. All of it is in src/control; the other two get the stub in src/nocontrol.
         control {
             dimension 'channel'
+            buildConfigField 'boolean', 'PENDANT_REMOTE', 'true'
             applicationId 'com.thinkoff.tensorfold'
         }
     }
@@ -85,6 +127,8 @@ android {
 dependencies {
     implementation "androidx.core:core:1.16.0"
     implementation "androidx.window:window-java:1.5.1"
+    // Reads QR codes (QrCodec), Apache License 2.0: plain Java, no Google services.
+    implementation 'com.google.zxing:core:3.5.3'
     // Google Play In-App Updates: the play build only. The GitHub build carries no Google libraries.
     playImplementation 'com.google.android.play:app-update:2.1.0'
     // Gmail (read-only) sign-in through Google Play services: the play build only.

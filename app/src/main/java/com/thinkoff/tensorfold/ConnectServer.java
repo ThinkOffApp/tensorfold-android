@@ -8,6 +8,7 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -24,8 +25,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * TensorFold Connect's API: OpenAI-compatible, on 127.0.0.1 only (other apps on this phone, never the network).
  * GET /v1/models and POST /v1/chat/completions (streamed or not). Each request carries the key LocalFrontier gave
- * that app on Allow (ConnectAccessActivity). One generation at a time, shared with the chat: while the model is
- * answering, a request gets 503 "busy".
+ * that app on Allow (ConnectAccessActivity). One generation at a time, shared with the chat, which goes first: up to
+ * EngineRuns.MAX_QUEUE requests wait in line, one more gets 503.
  */
 final class ConnectServer {
     static final int PORT = 8765;
@@ -70,9 +71,9 @@ final class ConnectServer {
 
     private ConnectServer(Context c) { app = c.getApplicationContext(); }
 
-    // One generation plus capacity for health checks and short requests. Never queue open sockets.
+    // Headroom for 1 active run + 8 queued Connect calls + health checks and idle sockets.
     private static final ThreadPoolExecutor CALLS = new ThreadPoolExecutor(
-            0, 8, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> new Thread(r, "tf-connect-call"));
+            0, 24, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> new Thread(r, "tf-connect-call"));
 
     synchronized boolean running() { return socket != null && !socket.isClosed(); }
 
@@ -140,7 +141,7 @@ final class ConnectServer {
                 return;
             }
             c.setSoTimeout(0);
-            handle(req, out, remote ? c.getInetAddress().getHostAddress() : null);
+            handle(req, c, out, remote ? c.getInetAddress().getHostAddress() : null);
             out.flush();
         } catch (IOException | RuntimeException e) {   // one bad call never closes the app
             Log.w(TAG, "call: " + e);
@@ -148,7 +149,7 @@ final class ConnectServer {
     }
 
     /** remoteHost: the calling device's address when the call came over the network (Server mode), else null. */
-    private void handle(ConnectHttp.Request req, OutputStream out, String remoteHost) throws IOException {
+    private void handle(ConnectHttp.Request req, Socket client, OutputStream out, String remoteHost) throws IOException {
         if (req.path.equals("/") || req.path.equals("/health")) {
             out.write(ConnectHttp.response(200, "{\"status\":\"ok\",\"service\":\"TensorFold Connect\"}"));
             return;
@@ -162,29 +163,59 @@ final class ConnectServer {
         }
         if (pkg == null) {
             out.write(ConnectHttp.error(401, "authentication_error", remoteHost != null
-                    ? "Send the key from LocalFrontier > Settings > Server mode as Authorization: Bearer <key>."
+                    ? "Send the key from LocalFrontier > Settings > Hardware > Computers and other phones as Authorization: Bearer <key>."
                     : "Ask LocalFrontier for access first (action app.localfrontier.connect.REQUEST_ACCESS) and send the key as Authorization: Bearer <key>."));
             return;
         }
         long created = System.currentTimeMillis() / 1000;
         if (req.path.equals("/v1/models")) {
             if (!req.method.equals("GET")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
+            // Without functions a prompt is cut to less than the context leaves: Qwen4 reads a digit as a whole token, and the
+            // engine refuses what is over its limit. promptBudget is the same for every reply Connect allows.
+            int maxCtx = EngineSetup.MAX_CTX, maxPrompt = EngineSetup.promptBudget(MAX_REPLY_TOKENS);
             out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + modelId(app)
-                    + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\"}]}"));
+                    + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\""
+                    + ",\"context_length\":" + maxCtx + ",\"max_model_len\":" + maxCtx
+                    + ",\"capabilities\":{\"text_generation\":true,\"tools\":true,\"limits\":{\"context_window\":" + maxCtx
+                    + ",\"max_prompt_tokens\":" + maxPrompt
+                    + "}}}]}"));
             return;
         }
         if (req.path.equals("/v1/chat/completions")) {
             if (!req.method.equals("POST")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
-            chat(req, out, pkg, created);
+            chat(req, client, out, pkg, remoteHost, created);
             return;
         }
         out.write(ConnectHttp.error(404, "invalid_request_error", "Not found. TensorFold Connect has GET /v1/models and POST /v1/chat/completions."));
     }
 
-    private void chat(ConnectHttp.Request req, OutputStream out, String pkg, long created) throws IOException {
+    /** Why nothing can be answered for this caller now, or null. Asked again when its turn comes: it may have waited long. */
+    private static final class Refusal {
+        final int status;
+        final String type, message;
+        Refusal(int status, String type, String message) { this.status = status; this.type = type; this.message = message; }
+    }
+
+    private Refusal refusal(String bearer, String remoteHost) {
+        boolean known = ServerMode.on(app) && ServerMode.keyMatches(app, bearer)
+                || remoteHost == null && ConnectGrants.packageFor(app, bearer) != null;
+        if (!known) return new Refusal(401, "authentication_error", "Server mode was turned off or the key changed while waiting.");
+        String model = EngineSetup.modelPath(app);
+        if (!EngineBridge.ready() || model == null || !new java.io.File(model).isDirectory())
+            return new Refusal(503, "server_error", "The model is not installed in LocalFrontier yet.");
+        if (ServerMode.tooHot(app))
+            return new Refusal(503, "server_error", "The phone is too hot. Try again when it has cooled down.");
+        // With Server mode on, the chat screen checks the GPU by itself when it opens (maybeAutoGpuSelfCheck).
+        if (!EngineSetup.gpuChecked(app)) return new Refusal(503, "server_error", ServerMode.on(app)
+                ? "Open LocalFrontier once and wait for its GPU check to finish. If this message stays, ask one question there."
+                : "Open LocalFrontier and ask one question first, so it can check this phone's GPU.");
+        return null;
+    }
+
+    private void chat(ConnectHttp.Request req, Socket client, OutputStream out, String pkg, String remoteHost, long created) throws IOException {
         JSONArray messages = new JSONArray();
         JSONArray sent;
-        int maxTokens;
+        int maxTokens, budget;
         boolean stream;
         ConnectTools tools;
         try {
@@ -222,132 +253,226 @@ final class ConnectServer {
             String last = messages.length() == 0 ? "" : messages.getJSONObject(messages.length() - 1).getString("role");
             if (!pending.isEmpty()) throw new IllegalArgumentException("Missing tool results.");
             if (!"user".equals(last) && !"tool".equals(last))
-                throw new IllegalArgumentException("Expected a user message or a tool result.");
-            int asked = body.has("max_completion_tokens") ? body.getInt("max_completion_tokens") : body.optInt("max_tokens", DEFAULT_REPLY_TOKENS);
-            maxTokens = Math.max(1, Math.min(asked, MAX_REPLY_TOKENS));
+                throw new IllegalArgumentException("The last message must be from the user or a tool result.");
+            maxTokens = ConnectHttp.replyTokens(body, DEFAULT_REPLY_TOKENS, MAX_REPLY_TOKENS);
             stream = body.optBoolean("stream", false);
             // The short-chat cap would discard much of the room needed for function schemas.
             // For tool requests reserve the requested reply and the usual 64 template tokens.
-            int budget = tools.enabled() ? EngineSetup.MAX_CTX - maxTokens - 64 : EngineSetup.promptBudget(maxTokens);
+            budget = tools.enabled() ? EngineSetup.MAX_CTX - maxTokens - 64 : EngineSetup.promptBudget(maxTokens);
             sent = tools.prepare(messages, budget);
         } catch (Exception e) {
             out.write(ConnectHttp.error(400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage()));
             return;
         }
-        String model = EngineSetup.modelPath(app);
-        if (!EngineBridge.ready() || model == null || !new java.io.File(model).isDirectory()) {
-            out.write(ConnectHttp.error(503, "server_error", "The model is not installed in LocalFrontier yet."));
-            return;
-        }
-        if (ServerMode.tooHot(app)) {
-            out.write(ConnectHttp.error(503, "server_error", "The phone is too hot. Try again when it has cooled down."));
-            return;
-        }
-        if (!EngineSetup.gpuChecked(app)) {
-            // With Server mode on, the chat screen checks the GPU by itself when it opens (maybeAutoGpuSelfCheck).
-            out.write(ConnectHttp.error(503, "server_error", ServerMode.on(app)
-                    ? "Open LocalFrontier once and wait for its GPU check to finish. If this message stays, ask one question there."
-                    : "Open LocalFrontier and ask one question first, so it can check this phone's GPU."));
+        Refusal now = refusal(req.bearer(), remoteHost);
+        if (now != null) {
+            out.write(ConnectHttp.error(now.status, now.type, now.message));
             return;
         }
         String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
-        StringBuilder text = new StringBuilder();
-        int[] pieces = {0};
-        long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
+        final EngineRuns.Run run = new EngineRuns.Run();
         Runnable disconnect = () -> {
             gone.set(true);
-            EngineBridge.stop();
+            EngineBridge.cancel(run);   // this answer only: a chat message may be waiting for the engine
         };
-        ConnectHttp.Heartbeat heartbeat = stream && tools.enabled() ? new ConnectHttp.Heartbeat(events, disconnect) : null;
         Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
-        final int replyTokens = maxTokens;
-        boolean ran = false;
-        String failed = null;
+        Thread watch = whenGone(client, disconnect);
+        final byte[] waitingComment = ": waiting\n\n".getBytes(StandardCharsets.UTF_8);
+        final long[] lastCommentNs = {0};
+        final boolean[] waited = {false};
+        EngineRuns.WaitPoll waitPoll = () -> {
+            waited[0] = true;
+            if (hungUp(watch, gone)) return false;
+            long t = System.nanoTime();
+            if (stream && (lastCommentNs[0] == 0 || t - lastCommentNs[0] >= 1_000_000_000L)) {
+                lastCommentNs[0] = t;
+                try {
+                    events.comment(waitingComment);
+                } catch (IOException e) {
+                    gone.set(true);
+                    return false;
+                }
+            }
+            return true;
+        };
+        final Refusal[] refused = {null};
+        final String[] answering = {modelId(app)};
+        ConnectAnswer answer = null;
+        boolean[] asked = {false}, roleSent = {false};
+        EngineRuns.Place place = new EngineRuns.Place();
         try {
-            ran = EngineBridge.tryGenerate(model, sent.toString(),
-                () -> {
-                    EngineSetup.apply(app, EngineSetup.fastModeOn(app), replyTokens);
-                    if (heartbeat != null) heartbeat.start();
-                }, delta -> {
-                    if (gone.get()) return;
-                    // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
-                    // only the part after what was already sent is new.
-                    String full = new String(delta, StandardCharsets.UTF_8);
-                    String piece = full.startsWith(text.toString()) ? full.substring(text.length()) : "";
-                    text.setLength(0);
-                    text.append(full);
-                    if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
-                    // A partial function block is not safe to dispatch or display. Hold tool-enabled
-                    // replies until we know whether to emit content or a structured tool call.
-                    if (stream && !tools.enabled() && !piece.isEmpty()) {
-                        try {
-                            events.start();
-                            out.write(ConnectHttp.event(chunk(id, created, piece, null)));
-                            out.flush();
-                        } catch (IOException e) {
-                            disconnect.run();
-                        }
-                    }
-                }, heartbeat == null ? null : heartbeat::finish);
-        } catch (RuntimeException e) {
+            // Select mode writes twice. The app's own chat may go in between, but no other caller.
+            answer = ConnectAnswer.of(tools, messages, sent, budget, maxTokens, stream, (prompt, limit) -> {
+                boolean again = asked[0];
+                asked[0] = true;
+                StringBuilder text = new StringBuilder();
+                int[] pieces = {0}, read = {-1};
+                long[] firstPieceNs = {0};
+                AtomicBoolean earlyStopped = new AtomicBoolean(false);
+                // One for each run: it may stop the engine only while this request has it.
+                ConnectHttp.Heartbeat heartbeat = stream && tools.enabled() ? new ConnectHttp.Heartbeat(events, disconnect) : null;
+                boolean ran;
+                try {
+                    ran = EngineBridge.generateQueued(place, tools.select && !again, run, prompt.toString(),
+                        () -> {
+                            // Nothing is generated for a caller that left in the last moment of its wait, or while the
+                            // model chose the function.
+                            if ((waited[0] || again) && !waitPoll.alive()) return null;
+                            refused[0] = refusal(req.bearer(), remoteHost);
+                            if (refused[0] != null) return null;
+                            answering[0] = modelId(app);
+                            EngineSetup.apply(app, EngineSetup.fastModeOn(app), limit);
+                            if (heartbeat != null) heartbeat.start();
+                            return EngineSetup.modelPath(app);
+                        }, delta -> {
+                            if (gone.get() || earlyStopped.get()) return;
+                            // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
+                            // only the part after what was already sent is new.
+                            // A half-written emoji at the end waits for its other bytes: sent now, the caller would keep the broken character.
+                            String full = SpeechText.streamed(delta);
+                            // A token that is not in the text, such as Qwen4's own </tool_call>.
+                            boolean hidden = delta.length == read[0];
+                            read[0] = delta.length;
+                            String piece = full.startsWith(text.toString()) ? full.substring(text.length()) : "";
+                            text.setLength(0);
+                            text.append(full);
+                            if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
+                            if (tools.enabled() && tools.shouldStopEarly(full, hidden)) {
+                                earlyStopped.set(true);
+                                EngineBridge.cancel(run);   // never in select mode, which may write once more
+                                return;
+                            }
+                            // A half-written function call is not safe to run or show: with tools the reply waits until it is whole.
+                            if (stream && !tools.enabled() && !piece.isEmpty()) {
+                                try {
+                                    events.start();
+                                    boolean includeRole = !roleSent[0];
+                                    roleSent[0] = true;
+                                    out.write(ConnectHttp.event(chunk(id, created, piece, null, includeRole)));
+                                    out.flush();
+                                } catch (IOException e) {
+                                    disconnect.run();   // the caller closed the connection: stop answering
+                                    return;
+                                }
+                            }
+                        }, heartbeat == null ? null : heartbeat::finish, waitPoll);
+                } finally {
+                    if (heartbeat != null) awaitWriter(heartbeat);
+                }
+                if (!ran) return null;
+                // A chosen name is a word or two, too short to measure.
+                if (pieces[0] > 1 && (again || !tools.select))
+                    lastTokensPerSecond = (pieces[0] - 1) / ((System.nanoTime() - firstPieceNs[0]) / 1e9);
+                return new ConnectAnswer.Reply(text.toString(), pieces[0], !earlyStopped.get() && run.cut(), earlyStopped.get());
+            });
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        } catch (Exception e) {   // also a JSONException, which is checked on Android only
             // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
             Log.w(TAG, "engine: " + e.getMessage());
-            failed = "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
+        } finally {
+            EngineBridge.leave(place);
         }
-        if (heartbeat != null) heartbeat.awaitWriter();
         if (gone.get()) return;
-        if (!ran) {
-            String message = failed != null ? failed : "The model is answering another question. Try again in a moment.";
+        if (refused[0] != null) {
+            if (stream) events.fail(refused[0].status, refused[0].type, refused[0].message);
+            else out.write(ConnectHttp.error(refused[0].status, refused[0].type, refused[0].message));
+            return;
+        }
+        if (answer == null || answer.status == 503) {
+            String message = answer != null ? answer.error
+                    : "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
             if (stream) events.fail(message);
             else out.write(ConnectHttp.error(503, "server_error", message));
             return;
         }
-        if (pieces[0] > 1) lastTokensPerSecond = (pieces[0] - 1) / ((System.nanoTime() - firstPieceNs[0]) / 1e9);
         served++;
         Runnable r = onServed;
         if (r != null) r.run();
-        String finish = pieces[0] >= maxTokens ? "length" : "stop";
-        String reply = text.toString();
-        JSONObject call = tools.enabled() && finish.equals("stop") ? tools.parse(reply, stream) : null;
-        if (call != null) finish = "tool_calls";
-        // A length stop is recoverable even for required calls. Never dispatch a partial
-        // block or expose it as text in either the JSON response or the buffered SSE delta.
-        if (tools.enabled() && finish.equals("length")) {
-            reply = ConnectTools.truncatedContent(reply);
-        } else if (call == null && tools.enabled() && (tools.required || ConnectTools.hasMarkup(reply))) {
-            String message = "The model did not produce a valid single function call.";
+        if (answer.status != 200) {
             if (stream) {
                 events.start();
-                events.fail(message);
+                events.fail(answer.error);
             } else {
-                out.write(ConnectHttp.error(500, "server_error", message));
+                out.write(ConnectHttp.error(answer.status, "server_error", answer.error));
             }
             return;
         }
+        JSONObject call = answer.call;
+        String reply = answer.content, finish = answer.finish;
+        // Not an OpenAI field: select mode's word that no function fits.
+        String skipped = answer.skipped ? "\"tool_selection\":\"" + ConnectTools.SKIP + "\"," : "";
         if (stream) {
             events.start();
             if (call != null) {
+                // call already carries "role":"assistant"; emit it once.
                 out.write(ConnectHttp.event(event(id, created, call.toString(), null)));
             } else if (tools.enabled()) {
-                out.write(ConnectHttp.event(chunk(id, created, reply, null)));
+                boolean includeRole = !roleSent[0];
+                roleSent[0] = true;
+                out.write(ConnectHttp.event(chunk(id, created, reply, null, includeRole)));
             }
-            out.write(ConnectHttp.event(chunk(id, created, null, finish)));
+            String end = chunk(id, created, null, finish, false);
+            out.write(ConnectHttp.event("{" + skipped + end.substring(1)));
             out.write(ConnectHttp.DONE);
         } else {
             String message = call != null ? call.toString()
                     : "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(reply) + "}";
-            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
+            String json = "{" + skipped + "\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + answering[0]
                     + "\",\"choices\":[{\"index\":0,\"message\":" + message + ",\"finish_reason\":\"" + finish
-                    + "\"}],\"usage\":{\"completion_tokens\":" + pieces[0] + "}}";
+                    + "\"}],\"usage\":{\"completion_tokens\":" + answer.tokens + "}}";
             out.write(ConnectHttp.response(200, json));
         }
-        Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
+        Log.i(TAG, "answered " + pkg + ", " + answer.tokens + " pieces, " + finish);
     }
 
-    private String chunk(String id, long created, String delta, String finish) {
-        return event(id, created, delta == null ? "{}" : "{\"content\":" + ConnectHttp.quote(delta) + "}", finish);
+    /**
+     * Runs once the caller has closed the connection. A caller that wants the whole answer at once is written to only
+     * at the end: without this the phone wrote the rest for nobody, and the chat waited for it (142 s, 24 Dec 2026).
+     * The thread ends with the connection, which serve() closes after every call.
+     */
+    private static Thread whenGone(Socket client, Runnable stop) {
+        Thread t = new Thread(() -> {
+            byte[] rest = new byte[256];
+            try {
+                java.io.InputStream in = client.getInputStream();
+                while (in.read(rest) >= 0) { }
+            } catch (IOException ignored) {
+            }
+            stop.run();
+        }, "connect-gone");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    /** A connection closed a moment ago has woken the watching thread already: it gets the time to say so. */
+    private static boolean hungUp(Thread watch, AtomicBoolean gone) {
+        try {
+            if (!gone.get()) watch.join(5);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return gone.get();
+    }
+
+    /** Until the last waiting line is written, so that nothing else is written into the middle of it. */
+    private static void awaitWriter(ConnectHttp.Heartbeat heartbeat) {
+        try {
+            heartbeat.awaitWriter();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private String chunk(String id, long created, String delta, String finish, boolean includeRole) {
+        if (delta == null) return event(id, created, "{}", finish);
+        String body = includeRole
+                ? "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(delta) + "}"
+                : "{\"content\":" + ConnectHttp.quote(delta) + "}";
+        return event(id, created, body, finish);
     }
 
     private String event(String id, long created, String delta, String finish) {

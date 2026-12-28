@@ -40,8 +40,11 @@ final class ScreenDump {
     final boolean cut;
     /** The app on screen. */
     final String pkg;
+    /** The whole tree, also what has no words and so no id. */
+    final ScreenNode root;
 
-    private ScreenDump(String pkg, String text, List<ScreenNode> ids, String title, String allText, boolean cut) {
+    private ScreenDump(ScreenNode root, String pkg, String text, List<ScreenNode> ids, String title, String allText, boolean cut) {
+        this.root = root;
         this.pkg = pkg == null ? "" : pkg;
         this.text = text;
         this.ids = ids;
@@ -87,7 +90,7 @@ final class ScreenDump {
         if (root != null) b.walk(root, false);
         if (b.cut) b.out.append('\n').append(MORE);
         if (b.ids.isEmpty() && b.lines == 0) b.out.append("\n(nothing readable on this screen)");
-        return new ScreenDump(pkg, b.out.toString(), b.ids, b.title, b.all.toString(), b.cut);
+        return new ScreenDump(root, pkg, b.out.toString(), b.ids, b.title, b.all.toString(), b.cut);
     }
 
     /** Estimated tokens: a third per character, a whole one per digit (see MAX_TOKENS). */

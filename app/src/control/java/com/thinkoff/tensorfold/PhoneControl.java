@@ -38,6 +38,22 @@ final class PhoneControl {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ON, false);
     }
 
+    private static final String ANDROID_ON = "android_switch_seen_on";
+
+    /** Android's switch just came on: that is the yes, a second switch in the app is not asked for (a tester, Fold8, 27 Dec
+     *  2026: Android's was on, ours off, and nothing happened). Switched off here later, it stays off. */
+    static void androidSwitchOn(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (p.getBoolean(ANDROID_ON, false)) return;
+        p.edit().putBoolean(ANDROID_ON, true).putBoolean(ON, true).apply();
+        android.util.Log.i("LF-CTL", "Android's switch came on, phone control is on");
+    }
+
+    /** Android's switch was turned off: the next time it comes on counts again. */
+    static void androidSwitchOff(Context c) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ANDROID_ON, false).apply();
+    }
+
     static void setEnabled(Context c, boolean on) {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ON, on).apply();
         if (!on) stop();
@@ -146,13 +162,15 @@ final class PhoneControl {
         loop.stop();
         PhoneControlService s = PhoneControlService.live;
         if (s != null) {
-            s.answerConfirm(false);
+            s.refuseConfirm();
             s.hideStatus();
         }
     }
 
     /** The overlay's Stop, pressed while another app is in front: the model's reply in progress stops too. */
     static void stopFromOverlay() {
+        PhoneControlService live = PhoneControlService.live;
+        if (live != null && live.voice != null) live.voice.forgetWaiting();
         stop();
         EngineBridge.stop();
     }
@@ -197,7 +215,7 @@ final class PhoneControl {
                 if (hit > 0) call.args.put("id", String.valueOf(hit));
             }
         }
-        // Names and lengths only: typed text and the model's odd output can hold private words (review).
+        // Names and lengths only: typed text and the model's odd output can hold private words (a review).
         android.util.Log.i("LF-CTL", "model step " + call.name + " " + redacted(call.args) + (raw == null ? "" : " unread " + raw.length() + " chars"));
         PhonePlan p = PhonePlan.plan(call.name, call.args, last);
         if (p.kind == PhonePlan.Kind.REFUSE) {
@@ -241,7 +259,7 @@ final class PhoneControl {
         }
         if (failed == null && (p.action.equals("open_app") || p.action.equals("home"))) {
             // A cold start can take seconds, and a fixed pause read LocalFrontier or a blank splash instead
-            // (review, 18 Dec 2026): wait until the chat is off the screen, as runDirect does.
+            // (a review, 18 Dec 2026): wait until the chat is off the screen, as runDirect does.
             for (int i = 0; i < 25 && s.chatInFront() && !loop.stopped(); i++) PhoneControlService.sleep(100);
         }
         if (!p.action.equals("read_screen") && !p.action.equals("wait")) {
@@ -266,7 +284,7 @@ final class PhoneControl {
      *  then checks Stop, screen unchanged, and hit-node SensitiveAction before tapping. */
     private static String performVisualTap(Context c, PhoneControlService s, String target) {
         // The whole window, not the model's shortened list: a Send button past the cut must still be seen under the
-        // point (review, 18 Dec 2026). readAll is null while the chat or a local approval is up.
+        // point (a review, 18 Dec 2026). readAll is null while the chat or a local approval is up.
         ScreenDump before = s.readAll();
         if (before == null) return "the screen can't be read now";
         last = s.readScreen();
@@ -362,7 +380,7 @@ final class PhoneControl {
         PhoneControlService s = PhoneControlService.live;
         if (s != null && s.voice != null) s.voice.close();
         // "go back" into the chat: the command's own end can come a moment after this and start the floating mic again,
-        // which then holds the microphone so the chat's Mic does nothing (Fold8, 18 Dec 2026). Close it again.
+        // which then holds the microphone so the chat's Mic does nothing (a tester, Fold8, 18 Dec 2026). Close it again.
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             PhoneControlService t = PhoneControlService.live;
             if (t != null && t.voice != null && t.chatInFront()) t.voice.close();
@@ -374,11 +392,11 @@ final class PhoneControl {
         java.util.function.Function<String, Boolean> f = chat;
         asked = true;
         // Said over another app: the model hears where. "Make a story" in Instagram is an Instagram story, not one to
-        // write (Fold8, 18 Dec 2026). The app's name only, never what is on its screen.
+        // write (a tester, Fold8, 18 Dec 2026). The app's name only, never what is on its screen.
         PhoneControlService s = PhoneControlService.live;
         String pkg = s == null ? "" : s.front();
         // "draw a whale" said over Chrome is drawn on our Canvas, so the chat comes to the front to show it, and the
-        // line goes without the app's name (the reviewer's replay, 19 Dec 2026: "In Chrome: draw a whale" was no drawing).
+        // line goes without the app's name (a reviewer's replay, 19 Dec 2026: "In Chrome: draw a whale" was no drawing).
         boolean drawing = Sketch.subject(line) != null;
         // Over an app with its own pen (an Instagram story), "draw a cat" is drawn there with the draw step, not on our
         // Canvas (a tester's Instagram demo, 19 Dec 2026).
@@ -426,7 +444,7 @@ final class PhoneControl {
     static long settleMs(Context c, String partial) {
         if (!enabled(c) || !serviceOn()) return 0;
         // "open what" is "open WhatsApp" cut short: a line opening an app this phone does not have waits for the rest
-        // (Fold8, 18 Dec 2026: "open whatsapp now gives open what").
+        // (a tester, Fold8, 18 Dec 2026: "open whatsapp now gives open what").
         java.util.List<DirectCommand> steps = DirectCommand.parse(partial);
         PhoneControlService s = PhoneControlService.live;
         if (!steps.isEmpty() && steps.get(steps.size() - 1).action.equals("open_app") && s != null
@@ -467,6 +485,8 @@ final class PhoneControl {
         if (parsed.isEmpty() && !chatInFront && !line.trim().toLowerCase(java.util.Locale.ROOT).startsWith("type ")) {
             ScreenDump front = s.readAll();
             parsed = DirectCommand.heardAsTap(line, front);
+            // "tap search" came as "top surge", with "top search" further down in the guesses: the one that is on the screen counts.
+            for (String g : heardAlso) if (parsed.isEmpty() && g != null) parsed = DirectCommand.heardAsTap(g, front);
             if (parsed.isEmpty()) parsed = DirectCommand.makeOnScreen(line, front);
         }
         final java.util.List<DirectCommand> read = parsed;
@@ -494,7 +514,7 @@ final class PhoneControl {
             // The kinds of steps and the time only: never the words.
             StringBuilder kinds = new StringBuilder();
             for (DirectCommand d : steps) kinds.append(kinds.length() > 0 ? "," : "").append(d.action);
-            // The app in front by package name, for the reviewer's routing check; never what is on its screen.
+            // The app in front by package name, for a reviewer's routing check; never what is on its screen.
             android.util.Log.i("LF-CTL", "direct " + kinds + (second ? " (misheard)" : "") + (did == null ? " -> model" : "") + " in " + s.front() + ", "
                     + (android.os.SystemClock.elapsedRealtime() - began) + " ms");
             if (did == null) s.hideStatus();
@@ -511,6 +531,13 @@ final class PhoneControl {
         return d.action.equals("tap") && d.value.equalsIgnoreCase("shutter");
     }
 
+    /** A shutter without a name (DirectCommand.bareShutter), as find gives its matches. */
+    private static java.util.List<Integer> bareShutter(PhoneControlService s, ScreenDump d) {
+        int[] screen = s.screenSize();
+        int id = DirectCommand.bareShutter(d, screen[0], screen[1]);
+        return id == 0 ? java.util.Collections.<Integer>emptyList() : java.util.Collections.singletonList(id);
+    }
+
     private static String runDirect(PhoneControlService s, java.util.List<DirectCommand> steps) {
         StringBuilder out = new StringBuilder();
         for (int k = 0; k < steps.size(); k++) {
@@ -518,6 +545,36 @@ final class PhoneControl {
             String bad = null;
             java.util.Map<String, String> args = new java.util.HashMap<>();
             ScreenDump now = null;
+            // "send it", "tap your story" with a story being made: to post it, its card as always. It searched Instagram
+            // for "send" (28 Dec 2026).
+            if (d.action.equals("tap") && d.value.matches("(?i)send|share|post|(?:your|my) story") && StoryShare.editing(s)) d = new DirectCommand("story", "post");
+            if (d.action.equals("story")) {
+                boolean shot = d.value.endsWith("screenshot"), post = d.value.startsWith("post");
+                // "post it" with no story being made is not about Instagram: the line stays the model's.
+                if (!shot && !StoryShare.editing(s)) return k == 0 ? null : line(out, "⚠️ There is no story open to post");
+                if (!loop.step()) return line(out, "⏹ " + loop.why());
+                if (shot && !(post && StoryShare.ready(s))) {
+                    String no = StoryShare.open(s);
+                    if (loop.stopped()) return line(out, "⏹ Stopped");
+                    if (no != null) return line(out, "⚠️ " + no);
+                    line(out, "▸ Your screenshot is in a new story");
+                }
+                if (post) {
+                    String did = StoryShare.post(s);
+                    line(out, did);
+                    if (!did.startsWith("▸")) return out.toString();
+                }
+                continue;
+            }
+            if (d.action.equals("type")) {
+                String wrote = StoryShare.type(s, d.value);
+                if (loop.stopped()) return line(out, "⏹ Stopped");
+                if (wrote != null) {
+                    line(out, wrote.isEmpty() ? "▸ Wrote it on your story" : "⚠️ " + wrote);
+                    if (!wrote.isEmpty()) return out.toString();
+                    continue;
+                }
+            }
             switch (d.action) {
                 case "open_app":
                     if (!s.knowsApp(d.value)) bad = "No app called \"" + d.value + "\" here";
@@ -547,15 +604,15 @@ final class PhoneControl {
                         if (still && !d.action.equals("type") && !shutter(d)) {
                             if (scrolls == MAX_SCROLLS || !s.further()) break;
                             scrolls++;
-                            s.status("Looking for " + d.value);
+                            s.status("Looking for " + (d.value.startsWith("#") ? "it" : d.value));
                             until = android.os.SystemClock.elapsedRealtime() + FIND_MS;
                         } else if (android.os.SystemClock.elapsedRealtime() >= until + (d.action.equals("type") ? 0 : FIND_MS)) {
                             break;   // a page that never stands still, or none at all
                         }
                         PhoneControlService.sleep(120);
                     }
-                    // Speech's other guesses for the same line, tried against this screen: "tap as heart" first, "tap Kim
-                    // Hart" second (review, 18 Dec 2026).
+                    // Speech's other guesses for the same line, tried against this screen: "tap ki heart" first, "tap Kim
+                    // Hart" second (a review, 18 Dec 2026).
                     if (found.isEmpty() && (d.action.equals("tap") || d.action.equals("long_press")) && steps.size() == 1) {
                         for (String g : heardAlso) {
                             java.util.List<DirectCommand> other = DirectCommand.parse(g);
@@ -566,9 +623,9 @@ final class PhoneControl {
                     }
                     // In a messaging app the name is often not on this screen: WhatsApp reopens in the last chat, and a
                     // contact can be far down the list. Out of a chat to the list, search for the first name, then tap the
-                    // name among the results (Fold8, 19 Dec 2026: "tap Kim" in WhatsApp found nothing).
+                    // name among the results (a tester, Fold8, 19 Dec 2026: "tap Kim" in WhatsApp found nothing).
                     if (found.isEmpty() && d.action.equals("tap") && steps.size() == 1 && now != null
-                            && SensitiveAction.messagingPackage(now.pkg) && !d.value.startsWith(DirectCommand.RESULT)) {
+                            && SensitiveAction.messagingPackage(now.pkg) && !d.value.startsWith("#")) {
                         ScreenDump via = findBySearch(s, now, d.value, out);
                         if (loop.stopped()) return line(out, "⏹ Stopped");
                         if (via != null) {
@@ -577,8 +634,15 @@ final class PhoneControl {
                             android.util.Log.i("LF-CTL", "tap by search: " + found.size() + " found");
                         }
                     }
+                    // REDMAGIC's camera gives its shutter no words: after "take a photo" has opened the camera, and only when no
+                    // named shutter came, the button at the shutter's place is taken (25 Dec 2026).
+                    boolean bare = false;
+                    if (found.isEmpty() && shutter(d) && k > 0 && steps.get(k - 1).toString().equals("open_app:camera") && !loop.stopped()) {
+                        found = bareShutter(s, now);
+                        bare = !found.isEmpty();
+                    }
                     // The camera's shutter: a press right as the camera opened was taken as done and saved no photo
-                    // (Fold8, 19 Dec 2026). Wait until the button is enabled and has stayed in place for two
+                    // (a tester, Fold8, 19 Dec 2026). Wait until the button is enabled and has stayed in place for two
                     // readings, then it is pressed with a touch on its spot (below), as a finger would.
                     if (shutter(d) && found.size() == 1) {
                         int[] last = null;
@@ -588,6 +652,7 @@ final class PhoneControl {
                             PhoneControlService.sleep(400);
                             ScreenDump again = s.readAll();
                             java.util.List<Integer> f2 = DirectCommand.find(again, d.value);
+                            if (bare && f2.isEmpty()) f2 = bareShutter(s, again);
                             if (f2.size() != 1) { stable = 0; last = null; continue; }
                             now = again;
                             found = f2;
@@ -602,11 +667,14 @@ final class PhoneControl {
                         if (n != null && now.pkg != null && now.pkg.contains("camera"))
                             android.util.Log.i("LF-CTL", "shutter: \"" + n.ownLabel() + "\" " + n.cls.replaceAll(".*\\.", "")
                                     + (n.enabled ? "" : " disabled") + (stable >= 2 ? ", steady" : ", not steady after 4 s"));
+                        // Without a name only its place speaks for it, so that has to hold still.
+                        if (bare && stable < 2) found = java.util.Collections.emptyList();
                     }
                     if (found.size() == 1) args.put("id", String.valueOf(found.get(0)));
                     else if (d.action.equals("type")) bad = "I can't tell which text field you mean. Tap it first";
                     else if (found.isEmpty() && now != null && SensitiveAction.messagingPackage(now.pkg) && DirectCommand.searchTarget(now) != 0)
                         bad = "I can't see \"" + d.value + "\" here. Say \"search for " + d.value.split(" ")[0] + "\"";
+                    else if (found.isEmpty() && d.value.startsWith(DirectCommand.PICTURE)) bad = "I can't find a picture to tap here. Say \"open the first link\"";
                     else if (found.isEmpty() && d.value.startsWith(DirectCommand.RESULT)) bad = "I can't tell the results apart on this page. Say \"tap\" and words from the title";
                     else bad = found.isEmpty() ? "I can't see \"" + d.value + "\" on this screen"
                             : "There are " + found.size() + " of \"" + d.value + "\" on this screen";
@@ -645,7 +713,16 @@ final class PhoneControl {
                 if (d.value.startsWith("calc:")) done = "▸ " + QuickAction.shown(d.value);
                 else if (d.value.startsWith("read:")) done = "▸ " + s.answer(d.value.substring(5));
                 else if (d.value.startsWith("switch:")) done = flip(s, d.value.substring(7));
+                else if (d.value.equals("timer:stop")) done = stopTimer(s);
                 else {
+                    if (d.value.equals("screenshot")) {
+                        // Our own line is off the screen first; the copy is for "post a story of the screenshot".
+                        s.hideStatus();
+                        s.micShown(false, 0);
+                        PhoneControlService.sleep(350);
+                        StoryShare.keep(s);
+                        s.micShown(true, 1000);   // after Android's own screenshot below
+                    }
                     String no = s.quick(d.value);
                     done = no == null ? "▸ " + QuickAction.shown(d.value) : "⚠️ " + no;
                 }
@@ -670,6 +747,13 @@ final class PhoneControl {
             if (d.action.equals("search") || d.action.equals("web_search")) {
                 // The user's own words again, never the model's: what is looked up leaves the phone.
                 String url = "https://www.google.com/search?q=" + android.net.Uri.encode(d.value);
+                ScreenDump at = d.action.equals("search") ? s.readAll() : null;
+                if (at != null && PhoneControlService.GOOGLE.equals(at.pkg)) {
+                    // The Google app takes a whole search; typed into its box, the words waited for Enter (28 Dec 2026).
+                    if (!loop.step()) return line(out, "⏹ " + loop.why());
+                    s.status("Searching for " + d.value);
+                    if (s.googleSearch(d.value) == null) return line(out, "▸ Searching for " + d.value);
+                }
                 if (d.action.equals("search") && !s.opensHere(url)) {
                     // Not a browser: the app's own search, its search box and then the words.
                     String inApp = searchInApp(s, d.value, out);
@@ -681,7 +765,7 @@ final class PhoneControl {
                 String no = s.openUrl(url, true);
                 return line(out, no == null ? "▸ Searching for " + d.value : "⚠️ " + no);
             }
-            // "tap X" said plainly and X is not there: say so. The model turned such a line into a story (the reviewer's rule,
+            // "tap X" said plainly and X is not there: say so. The model turned such a line into a story (a reviewer's rule,
             // 18 Dec 2026): an explicit tap never becomes chat. "type" with no field still goes to the model.
             boolean explicit = d.action.equals("tap") || d.action.equals("long_press");
             if (bad != null) return k == 0 && !explicit ? null : line(out, "⚠️ " + bad);
@@ -699,7 +783,20 @@ final class PhoneControl {
             }
             if (loop.stopped()) return line(out, "⏹ Stopped");
             ScreenDump old = k + 1 < steps.size() ? s.readAll() : null;
-            String failed = shutter(d) ? s.touch(p) : s.perform(p);
+            int[] spot = d.action.equals("tap") && now != null && p.node != null ? DirectCommand.spot(d.value, p.node) : null;
+            // A button on a web page ("Reject all" on a recipe site's cookie question) ignored the accessibility click as well.
+            // Not a wide row: its middle can be beside the words. A wide button ("Show more" on Google) takes a finger anywhere.
+            if (spot == null && d.action.equals("tap") && now != null && p.node != null && ("com.android.chrome".equals(now.pkg) || PhoneControlService.GOOGLE.equals(now.pkg))
+                    && (p.node.right - p.node.left < 900 || p.node.cls.endsWith("Button")) && p.node.bottom - p.node.top >= 20)
+                spot = new int[] {(p.node.left + p.node.right) / 2, (p.node.top + p.node.bottom) / 2};
+            if (spot != null) {
+                // Our own status line and bubble must not be under the finger.
+                s.hideStatus();
+                s.micShown(false, 0);
+                s.micShown(true, 700);
+                PhoneControlService.sleep(250);
+            }
+            String failed = spot != null ? s.tapAt(spot[0], spot[1]) : shutter(d) ? s.touch(p) : s.perform(p);
             line(out, failed == null ? "▸ " + p.line : "⚠️ " + p.line + ": " + failed);
             if (failed != null) return out.toString();
             if (d.action.equals("open_app") || d.action.equals("home")) {
@@ -768,7 +865,7 @@ final class PhoneControl {
     }
 
     /** One step through PhonePlan, confirm card included. Null when done, else the line to show. */
-    private static String planned(PhoneControlService s, String action, java.util.Map<String, String> args, ScreenDump now) {
+    static String planned(PhoneControlService s, String action, java.util.Map<String, String> args, ScreenDump now) {
         PhonePlan p = PhonePlan.plan(action, args, now);
         if (p.kind == PhonePlan.Kind.REFUSE) return "⚠️ Not done: " + p.reason;
         if (p.kind == PhonePlan.Kind.CONFIRM) {
@@ -791,6 +888,8 @@ final class PhoneControl {
         String kind = k[0], name = QuickAction.switchName(kind);
         boolean on = k[1].equals("on");
         s.status((on ? "Turning on " : "Turning off ") + name);
+        // With Android's "Do Not Disturb access" no Settings page is needed; "off" goes on to the page when another app or the user turned it on.
+        if (kind.equals("dnd") && s.dnd(on)) return "▸ " + name + " " + k[1];
         String no = s.openSwitchPage(kind);
         if (no != null) return "⚠️ " + name + ": " + no;
         for (int i = 0; i < 25 && s.chatInFront() && !loop.stopped(); i++) PhoneControlService.sleep(100);
@@ -801,6 +900,11 @@ final class PhoneControl {
         while (!loop.stopped() && android.os.SystemClock.elapsedRealtime() < until) {
             now = s.readAll();
             id = DirectCommand.toggle(now, kind);
+            if (id == 0 && kind.equals("dnd")) {
+                // Android 15 and later: "Modes" lists Do Not Disturb as a row, and its own page has a button.
+                if (DirectCommand.modeButton(now, true) > 0 || DirectCommand.modeButton(now, false) > 0 || DirectCommand.modeRow(now) > 0)
+                    return mode(s, on, now, until);
+            }
             if (id == 0 && kind.equals("dark")) {
                 // Samsung: "Light" and "Dark" are two choices, not one switch.
                 java.util.List<Integer> pick = DirectCommand.find(now, on ? "Dark" : "Light");
@@ -832,6 +936,16 @@ final class PhoneControl {
         }
         Boolean was = DirectCommand.state(now, id);
         if (!radio && was != null && was == on) return "▸ " + name + " is already " + k[1];
+        // A tap while the page is still sliding in is taken and does nothing: wait until it stands still, then read it again.
+        settle(s, "");
+        PhoneControlService.sleep(250);
+        ScreenDump still = s.readAll();
+        int there = pick(still, kind, on, radio);
+        if (there > 0 && now.pkg.equals(still.pkg)) {
+            now = still;
+            id = there;
+            was = DirectCommand.state(now, id);
+        }
         java.util.Map<String, String> args = new java.util.HashMap<>();
         args.put("id", String.valueOf(id));
         PhonePlan p = PhonePlan.plan("tap", args, now);
@@ -848,14 +962,162 @@ final class PhoneControl {
         }
         if (loop.stopped()) return "⏹ Stopped";
         String failed = s.perform(p);
+        // A page that is still opening redraws its switch between the reading and the tap (Fold, 28 Dec 2026): read it again.
+        for (int i = 0; i < 5 && failed != null && failed.endsWith("read the screen again") && !loop.stopped(); i++) {
+            PhoneControlService.sleep(300);
+            ScreenDump again = s.readAll();
+            int same = pick(again, kind, on, radio);
+            if (same == 0 || !now.pkg.equals(again.pkg)) continue;
+            Boolean is = DirectCommand.state(again, same);
+            if (!radio && is != null && is == on) return "▸ " + name + " " + k[1];
+            args.put("id", String.valueOf(same));
+            PhonePlan next = PhonePlan.plan("tap", args, again);
+            if (next.kind == PhonePlan.Kind.REFUSE || next.kind == PhonePlan.Kind.CONFIRM) break;   // asked for above, never tapped without it
+            now = again;
+            failed = s.perform(next);
+        }
         if (failed != null) return "⚠️ " + name + ": " + failed;
         settle(s, now.text);
         ScreenDump after = s.readAll();
+        // Read once more after a moment, and tapped once more only if it is still the old way and needs no question.
+        if (still(after, kind, !on) && DirectCommand.dndBox(after) == 0) {
+            PhoneControlService.sleep(800);
+            after = s.readAll();
+            int same = still(after, kind, !on) && DirectCommand.dndBox(after) == 0 ? pick(after, kind, on, radio) : 0;
+            if (same > 0 && !loop.stopped()) {
+                args.put("id", String.valueOf(same));
+                PhonePlan next = PhonePlan.plan("tap", args, after);
+                if (next.kind != PhonePlan.Kind.REFUSE && next.kind != PhonePlan.Kind.CONFIRM) {
+                    android.util.Log.i("LF-CTL", "switch " + kind + ": the tap did nothing, once more");
+                    String old = after.text;
+                    s.perform(next);
+                    settle(s, old);
+                    after = s.readAll();
+                }
+            }
+        }
+        if (kind.equals("dnd") && on && DirectCommand.dndBox(after) > 0) {
+            // Samsung asks for how long; "Until I turn it off" is chosen already.
+            String box = tapped(s, DirectCommand.dndBox(after), after);
+            if (box != null) return box;
+            settle(s, after.text);
+            after = s.readAll();
+        }
         int again = DirectCommand.toggle(after, kind);
         Boolean is = again == 0 ? null : DirectCommand.state(after, again);
         android.util.Log.i("LF-CTL", "switch " + kind + ": " + was + " -> " + is);
         if (is == null) return "▸ Tapped " + name + "; I can't read whether it is " + k[1] + " now";
         return is == on ? "▸ " + name + " " + k[1] : "⚠️ I tapped " + name + ", but it still shows " + (is ? "on" : "off");
+    }
+
+    /** The switch to tap: the one named after it, or Samsung's "Dark" or "Light". 0 when it is not there. */
+    private static int pick(ScreenDump d, String kind, boolean on, boolean radio) {
+        if (!radio) return DirectCommand.toggle(d, kind);
+        java.util.List<Integer> two = DirectCommand.find(d, on ? "Dark" : "Light");
+        return two.size() == 1 ? two.get(0) : 0;
+    }
+
+    /** True when the switch is on screen and shows {@code on}. */
+    private static boolean still(ScreenDump d, String kind, boolean on) {
+        int id = DirectCommand.toggle(d, kind);
+        Boolean is = id == 0 ? null : DirectCommand.state(d, id);
+        return is != null && is == on;
+    }
+
+    /** Do not disturb on the "Modes" page: its row, then "Turn on now" or "Turn off now", and the button is read again. */
+    private static String mode(PhoneControlService s, boolean on, ScreenDump now, long until) {
+        String name = QuickAction.switchName("dnd");
+        if (DirectCommand.modeButton(now, true) == 0 && DirectCommand.modeButton(now, false) == 0) {
+            String no = tapped(s, DirectCommand.modeRow(now), now);
+            if (no != null) return no;
+            while (!loop.stopped() && android.os.SystemClock.elapsedRealtime() < until + 2000) {
+                PhoneControlService.sleep(150);
+                now = s.readAll();
+                if (DirectCommand.modeButton(now, true) > 0 || DirectCommand.modeButton(now, false) > 0) break;
+            }
+        }
+        if (loop.stopped()) return "⏹ Stopped";
+        int go = DirectCommand.modeButton(now, on), other = DirectCommand.modeButton(now, !on);
+        if (go == 0) return other > 0 ? "▸ " + name + " is already " + (on ? "on" : "off") : "⚠️ I opened the page but can't find the " + name + " button on it";
+        String no = tapped(s, go, now);
+        if (no != null) return no;
+        for (int i = 0; i < 14 && !loop.stopped(); i++) {
+            PhoneControlService.sleep(150);
+            ScreenDump seen = s.readAll();
+            int box = on ? DirectCommand.dndBox(seen) : 0;
+            if (box > 0) {
+                String no2 = tapped(s, box, seen);
+                if (no2 != null) return no2;
+                continue;
+            }
+            if (seen != null && !seen.pkg.isEmpty() && !seen.pkg.equals(now.pkg) && !s.getPackageName().equals(seen.pkg)) {
+                // RedMagic (Android 17, 28 Dec 2026): its own Settings app crashes on the "for how long" box.
+                android.util.Log.i("LF-CTL", "switch dnd: the Settings page closed by itself");
+                s.askDndAccess();
+                return "⚠️ This phone's Settings closed by itself. Turn on LocalFrontier in this list once, then say it again";
+            }
+            if (DirectCommand.modeButton(seen, !on) > 0) {
+                android.util.Log.i("LF-CTL", "switch dnd: button pressed, now " + (on ? "on" : "off"));
+                return "▸ " + name + " " + (on ? "on" : "off");
+            }
+        }
+        android.util.Log.i("LF-CTL", "switch dnd: button pressed, no change seen");
+        return "⚠️ I tapped " + name + ", but can't read whether it is " + (on ? "on" : "off") + " now";
+    }
+
+    /** Ends a ringing timer, or taps the button that ends the running one on the clock app's own page, and reads the page again. */
+    private static String stopTimer(PhoneControlService s) {
+        s.status("Stopping the timer");
+        s.quick("timer:stop");   // the ringing ones; Android leaves a running one alone, and some clock apps do not know it
+        PhoneControlService.sleep(400);
+        String no = s.quick("timer:show");
+        if (no != null) return "⚠️ " + no;
+        ScreenDump now = null;
+        int id = 0;
+        long until = android.os.SystemClock.elapsedRealtime() + 3000;
+        boolean tip = false;
+        while (id == 0 && !loop.stopped() && android.os.SystemClock.elapsedRealtime() < until) {
+            PhoneControlService.sleep(200);
+            now = s.readAll();
+            id = DirectCommand.timerButton(now);
+            int known = id == 0 && !tip ? DirectCommand.clockTip(now) : 0;
+            if (known > 0) {
+                tip = true;
+                no = clockTap(s, known, now);
+                if (no != null) return no;
+                until = android.os.SystemClock.elapsedRealtime() + 3000;
+            }
+        }
+        if (loop.stopped()) return "⏹ Stopped";
+        if (id == 0) return "⚠️ I opened your timers, but can't find one timer to stop";
+        no = clockTap(s, id, now);
+        if (no != null) return no;
+        settle(s, now.text);
+        boolean gone = DirectCommand.timerButton(s.readAll()) == 0;
+        android.util.Log.i("LF-CTL", "timer: button pressed, " + (gone ? "gone" : "still there"));
+        return gone ? "▸ Timer stopped" : "⚠️ I tapped the button, but a timer still shows";
+    }
+
+    /**
+     * The tip or the timer's own button in a clock app, after "cancel the timer". No card there: it asked about "reset", which
+     * is what was just said, and about the tip's word "dial" (RedMagic, 28 Dec 2026). In any other app the card stays.
+     */
+    private static String clockTap(PhoneControlService s, int id, ScreenDump now) {
+        if (!now.pkg.contains("clock")) return tapped(s, id, now);
+        java.util.Map<String, String> args = new java.util.HashMap<>();
+        args.put("id", String.valueOf(id));
+        PhonePlan p = PhonePlan.plan("tap", args, now);
+        if (p.kind == PhonePlan.Kind.REFUSE) return "⚠️ Not done: " + p.reason;
+        String no = p.changedSince(s.readAll());
+        if (no == null) no = s.perform(p);
+        return no == null ? null : "⚠️ " + no;
+    }
+
+    /** One tap on a Settings page, through PhonePlan and its confirm card. Null when done. */
+    private static String tapped(PhoneControlService s, int id, ScreenDump now) {
+        java.util.Map<String, String> args = new java.util.HashMap<>();
+        args.put("id", String.valueOf(id));
+        return planned(s, "tap", args, now);
     }
 
     /** Until the screen has changed from {@code old} (0.8 s at most) and then stands still (2 s at most in all). */
@@ -907,6 +1169,26 @@ final class PhoneControl {
     }
 
     static void showSetup(Activity a) {
+        a.startActivity(new Intent(a, RemoteSetupActivity.class));
+    }
+
+    static String setupStatusSubtitle(Context c) {
+        boolean mic = c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        android.os.PowerManager pm = c.getSystemService(android.os.PowerManager.class);
+        boolean bg = pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName());
+        return RemoteSetupCore.settingsStatus(enabled(c), serviceOn(), mic, bg).subtitle;
+    }
+
+    static String setupStatusBadge(Context c) {
+        boolean mic = c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        android.os.PowerManager pm = c.getSystemService(android.os.PowerManager.class);
+        boolean bg = pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName());
+        return RemoteSetupCore.settingsStatus(enabled(c), serviceOn(), mic, bg).badge;
+    }
+
+    static void showAbout(Activity a) {
         String state = serviceOn() ? "The phone control service is ON in Android's Accessibility settings."
                 : "The phone control service is OFF. Turn it on in Accessibility settings to use this. If Android says "
                 + "\"Restricted setting\": Settings → Apps → LocalFrontier Control → the three dots → Allow restricted settings, "
@@ -919,6 +1201,7 @@ final class PhoneControl {
                 + "until you tap Do it.\n"
                 + "• It goes by those words, so it can miss one, above all with swipes and pictures. Keep an eye on it.\n"
                 + "• It never types into password fields.\n"
+                + "• Bank apps may refuse to open while the accessibility service is on. Turn it off there, then open the bank again.\n"
                 + "• At most 15 steps per question. A Stop button stays on screen while it works, and saying \"stop\" does the same.\n"
                 + "• Plain commands work at once, without the model: open, tap, type, scroll, back, home, search the web, "
                 + "timers and alarms, flashlight, volume, notifications, screenshot. After one, the "

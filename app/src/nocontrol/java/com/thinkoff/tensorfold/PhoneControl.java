@@ -83,5 +83,9 @@ final class PhoneControl {
 
     static void showSetup(Activity a) {}
 
+    static String setupStatusSubtitle(Context c) { return ""; }
+
+    static String setupStatusBadge(Context c) { return ""; }
+
     static void askSwitch(Activity a) {}
 }

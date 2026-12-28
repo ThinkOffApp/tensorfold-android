@@ -32,7 +32,7 @@ public class ConnectAccessActivity extends Activity {
         }
         boolean installed = EngineSetup.modelPath(this) != null && new java.io.File(EngineSetup.modelPath(this)).isDirectory();
         String message = name + " (" + caller + ") wants to send questions to the model on this phone and get its answers.\n\n"
-                + "Everything stays on the phone. You can remove access in LocalFrontier > Settings > Connected apps."
+                + "Everything stays on the phone. You can remove access in LocalFrontier > Settings > Hardware > Computers and other phones > Connected apps."
                 + (installed ? "" : "\n\nThe model is not downloaded yet: open LocalFrontier to download it first.");
         AlertDialog.Builder dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Allow " + name + " to use LocalFrontier?")

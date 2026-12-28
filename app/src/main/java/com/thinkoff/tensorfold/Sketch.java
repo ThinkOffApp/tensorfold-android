@@ -17,7 +17,7 @@ final class Sketch {
     static final int MAX_STROKES = 64, MAX_POINTS = 768;
 
     /** Added to the user's line for a drawing turn. Numbers cost tokens (one per digit), so the picture is kept small. */
-    // codexmb's rules, tested with Qwen4 on the Mac (19 Dec 2026): one stroke a row, short curves, a circle example,
+    // a reviewer's rules, tested with Qwen4 on the Mac (19 Dec 2026): one stroke a row, short curves, a circle example,
     // under 85 points. 41% fewer tokens than the first rules, and the pictures look like what was asked.
     static final String RULES = "\n\n"
             + "Make a simple, recognizable line drawing of the requested subject. Return only {\"draw\":[[c,w,x,y,x,y,...],...]}. Each row is ONE continuous pen stroke: c, w, then its points as x,y pairs. Start a NEW row for every separate part, even two identical ones. Never put a second colour and width inside a row.\n"
@@ -174,12 +174,12 @@ final class Sketch {
         if (prompt == null || prompt.length() > 200) return null;
         // "In Chrome: draw a whale", as a line said over another app reaches the chat: the drawing is ours all the same.
         prompt = prompt.replaceFirst("(?is)^\\s*in [^,:]{1,30}[,:]\\s*", "");
-        // The recognizer runs "draw a" together: "Drawa whale" (Fold8, 19 Dec 2026).
+        // The recognizer runs "draw a" together: "Drawa whale" (a tester, Fold8, 19 Dec 2026).
         prompt = prompt.replaceFirst("(?i)\\b(draw|sketch)(an?)\\s", "$1 $2 ");
         Matcher m = ASK.matcher(prompt);
         if (!m.matches()) return null;
         String what = m.group(1).trim();
-        // "draw in blue a whale": the colour goes after the thing (codexmb's replay, 19 Dec 2026).
+        // "draw in blue a whale": the colour goes after the thing (a reviewer's replay, 19 Dec 2026).
         Matcher colour = IN_COLOUR.matcher(what);
         if (colour.matches()) what = colour.group(2).trim() + " in " + colour.group(1).toLowerCase(Locale.ROOT);
         // "draw please", "draw something": the model picks (before: "please" was the thing to draw).
@@ -214,9 +214,9 @@ final class Sketch {
     private static int scan(String reply, List<int[]> rows) {
         if (reply == null) return -1;
         // The "draw" field, or a reply that is only the list of strokes; another field's lists ("points") are no
-        // drawing (codexmb's replay, 19 Dec 2026).
+        // drawing (a reviewer's replay, 19 Dec 2026).
         // The key, its colon and the list's bracket together: {"action":"draw","points":[...]} is no drawing, and
-        // {"draw":[],...} is an empty one (codexmb's edge tests, 19 Dec 2026).
+        // {"draw":[],...} is an empty one (a reviewer's edge tests, 19 Dec 2026).
         Matcher key = DRAW_KEY.matcher(reply);
         int start;
         if (key.find()) start = outerList(reply, key.end() - 1) == key.end() - 1 ? key.end() - 1 : -1;
@@ -489,7 +489,7 @@ final class Sketch {
     /** "draw whiskers on it", "draw a hat on the cat": a part drawn onto the drawing just made. */
     private static final Pattern ONTO = Pattern.compile("(?i)\\b(?:on|onto|to|for|in)\\s+(?:it|him|her|them|the\\s+\\w+|my\\s+\\w+|this|that)\\b");
 
-    /** "add milk to my shopping list", "put on some music", "change the subject": not about the drawing (codexmb, 19 Dec
+    /** "add milk to my shopping list", "put on some music", "change the subject": not about the drawing (a reviewer, 19 Dec
      *  2026). */
     private static final Pattern NOT_A_CHANGE = Pattern.compile("(?i)\\b(?:list|calendar|reminders?|notes?|music|songs?|"
             + "playlist|podcast|subject|topic|alarms?|timers?|contacts?|messages?|emails?|apps?|settings?|volume|brightness|"

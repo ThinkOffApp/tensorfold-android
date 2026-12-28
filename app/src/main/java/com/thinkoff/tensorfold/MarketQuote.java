@@ -49,7 +49,8 @@ final class MarketQuote {
         String a = asked.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+(index|price|today|now|quote|stock)\\b", "").trim();
         if (NAMES.containsKey(a)) return NAMES.get(a);
         String raw = asked.trim();
-        if (raw.matches("[\\^A-Za-z0-9.=\\-]{1,12}") && !raw.matches("[a-z]{4,}")) return raw.toUpperCase(Locale.ROOT);
+        // "apple" and "Apple" are names, "AAPL" is a symbol.
+        if (raw.matches("[\\^A-Za-z0-9.=\\-]{1,12}") && !raw.matches("(?=.*[a-z])[A-Za-z]{4,}")) return raw.toUpperCase(Locale.ROOT);
         return null;
     }
 
@@ -151,6 +152,12 @@ final class MarketQuote {
 
     static final int SERIES_DAYS = 15;
 
+    /** As many decimals as number() shows: 1.1762 for the euro. */
+    private static double forGraph(double v) {
+        double unit = Math.abs(v) >= 100 ? 100 : 10000;
+        return Math.round(v * unit) / unit;
+    }
+
     static Series readSeries(String body, Date now) throws Exception {
         Quote q = readChart(body);
         JSONObject r = new JSONObject(body).getJSONObject("chart").getJSONArray("result").getJSONObject(0);
@@ -159,14 +166,14 @@ final class MarketQuote {
         SimpleDateFormat day = new SimpleDateFormat("d MMM", Locale.US);
         java.util.List<Object[]> points = new java.util.ArrayList<>();
         for (int i = 0; i < Math.min(at.length(), close.length()); i++) {
-            if (!close.isNull(i)) points.add(new Object[] {day.format(new Date(at.getLong(i) * 1000L)), Math.round(close.getDouble(i) * 100) / 100.0});
+            if (!close.isNull(i)) points.add(new Object[] {day.format(new Date(at.getLong(i) * 1000L)), close.getDouble(i)});
         }
         if (points.size() > SERIES_DAYS) points = points.subList(points.size() - SERIES_DAYS, points.size());
         if (points.size() < 3) throw new Exception("too few points");
         JSONArray list = new JSONArray();
         double low = Double.MAX_VALUE, high = -Double.MAX_VALUE;
         for (Object[] p : points) {
-            list.put(new JSONArray().put(p[0]).put(p[1]));
+            list.put(new JSONArray().put(p[0]).put(forGraph((double) p[1])));
             low = Math.min(low, (double) p[1]);
             high = Math.max(high, (double) p[1]);
         }
@@ -190,6 +197,11 @@ final class MarketQuote {
         }
     }
 
+    private static Quote chart(String symbol) throws Exception {
+        return readChart(get("https://query1.finance.yahoo.com/v8/finance/chart/" + URLEncoder.encode(symbol, "UTF-8")
+                + "?range=1d&interval=5m"));
+    }
+
     /** One lookup over the network. Call it off the main thread. */
     static AgentTools.Result run(AgentTools.Call c) {
         String asked = c.args.get("symbol");
@@ -198,17 +210,27 @@ final class MarketQuote {
         if (asked == null || asked.trim().isEmpty()) return AgentTools.Result.refused("the symbol is empty");
         try {
             String symbol = symbolFor(asked);
-            if (symbol == null) {
+            Quote q = null;
+            if (symbol != null) {
+                try {
+                    q = chart(symbol);
+                } catch (java.io.IOException e) {
+                    throw e;
+                } catch (Exception unknown) {   // a name after all, such as "NOKIA"
+                }
+            }
+            if (q == null) {
                 JSONArray found = new JSONObject(get("https://query2.finance.yahoo.com/v1/finance/search?quotesCount=1&newsCount=0&q="
                         + URLEncoder.encode(asked.trim(), "UTF-8"))).optJSONArray("quotes");
                 if (found == null || found.length() == 0)
                     return new AgentTools.Result("No market symbol matches \"" + asked + "\". Tell the user, or try web_search.",
                             "📈 No quote found for \"" + asked + "\"", true);
-                symbol = found.getJSONObject(0).getString("symbol");
+                q = chart(found.getJSONObject(0).getString("symbol"));
             }
-            Quote q = readChart(get("https://query1.finance.yahoo.com/v8/finance/chart/" + URLEncoder.encode(symbol, "UTF-8")
-                    + "?range=1d&interval=5m"));
             return new AgentTools.Result(forModel(q, new Date()), shown(q), true);
+        } catch (java.net.SocketTimeoutException e) {
+            return new AgentTools.Result("Not done: the market data service did not answer. Tell the user to try again in a moment.",
+                    "📈 Quote failed: the market data service did not answer", true);
         } catch (java.io.IOException e) {
             return new AgentTools.Result("Not done: the phone could not reach the market data (no connection). Tell the user.",
                     "📈 Quote failed: no connection", true);

@@ -1,13 +1,20 @@
 package com.thinkoff.tensorfold;
 
-import java.util.concurrent.locks.ReentrantLock;
-
 /**
- * The native engine. One generation at a time in the whole process: the chat waits for the lock, a connected app
- * (ConnectServer) only tries it and answers "busy" when the chat or another app holds it.
+ * The native engine. One generation at a time in the whole process: the app's own chat goes ahead, the callers of
+ * Connect (ConnectServer) wait in line behind it (see EngineRuns).
  */
 final class EngineBridge {
     interface Stream { void token(byte[] text); }
+
+    interface NativeHooks {
+        boolean ready();
+        void generate(String model, byte[] messages, Stream stream);
+        void stop();
+    }
+
+    /** A pretend engine for the tests on the computer; null in the app. */
+    static volatile NativeHooks hooks;
 
     private static final boolean loaded;
     /** Debug builds send the engine's stderr (its error lines) to the app cache, readable with run-as. */
@@ -35,49 +42,77 @@ final class EngineBridge {
         }
         loaded = ok;
     }
-    private static final ReentrantLock LOCK = new ReentrantLock();
+    /** Package-visible for the chat screen's chatTurn and the tests. */
+    static final EngineRuns RUNS = new EngineRuns(new EngineRuns.Native() {
+        @Override public void generate(String model, byte[] messages, Stream stream) {
+            NativeHooks h = hooks;
+            if (h != null) h.generate(model, messages, stream);
+            else generateNative(model, messages, stream);
+        }
+        @Override public void stop() {
+            NativeHooks h = hooks;
+            if (h != null) h.stop();
+            else if (loaded) stopNative();
+        }
+        @Override public void linkLost(String name) {
+            android.util.Log.w("TensorFold", "engine link lost (" + name + "), running once more");
+        }
+    });
 
-    static boolean ready() { return loaded; }
+    static boolean ready() {
+        NativeHooks h = hooks;
+        return h != null ? h.ready() : loaded;
+    }
+
+    /** A run has the engine now: the next one waits. */
+    static boolean busy() { return RUNS.busy(); }
+
+    /** See EngineRuns.deletedWhileOpen. */
+    static boolean deletedWhileOpen(String model, long bytes) { return RUNS.deletedWhileOpen(model, bytes); }
+
+    /** Bytes of deleted model files that Android gives back when the app is closed fully, or another model has run. */
+    static long heldBytes() { return RUNS.heldBytes(); }
 
     static void generate(String model, String prompt, Stream stream) {
         generate(model, prompt, null, stream);
+    }
+
+    static void generate(String model, String prompt, Runnable setup, Stream stream) {
+        generate(new EngineRuns.Run(), model, prompt, setup, stream);
     }
 
     /**
      * setup runs while holding the lock, just before the engine starts: the engine reads its switches (reply length,
      * fast mode) at the start of each run, and the chat and connected apps may want different ones.
      */
-    static void generate(String model, String prompt, Runnable setup, Stream stream) {
-        if (!loaded) throw new IllegalStateException("Native engine unavailable");
-        // Stop pressed while this run waited for the lock: the engine clears its stop flag when a run begins, so that
-        // Stop would be lost and the run would go ahead (codexmb, 18 Dec 2026, a tester: "stop button does not work").
-        int asked = stops.get();
-        LOCK.lock();
-        try {
-            if (stops.get() != asked) return;
-            if (setup != null) setup.run();
-            run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
-        } finally {
-            LOCK.unlock();
-        }
+    static void generate(EngineRuns.Run run, String model, String prompt, Runnable setup, Stream stream) {
+        generate(run, model, prompt, setup, stream, null);
     }
 
-    /** Like generate, but returns false at once when another generation is running. */
-    static boolean tryGenerate(String model, String prompt, Runnable setup, Stream stream, Runnable cleanup) {
-        if (!loaded) throw new IllegalStateException("Native engine unavailable");
-        if (!LOCK.tryLock()) return false;
-        try {
-            if (setup != null) setup.run();
-            run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
-            return true;
-        } finally {
-            // Disarm this request's disconnect handler before another caller can own the engine.
-            try {
-                if (cleanup != null) cleanup.run();
-            } finally {
-                LOCK.unlock();
-            }
-        }
+    /** cleanup runs after setup in any case, before anyone else can have the engine. */
+    static void generate(EngineRuns.Run run, String model, String prompt, Runnable setup, Stream stream, Runnable cleanup) {
+        if (!ready()) throw new IllegalStateException("Native engine unavailable");
+        RUNS.generate(run, true, model, utf8(prompt), setup, stream, cleanup);
+    }
+
+    /** Group mode and Talk in room: false at once while the chat has the engine; waits a moment for a connected app's run. */
+    static boolean tryGenerate(String model, String prompt, Runnable setup, Stream stream) {
+        if (!ready()) throw new IllegalStateException("Native engine unavailable");
+        return RUNS.generate(new EngineRuns.Run(), false, model, utf8(prompt), setup, stream);
+    }
+
+    /** For Connect: waits in line, see EngineRuns.generateQueued. */
+    static boolean generateQueued(EngineRuns.Place place, boolean keep, EngineRuns.Run run, String prompt,
+                                  EngineRuns.PreRun before, Stream stream, Runnable cleanup, EngineRuns.WaitPoll poll) {
+        if (!ready()) throw new IllegalStateException("Native engine unavailable");
+        return RUNS.generateQueued(place, keep, run, utf8(prompt), before, stream, cleanup, poll);
+    }
+
+    /** Gives up a place in line that was kept. */
+    static void leave(EngineRuns.Place place) { RUNS.leave(place); }
+
+    private static byte[] utf8(String prompt) {
+        return asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /**
@@ -104,32 +139,29 @@ final class EngineBridge {
         return out.toString();
     }
 
-    private static final java.util.concurrent.atomic.AtomicInteger stops = new java.util.concurrent.atomic.AtomicInteger();
+    /** The person's Stop: ends the app's own run that writes and every one that waits, never a Connect caller's. */
+    static void stop() { RUNS.stop(); }
 
-    /**
-     * Android can cut the engine's link to the phone's AI chip or GPU while the app is in the background
-     * (HmxGemmFailed with "Broken pipe", Fold8, 17 Dec 2026). The engine then drops everything and loads again on
-     * the next run, so a run that lost the link before writing anything is run once more instead of shown as an error.
-     */
-    private static void run(String model, byte[] messages, Stream stream) {
-        int before = stops.get();
-        LostLink lost = new LostLink();
-        try {
-            generateNative(model, messages, text -> { if (!lost.holds(text)) stream.token(text); });
-        } catch (IllegalStateException e) {
-            if (!lost.again() || stops.get() != before) throw e;
-            android.util.Log.w("TensorFold", "engine link lost (" + lost.name() + "), running once more");
-            generateNative(model, messages, stream);
-        }
-    }
+    /** Ends this one run, written or still waiting, and no other. */
+    static void cancel(EngineRuns.Run run) { RUNS.cancel(run); }
 
-    static void stop() {
-        stops.incrementAndGet();
-        if (loaded) stopNative();
-    }
     static void reset() { if (loaded) resetNative(); }
+
+    /** Whether this engine can give most of its cache back while it stays open. */
+    static boolean canGiveMemoryBack() { return loaded && canGiveMemoryBackNative(); }
+
+    /** on: give most of the cache back now, or at the next word of a running answer. off: the next answer takes it again. */
+    static void background(boolean on) {
+        if (!loaded) return;
+        long t = android.os.SystemClock.elapsedRealtime();
+        backgroundNative(on);
+        android.util.Log.i("TensorFold", (on ? "memory: asked to give back, " : "memory: may be large again, ") + (android.os.SystemClock.elapsedRealtime() - t) + " ms");
+    }
+
 
     private static native void generateNative(String model, byte[] prompt, Stream stream);
     private static native void stopNative();
     private static native void resetNative();
+    private static native boolean canGiveMemoryBackNative();
+    private static native void backgroundNative(boolean on);
 }

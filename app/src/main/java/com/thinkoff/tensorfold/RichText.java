@@ -7,23 +7,26 @@ import java.util.Set;
 /**
  * Turns a model reply into display text plus style runs: fenced code blocks lose their ``` lines and get
  * syntax colours (HTML, CSS, JavaScript and other C-like code), `inline code` loses its backticks, and
- * **bold** loses its asterisks. Pure Java so it can be tested on the host; ChatActivity turns the runs into
+ * **bold** and *italic* lose their asterisks, "# headings" become bold and "- " points get a dot. Pure Java so it can be tested on the host; ChatActivity turns the runs into
  * Android spans. A code block that is still streaming (no closing ```) is styled as code up to the end.
  */
 final class RichText {
-    enum Kind { CODE_BLOCK, CODE_INLINE, BOLD, KEYWORD, STRING, COMMENT, NUMBER, TAG, ATTRIBUTE, FUNCTION, LABEL }
+    enum Kind { CODE_BLOCK, CODE_INLINE, BOLD, ITALIC, KEYWORD, STRING, COMMENT, NUMBER, TAG, ATTRIBUTE, FUNCTION, LABEL, LINK }
 
     static final class Run {
         final int start, end;
         final Kind kind;
-        Run(int start, int end, Kind kind) { this.start = start; this.end = end; this.kind = kind; }
+        /** Where a LINK goes (only RoomText makes these); null for the others. */
+        final String url;
+        Run(int start, int end, Kind kind) { this(start, end, kind, null); }
+        Run(int start, int end, Kind kind, String url) { this.start = start; this.end = end; this.kind = kind; this.url = url; }
         @Override public String toString() { return kind + "[" + start + "," + end + ")"; }
     }
 
     final String text;
     final List<Run> runs;
 
-    private RichText(String text, List<Run> runs) { this.text = text; this.runs = runs; }
+    RichText(String text, List<Run> runs) { this.text = text; this.runs = runs; }
 
     private static final Set<String> KEYWORDS = Set.of(
             "function", "const", "let", "var", "return", "if", "else", "for", "while", "do", "switch", "case",
@@ -70,6 +73,26 @@ final class RichText {
         int i = 0;
         while (i < s.length()) {
             char c = s.charAt(i);
+            if (i == 0 ? out.length() == 0 || out.charAt(out.length() - 1) == '\n' : s.charAt(i - 1) == '\n') {
+                int b = i;
+                while (b < s.length() && (s.charAt(b) == ' ' || s.charAt(b) == '\t')) b++;
+                int m = b, end = s.indexOf('\n', b);
+                if (end < 0) end = s.length();
+                while (m < end && s.charAt(m) == '#') m++;
+                if (m > b && m - b <= 6 && m < end && s.charAt(m) == ' ' && !s.substring(m, end).isBlank()) {
+                    int st = out.length();
+                    prose(s.substring(m, end).trim(), out, new ArrayList<>());
+                    runs.add(new Run(st, out.length(), Kind.BOLD));
+                    i = end;
+                    continue;
+                }
+                if (b + 1 < end && "-*+".indexOf(s.charAt(b)) >= 0 && s.charAt(b + 1) == ' ' && !s.substring(b + 1, end).isBlank()) {
+                    out.append(s, i, b).append("•  ");
+                    i = b + 1;
+                    while (s.charAt(i) == ' ') i++;
+                    continue;
+                }
+            }
             if (c == '`') {
                 int e = s.indexOf('`', i + 1);
                 if (e > i + 1 && s.indexOf('\n', i) > e - 1 || e > i + 1 && s.indexOf('\n', i) < 0) {
@@ -88,11 +111,22 @@ final class RichText {
                     i = e + 2;
                     continue;
                 }
+            } else if (c == '*' && word(s, i + 1) && !word(s, i - 1)) {   // around words only: "2*3*4" and "*.txt" keep theirs
+                int e = s.indexOf('*', i + 1), nl = s.indexOf('\n', i);
+                if (e > 0 && (nl < 0 || nl > e) && s.charAt(e - 1) != ' ' && !s.startsWith("**", e) && !word(s, e + 1)) {
+                    int st = out.length();
+                    out.append(s, i + 1, e);
+                    runs.add(new Run(st, out.length(), Kind.ITALIC));
+                    i = e + 1;
+                    continue;
+                }
             }
             out.append(c);
             i++;
         }
     }
+
+    private static boolean word(String s, int i) { return i >= 0 && i < s.length() && Character.isLetterOrDigit(s.charAt(i)); }
 
     private static void highlight(String code, int base, String lang, List<Run> runs) {
         boolean markup = lang.equals("html") || lang.equals("htm") || lang.equals("xml") || lang.equals("svg")
@@ -129,7 +163,7 @@ final class RichText {
                 if (j < n) { runs.add(new Run(base + j, base + j + 1, Kind.TAG)); j++; }
                 i = j;
                 if (tag.equals("script") || tag.equals("style")) {   // embedded JavaScript or CSS
-                    int e = code.toLowerCase().indexOf("</" + tag, i);
+                    int e = CanvasCore.lower(code).indexOf("</" + tag, i);
                     if (e < 0) e = n;
                     script(code, i, e, base, tag.equals("style"), runs);
                     i = e;

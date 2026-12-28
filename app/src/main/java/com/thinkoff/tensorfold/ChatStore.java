@@ -67,7 +67,9 @@ final class ChatStore {
         return "Chat";
     }
 
-    static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml) {
+    /** drawingOnly: Canvas is open for a drawing, not because the user turned it on. */
+    static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, boolean drawingOnly,
+                     String canvasHtml) {
         if (!validId(id)) return;
         try {
             File f = new File(chatsDir(dir), id + ".json");
@@ -80,13 +82,34 @@ final class ChatStore {
                     .put("updated", System.currentTimeMillis())
                     .put("history", history)
                     .put("bubbles", bubbles)
-                    .put("canvas", canvas);
+                    .put("canvas", canvas)
+                    .put("canvasDrawing", canvas && drawingOnly);
             if (canvasHtml != null) o.put("canvasHtml", canvasHtml);
             writeWhole(f, o.toString());
             setCurrent(dir, id);
         } catch (IOException | JSONException | NumberFormatException e) {
             android.util.Log.w("TensorFold", "Chat could not be saved: " + e);
         }
+    }
+
+    /**
+     * Whether a saved chat's Canvas was open for a drawing only. A chat saved before 24 Dec 2026 does not say: there it
+     * is so when something was drawn, no page was made and the chat did not begin with the page rules.
+     */
+    static boolean drawingOnly(JSONObject saved, String pageRules) {
+        if (!saved.optBoolean("canvas")) return false;
+        if (saved.has("canvasDrawing")) return saved.optBoolean("canvasDrawing");
+        JSONArray history = saved.optJSONArray("history"), bubbles = saved.optJSONArray("bubbles");
+        JSONObject first = history == null ? null : history.optJSONObject(0);
+        if (first != null && first.optString("content").startsWith(pageRules)) return false;
+        boolean drew = false;
+        for (int i = 0; bubbles != null && i < bubbles.length(); i++) {
+            JSONObject b = bubbles.optJSONObject(i);
+            if (b == null) continue;
+            if (b.has("page") && !b.has("sketch")) return false;
+            drew |= b.has("sketch");
+        }
+        return drew;
     }
 
     /** The chat with this ID, or null when there is none or it cannot be read. */

@@ -27,7 +27,7 @@ final class Thoughts {
 
     /**
      * What the voice reads: every word, never a tag. It only grows while the reply comes in, because the voice cannot
-     * take back what it has said (a shorter text pauses it).
+     * take back what it has said (after a shorter text it says no more until the answer is finished).
      */
     static String flow(String reply, boolean finished) {
         return whole(reply, finished).replace(OPEN, "").replace(CLOSE, "\n");

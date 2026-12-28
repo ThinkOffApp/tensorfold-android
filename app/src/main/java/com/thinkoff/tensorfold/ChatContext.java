@@ -73,6 +73,63 @@ final class ChatContext {
         return out;
     }
 
+    /**
+     * The page a request with Canvas on is about, when it is no longer in what is sent (from {@code start} on), else
+     * null. Two pages and their questions do not fit the prompt, so "make it blue" worked and "make it bigger" after it
+     * reached the model without any page: with 29 real pages of 1,019 to 2,146 tokens the page was gone at the second
+     * change every time, and at the first 9 times (found by @glm, 25 Dec 2026). {@code open}: the page on the Canvas,
+     * which may be an earlier one of the chat; a drawing there is no page of the chat. Null: the chat's newest page.
+     */
+    static String lostPage(JSONArray history, int start, String open) {
+        int last = history.length() - 1;
+        JSONObject request = history.optJSONObject(last);
+        if (request == null || !"user".equals(request.optString("role"))) return null;
+        for (int i = last - 1; i >= 0; i--) {
+            JSONObject m = history.optJSONObject(i);
+            if (m == null || !"assistant".equals(m.optString("role"))) continue;
+            // The same choice as the Canvas makes: a stopped page or a loose snippet never opened there.
+            String page = CanvasCore.pickPage(m.optString("content"));
+            if (page == null || (open != null && !open.equals(page))) continue;
+            return i >= start ? null : page;
+        }
+        return null;
+    }
+
+    /** Tokens of a page's code: about two for five characters (code splits finer than words). */
+    static int codeTokens(String code) {
+        return Math.max(tokens(code), code.length() * 2 / 5);
+    }
+
+    /**
+     * What is sent for a request about a page that fell out: the system message, the newest words after that page as far
+     * as they fit, and the request with the page in front. Null when the page would not fit twice, once to read and once
+     * to write again: a page cut off half way is worse than an answer without it.
+     */
+    static JSONArray withPage(JSONArray history, int start, String page, int room) {
+        int last = history.length() - 1;
+        JSONObject sys = history.optJSONObject(0);
+        boolean hasSystem = sys != null && "system".equals(sys.optString("role"));
+        String asked = history.optJSONObject(last).optString("content");
+        int left = room - (hasSystem ? estimate(sys) : 0) - tokens(CanvasCore.changePrompt("", asked)) - 8 - 2 * codeTokens(page);
+        if (left < 0) return null;
+        int from = last;
+        for (int i = last - 1; i >= Math.max(start, hasSystem ? 1 : 0); i--) {
+            JSONObject m = history.optJSONObject(i);
+            String text = m.optString("content");
+            left -= estimate(m);
+            if (left < 0 || text.contains("```") || CanvasCore.pickPage(text) != null) break;   // another page, or a piece of one
+            if ("user".equals(m.optString("role"))) from = i;
+        }
+        JSONArray out = new JSONArray();
+        if (hasSystem) out.put(sys);
+        for (int i = from; i < last; i++) out.put(history.optJSONObject(i));
+        try {
+            return out.put(new JSONObject().put("role", "user").put("content", CanvasCore.changePrompt(page, asked)));
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
     /** The chat itself when it fits; otherwise a copy with the oldest turns left out (never the last one). */
     static JSONArray fit(JSONArray history, int budget) {
         int total = 0;

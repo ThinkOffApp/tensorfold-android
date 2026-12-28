@@ -40,7 +40,7 @@ final class Gmail {
     }
 
     /** A current access token, or null if Google needs the user again (then: reconnect in Settings). Blocking. */
-    static String token(Context c, boolean fresh) {
+    static String token(Context c, boolean fresh) throws GoogleHttp.Failure {
         return GoogleAccess.token(c, GmailCore.SCOPE, fresh);
     }
 

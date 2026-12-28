@@ -50,6 +50,13 @@ final class ModelPicker {
         TextView lead = text(a, "They all run on this phone, with no internet after the download. Larger models know more; smaller ones take far less space and memory, but get more facts wrong.", 12.5f, MUTED, false);
         lead.setPadding(0, dp(a, 4), 0, dp(a, 10));
         body.addView(lead);
+        List<ModelStorage.Item> here = new java.util.ArrayList<>();
+        for (ModelSpec m : ModelSpec.all()) if (m.bytesOnPhone(a) > 0) here.add(new ModelStorage.Item(m.label, m.bytesOnPhone(a)));
+        java.io.File place = current.dir(a);
+        while (place != null && !place.exists()) place = place.getParentFile();
+        TextView storage = text(a, ModelStorage.summary(here, place == null ? -1 : place.getUsableSpace()), 12.5f, LAVENDER, true);
+        storage.setPadding(0, 0, 0, dp(a, 10));
+        body.addView(storage);
         for (ModelSpec m : models) body.addView(card(a, m, m == current, v -> {
             d.dismiss();
             if (m != current) listener.chosen(m);

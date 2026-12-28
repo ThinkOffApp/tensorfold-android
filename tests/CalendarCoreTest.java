@@ -92,6 +92,9 @@ public class CalendarCoreTest {
 
         check("ev1_20261219T090000Z".equals(CalendarCore.eventId(" ev1_20261219T090000Z ")) && "abcd".equals(CalendarCore.eventId("ab/../c d"))
                 && CalendarCore.eventId(" ") == null, "event ids");
+        String invitation = "_" + new String(new char[180]).replace('\0', '6');
+        check(invitation.equals(CalendarCore.eventId(invitation)), "an invitation's long id stays whole");
+        check(CalendarCore.eventId(new String(new char[1025]).replace('\0', 'a')) == null, "never a cut id");
         check(CalendarCore.TOOL_LINES.startsWith("\ncalendar_events: from, to, q") && CalendarCore.TOOL_LINES.contains("\ncalendar_read: id"), "tool lines");
 
         // GoogleText: the iPhone's GoogleFailure words.

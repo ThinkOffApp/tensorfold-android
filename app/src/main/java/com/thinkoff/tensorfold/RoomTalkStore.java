@@ -102,6 +102,7 @@ final class RoomTalkStore {
     static void saveKey(Context c, String rawKey) {
         SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String clean = rawKey == null ? "" : rawKey.trim();
+        if (!clean.equals(readKey(c))) RoomsScreen.forgetOwner(c);
         if (clean.isEmpty()) {
             p.edit().remove(P_KEY_ENC).apply();
             return;

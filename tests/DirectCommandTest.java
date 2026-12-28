@@ -99,6 +99,14 @@ public final class DirectCommandTest {
         is("go to the bottom of the page", "[scroll:bottom]");
         is("show my photos", "[open_app:photos]");
         is("set volume to 50 percent", "[quick:volume:50]");
+        is("Set volume to 50", "[quick:volume:50]");
+        is("set the volume to fifty percent", "[quick:volume:50]");
+        is("turn the volume down to twenty five", "[quick:volume:25]");
+        is("volume to 30", "[quick:volume:30]");
+        is("set volume to one hundred percent", "[quick:volume:100]");
+        is("set volume to 150", "[]");
+        is("volume 3", "[]");
+        check(DirectCommand.settleMs("set volume to 5") == 0 && DirectCommand.settleMs("set volume to fifty") == 0 && DirectCommand.settleMs("volume up") == 600, "volume to 5 may go on with 0");
         is("turn the volume to max", "[quick:volume:100]");
         is("record a video", "[quick:video]");
         is("increase brightness", "[quick:brightness:up]");
@@ -108,6 +116,11 @@ public final class DirectCommandTest {
         is("set brightness to minimum", "[quick:brightness:min]");
         is("what's 15 percent of 80", "[quick:calc:15%80]");
         is("20% of 45.50?", "[quick:calc:20%45.50]");
+        // A thousands comma, or three decimals: never "1 × 5 = 5" (24 Dec 2026).
+        for (String s : new String[] {"what's 1,000 times 5", "15% of 1,200", "what is 12,500 plus 300", "1.000 times 5", "multiply 5 by 1,000",
+                "subtract 1,200 from 5000"}) check(QuickAction.parse(s) == null, "left to the model: " + s);
+        is("what's 0,125 times 8", "[quick:calc:0.125*8]");
+        is("what's 2,5 times 4", "[quick:calc:2.5*4]");
         check(QuickAction.sum("15%80").equals("15% of 80 = 12"), "percent sum");
         check(QuickAction.sum("20%45.50").equals("20% of 45.5 = 9.1"), "percent with decimals");
         is("what's the weather", "[web_search:weather]");
@@ -116,7 +129,7 @@ public final class DirectCommandTest {
         is("weather for Berlin", "[web_search:weather in Berlin]");
         is("what is the weather like", "[web_search:weather]");
         is("tell me about the weather in history", "[]");
-        // the reviewer's five misses on ba3d55f (19 Dec 2026).
+        // a reviewer's five misses on ba3d55f (19 Dec 2026).
         is("Tap first result", "[tap:#result:1]");
         is("Tap the first result please", "[tap:#result:1]");
         is("Take a photo please", "[open_app:camera, tap:shutter]");
@@ -144,7 +157,7 @@ public final class DirectCommandTest {
         check(DirectCommand.settleMs("navigate to Alexander") == 0, "a place waits for the end of the line");
         is("switch on power saving mode", "[quick:switch:saver:on]");
         is("open Settings and tell me my battery level", "[open_app:Settings, quick:read:battery]");
-        // the reviewer's Fold8 list, spoken as written (18 Dec 2026)
+        // a reviewer's Fold8 list, spoken as written (18 Dec 2026)
         is("In Settings, tell me the battery percentage.", "[quick:read:battery]");
         is("In Settings, find Screen timeout and tell me the current value.", "[quick:read:timeout]");
         is("In Settings, turn on dark mode only if it’s off.", "[quick:switch:dark:on]");
@@ -168,6 +181,41 @@ public final class DirectCommandTest {
             tSw.checked = true;
             check(Boolean.TRUE.equals(DirectCommand.state(td, tt)), "now on");
             check(DirectCommand.toggle(td, "wifi") == 0, "no wifi switch on the Bluetooth page");
+        }
+        {   // Android 15 and later: Do Not Disturb is a row on "Modes", and its own page has a button (RedMagic, 28 Dec 2026)
+            ScreenNode list = new ScreenNode("android.widget.FrameLayout", "").bounds(0, 0, 100, 900);
+            list.add(new ScreenNode("android.widget.TextView", "Modes").bounds(0, 0, 100, 80));
+            list.add(control("android.widget.LinearLayout", "").bounds(0, 100, 100, 200).add(new ScreenNode("android.widget.TextView", "Do Not Disturb").bounds(0, 100, 80, 150)).add(new ScreenNode("android.widget.TextView", "ON").bounds(0, 150, 80, 200)));
+            list.add(control("android.widget.LinearLayout", "").bounds(0, 200, 100, 300).add(new ScreenNode("android.widget.TextView", "Bedtime").bounds(0, 200, 80, 300)));
+            ScreenDump ld = ScreenDump.all(list, "Settings", "com.android.settings");
+            check(DirectCommand.toggle(ld, "dnd") == 0 && DirectCommand.modeRow(ld) == 1, "dnd row " + DirectCommand.modeRow(ld) + "\n" + ld.text);
+            check(DirectCommand.modeButton(ld, true) == 0 && DirectCommand.modeButton(ld, false) == 0, "no button in the list");
+            ScreenNode page = new ScreenNode("android.widget.FrameLayout", "").bounds(0, 0, 100, 900);
+            page.add(new ScreenNode("android.widget.TextView", "Do Not Disturb").bounds(0, 0, 100, 80));
+            page.add(control("android.widget.Button", "Turn on now").bounds(0, 100, 100, 200));
+            ScreenNode onPage = new ScreenNode("android.widget.FrameLayout", "").bounds(0, 0, 100, 900);
+            onPage.add(new ScreenNode("android.widget.TextView", "Do Not Disturb").bounds(0, 0, 100, 80));
+            onPage.add(control("android.widget.Button", "Turn off").bounds(0, 100, 100, 200));
+            ScreenDump od = ScreenDump.all(onPage, "Settings", "com.android.settings");
+            check(DirectCommand.modeButton(od, false) == 1 && DirectCommand.modeButton(od, true) == 0, "dnd page while on\n" + od.text);
+            ScreenDump pd = ScreenDump.all(page, "Settings", "com.android.settings");
+            check(DirectCommand.modeButton(pd, true) == 1 && DirectCommand.modeButton(pd, false) == 0 && DirectCommand.modeRow(pd) == 0, "dnd page\n" + pd.text);
+        }
+        {   // Samsung asks for how long, over its Do not disturb page (Fold, 28 Dec 2026)
+            ScreenNode ask = new ScreenNode("android.widget.FrameLayout", "").bounds(0, 0, 100, 900);
+            ask.add(new ScreenNode("android.widget.TextView", "Turn on Do not disturb for how long?").bounds(0, 500, 100, 560));
+            ask.add(control("android.widget.RadioButton", "Until I turn it off").bounds(0, 600, 100, 650));
+            ask.add(control("android.widget.Button", "Cancel").bounds(0, 800, 50, 850)).add(control("android.widget.Button", "Turn on").bounds(50, 800, 100, 850));
+            ScreenDump ad = ScreenDump.all(ask, "Settings", "com.android.settings");
+            check(DirectCommand.dndBox(ad) == 3, "turn on in the box " + DirectCommand.dndBox(ad) + "\n" + ad.text);
+            ScreenNode clock = new ScreenNode("android.widget.FrameLayout", "").bounds(0, 0, 100, 900);
+            clock.add(new ScreenNode("android.widget.TextView", "7:56").bounds(0, 100, 100, 200));
+            ScreenNode cancel = control("android.widget.Button", "Cancel").bounds(0, 700, 50, 800);
+            clock.add(cancel).add(control("android.widget.Button", "Pause").bounds(50, 700, 100, 800));
+            ScreenDump cd = ScreenDump.all(clock, "Clock", "com.sec.android.app.clockpackage");
+            check(DirectCommand.timerButton(cd) == 1 && DirectCommand.dndBox(cd) == 0, "cancel ends the timer\n" + cd.text);
+            cancel.enabled = false;
+            check(DirectCommand.timerButton(ScreenDump.all(clock, "Clock", "com.sec.android.app.clockpackage")) == 0, "a grey button is no running timer");
         }
         {
             ScreenNode igPage = new ScreenNode("android.widget.FrameLayout", "").bounds(0, 0, 100, 900);
@@ -237,7 +285,7 @@ public final class DirectCommandTest {
             ScreenDump two = ScreenDump.all(waPage, "WhatsApp", "com.whatsapp");
             check(DirectCommand.find(two, "kim heart").isEmpty(), "1 letter off and 2 off: neither (margin of 2)");
             check(DirectCommand.find(two, "kim harx").isEmpty(), "equally close: neither");
-            // review: a chat whose last message mentions the name is not the name.
+            // a review: a chat whose last message mentions the name is not the name.
             {
                 ScreenNode chats = new ScreenNode("android.widget.FrameLayout", "").bounds(0, 0, 100, 900);
                 ScreenNode other = control("android.widget.LinearLayout", "").bounds(0, 0, 100, 60);
@@ -264,6 +312,45 @@ public final class DirectCommandTest {
                 cam.add(sh);
                 check(DirectCommand.find(ScreenDump.all(cam, "Camera", "com.sec.android.app.camera"), "shutter").size() == 1, "the shutter by its name");
             }
+            {
+                // REDMAGIC's camera on its 1216x2688 screen: the shutter has no words (25 Dec 2026).
+                ScreenNode cam = new ScreenNode("android.widget.FrameLayout", "").bounds(0, 0, 1216, 2688);
+                ScreenNode flip = control("android.widget.ImageView", "").bounds(1000, 2248, 1160, 2408), sh = control("android.view.View", "").bounds(508, 2228, 708, 2428);
+                flip.desc = "switch camera front";
+                cam.add(control("android.view.View", "").bounds(0, 300, 1216, 2000));   // the picture itself
+                cam.add(control("android.widget.TextView", "1X").bounds(560, 2060, 660, 2160)).add(flip);
+                cam.add(control("android.view.View", "").bounds(60, 2248, 220, 2408));   // the last photo
+                ScreenDump none = ScreenDump.all(cam, "Camera", "com.android.camera");
+                check(DirectCommand.bareShutter(none, 1216, 2688) == 0, "no button at the shutter's place");
+                cam.add(control("android.view.View", "").bounds(588, 2500, 628, 2540)).add(sh);
+                ScreenDump d = ScreenDump.all(cam, "Camera", "com.android.camera");
+                check(DirectCommand.find(d, "shutter").isEmpty(), "it has no name to find");
+                int id = DirectCommand.bareShutter(d, 1216, 2688);
+                check(d.node(id) == sh && DirectCommand.bareShutter(d, 1216, 2688) == id, "the largest at the shutter's place " + id);
+                Map<String, String> args = new HashMap<>();
+                args.put("id", String.valueOf(id));
+                PhonePlan p = PhonePlan.plan("tap", args, d);
+                check(p.kind == PhonePlan.Kind.DO && p.line.equals("Tapping the shutter"), "pressed without a card: " + p.line + " " + p.reason);
+                check(DirectCommand.bareShutter(ScreenDump.all(cam, "Notes", "com.example.notes"), 1216, 2688) == 0, "only in a camera");
+                check(DirectCommand.bareShutter(null, 1216, 2688) == 0, "no screen");
+                ScreenNode bar = control("android.widget.FrameLayout", "").bounds(0, 2200, 1216, 2600);
+                bar.add(control("android.widget.TextView", "PHOTO").bounds(500, 2200, 700, 2220));
+                cam.add(bar);
+                check(ScreenDump.all(cam, "Camera", "com.android.camera") != null
+                        && d.node(DirectCommand.bareShutter(d, 1216, 2688)) == sh, "a bar with words in it is not the shutter");
+                sh.desc = "Delete";
+                ScreenDump named = ScreenDump.all(cam, "Camera", "com.android.camera");
+                check(named.node(DirectCommand.bareShutter(named, 1216, 2688)) != sh, "never one with words");
+                sh.desc = "";
+                sh.enabled = false;
+                check(d.node(DirectCommand.bareShutter(d, 1216, 2688)) != sh, "not while it is off");
+                sh.enabled = true;
+                sh.visible = false;
+                check(d.node(DirectCommand.bareShutter(d, 1216, 2688)) != sh, "not while it is hidden");
+                sh.visible = true;
+                sh.bounds(708, 2228, 908, 2428);   // 200 off the middle: more than 12%
+                check(d.node(DirectCommand.bareShutter(d, 1216, 2688)) != sh, "not beside the middle");
+            }
             check(DirectCommand.parse("tap the first result").toString().equals("[tap:#result:1]") && DirectCommand.parse("open the second link").toString().equals("[tap:#result:2]"), "nth result " + DirectCommand.parse("tap the first result"));
             {
                 ScreenNode g = new ScreenNode("android.widget.FrameLayout", "").bounds(0, 0, 100, 900);
@@ -279,11 +366,12 @@ public final class DirectCommandTest {
                 ScreenDump gd = ScreenDump.all(g, "Chrome", "com.android.chrome");
                 check(gd.node(DirectCommand.find(gd, "#result:1").get(0)).shown.contains("aman.com"), "first result is the first with an address");
                 check(gd.node(DirectCommand.find(gd, "#result:2").get(0)).shown.contains("tabelog"), "second result");
+                for (String odd : new String[]{"#result:x", "#result:", "#result:99999999999", "#result:0"}) check(DirectCommand.find(gd, odd).isEmpty(), odd);
                 check(DirectCommand.find(gd, "#result:3").isEmpty(), "no third");
             }
         }
         for (String model : new String[] {"", "What is my battery doing to my phone?", "what is the meaning of life?",
-                "multiply my savings by two", "turn on the TV", "turn on the radio", "open a restaurant near me", "swipe up", "open it",
+                "multiply my savings by two", "turn on the TV", "turn on the radio", "open a restaurant near me", "swipe", "open it",
                 "Tell me about the history of Paris", "tap it", "backpacks",
                 "can you open Settings?", "open my last photo", "send Anna a message", "pay the bill", "typewriters are old",
                 "scroll to the comments"}) is(model, "[]");
@@ -348,6 +436,40 @@ public final class DirectCommandTest {
         check(DirectCommand.misheard("open Settings").isEmpty() && DirectCommand.misheard("open Tab Player").isEmpty()
                 && DirectCommand.misheard("what is the top story").isEmpty() && DirectCommand.misheard(null).isEmpty(), "nothing misheard");
         is("open chrome and go to google.com", "[open_app:chrome, open_url:https://google.com]");
+        is("open chrome with localfrontier.app", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("Open Chrome with local frontier dot app.", "[open_app:Chrome, open_url:https://localfrontier.app]");
+        is("open chrome with local frontier.app", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("open chrome with local frontier app", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("Open Chrome and go to local Frontier.app", "[open_app:Chrome, open_url:https://localfrontier.app]");
+        is("Open Chrome and go to local Frontier.app.", "[open_app:Chrome, open_url:https://localfrontier.app]");
+        is("Open Chrome, and go to local frontier dot app.", "[open_app:Chrome, open_url:https://localfrontier.app]");
+        is("go to local Frontier.app", "[open_url:https://localfrontier.app]");
+        is("Open Chrome with localfrontier.app, please.", "[open_app:Chrome, open_url:https://localfrontier.app]");
+        is("open chrome with localfrontier.app please", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("open localfrontier.app in chrome please", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("Open Chrome and go to localfrontier.app, please.", "[open_app:Chrome, open_url:https://localfrontier.app]");
+        is("show index.html in the browser", "[]");
+        is("show me README.md in Chrome", "[]");
+        is("show me console.log in Chrome", "[]");
+        is("open localfrontier.app in Chrome and type Hello there!", "[open_app:Chrome, open_url:https://localfrontier.app, type:Hello there!]");
+        is("open Chrome with localfrontier.app and type Hello there!", "[open_app:Chrome, open_url:https://localfrontier.app, type:Hello there!]");
+        check(DirectCommand.moreMs("open chrome on") == 2000 && DirectCommand.moreMs("open chrome showing") == 2000 && DirectCommand.moreMs("open chrome and show") == 2000
+                && DirectCommand.moreMs("open chrome") == 0, "the address is still to come");
+        check(DirectCommand.settleMs("open chrome with news dot ycombinator") == 0 && DirectCommand.settleMs("open chrome with bbc dot co") == 0
+                && DirectCommand.settleMs("open chrome with localfrontier.app") == 600, "half an address waits for the end of the line");
+        is("open chrome at localfrontier.app", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("open chrome on localfrontier.app", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("open chrome to localfrontier.app", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("open localfrontier.app in chrome", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("open local frontier dot app in chrome", "[open_app:chrome, open_url:https://localfrontier.app]");
+        is("open chrome with localfrontier.app and scroll down", "[open_app:chrome, open_url:https://localfrontier.app, scroll:down]");
+        is("open chrome with", "[]");
+        is("open firefox with news.ycombinator.com", "[open_app:firefox, open_url:https://news.ycombinator.com]");
+        is("go to local frontier dot app", "[open_url:https://localfrontier.app]");
+        is("open local frontier", "[open_app:local frontier]");
+        is("open local frontier app", "[open_app:local frontier]");
+        is("open chrome", "[open_app:chrome]");
+        is("open edge", "[open_app:edge]");
         is("Go to Google.com.", "[open_url:https://google.com]");
         is("open google dot com", "[open_url:https://google.com]");
         is("go to en.wikipedia.org/wiki/Helsinki and scroll down", "[open_url:https://en.wikipedia.org/wiki/Helsinki, scroll:down]");
@@ -415,6 +537,51 @@ public final class DirectCommandTest {
         is("show my notifications", "[quick:show:notifications]");
         is("take a screenshot", "[quick:screenshot]");
         is("take a photo", "[open_app:camera, tap:shutter]");
+        for (String s : new String[] {"Take a photo.", "take photo", "take the photo", "Can you take a photo?", "could you please take a picture",
+                "take a picture now", "take a photo with the camera", "take a photo of this", "take a photo of the Christmas tree",
+                "take a new photo", "take one photo", "take another picture", "okay, take a photo please", "I want you to take a photo",
+                "snap a photo", "take a quick pic for me", "Ota kuva", "ota valokuva", "ota kuva tästä", "Voitko ottaa kuvan?",
+                "voisitko ottaa valokuvan", "Mach ein Foto", "mach bitte ein Foto", "Kannst du ein Foto machen?",
+                "take a photo of the cat on the sofa", "take a picture of me in front of the house", "take a photo of us next to the tree",
+                "let\u2019s take a photo", "I\u2019d like you to take a photo", "take a photo of this now please", "can you take a picture of my dog for me?",
+                "ota kuva koirasta", "Voitko ottaa kuvan koirastani?", "otatko kuvan?", "ota siitä kuva", "OTA KUVA TÄSTÄ", "ota kuva mustasta kissasta nyt",
+                "mach ein Foto von meinem Hund", "kannst du ein Foto von meinem Hund machen?", "Können Sie ein Foto machen?", "machst du ein Foto?",
+                "nimm ein Foto auf", "take a photo of the dog at the door", "take a photo of me with my dog", "take a photo of me and my dog",
+                "take a photo of mom and dad", "I need you to take a photo", "take a photo again", "take a picture of the post office",
+                "ota kuva mun koirasta", "ota kuva meidän koirasta", "ota koirasta kuva", "ota musta kuva", "voitko sä ottaa kuvan",
+                "ota kuva kissasta sohvalla", "mach ein Foto vom Hund", "mach ein Foto davon", "kannst du mir ein Foto machen",
+                "mach schnell ein Foto", "mach ein Foto von dem Hund und der Katze"}) {
+            is(s, "[open_app:camera, tap:shutter]");
+        }
+        is("open the camera and take a picture", "[open_app:camera, tap:shutter]");
+        for (String s : new String[] {"take a selfie", "Can you take a selfie?", "take a photo with the front camera", "I want to take a photo",
+                "ota selfie", "mach ein Selfie"}) {
+            is(s, "[open_app:camera]");
+        }
+        is("open the camera and take a selfie", "[open_app:camera]");
+        long began = System.nanoTime();
+        for (String s : new String[] {"take a photo of " + new String(new char[180]).replace('\0', 'a') + " ,b",
+                "take a photo of" + new String(new char[45]).replace("\0", " a") + " ,b", "please please please please please please please take a",
+                "ota kuva" + new String(new char[25]).replace("\0", " asta") + ",", "mach ein foto von" + new String(new char[45]).replace("\0", " a") + "?x"}) {
+            is(s, "[]");
+        }
+        check(System.nanoTime() - began < 500_000_000L, "a long line is read at once");
+        is("take a photo and go home", "[open_app:camera, tap:shutter, home]");
+        for (String s : new String[] {"don't take a photo", "did you take a photo?", "can I take a photo?", "how do I take a photo of the moon?",
+                "take a photo and send it to Margit", "take the picture from my gallery", "take a photo of him to Margit", "take photo editing lessons",
+                "take a picture of it and post it", "älä ota kuvaa", "take the picture down", "what is the best way to take a photo",
+                "take a photo of me with instagram", "take a photo of me using snapchat", "take a photo of me tomorrow morning", "take a picture of me later",
+                "take a photo of me every hour", "take a photo of that but not now", "take a photo of my screen", "take a photo of the screen",
+                "take a photo of me in ten minutes", "take a photo of this for my story", "ota kuva näytöstä", "ota kuva galleriasta", "ota kuva huomenna",
+                "ota kuva koirasta ja lähetä se", "mach ein Bild", "mach ein Foto von mir und schick es", "mach ein Foto vom Bildschirm",
+                "take a photo of me at 5 pm", "take a photo of me at five", "take a photo of me on Friday", "take a photo of me next week",
+                "take a photo of me in a moment", "take a photo of me soon", "take a photo of me once I'm ready", "take a photo of me while I jump",
+                "take a photo of me if I smile", "take a photo of this website", "take a photo of our chat", "take a photo of me with my phone",
+                "take a photo of me and send it", "mach ein Foto von mir in fünf Minuten", "mach ein Foto von mir heute Abend",
+                "ota kuva huomisesta", "ota kuva videosta", "ota kuva illalla", "ota kuva sivusta",
+                "take a photo of " + new String(new char[170]).replace('\0', 'a') + " ,b"}) {
+            is(s, "[]");
+        }
         is("open my email", "[open_app:email]");
         is("open the calendar", "[open_app:calendar]");
         is("open my last photo", "[]");
@@ -443,11 +610,58 @@ public final class DirectCommandTest {
         is("what day is it today?", "[quick:read:date]");
         is("what is the date", "[quick:read:date]");
         is("What time is the meeting?", "[]");
-        check(DirectCommand.looksLikeRequest("start the new story and create mode"), "a tester's line goes to the model");
+        check(DirectCommand.looksLikeRequest("start the new story and create mode"), "markus's line goes to the model");
         check(DirectCommand.looksLikeRequest("Can you pick the pen and draw a cat") && DirectCommand.looksLikeRequest("now post it to my story")
                 && DirectCommand.looksLikeRequest("download that picture"), "requests");
         check(!DirectCommand.looksLikeRequest("he said it's late") && !DirectCommand.looksLikeRequest("yes")
                 && !DirectCommand.looksLikeRequest("that is a nice cat") && !DirectCommand.looksLikeRequest("start"), "talk waits for the tap");
+        // a tester's pizza story, 28 Dec 2026.
+        is("take a screenshot", "[quick:screenshot]");
+        is("take a screenshot of this", "[quick:screenshot]");
+        is("post a story of the screenshot", "[story:post screenshot]");
+        is("Post a story of the screenshot.", "[story:post screenshot]");
+        is("make a story of the screenshot", "[story:screenshot]");
+        is("add the screenshot to my Instagram story", "[story:screenshot]");
+        is("open Instagram and add the screenshot to my story", "[open_app:Instagram, story:screenshot]");
+        is("add the screenshot to my story and type hello, is it good", "[story:screenshot, type:hello, is it good]");
+        is("post the screenshot to my story and type hello", "[story:screenshot, type:hello]");
+        is("post it", "[story:post]");
+        is("post it to my story", "[story:post]");
+        is("post it to Bob", "[]");
+        is("post a story about my dog", "[]");
+        is("type My local phone agent found this recipe, is it good?", "[type:My local phone agent found this recipe, is it good?]");
+        is("type is it good question mark", "[type:is it good?]");
+        is("Can you type this?", "[]");
+        for (String y : new String[] {"do it", "Do it.", "yes", "Yes, do it!", "post it", "ok post it", "yes please"}) check(DirectCommand.answer(y, null) == 1, y);
+        for (String n : new String[] {"don't", "Don\u2019t.", "no", "No, don't do it", "do not post it", "cancel"}) check(DirectCommand.answer(n, null) == -1, n);
+        for (String o : new String[] {"", "do it later", "yes I made the dough", "I don't know", "did it", "no way that works"}) check(DirectCommand.answer(o, null) == 0, o);
+        check(DirectCommand.answer("do it", java.util.Arrays.asList("do it", "don't")) == 0, "unsure is no yes");
+        for (String p : new String[] {"tap on the first image", "open a pic", "open image", "tap a picture", "click on the first photo", "Open the picture.", "tap the first pizza"})
+            is(p, p.endsWith("pizza") ? "[tap:first pizza]" : "[tap:#picture:1]");
+        for (String l : new String[] {"open a link", "open the first link", "click on the first link", "open the first recipe", "open link", "open the recipe", "tap a link"}) is(l, "[tap:#result:1]");
+        is("tap the second picture", "[tap:#picture:2]");
+        is("open photos", "[open_app:photos]");
+        is("tap the photo", "[tap:photo]");
+        ScreenNode results = new ScreenNode("android.view.View", ""), card = new ScreenNode("android.view.View", ""), title = new ScreenNode("android.view.View", ""), words = new ScreenNode("android.widget.TextView", "Pizza Dough");
+        card.desc = title.desc = "Pizza Dough"; card.clickable = title.clickable = true;
+        card.left = 500; card.top = 400; card.right = 1200; card.bottom = 800; title.left = 500; title.top = 820; title.right = 1200; title.bottom = 1100;
+        title.children.add(words); results.children.add(title); results.children.add(card);
+        for (String l : new String[] {"#picture:1", "picture"}) {
+            ScreenDump pd = ScreenDump.all(results, "Chrome", "com.android.chrome");
+            check(DirectCommand.find(pd, l).size() == 1 && pd.node(DirectCommand.find(pd, l).get(0)) == card, "the picture, not its title: " + l);
+        }
+        check(DirectCommand.spot("#picture:1", card)[0] == 850 && DirectCommand.spot("#picture:1", card)[1] == 600, "a picture's middle");
+        ScreenNode hit = new ScreenNode("android.view.View", ""), link = new ScreenNode("android.view.View", "The Best Pizza Dough Recipe");
+        hit.desc = "Sugar Spun Run https://sugarspunrun.com"; hit.clickable = link.clickable = true; hit.children.add(link);
+        hit.left = 0; hit.top = 990; hit.right = 2504; hit.bottom = 1281; link.left = 48; link.top = 1179; link.right = 2457; link.bottom = 1266;
+        check(java.util.Arrays.equals(DirectCommand.spot("#result:1", hit), new int[] {208, 1222}), "a result's title");
+        check(DirectCommand.spot("Battery", hit) == null, "other taps stay as they are");
+        for (String m : new String[] {"show more", "Show more.", "tap on show more", "tap show more", "show more please"}) is(m, "[tap:show more]");
+        is("read more", "[tap:read more]");
+        for (String m : new String[] {"search Chrome for a pizza dough recipe", "Search in Chrome for a pizza dough recipe.", "please search chrome for a pizza dough recipe"})
+            if (!DirectCommand.parse(m).toString().equals(DirectCommand.parse("open chrome and search for a pizza dough recipe").toString().replace("open_app:chrome", m.contains("Chrome") ? "open_app:Chrome" : "open_app:chrome")))
+                throw new AssertionError(m + " -> " + DirectCommand.parse(m));
+        is("show more about pizza", "[]");
         System.out.println("DirectCommandTest: " + checks + " checks passed");
     }
 }

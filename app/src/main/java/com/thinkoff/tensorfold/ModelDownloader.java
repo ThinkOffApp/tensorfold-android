@@ -38,8 +38,6 @@ final class ModelDownloader {
     private static final int MAX_REDIRECTS = 8;
     private static final int CONNECT_TIMEOUT_MS = 30_000;
     private static final int READ_TIMEOUT_MS = 60_000;
-    /** Waits before retry 1..5 after a dropped connection; the 6th failure is shown to the user. */
-    private static final int[] RETRY_WAIT_S = {5, 10, 20, 40, 60};
     static final String PREFS = "tf.download";
     static final String PREF_ALLOW_MOBILE = "allowMobileData";
 
@@ -102,7 +100,7 @@ final class ModelDownloader {
      * True when a is b from before some of b's files moved to their own source: every file of b is in a at the same
      * path and size, at least one b takes from its repo is sourced in a, none goes the other way, and any file a adds
      * is sourced. Two manifests that both source a file are not ordered by this, so neither drops the other
-     * (codexmb, 15 Dec 2026). Sizes cannot see such an update.
+     * (a reviewer, 15 Dec 2026). Sizes cannot see such an update.
      */
     static boolean updatesSourced(Manifest a, Manifest b) {
         if (a == null || b == null || a == b) return false;
@@ -211,6 +209,8 @@ final class ModelDownloader {
                         String currentFile, double mbPerSec, String phase);
         void onComplete();
         void onPaused(long downloadedBytes, long totalBytes);
+        /** True while it waits for the network, however long that takes. */
+        default void onWaiting(boolean waiting) {}
         void onError(String message);
     }
 
@@ -238,6 +238,16 @@ final class ModelDownloader {
             instances.put(spec.id, d);
         }
         return d;
+    }
+
+    static synchronized boolean isRunning(ModelSpec spec) {
+        ModelDownloader d = instances.get(spec.id);
+        return d != null && d.isRunning();
+    }
+
+    /** Every download that runs, whichever model is in use. */
+    static synchronized void pauseAll() {
+        for (ModelDownloader d : instances.values()) if (d.isRunning()) d.pause();
     }
 
     /**
@@ -270,6 +280,15 @@ final class ModelDownloader {
     static void setMobileDataAllowed(Context ctx, boolean allowed) {
         SharedPreferences.Editor e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
         e.putBoolean(PREF_ALLOW_MOBILE, allowed).apply();
+        networkChanged();
+    }
+
+    private static final String ON_MOBILE_DATA = "On mobile data. Connect to Wi-Fi, or turn on \"Use mobile data\" below.";
+    /** What a download without a network waits on. */
+    private static final Object NETWORK = new Object();
+
+    private static void networkChanged() {
+        synchronized (NETWORK) { NETWORK.notifyAll(); }
     }
 
     /** Null if downloading is fine on the current network, else the reason it is not. */
@@ -282,9 +301,53 @@ final class ModelDownloader {
         }
         boolean unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
         if (!unmetered && !mobileDataAllowed(ctx)) {
-            return "On mobile data. Connect to Wi-Fi, or turn on \"Use mobile data\" below.";
+            return ON_MOBILE_DATA;
         }
         return null;
+    }
+
+    /** Android has reached the internet over the current network: a Wi-Fi whose line is down has not. */
+    private static boolean online(Context ctx) {
+        ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+        Network n = cm == null ? null : cm.getActiveNetwork();
+        NetworkCapabilities caps = n == null ? null : cm.getNetworkCapabilities(n);
+        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+
+    /** Returns when downloading is fine on the current network, or after pause(). Looks at least once a minute. */
+    private void waitForNetwork(Listener listener, ManifestFile f, int fileIdx, int fileCount) {
+        if (networkProblem(appContext) == null) return;
+        ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+        ConnectivityManager.NetworkCallback back = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                networkChanged();
+            }
+        };
+        boolean registered = false;
+        try {
+            cm.registerDefaultNetworkCallback(back);
+            registered = true;
+        } catch (RuntimeException ignored) {
+            // The look once a minute is enough.
+        }
+        listener.onWaiting(true);
+        try {
+            while (!cancelled.get()) {
+                synchronized (NETWORK) {
+                    String why = networkProblem(appContext);
+                    if (why == null) break;
+                    listener.onProgress(currentDownloadedBytes(), manifest.totalBytes, fileIdx, fileCount, f.path, 0.0,
+                            why + " Waiting…");
+                    NETWORK.wait(60_000);
+                }
+            }
+        } catch (InterruptedException e) {
+            // pause() interrupts; the caller looks at cancelled
+        } finally {
+            listener.onWaiting(false);
+            if (registered) cm.unregisterNetworkCallback(back);
+        }
     }
 
     Manifest getManifest() { return manifest; }
@@ -419,7 +482,8 @@ final class ModelDownloader {
             if (draftHead && !DraftHeadBuilder.present(destDir)) rem += DraftHeadBuilder.expectedSize();
             long avail = availableBytes();
             if (avail >= 0 && rem + SAFETY_MARGIN_BYTES > avail) {
-                listener.onError(String.format(Locale.US,
+                String close = ModelStorage.closeFirst(rem + SAFETY_MARGIN_BYTES, avail, EngineBridge.heldBytes());
+                listener.onError(close != null ? close : String.format(Locale.US,
                         "Not enough storage: need %s free (+1 GB margin), only %s available.",
                         formatBytes(rem), formatBytes(avail)));
                 return;
@@ -478,11 +542,18 @@ final class ModelDownloader {
 
                 boolean verified = false;
                 int mismatches = 0;
-                for (int attempt = 0; !verified; attempt++) {
+                DownloadPolicy.Retries retries = null;
+                while (!verified) {
                     try {
-                        if (attempt == 0) copyFromOtherModel(f, part, completedBeforeCurrent, i + 1, totalFiles, listener);
-                        String net = part.length() == f.size ? null : networkProblem(appContext);
-                        if (net != null) throw new IOException(net);
+                        if (retries == null) {
+                            copyFromOtherModel(f, part, completedBeforeCurrent, i + 1, totalFiles, listener);
+                            retries = new DownloadPolicy.Retries(part.length());
+                        }
+                        if (part.length() != f.size) waitForNetwork(listener, f, i + 1, totalFiles);
+                        if (cancelled.get()) {
+                            listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
+                            return;
+                        }
                         downloadSingleFile(f, part, completedBeforeCurrent, i + 1, totalFiles, listener);
                         if (cancelled.get()) {
                             listener.onPaused(currentDownloadedBytes(), manifest.totalBytes);
@@ -503,6 +574,7 @@ final class ModelDownloader {
                                 throw new ChecksumException("Checksum mismatch for " + f.path
                                         + " twice in a row. Check free space and storage, then try again.");
                             }
+                            retries = new DownloadPolicy.Retries(0);
                             throw new IOException("Checksum mismatch for " + f.path);
                         }
                         verified = true;
@@ -514,13 +586,16 @@ final class ModelDownloader {
                         // The phone refusing to write (no permission, read-only, full) does not get better by waiting.
                         StorageException storage = StorageException.from(e, destDir);
                         if (storage != null) throw storage;
-                        if (e instanceof ChecksumException || attempt >= RETRY_WAIT_S.length) throw e;
-                        int wait = RETRY_WAIT_S[attempt];
+                        if (retries == null) retries = new DownloadPolicy.Retries(0);
+                        // No network is no failure: it waits above, and goes on when the network is back.
+                        if (!(e instanceof ChecksumException) && networkProblem(appContext) != null) continue;
+                        int wait = e instanceof ChecksumException ? -1 : retries.failed(part.length(), online(appContext), e);
+                        if (wait < 0) throw e;
                         for (int t = wait; t > 0; t--) {
                             String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                             listener.onProgress(currentDownloadedBytes(), manifest.totalBytes, i + 1, totalFiles,
-                                    f.path, 0.0, String.format(Locale.US, "%s Retrying in %d s (%d of %d)",
-                                            why, t, attempt + 1, RETRY_WAIT_S.length));
+                                    f.path, 0.0, String.format(Locale.US, "%s Retrying in %d s%s",
+                                            why, t, retries.count()));
                             try {
                                 Thread.sleep(1000);
                             } catch (InterruptedException ie) {
@@ -693,12 +768,12 @@ final class ModelDownloader {
                 activeConn = conn;
                 code = conn.getResponseCode();
                 if (code != HttpURLConnection.HTTP_OK) {
-                    throw new IOException("HTTP " + code + " for " + f.path);
+                    throw new DownloadPolicy.Refused("HTTP " + code + " for " + f.path);
                 }
                 append = false;
                 existing = 0;
             } else {
-                throw new IOException("HTTP " + code + " for " + f.path);
+                throw new DownloadPolicy.Refused("HTTP " + code + " for " + f.path);
             }
 
             long written = existing;
@@ -717,6 +792,8 @@ final class ModelDownloader {
                     written += n;
                     long now = System.nanoTime() / 1_000_000;
                     if (now - lastReportMs >= 400) {
+                        // Mobile data was switched off for it, or the network became one that costs: not a byte more.
+                        if (ON_MOBILE_DATA.equals(networkProblem(appContext))) throw new IOException(ON_MOBILE_DATA);
                         rate.add(written - lastReportBytes, now);
                         listener.onProgress(baseCompleted + written, manifest.totalBytes,
                                 fileIdx, fileCount, f.path, rate.mbps(), "Downloading");
@@ -767,13 +844,13 @@ final class ModelDownloader {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
                 activeConn = null;
-                if (loc == null || loc.isEmpty()) throw new IOException("Redirect without Location");
+                if (loc == null || loc.isEmpty()) throw new DownloadPolicy.Refused("Redirect without Location");
                 current = DownloadPolicy.https(current, loc);
                 continue;
             }
             return conn;
         }
-        throw new IOException("Too many redirects");
+        throw new DownloadPolicy.Refused("Too many redirects");
     }
 
     private String sha256File(File file) throws Exception {
