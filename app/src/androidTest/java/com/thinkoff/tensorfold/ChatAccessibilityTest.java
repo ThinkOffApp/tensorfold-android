@@ -121,7 +121,10 @@ public final class ChatAccessibilityTest {
                 for(int i=1;i<=2;i++) widget[0].tool(new ChatDetails("", "test__read", new org.json.JSONObject(), "waiting")
                         .display(i,2,"running"), false, false);
             });
-            device.wait(Until.findObject(By.descContains("tools · running")),5000).click();
+            UiObject2 running = device.wait(Until.findObject(By.descContains("tools · running")),5000);
+            assertNotNull(running);
+            android.graphics.Rect runningBounds = running.getVisibleBounds();
+            device.click(runningBounds.left + 12, runningBounds.centerY());
             assertEquals("0/2", widget[0].progress());
             instrumentation.runOnMainSync(() -> widget[0].tool(new ChatDetails("", "test__read",
                     new org.json.JSONObject(), "result two").display(2,2,"done"),false,false));

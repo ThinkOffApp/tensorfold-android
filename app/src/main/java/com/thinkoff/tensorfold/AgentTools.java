@@ -332,19 +332,36 @@ final class AgentTools {
 
     /**
      * True when the call at {@code at} is quoted rather than made: inside a code block, after unfinished prose or an
-     * inline `code` mark on its own line, or right after "for example:" or the like.
+     * inline `code` span, or right after "for example:" or the like.
      */
     static boolean quotedExample(String s, int at) {
         if (insideFence(s, at)) return true;
         int lineStart = s.lastIndexOf('\n', at - 1) + 1;
         // Text before it on its line makes it an example, unless that text is a finished sentence ("Sure! " then the
-        // call, when the engine dropped the <tool_call> line break). An inline `code` mark always quotes.
+        // call, when the engine dropped the <tool_call> line break). A call inside an open inline code span is quoted.
         String lead = s.substring(lineStart, at).trim();
-        if (!lead.isEmpty() && (lead.contains("`") || !(lead.endsWith(".") || lead.endsWith("!") || lead.endsWith("?")))) {
+        if (!lead.isEmpty() && (insideInlineCode(s, lineStart, at)
+                || !(lead.endsWith(".") || lead.endsWith("!") || lead.endsWith("?")))) {
             return true;
         }
         String before = s.substring(0, lineStart).replace("<tool_call>", "").replace("</tool_call>", "").trim();
         return EXAMPLE_LEAD.matcher(before).find();
+    }
+
+    /** Inline Markdown code only quotes a call while the matching backtick delimiter is open. */
+    private static boolean insideInlineCode(String text, int from, int to) {
+        int delimiter = 0;
+        for (int i = from; i < to;) {
+            if (text.charAt(i) != '`') { i++; continue; }
+            int end = i + 1;
+            while (end < to && text.charAt(end) == '`') end++;
+            int width = end - i;
+            if (width >= 3) { i = end; continue; }
+            if (delimiter == 0) delimiter = width;
+            else if (delimiter == width) delimiter = 0;
+            i = end;
+        }
+        return delimiter != 0;
     }
 
     /** True when {@code at} lies inside a ``` or ~~~ code block: an odd number of that fence opens before it. */

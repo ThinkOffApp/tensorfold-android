@@ -24,6 +24,22 @@ public class LabProfileTest {
   }
  }
 
+ @Test public void qwenCommentaryBeforeMcpDiscoveryCallStillExecutes() {
+  String reply="I'll start by discovering the Zword tools to get the exact schemas for `zword__find_function` and `zword__instructions_at`."
+    +"<tool_call>\n<function=localfrontier__search_tools>\n<parameter=name>\nzword*\n</parameter>\n<parameter=examples>\ntrue\n</parameter>\n</function>\n</tool_call>";
+  AgentTools.Parsed parsed=AgentTools.parse(reply);
+  assertEquals(1,parsed.calls.size());
+  assertEquals("localfrontier__search_tools",parsed.calls.get(0).name);
+  assertEquals("zword*",parsed.calls.get(0).args.get("name"));
+  assertEquals("true",parsed.calls.get(0).args.get("examples"));
+ }
+
+ @Test public void inlineCodeInCommentaryDoesNotSwallowFollowingToolCall() {
+  String call="<tool_call>\n<function=localfrontier__search_tools>\n<parameter=name>\nzword*\n</parameter>\n</function>\n</tool_call>";
+  assertEquals(1,AgentTools.parse("I need `zword__find_function` and `zword__instructions_at` first. "+call).calls.size());
+  assertTrue(AgentTools.parse("Example: `"+call+"`").calls.isEmpty());
+ }
+
  @Test public void completeStructuredResultsOrExplicitFailure() throws Exception {
   String body=new org.json.JSONObject().put("payload","📱".repeat(3500)).put("next_address","0x930").toString();
   assertEquals(body,ToolResult.forModel(ToolResult.transport(body),49152));
