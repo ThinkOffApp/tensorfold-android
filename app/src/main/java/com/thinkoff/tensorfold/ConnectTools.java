@@ -198,6 +198,15 @@ final class ConnectTools {
         return pos == text.length() || text.charAt(pos) == '\n' || text.charAt(pos) == '\r';
     }
 
+    // With thinking off Qwen can echo the opening delimiter before the first function.
+    // Only collapse an empty run at the very start. Leave examples, arguments and closes intact.
+    private static final Pattern ECHOED_OPEN = Pattern.compile(
+            "\\A\\s*(?:<tool_call>\\s*){2,}(?=<function=)");
+
+    static String normalizeOpening(String answer) {
+        return ECHOED_OPEN.matcher(answer).replaceFirst("<tool_call>");
+    }
+
     static boolean hasMarkup(String reply) { return markupStart(reply, false, false) >= 0; }
 
     static String truncatedContent(String reply) {
@@ -229,6 +238,7 @@ final class ConnectTools {
 
     /** Parses a complete group and keeps the call order used by the model. */
     JSONObject parseCalls(String reply, boolean stream) {
+        reply = normalizeOpening(reply);
         int start = markupStart(reply, false, true);
         if (start < 0) return null;
         java.util.List<String> blocks = frames(reply, start, true);
@@ -253,7 +263,7 @@ final class ConnectTools {
     static java.util.List<String> localFrames(String reply, AgentTools.Parsed parsed,
             McpSettings.Selected suite, JSONArray history, int limit) throws JSONException {
         if (parsed.calls.size() > limit) return null;
-        String text = Thoughts.answerContent(reply).trim();
+        String text = normalizeOpening(Thoughts.answerContent(reply).trim());
         int start = markupStart(text, false, true);
         if (start < 0) return null;
         JSONArray pending = new JSONArray();
@@ -281,7 +291,7 @@ final class ConnectTools {
     /** Local dispatch validates the original frame against the selected operation.
      * Display-parser guesses must never supply executable arguments. */
     static JSONObject localArguments(String reply, String name, String schema) throws JSONException {
-        String text = Thoughts.answerContent(reply).trim();
+        String text = normalizeOpening(Thoughts.answerContent(reply).trim());
         if (text.contains("<tool_call>") && !text.endsWith("</tool_call>")) return null;
         ConnectTools parser = new ConnectTools(new JSONObject());
         parser.functions.put(name, new JSONObject().put("parameters", new JSONObject(schema)));

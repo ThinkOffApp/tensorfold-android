@@ -2,12 +2,18 @@ package com.thinkoff.tensorfold;
 
 import android.content.SharedPreferences;
 
-/** One set of Qwen4 coding limits for the activity, the server and the native session. Zero selects Auto. */
+/** Chat and coder limits for the activity, the server and the native session. Zero selects Auto. */
 final class ChatOptions {
     static final int K = 1024;
-    static final int[] CONTEXTS = {16*K, 32*K, 48*K, EngineSetup.MAX_CTX};
-    static final int[] INPUTS = {0, 8*K, 12*K, 16*K, 24*K, 32*K, 40*K, 48*K, 56*K, 60*K};
-    static final int[] REPLIES = {0, 2*K, 4*K, 8*K, 12*K, EngineSetup.MAX_REPLY};
+    static final int CHAT_CONTEXT = 4096, CHAT_REPLY = 768, CHAT_PROMPT = 1792, CHAT_MARGIN = 64;
+    static final int CODER_CONTEXT = EngineSetup.MAX_CTX, CODER_PROMPT = 49152;
+    static final int DEFAULT_CALLS = 12;
+    static final int[] CHAT_CONTEXTS = {CHAT_CONTEXT, 8*K, 16*K, 32*K, EngineSetup.MAX_CTX};
+    static final int[] CODER_CONTEXTS = {CHAT_CONTEXT, 8*K, 16*K, 32*K, 48*K, EngineSetup.MAX_CTX};
+    static final int[] CHAT_INPUTS = {0, CHAT_PROMPT, 4*K, 8*K, 12*K, 16*K, 24*K, 32*K, 40*K, 48*K};
+    static final int[] CODER_INPUTS = {0, 8*K, 12*K, 16*K, 24*K, 32*K, 40*K, 48*K, 56*K, 60*K};
+    static final int[] CHAT_REPLIES = {0, CHAT_REPLY, 2*K, 4*K, 8*K, 12*K, EngineSetup.MAX_REPLY};
+    static final int[] CODER_REPLIES = {0, 2*K, 4*K, 8*K, 12*K, EngineSetup.MAX_REPLY};
     static final int[] THINKING_LIMITS = {2*K, 4*K, 8*K, 16*K};
     static final int[] CALLS = {2, 4, 8, 12, 16};
     static final int[] PATTERNS = {512, 1024, 2048, 4096, 8192};
@@ -49,18 +55,25 @@ final class ChatOptions {
     static final int MARGIN = 256;
     enum Style { LIVE, SMOOTH, PHOSPHOR }
 
-    int context = EngineSetup.MAX_CTX, input, reply, calls = McpToolChain.CODER_LIMIT;
+    boolean coder;
+    int context = CHAT_CONTEXT, input, reply, calls = DEFAULT_CALLS;
     boolean rawTools, expandTools, continueAfterLoop = true;
     ThinkingDisplay thinkingDisplay = ThinkingDisplay.COLLAPSED;
     int thinkingLimit = 8*K;
     Style style = Style.PHOSPHOR;
 
     static ChatOptions read(SharedPreferences p) {
+        return read(p, p.getBoolean("coder_mode", false));
+    }
+
+    static ChatOptions read(SharedPreferences p, boolean coder) {
         ChatOptions o = new ChatOptions();
-        o.context = valid(CONTEXTS, p.getInt("coder_context", o.context), o.context);
-        o.input = valid(INPUTS, p.getInt("coder_input", 0), 0);
-        o.reply = valid(REPLIES, p.getInt("coder_reply", 0), 0);
-        o.calls = valid(CALLS, p.getInt("coder_calls", o.calls), o.calls);
+        o.coder = coder;
+        o.context = valid(contexts(coder), p.getInt(coder ? "coder_context" : "chat_context", defaultContext(coder)),
+                defaultContext(coder));
+        o.input = valid(inputs(coder), p.getInt(coder ? "coder_input" : "chat_input", 0), 0);
+        o.reply = valid(replies(coder), p.getInt(coder ? "coder_reply" : "chat_reply", 0), 0);
+        o.calls = valid(CALLS, p.getInt("coder_calls", DEFAULT_CALLS), DEFAULT_CALLS);
         o.rawTools = p.getBoolean("raw_tools", false);
         o.expandTools = p.getBoolean("expand_tool_calls", false);
         String thinking = p.getString("thinking_display", "");
@@ -83,13 +96,24 @@ final class ChatOptions {
 
     SharedPreferences.Editor save(SharedPreferences.Editor e) {
         for (Callo setting : Callo.values()) e.putInt(setting.key, get(setting));
-        return e.putInt("coder_context", context).putInt("coder_input", input)
+        String prefix = coder ? "coder_" : "chat_";
+        return e.putInt(prefix + "context", context).putInt(prefix + "input", input)
                 .putInt("repeat_pattern", pattern).putString("repeat_guard", guard.name())
-                .putInt("coder_reply", reply).putInt("coder_calls", calls)
+                .putInt(prefix + "reply", reply).putInt("coder_calls", calls)
                 .putBoolean("raw_tools", rawTools).putBoolean("expand_tool_calls", expandTools).putString("thinking_display", thinkingDisplay.name())
                 .putInt("thinking_limit", thinkingLimit).remove("keep_thinking")
                 .putBoolean("continue_after_thought_loop", continueAfterLoop)
                 .putString("stream_style", style.name());
+    }
+
+    static int[] contexts(boolean coder) { return coder ? CODER_CONTEXTS : CHAT_CONTEXTS; }
+    static int[] inputs(boolean coder) { return coder ? CODER_INPUTS : CHAT_INPUTS; }
+    static int[] replies(boolean coder) { return coder ? CODER_REPLIES : CHAT_REPLIES; }
+    static int defaultContext(boolean coder) { return coder ? CODER_CONTEXT : CHAT_CONTEXT; }
+
+    static String tokenLabel(int n) {
+        if (n == 0) return "Auto";
+        return n % K == 0 ? n / K + "K" : Integer.toString(n);
     }
 
     private static int valid(int[] choices, int saved, int fallback) {
@@ -98,13 +122,27 @@ final class ChatOptions {
     }
 
     int replyLimit() {
+        if (!coder) {
+            int desired = reply == 0 ? CHAT_REPLY : reply;
+            return Math.max(1, Math.min(desired, Math.min(EngineSetup.MAX_REPLY, Math.max(1, context - CHAT_MARGIN))));
+        }
         int desired = reply == 0 ? context / 4 : reply;
-        return Math.min(context - INPUTS[1], Math.min(desired, EngineSetup.MAX_REPLY));
+        int inputRoom = Math.min(CODER_INPUTS[1], Math.max(CHAT_MARGIN, context / 2));
+        return Math.max(1, Math.min(context - inputRoom, Math.min(desired, EngineSetup.MAX_REPLY)));
     }
 
     int promptBudget(int requested) {
-        int room = context - Math.max(1, Math.min(requested, replyLimit()));
+        int replyTokens = Math.max(1, Math.min(requested, replyLimit()));
+        if (!coder) {
+            int cap = input == 0 ? CHAT_PROMPT : input;
+            return Math.max(0, Math.min(cap, context - replyTokens) - CHAT_MARGIN);
+        }
+        int room = context - replyTokens;
         return Math.min(input == 0 ? context : input, room) - MARGIN;
+    }
+
+    int promptCap() {
+        return coder ? (input == 0 ? CODER_PROMPT : input) : (input == 0 ? CHAT_PROMPT : input);
     }
 
     int repeatedSuffix(String text) {

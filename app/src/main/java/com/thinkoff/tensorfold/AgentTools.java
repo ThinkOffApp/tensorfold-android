@@ -163,7 +163,7 @@ final class AgentTools {
      * a call inside a ``` or ~~~ code block is a quoted sample. Both stay in the text.
      */
     static Parsed parse(String reply) {
-        reply = BridgesCore.callForm(reply);
+        reply = ConnectTools.normalizeOpening(BridgesCore.callForm(reply));
         List<int[]> spans = new ArrayList<>();
         List<Call> found = new ArrayList<>();
         Matcher m = BLOCK.matcher(reply);

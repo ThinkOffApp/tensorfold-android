@@ -5,6 +5,34 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LabProfileTest {
+ @Test public void echoedQwenWrappersAreNotExtraCalls() throws Exception {
+  String open="<tool_call>";
+  String a=open+"\n<function=list_tools></function>\n</tool_call>";
+  String b=a.replace("list_tools","list_servers");
+  McpSettings.Selected suite=McpSettingsTest.suite(McpConfig.BUILTIN_SPEC,"list_servers","list_tools");
+  for (String prefix : java.util.List.of(open,open+"\n\n"+open,open+open+open+open)) {
+   String batch=prefix+a+b;
+   AgentTools.Parsed parsed=AgentTools.parse(batch);
+   assertEquals(2,parsed.calls.size());
+   assertEquals(java.util.List.of(a.replace(">\n<function","><function"),b),
+     ConnectTools.localFrames(batch,parsed,suite,new JSONArray(),2));
+   assertNotNull(ConnectTools.localArguments(prefix+a,"list_tools","{}"));
+   assertTrue(AgentTools.parse("Example: "+batch).calls.isEmpty());
+   assertTrue(AgentTools.parse("~~~\n"+batch+"\n~~~").calls.isEmpty());
+   assertNull(ConnectTools.localArguments(prefix+a+"</tool_call>","list_tools","{}"));
+   assertNull(ConnectTools.localArguments(prefix+a+" commentary","list_tools","{}"));
+  }
+ }
+
+ @Test public void completeStructuredResultsOrExplicitFailure() throws Exception {
+  String body=new org.json.JSONObject().put("payload","📱".repeat(3500)).put("next_address","0x930").toString();
+  assertEquals(body,ToolResult.forModel(ToolResult.transport(body),49152));
+  for(String error: java.util.List.of(ToolResult.transport(body.repeat(20)),ToolResult.forModel(body,2048))){
+   assertTrue(ToolResult.oversizedResult(error));
+   assertTrue(new org.json.JSONObject(error).getBoolean("truncated"));
+  }
+ }
+
  @Test public void faultFields(){
   assertArrayEquals(new long[]{17,23},LabProfile.faults("123 (thread (name)) S 4 5 6 7 8 9 17 11 23 13"));
  }

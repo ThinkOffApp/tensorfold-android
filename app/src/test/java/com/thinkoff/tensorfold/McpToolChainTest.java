@@ -50,7 +50,8 @@ public class McpToolChainTest {
         Assert.assertEquals("1 failure", history.getJSONObject(3).getString("content"));
         Assert.assertNotNull(McpToolChain.stopReason(history, RUN, TEST, McpToolChain.CODER_LIMIT));
         Map<String, String> edit = Map.of("cmd", "apply_patch < fix.diff");
-        Assert.assertNotNull(McpToolChain.stopReason(history, RUN, edit, McpToolChain.CHAT_LIMIT));
+        Assert.assertNotNull(McpToolChain.stopReason(history, RUN, edit, 2));
+        Assert.assertNull(McpToolChain.stopReason(history, RUN, edit, McpToolChain.CHAT_LIMIT));
         Assert.assertNull(McpToolChain.stopReason(history, RUN, edit, McpToolChain.CODER_LIMIT));
         McpToolChain.appendResult(history, RUN, edit, "", "patched");
         Assert.assertNull(McpToolChain.stopReason(history, RUN, TEST, McpToolChain.CODER_LIMIT));

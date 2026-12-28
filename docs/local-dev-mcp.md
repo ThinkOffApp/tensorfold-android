@@ -56,7 +56,7 @@ When a lookup needs approval, the chat waits for a decision. The [reply smoke te
 
 Thinking text that says “I will call …” is only model narration. A tool runs only when the response contains a parsed tool-call block. The chat keeps thinking separate from the answer and does not treat hypothetical tool names in thinking as calls.
 
-During streaming, **Follow / Paused** in the status row controls whether new output moves the chat. Scrolling upward turns follow off; it stays off until the user turns it on or starts a new prompt. Assistant text is selectable while it streams, and tool details can be copied in either pretty or raw view.
+During streaming, **↓** / **⏸** in the status row controls whether new output moves the chat. Scrolling upward pauses; tap **⏸** or return to the bottom to resume. Jump to top is in the chat menu. Assistant text is selectable while it streams, and tool details can be copied in either pretty or raw view.
 
 Call the returned `full_name` with the arguments described by `input_schema`. Use `bare_name` only when it is globally unique. The prompt shows `—` for an ambiguous name and `?` when discovery is incomplete. Repeat discovery if the catalog changes. See [how chat routes tools](chat-tools-framework.md).
 

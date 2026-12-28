@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- Lab GitHub build carries phone control. The user turns the service on in Android Accessibility settings. -->
     <application xmlns:tools="http://schemas.android.com/tools"
-        android:label="Emmanuel Edition" android:icon="@drawable/emmanuel" tools:replace="android:label">
+        android:label="LocalFrontier" android:icon="@drawable/emmanuel" tools:replace="android:label">
         <service
             android:name=".PhoneControlService"
             android:label="@string/phone_control_label"

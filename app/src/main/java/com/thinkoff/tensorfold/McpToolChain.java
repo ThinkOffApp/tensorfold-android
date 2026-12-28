@@ -14,7 +14,7 @@ import org.json.JSONObject;
  * the group has drained.</p>
  */
 final class McpToolChain {
-    static final int CHAT_LIMIT = 2;
+    static final int CHAT_LIMIT = 12;
     static final int CODER_LIMIT = 12;
 
     private McpToolChain() {}

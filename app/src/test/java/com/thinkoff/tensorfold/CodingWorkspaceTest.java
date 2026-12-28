@@ -63,6 +63,7 @@ public class CodingWorkspaceTest {
         JSONArray chain = new JSONArray().put(new JSONObject().put("role", "user").put("content", "repair"));
         McpToolChain.appendResult(chain, "localfrontier__search_tools",
                 new JSONObject().put("name", "apply_patch"), "", response);
+        assertEquals(initial.toString(), McpSettings.planLabTools(coder, 16000, chain, true).labTools.toString());
         assertEquals(12, McpSettings.planLabTools(coder, 16000, chain).labTools.length());
         McpSettings.Binding external = McpSettingsTest.suite("https://example.invalid", "edit_file").bindings.get(0);
         external.callName = "other__edit_file";

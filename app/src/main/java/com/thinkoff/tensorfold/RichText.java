@@ -194,4 +194,83 @@ final class RichText {
             } else i++;
         }
     }
+
+    /** One-pass highlighting for pretty-printed JSON blocks in tool arguments and results. */
+    static RichText parseJson(String src) {
+        StringBuilder out = new StringBuilder(src.length());
+        List<Run> runs = new ArrayList<>();
+        int i = 0;
+        while (i < src.length()) {
+            char c = src.charAt(i);
+            if (c == '"') {
+                int start = out.length();
+                out.append(c);
+                i++;
+                while (i < src.length()) {
+                    char ch = src.charAt(i);
+                    out.append(ch);
+                    i++;
+                    if (ch == '\\' && i < src.length()) {
+                        out.append(src.charAt(i));
+                        i++;
+                    } else if (ch == '"') break;
+                }
+                int k = i;
+                while (k < src.length() && Character.isWhitespace(src.charAt(k))) k++;
+                runs.add(new Run(start, out.length(), k < src.length() && src.charAt(k) == ':' ? Kind.KEYWORD : Kind.STRING));
+            } else if ((c == 't' && src.startsWith("true", i)) || (c == 'f' && src.startsWith("false", i))
+                    || (c == 'n' && src.startsWith("null", i))) {
+                int len = c == 't' ? 4 : c == 'f' ? 5 : 4;
+                int start = out.length();
+                out.append(src, i, i + len);
+                runs.add(new Run(start, out.length(), Kind.KEYWORD));
+                i += len;
+            } else if (Character.isDigit(c) || c == '-' && i + 1 < src.length() && Character.isDigit(src.charAt(i + 1))) {
+                int start = out.length();
+                out.append(c);
+                i++;
+                while (i < src.length()
+                        && (Character.isDigit(src.charAt(i)) || src.charAt(i) == '.' || src.charAt(i) == 'e'
+                                || src.charAt(i) == 'E' || src.charAt(i) == '+' || src.charAt(i) == '-')) {
+                    out.append(src.charAt(i));
+                    i++;
+                }
+                runs.add(new Run(start, out.length(), Kind.NUMBER));
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return new RichText(out.toString(), runs);
+    }
+
+    static int jsonSpanEnd(String src, int from) {
+        if (from >= src.length()) return from;
+        char open = src.charAt(from);
+        if (open != '{' && open != '[') return from;
+        char close = open == '{' ? '}' : ']';
+        int depth = 0;
+        boolean inString = false;
+        for (int i = from; i < src.length(); i++) {
+            char c = src.charAt(i);
+            if (inString) {
+                if (c == '\\') {
+                    i++;
+                    continue;
+                }
+                if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') {
+                inString = true;
+                continue;
+            }
+            if (c == open) depth++;
+            else if (c == close) {
+                depth--;
+                if (depth == 0) return i + 1;
+            }
+        }
+        return src.length();
+    }
 }

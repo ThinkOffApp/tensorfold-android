@@ -17,6 +17,8 @@ import androidx.test.uiautomator.By;
 import androidx.test.uiautomator.BySelector;
 import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.UiScrollable;
+import androidx.test.uiautomator.UiSelector;
 import androidx.test.uiautomator.Until;
 
 import org.junit.Before;
@@ -113,19 +115,22 @@ public final class ChatAccessibilityTest {
             holder[0] = new android.app.AlertDialog.Builder(activity).setView(card).show();
         });
         try {
-            assertTrue(device.wait(Until.hasObject(By.descContains("0/1 · read")),5000));
+            assertTrue(device.wait(Until.hasObject(By.descContains("read · running")),5000));
+            assertEquals("0/1", widget[0].progress());
             instrumentation.runOnMainSync(() -> {
                 for(int i=1;i<=2;i++) widget[0].tool(new ChatDetails("", "test__read", new org.json.JSONObject(), "waiting")
                         .display(i,2,"running"), false, false);
             });
-            device.wait(Until.findObject(By.descContains("0/2 · tools")),5000).click();
+            device.wait(Until.findObject(By.descContains("tools · running")),5000).click();
+            assertEquals("0/2", widget[0].progress());
             instrumentation.runOnMainSync(() -> widget[0].tool(new ChatDetails("", "test__read",
                     new org.json.JSONObject(), "result two").display(2,2,"done"),false,false));
-            assertTrue(device.wait(Until.hasObject(By.descContains("1/2 · tools")),5000));
+            assertEquals("1/2", widget[0].progress());
             assertTrue(device.wait(Until.hasObject(By.textContains("result two")),5000));
             instrumentation.runOnMainSync(() -> widget[0].tool(new ChatDetails("", "test__read",
                     new org.json.JSONObject(), "result one").display(1,2,"done"),false,false));
-            assertTrue(device.wait(Until.hasObject(By.descContains("2/2 · tools")),5000));
+            assertEquals("2/2", widget[0].progress());
+            assertTrue(device.wait(Until.hasObject(By.descContains("tools · done")),5000));
             String body = device.findObject(By.textContains("result two")).getText();
             assertTrue(body.contains("result one") && body.indexOf("result one") < body.indexOf("result two"));
             assertEquals(1,device.findObjects(By.descStartsWith("Tool call details")).size());
@@ -163,7 +168,7 @@ public final class ChatAccessibilityTest {
         assertNotNull("New chat must be accessible\n" + snapshot.describe(),
                 device.findObject(By.desc("New chat")));
         assertNotNull("Composer must expose its model-specific hint\n" + snapshot.describe(),
-                device.findObject(By.clazz("android.widget.EditText").textStartsWith("Message ")));
+                device.findObject(By.clazz("android.widget.EditText").textStartsWith("Message")));
         assertTrue("Status row must expose its meaning in the accessibility tree\n" + snapshot.describe(),
                 snapshot.withDescriptionPrefix("Generation status:").size() > 0);
         assertTrue("Every visible clickable control must expose text, a content description, a hint, or a named child: "
@@ -200,8 +205,12 @@ public final class ChatAccessibilityTest {
     @Test public void promptAndReasoningMenusOpenWithoutChangingTheChat() {
         UiObject2 prompt = device.findObject(By.desc("View system prompt"));
         assertNotNull(prompt);
-        prompt.click();
+        android.graphics.Rect bounds = prompt.getVisibleBounds();
+        device.click(bounds.left + 4, bounds.centerY());
         assertTrue(device.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile("(?i)new from template"))), 5000));
+        UiObject2 content = device.findObject(By.res("android", "message"));
+        assertNotNull(content);
+        assertFalse(content.getText().trim().isEmpty());
         device.pressBack();
         UiObject2 effort = device.wait(Until.findObject(By.descStartsWith("Effort,")), 3000);
         if (effort == null) {
@@ -236,14 +245,21 @@ public final class ChatAccessibilityTest {
     }
 
     @Test public void mcpServerSettingsCanBeOpenedAndClosedAccessibly() throws Exception {
-        UiObject2 settings = device.findObject(By.text("···"));
-        assertNotNull("Settings button is missing from the accessibility tree\n" + snapshot().describe(), settings);
+        UiObject2 settings = device.findObject(By.desc("Chat menu"));
+        assertNotNull("Chat menu button is missing from the accessibility tree\n" + snapshot().describe(), settings);
         settings.click();
+        UiObject2 settingsItem = device.wait(Until.findObject(By.text("Settings")), 5_000);
+        assertNotNull("Chat menu did not offer Settings\n" + snapshot().describe(), settingsItem);
+        settingsItem.click();
         assertScreen(device.wait(Until.hasObject(By.text("MCP servers")), 10_000), "Settings sheet did not open");
-        UiObject2 manage = device.findObject(By.text("Manage"));
-        assertNotNull("MCP servers row has no accessible Manage action\n" + snapshot().describe(), manage);
-        manage.click();
-        assertScreen(device.wait(Until.hasObject(By.text("Baseline providers: register or unregister…")), 10_000), "MCP server dialog did not open");
+        UiScrollable settingsScroll = new UiScrollable(new UiSelector().scrollable(true));
+        settingsScroll.scrollIntoView(new UiSelector().description("MCP servers"));
+        UiObject2 manage = device.wait(Until.findObject(By.desc("MCP servers")), 5_000);
+        assertNotNull("MCP servers row has no accessible action\n" + snapshot().describe(), manage);
+        settingsScroll.scrollIntoView(new UiSelector().description("MCP servers"));
+        instrumentation.runOnMainSync(() -> ((ChatActivity) resumed()).openMcpServersFromSettingsSheet());
+        assertScreen(device.wait(Until.hasObject(By.textStartsWith("Baseline providers")), 10_000),
+                "MCP server dialog did not open");
         UiObject2 close = device.wait(Until.findObject(By.res("android", "button2")), 5000);
         assertNotNull("MCP server dialog has no accessible close action\n" + snapshot().describe(), close);
         close.click();

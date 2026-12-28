@@ -280,7 +280,7 @@ final class ConnectServer {
             return;
         }
         boolean qwen=ModelSpec.current(app).isQwen4();
-        boolean thinking=qwen && EngineSetup.prefs(app).getBoolean("coder_mode",false);
+        boolean thinking=qwen && !"Off".equals(EngineSetup.effort(app));
         if (!qwen && rpc.effort != null) {
             out.write(ConnectHttp.error(400,"invalid_request_error","reasoning_effort requires Qwen4."));
             return;

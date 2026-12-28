@@ -24,7 +24,7 @@ public class McpSettingsTest {
             b.link = link;
             b.operation = new Remote.Operation(t, "d for " + t, "{\"type\":\"object\"}");
             b.serverName = "localfrontier";
-            b.projectName = "LocalFrontier Emmanuel Edition";
+            b.projectName = "LocalFrontier";
             b.callName = "localfrontier__" + t;
             s.bindings.add(b);
         }
@@ -114,7 +114,7 @@ public class McpSettingsTest {
     @Test public void promptUsesMarkdownAndExplainsFullAndBareNames() {
         McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_servers", "list_tools", "search_tools");
         McpSettings.ProviderInfo provider = new McpSettings.ProviderInfo();
-        provider.name = "LocalFrontier Emmanuel Edition";
+        provider.name = "LocalFrontier";
         provider.namespace = "localfrontier";
         provider.description = "On-device app status and MCP discovery";
         provider.toolCount = 6;
@@ -128,8 +128,10 @@ public class McpSettingsTest {
         Assert.assertTrue(p.contains("with just `name`"));
         Assert.assertTrue(p.contains("provider name or namespace"));
         Assert.assertTrue(p.contains("include every required argument"));
-        Assert.assertTrue(p.contains("case-insensitive glob patterns"));
-        Assert.assertTrue(p.contains("`*read*`"));
+        Assert.assertTrue(p.contains("case-insensitive globs"));
+        Assert.assertTrue(p.contains("`*__read_file`"));
+        Assert.assertTrue(p.contains("`zword__*`"));
+        Assert.assertTrue(p.contains("Thinking is not a tool call"));
         Assert.assertTrue(p.contains("Group independent calls"));
         Assert.assertTrue(p.contains("Keep discovery separate from actions"));
         Assert.assertTrue(p.contains("You may perform tool re-discovery on demand."));

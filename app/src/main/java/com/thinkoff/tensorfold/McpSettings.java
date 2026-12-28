@@ -221,7 +221,7 @@ final class McpSettings {
  }
 
  static String projectName(String url,String fallback){
-  if(McpConfig.isInProcess(url))return "LocalFrontier Emmanuel Edition";
+  if(McpConfig.isInProcess(url))return "LocalFrontier";
   if(isLocalMcpServer(url,LocalMcpServers.SOCKET_URL))return "cinit/mcp-socket";
   if(isLocalMcpServer(url,LocalMcpServers.ADB_URL))return "yhuangsh/adbmcp";
   if(isLocalMcpServer(url,LocalMcpServers.TERMUX_URL))return "termuxgpt/termux-mcp";
@@ -449,7 +449,14 @@ final class McpSettings {
  void showDialog(AlertDialog dialog){
   Activity act=activity();
   if(act==null||act.isDestroyed())return;
-  attachOverlay(dialog,overlay);
+  Window window=dialog.getWindow();
+  if(window!=null&&overlay!=null&&overlay.isShowing()){
+   Window overlayWindow=overlay.getWindow();
+   if(overlayWindow!=null){
+    float base=overlayWindow.getDecorView().getElevation();
+    window.setElevation(Math.max(24f,base+8f));
+   }
+  }
   dialog.show();
  }
 
@@ -460,6 +467,7 @@ final class McpSettings {
  void showServerList(){
   Activity act=activity();
   if(act==null||act.isDestroyed())return;
+  Context dialogCtx=overlay!=null&&overlay.isShowing()?overlay.getContext():act;
   if(serverListDialog!=null&&serverListDialog.isShowing())serverListDialog.dismiss();
   File[] files=dir.listFiles();if(files==null)files=new File[0];
   ArrayList<String> names=new ArrayList<>();
@@ -492,7 +500,7 @@ final class McpSettings {
   int maxPx=Math.round(act.getResources().getDisplayMetrics().heightPixels*maxHeight);
   scroll.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,maxPx));
   col.addView(scroll);
-  AlertDialog.Builder list=new AlertDialog.Builder(act).setTitle("MCP servers").setView(col).setNegativeButton("Close",null);
+  AlertDialog.Builder list=new AlertDialog.Builder(dialogCtx).setTitle("MCP servers").setView(col).setNegativeButton("Close",null);
   AlertDialog dialog=list.create();
   serverListDialog=dialog;
   scroll.addView(actionList(act,names,position->{
@@ -766,10 +774,10 @@ final class McpSettings {
   }
   boolean search = discoveryBinding(s,"search_tools") != null;
   boolean list = discoveryBinding(s,"list_tools") != null;
-  if(search)out.append("\nSearch with just `name` for a known tool or provider. Use `description` for a purpose. Filters use case-insensitive glob patterns over the whole field. `*` matches any text and `?` one character. Try `*read*` for part of a name or `*termux*|zword|a??` for alternatives. Set `examples` to true for sample arguments.\n");
+  if(search)out.append("\nSearch with just `name` for a known tool or provider. Use `description` for a purpose. Filters are case-insensitive globs over the whole field: `*` matches any text and `?` one character. Examples: exact `zword__read_file`, bare `read_file` when it is unique, provider `zword` (same as `zword__`, `zword__*`, and `zword*`), and suffix `*__read_file`. One specific search is enough. Do not plan a batch of unrelated description searches such as fetch, url, and github. Thinking is not a tool call; only a `<tool_call>` block runs. Set `examples` to true for sample arguments.\n");
   if(search && discoveryBinding(s,"register_tool_provider")!=null)
    out.append("\nFor provider changes, search for `*_tool_provider`. Each change needs separate operator approval. Send it alone.\n");
-  if(search || list)out.append("\nDiscovery only lists tools. To run one, call its `full_name` and include every required argument from `input_schema`. Group independent calls in separate `<tool_call>` blocks. Keep discovery separate from actions. Change the working directory alone. Wait for results before dependent calls or reporting success.\n");
+  if(search || list)out.append("\nDiscovery only lists tools. To run one, call its `full_name` and include every required argument from `input_schema`. After search_tools or list_tools returns, your next call must be an action tool from that result — do not search or list again. Group independent calls in separate `<tool_call>` blocks. Keep discovery separate from actions. Change the working directory alone. Wait for results before dependent calls or reporting success.\n");
   out
       .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. An unqualified name (`bare_name`) works only when globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
       .append("\n### MCP servers\n| Namespace prefix | Name | Description | Tool count |\n|---|---|---|---:|\n");
@@ -924,10 +932,18 @@ final class McpSettings {
  }
 
  static PromptPlan planLabTools(Selected s,int promptBudget,JSONArray history)throws Exception{
+  return planLabTools(s,promptBudget,history,false);
+ }
+
+ /** {@code stablePrefix} keeps discovery-only lab_tools and skips activation. Prefer the
+  * activating overload for chat: action tools must enter the template after lookup, or
+  * Qwen keeps re-calling search_tools (#25/#22). Identical activated sets keep the KV cache. */
+ static PromptPlan planLabTools(Selected s,int promptBudget,JSONArray history,boolean stablePrefix)throws Exception{
   if(s==null||s.bindings.isEmpty())
    return new PromptPlan(new JSONArray());
   int maxTool=promptBudget-MCP_MIN_MESSAGE_ROOM-MCP_TOOL_TEMPLATE_MARGIN;
   JSONArray fitted=labToolsFitted(s,Math.max(32,maxTool));
+  if(stablePrefix)return new PromptPlan(fitted);
   int budget=Math.min(maxTool,ToolDiscovery.resultBudget(promptBudget)+labToolsTokens(fitted));
   // Work backwards from the current question. Only our own discovery calls can activate schemas.
   for(int i=history.length()-1;i>0;i--){

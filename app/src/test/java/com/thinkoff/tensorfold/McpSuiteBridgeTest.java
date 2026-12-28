@@ -10,7 +10,7 @@ public class McpSuiteBridgeTest {
         McpSettings.Binding adb = McpSettingsTest.suite(LocalMcpServers.ADB_URL, "list_devices").bindings.get(0);
         adb.serverName = "adbmcp"; adb.projectName = "yhuangsh/adbmcp"; adb.callName = "adbmcp__list_devices";
         s.bindings.add(adb);
-        McpSettings.ProviderInfo local = provider("LocalFrontier Emmanuel Edition", "localfrontier", true, 6);
+        McpSettings.ProviderInfo local = provider("LocalFrontier", "localfrontier", true, 6);
         McpSettings.ProviderInfo adbProvider = provider("yhuangsh/adbmcp", "adbmcp", true, 37);
         McpSettings.ProviderInfo denied = provider("example/denied-tools", "denied", false, 4);
         s.providers.add(local); s.providers.add(adbProvider); s.providers.add(denied);

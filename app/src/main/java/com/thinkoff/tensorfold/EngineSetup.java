@@ -140,11 +140,11 @@ final class EngineSetup {
      * 5,415,595 KB with a 4096-token session against 5,488,030 KB with 2048 (13 Dec 2026, logs read). Speed with the
      * larger session is not measured yet.
      */
-    // Coding mode uses the full 64K session. The native Android entry point accepts reply limits up to
-    // this 16K room; the native and Java caps are kept in the same source-controlled contract.
+    // Chat defaults stay on the old 4K session. Coder mode uses the full 64K session unless Settings override it.
+    // The native Android entry point accepts reply limits up to this 16K room.
     static final int MAX_CTX = 65536, REPLY_ROOM = 16384, MAX_REPLY = 16384;
-    /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
-    private static final int PROMPT_CAP = 49152;
+    /** The longest coder prompt the app sends, whatever the session has room for. */
+    static final int PROMPT_CAP = ChatOptions.CODER_PROMPT;
 
     static final String DENSE_CONTEXT_PREF = "dense_context_tokens";
     static final int DEFAULT_DENSE_CONTEXT = 4096;
@@ -166,15 +166,38 @@ final class EngineSetup {
         return ModelSpec.current(c).isQwen4() && prefs(c).getBoolean("coder_mode", false);
     }
 
+    /** Qwen4's template defaults to high. Other models stay off until the user turns thinking on. */
+    static String defaultEffort(Context c) {
+        if (ModelSpec.current(c) == ModelSpec.INKLING2_EXL3) return "Off";
+        return ModelSpec.current(c).isQwen4() ? "High" : "Off";
+    }
+
+    static String effort(Context c) {
+        String fallback = defaultEffort(c);
+        String key = "reasoning." + ModelSpec.current(c).id + (coderMode(c) ? ".coder" : ".chat");
+        String value = prefs(c).getString(key, fallback);
+        if ("Off".equals(value) || "Low".equals(value) || "High".equals(value) || "XHigh".equals(value)
+                || "On".equals(value)) return value;
+        return fallback;
+    }
+
     static int contextTokens(Context c) {
         if (ModelSpec.current(c).usesDenseContext()) return denseContextTokens(c);
-        return coderMode(c) ? ChatOptions.read(prefs(c)).context : MAX_CTX;
+        return ChatOptions.read(prefs(c), coderMode(c)).context;
     }
 
     /** Dense trials reserve one quarter of their selected context for the answer, capped by the normal reply limit. */
     static int replyLimit(Context c, int requested) {
-        if (coderMode(c)) return Math.max(1, Math.min(requested, ChatOptions.read(prefs(c)).replyLimit()));
-        return replyLimitFor(ModelSpec.current(c).usesDenseContext(), contextTokens(c), requested);
+        if (ModelSpec.current(c).usesDenseContext())
+            return replyLimitFor(true, contextTokens(c), requested);
+        return Math.max(1, Math.min(requested, ChatOptions.read(prefs(c), coderMode(c)).replyLimit()));
+    }
+
+    /** Canvas keeps the old 2K page room when chat reply is the short default. */
+    static int canvasReplyLimit(Context c) {
+        int configured = replyLimit(c, MAX_REPLY);
+        if (coderMode(c) || ModelSpec.current(c).usesDenseContext()) return configured;
+        return Math.max(configured, Math.min(2048, Math.max(1, contextTokens(c) - ChatOptions.CHAT_MARGIN)));
     }
 
     static int replyLimitFor(boolean dense, int context, int requested) {
@@ -184,10 +207,12 @@ final class EngineSetup {
 
     /** Prompt tokens fit beside the reserved reply; keep 256 tokens for template expansion. */
     static int promptBudget(Context c, int replyTokens) {
-        if (coderMode(c)) return ChatOptions.read(prefs(c)).promptBudget(replyTokens);
-        int context = contextTokens(c);
-        int replyRoom = ModelSpec.current(c).usesDenseContext() ? Math.min(MAX_REPLY, Math.max(256, context / 4)) : REPLY_ROOM;
-        return promptBudgetFor(context, replyTokens, replyRoom);
+        if (ModelSpec.current(c).usesDenseContext()) {
+            int context = contextTokens(c);
+            int replyRoom = Math.min(MAX_REPLY, Math.max(256, context / 4));
+            return promptBudgetFor(context, replyTokens, replyRoom);
+        }
+        return ChatOptions.read(prefs(c), coderMode(c)).promptBudget(replyTokens);
     }
 
     static int promptBudgetFor(int context, int replyTokens, int replyRoom) {
@@ -243,7 +268,7 @@ final class EngineSetup {
         try {
             EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
             Os.setenv("TF_LF_BETA", MODE_VALUES[mode(c)], true);
-            Os.setenv("TF_VK_MAX_CTX", String.valueOf(coderMode(c) ? contextTokens(c) : MAX_CTX), true);
+            Os.setenv("TF_VK_MAX_CTX", String.valueOf(contextTokens(c)), true);
             ModelSpec current = ModelSpec.current(c);
             if (current.usesDenseContext())
                 Os.setenv("TF_VK_DENSE_MAX_CTX", String.valueOf(denseContextTokens(c)), true);

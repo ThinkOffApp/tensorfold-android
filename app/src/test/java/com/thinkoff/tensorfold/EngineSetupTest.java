@@ -25,6 +25,20 @@ public final class EngineSetupTest {
         assertEquals(48896, EngineSetup.promptBudgetFor(65536, 16384, 16384));
     }
 
+    @Test public void chatDefaultsMatchTheOldSessionReplyAndPromptCap() {
+        ChatOptions chat = new ChatOptions();
+        assertEquals(4096, chat.context);
+        assertEquals(768, chat.replyLimit());
+        assertEquals(1728, chat.promptBudget(chat.replyLimit()));
+        assertEquals(12, chat.calls);
+        ChatOptions coder = new ChatOptions();
+        coder.coder = true;
+        coder.context = ChatOptions.CODER_CONTEXT;
+        assertEquals(65536, coder.context);
+        assertEquals(16384, coder.replyLimit());
+        assertEquals(12, coder.calls);
+    }
+
     @Test public void validationFollowsRuntimeRatherThanInstallTime() {
         String nativeId = "a".repeat(64), driver = "vendor GPU, OpenGL ES 3.2 v01";
         String key = EngineSetup.validationKey(nativeId, "fw", driver, "qwen4", true, true, 0, "first");

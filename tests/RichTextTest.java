@@ -33,6 +33,15 @@ public final class RichTextTest {
         check(RichText.parse("2 * 3 ** 4").text.equals("2 * 3 ** 4"), "lone stars kept");
         check(RichText.parse("").text.isEmpty(), "empty");
         for (RichText.Run r : a.runs) check(r.start >= 0 && r.end <= a.text.length() && r.start <= r.end, "range " + r);
+
+        RichText j = RichText.parseJson("{\n  \"path\": \"/tmp\",\n  \"n\": 3,\n  \"ok\": true,\n  \"extra\": null\n}");
+        check(has(j, RichText.Kind.KEYWORD, "\"path\""), "json key");
+        check(has(j, RichText.Kind.STRING, "\"/tmp\""), "json string");
+        check(has(j, RichText.Kind.NUMBER, "3"), "json number");
+        check(has(j, RichText.Kind.KEYWORD, "true"), "json true");
+        check(has(j, RichText.Kind.KEYWORD, "null"), "json null");
+        check(RichText.jsonSpanEnd("x {\"a\":1} y", 2) == 9, "json span");
+
         System.out.println("RichTextTest ok");
     }
 }

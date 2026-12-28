@@ -58,8 +58,7 @@ class LocalMcp(override val url: String, private val ctx: Context) : McpLink {
         }
         val current = list().single { it.name == op.name }
         check(current.schema == op.schema)
-        val limit = if (moduleName == McpConfig.NEWTERMUX_MODULE) 100_000 else 6000
-        return module.callAttr("call_tool", op.name, args).toString().take(limit)
+        return ToolResult.transport(module.callAttr("call_tool", op.name, args).toString())
     }
 
     private companion object {

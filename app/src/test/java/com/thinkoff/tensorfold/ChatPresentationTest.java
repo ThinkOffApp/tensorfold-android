@@ -11,6 +11,8 @@ public final class ChatPresentationTest {
         ChatDetails d = new ChatDetails("private", "provider__read", args, result);
         assertEquals("provider__read\n{\"limit\":1}\n" + result, d.display(true));
         assertTrue(d.display(false).contains("MCP · read"));
+        assertTrue(d.display(false).contains("\"limit\": 1"));
+        assertTrue(d.display(false).contains("\n"));
         assertEquals(result, d.result);
         assertEquals("{\"limit\":1}", args.toString());
     }
