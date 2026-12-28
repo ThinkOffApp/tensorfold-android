@@ -7,8 +7,14 @@ Both phones reported Xclipse 550. Keep GPU validation enabled. A successful star
 | Model | Evidence | Decision |
 | --- | --- | --- |
 | LFM3-1.7B | On the first A57, app 3f04188 with engine 0614e046 passed the reply and Copy test in 57.258 s. A later code request timed out after 240 s with no final answer saved. | Short chat worked once. Repeat on the current pin before recommending it. |
-| MiniCPM5-2B | On the second A57, the standalone engine answered Helsinki once and failed on replay. The current engine produced punctuation on a coding prompt. The phone was locked for UI testing. | [Unreliable output, #18](https://github.com/brianreborn/tensorfold-android/issues/18). Stop longer runs on failure. |
+| MiniCPM5-2B | On the second A57, the standalone engine answered Helsinki once and failed on replay. The current engine produced punctuation on a coding prompt. The phone was locked for the first UI attempt. See the follow-up below. | [Unreliable output, #18](https://github.com/brianreborn/tensorfold-android/issues/18). Stop longer runs on failure. |
 | MiniCPM5-15B | On the first A57, app def26e3 with tests 253c437 and engine f32824a4a passed the GPU check, replied with orange and exposed Copy. The test took 401.519 s. | [First word took 391.7 s, #19](https://github.com/brianreborn/tensorfold-android/issues/19). Keep 15B out of stress loops. |
+
+## Follow-up with both displays awake
+
+The first A57 passed the pinned LFM3 reply and Copy case again in 59.755 seconds. The second A57 passed the short MiniCPM5-2B GPU check, then returned `VkSubmitFailed` during the longer app request. The display guard timed out, the accessibility window disappeared and instrumentation reported a system crash. ADB went offline. The available evidence does not establish a full reboot or its cause. **Suspend 2B stress runs pending recovery and diagnostics.**
+
+Before that failure, all six standalone 2B runs answered Helsinki and generated identical correct Python for the same 37 input tokens. Each output passed the 21,845-case grader. Single-run decode rates were 5.80 tokens/s on the pin, 5.54 on the experimental default, and 4.30, 4.84, 5.20 and 5.36 with 1, 2, 4 and 8 layers per submission respectively. These runs show no reason to promote a batching change. Power state and prompt length both need separate controls. See [#18](https://github.com/brianreborn/tensorfold-android/issues/18).
 
 ## What the fixes establish
 

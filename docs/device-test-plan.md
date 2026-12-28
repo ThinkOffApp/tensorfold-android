@@ -1,8 +1,14 @@
 # Parallel device testing
 
-Run the S26+ and A57 work at the same time. The Note9 joins when charged and attached to Miryam by USB. Each device has its own queue, logs and stop conditions. See [release tracker #6](https://github.com/brianreborn/tensorfold-android/issues/6).
+Run the S26+ and A57 work at the same time. The Note9 connects to Miryam by USB. Each device has its own queue, logs and stop conditions. See [release tracker #6](https://github.com/brianreborn/tensorfold-android/issues/6).
 
-## First round
+## First round results
+
+- **S26+** — The changed engine required GPU validation. After the app completed validation, an identical APK reinstall preserved it. Connect returned the exact requested word in 8.36 seconds. A Java-only change still needs its own trial.
+- **A57s** — See [the follow-up](a57-validation.md#follow-up-with-both-displays-awake). Leave the second phone out of load tests until the system failure is understood.
+- **Note9** — Both APKs installed via Miryam. The SM-N960U opened the app in 910 ms and passed the primary controls and model picker tests. A native query on the Adreno 630 reported Vulkan 1.1.183, no 16-bit storage-buffer access and no subgroup shuffle support. Current LFM3 shaders require both. No weights were transferred. See [#20](https://github.com/brianreborn/tensorfold-android/issues/20).
+
+## First round assignments
 
 | Platform | Start with | Advance when |
 | --- | --- | --- |
