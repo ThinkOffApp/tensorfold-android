@@ -252,11 +252,11 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     /**
      * Runs on the worker thread. Returns true when the GPU passed (now or on an earlier run), false when it
-     * failed, and null when the user pressed stop during the check (nothing is saved then).
+     * failed, and null when the user pressed stop or this screen closed during the check (nothing is saved then).
      */
     private Boolean gpuSelfCheck(String modelPath) {
         synchronized (GPU_CHECK_LOCK) {
-            if (stoppedByUser || !modelPath.equals(EngineSetup.modelPath(this))) return null;
+            if (stoppedByUser || destroyed || !modelPath.equals(EngineSetup.modelPath(this))) return null;
             return checkCurrentGpu(modelPath, gpuCheckKey());
         }
     }
@@ -279,7 +279,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             } finally {
                 clearEngineStart();
             }
-            if (stoppedByUser || !key.equals(gpuCheckKey())) return null;
+            if (stoppedByUser || destroyed || !key.equals(gpuCheckKey())) return null;
             if (out.toString().trim().isEmpty())
                 throw new IllegalStateException("GPU validation returned no answer. Try again.");
             verdict = out.indexOf(GPU_CHECK_EXPECT) >= 0 ? "ok" : "fail";
@@ -288,6 +288,55 @@ public final class ChatActivity extends Activity implements FaceStage {
             android.util.Log.i("TensorFold", "GPU self-check " + verdict + " on " + socName() + " (" + GpuInfo.describe() + ", Android " + android.os.Build.VERSION.RELEASE + ", " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "): " + out);
         }
         return "ok".equals(verdict) || getPreferences(0).getBoolean(EngineSetup.overrideFor(key), false);
+    }
+
+    /**
+     * In Server Mode, run the one-time GPU self-check automatically on launch (or when Server Mode is turned on)
+     * so remote Connect requests work after an install/update without first sending a manual chat prompt.
+     */
+    private void maybeAutoGpuSelfCheck() {
+        if (busy || destroyed || !ServerMode.on(this) || ServerMode.tooHot(this)) return;
+        final String key = gpuCheckKey();
+        if (getPreferences(0).contains(key) || EngineSetup.gpuChecked(this)) return;
+        final String modelPath = EngineSetup.modelPath(this);
+        busy = true;
+        stoppedByUser = false;
+        updateActionButton();
+        updateVoiceButton(false);
+        updateNewChatButton();
+        worker.execute(() -> {
+            Boolean verdict = null;
+            String error = null;
+            try {
+                error = checkModelFiles();
+                if (error == null && ServerMode.on(this) && key.equals(gpuCheckKey())) {
+                    verdict = gpuSelfCheck(modelPath);
+                }
+            } catch (RuntimeException e) {
+                android.util.Log.w("TensorFold", "Automatic GPU check interrupted", e);
+                error = "GPU check interrupted. Try again.";
+            }
+            final Boolean result = verdict;
+            final String problem = error;
+            onUi(() -> {
+                busy = false;
+                if (stoppedByUser || !key.equals(gpuCheckKey())) {
+                    setStatus("Stopped", DOT_READY, false);
+                } else if (problem != null) {
+                    setStatus(problem, DOT_ERROR, false);
+                } else if (result == null) {
+                    setStatus("Stopped", DOT_READY, false);
+                } else if (!result) {
+                    setStatus("GPU not supported yet", DOT_ERROR, false);
+                } else {
+                    modelLoadedOnce = true;
+                    setStatus("Ready", DOT_READY, false);
+                }
+                updateActionButton();
+                updateVoiceButton(voice.active());
+                updateNewChatButton();
+            });
+        });
     }
 
     /**
@@ -300,7 +349,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         return new File(getFilesDir(), "engine-start-marker.txt");
     }
 
+    /** Marked starts running in this process: while one runs, the marker is no sign of a crash. */
+    private static final java.util.concurrent.atomic.AtomicInteger engineStarts = new java.util.concurrent.atomic.AtomicInteger();
+
     private void markEngineStart(String stage) {
+        engineStarts.incrementAndGet();
         try (java.io.FileOutputStream f = new java.io.FileOutputStream(engineStartFile())) {
             f.write((diagnostics() + "Stage: " + stage + "\n").getBytes(StandardCharsets.UTF_8));
             f.getFD().sync();
@@ -310,6 +363,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private void clearEngineStart() {
+        if (engineStarts.decrementAndGet() > 0) return;
         File f = engineStartFile();
         if (f.isFile() && !f.delete()) android.util.Log.w("TensorFold", "Engine start marker not removed");
     }
@@ -317,7 +371,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     /** At start: a marker left from the last run means the app closed while the engine started on the GPU. */
     private void showEngineStartCrash() {
         File f = engineStartFile();
-        if (!f.isFile()) return;
+        if (engineStarts.get() > 0 || !f.isFile()) return;   // the screen was recreated while the engine was still loading
         String text;
         try {
             text = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
@@ -1218,6 +1272,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         updateVoiceButton(false);
         showUnfinishedDriverTest();
         showEngineStartCrash();
+        // A shared prompt posted above performs its own check. Give it the first turn.
+        if (!getIntent().getBooleanExtra("tf_sim_game", false)) input.post(this::maybeAutoGpuSelfCheck);
         simulatorGame(getIntent());
         handleToolApprovalIntent(getIntent());
         roomsLink(getIntent());
@@ -7746,6 +7802,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                         requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_REQUEST);
                     }
                     showServerInfo();
+                    maybeAutoGpuSelfCheck();
                 }
             }
             boolean f2fOn = f2fBox.isChecked();

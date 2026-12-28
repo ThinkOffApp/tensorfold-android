@@ -103,6 +103,8 @@ final class EngineSetup {
         String result = prefs(c).getString(gpuCheckKey(c), null);
         if ("fail".equals(result) || "crash".equals(result))
             return "GPU validation failed for the selected model. Open LocalFrontier to review the result or select another model.";
+        if (ServerMode.on(c))
+            return "Open LocalFrontier and wait for automatic GPU validation. If interrupted, retry in chat.";
         return "GPU validation is required for this model and runtime. Ask one question in LocalFrontier first.";
     }
 

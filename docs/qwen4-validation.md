@@ -10,6 +10,12 @@ Follow the [parallel device plan](device-test-plan.md) for S26+, A57 and Note9 a
 | 2 | [#14](https://github.com/brianreborn/tensorfold-android/issues/14) startup → [#11](https://github.com/brianreborn/tensorfold-android/issues/11) tool replay → [#13](https://github.com/brianreborn/tensorfold-android/issues/13) token accounting → [#3](https://github.com/brianreborn/tensorfold-android/issues/3) reasoning recovery. Repeat [#11](https://github.com/brianreborn/tensorfold-android/issues/11) and [#13](https://github.com/brianreborn/tensorfold-android/issues/13) with recovery enabled. | A usable endpoint, attributable tool calls, bounded decoding and intact turns under context pressure |
 | 3 | [#12](https://github.com/brianreborn/tensorfold-android/issues/12) sustained repairs → [#15](https://github.com/brianreborn/tensorfold-android/issues/15) performance analysis → [#4](https://github.com/brianreborn/tensorfold-android/issues/4) thermal feedback → [#2](https://github.com/brianreborn/tensorfold-android/issues/2) isolation study → [#16](https://github.com/brianreborn/tensorfold-android/issues/16) archives | Independently graded repairs, evidence for each performance claim, safe runtime behavior and correct continuation |
 
+## Connect startup check
+
+On the development branch, opening the app with Server mode enabled or enabling it in Settings starts GPU validation for an installed model without a saved verdict. Wait for Ready. A changed runtime may return HTTP 503 during validation. A saved failure still requires review in the app. Stopping the check or closing the activity leaves an unfinished check eligible for retry.
+
+Record the first authenticated completion after launch before sending a local prompt. Compare a Java-only update with a changed engine, and verify that interrupted validation leaves no false pass, failure or crash marker. Check that an empty HTTP request receives 400 and a subsequent valid request still works.
+
 ## Hermes wired-harness setup
 
 The coding comparison uses the actual Hermes `AIAgent` loop with TensorFold Connect on the phone. It does not run model-generated Python: Hermes receives three test tools (`read_sources`, `patch_source`, and `test_sources`), and the test tool grades the edited files in a temporary directory. The fixtures cover storage ownership, streaming-frame handling, and migration formatting. The separate smoke arm calls Connect directly and is not counted as an agentic coding pass.
