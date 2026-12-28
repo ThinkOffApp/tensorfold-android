@@ -187,6 +187,11 @@ public final class ChatAccessibilityTest {
             if (device.hasObject(By.textContains("GPU not supported yet")) || device.hasObject(By.text("Try anyway"))) {
                 fail("Device exposed a GPU compatibility stop; no override was selected.\n" + snapshot().describe());
             }
+            if (device.hasObject(By.pkg(APP).clazz("android.widget.Button").text("Deny once"))
+                    && device.hasObject(By.pkg(APP).clazz("android.widget.Button").text("Allow once"))) {
+                fail("Tool approval required during reply smoke test. No permission was granted.\n"
+                        + snapshot().describe());
+            }
             List<UiObject2> replies = device.findObjects(By.descStartsWith("Assistant message from "));
             if (replies.size() > previousReplies && !device.hasObject(By.desc("Stop generation"))) {
                 UiObject2 candidate = replies.get(replies.size() - 1);
