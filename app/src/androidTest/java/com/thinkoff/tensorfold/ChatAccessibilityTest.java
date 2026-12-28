@@ -184,18 +184,25 @@ public final class ChatAccessibilityTest {
         long deadline = android.os.SystemClock.elapsedRealtime() + timeoutSeconds * 1000;
         String finishedText = "";
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            if (device.hasObject(By.textContains("GPU not supported yet")) || device.hasObject(By.text("Try anyway"))) {
+                fail("Device exposed a GPU compatibility stop; no override was selected.\n" + snapshot().describe());
+            }
             List<UiObject2> replies = device.findObjects(By.descStartsWith("Assistant message from "));
             if (replies.size() > previousReplies && !device.hasObject(By.desc("Stop generation"))) {
                 UiObject2 candidate = replies.get(replies.size() - 1);
-                String candidateText = accessibleText(candidate);
+                String candidateText;
+                try {
+                    candidateText = accessibleText(candidate);
+                } catch (androidx.test.uiautomator.StaleObjectException changedWindow) {
+                    // The GPU dialog can replace the chat between finding and reading the bubble.
+                    Thread.sleep(250);
+                    continue;
+                }
                 if (!candidateText.contains("Loading model") && !candidateText.contains("Thinking…")
                         && !candidateText.contains("Retrying without thinking")) {
                     finishedText = candidateText;
-                    if (candidateText.trim().length() > 0) break;
+                    if (candidateText.toLowerCase(Locale.ROOT).contains(expected.toLowerCase(Locale.ROOT))) break;
                 }
-            }
-            if (device.hasObject(By.textContains("GPU not supported yet")) || device.hasObject(By.text("Try anyway"))) {
-                fail("Device exposed a GPU compatibility stop; no override was selected.\n" + snapshot().describe());
             }
             Thread.sleep(1_000);
         }
