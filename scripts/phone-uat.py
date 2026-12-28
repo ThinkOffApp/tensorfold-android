@@ -1,6 +1,7 @@
 """Drive a single lab phone through accessibility. No screenshots or saved grants."""
 import argparse
 import hashlib
+import json
 import re
 import shlex
 import subprocess
@@ -29,6 +30,33 @@ def install():
         if shell("sha256sum", path).split()[0] != digest:
             raise SystemExit("Installed APK differs from " + apk.name)
         print(package, digest)
+
+
+def history(count):
+    def read(path):
+        return adb("exec-out", "run-as", APP, "cat", "files/" + path)
+    chat = read("current.txt")
+    if not chat.isdecimal():
+        raise SystemExit("No active saved chat")
+    data = json.loads(read("chats/" + chat + ".json"))
+    print(chat, data.get("workspace", {}).get("cwd", ""))
+    for msg in data["history"][-count:]:
+        role, content = msg["role"], msg.get("content") or ""
+        if role == "system":
+            continue
+        if role == "tool":
+            try:
+                result = json.loads(content)
+            except ValueError:
+                result = None
+            if isinstance(result, dict) and "exit_code" in result:
+                print(role, len(content), result["exit_code"], "truncated" if result.get("truncated") else "",
+                      "stderr", repr(result.get("stderr", "")[:360]))
+                continue
+        if msg.get("tool_calls"):
+            print(role, str(msg["tool_calls"])[:480])
+        else:
+            print(role, len(content), content[:480])
 
 
 def screen():
@@ -78,9 +106,12 @@ if __name__ == "__main__":
         sub.add_parser(action)
     for action in ("send", "allow", "deny", "tap"):
         sub.add_parser(action).add_argument("value", help="prompt, reviewed card fingerprint or label")
+    sub.add_parser("history").add_argument("count", type=int, nargs="?", default=6)
     args = parser.parse_args()
     serial = args.serial
-    if args.action == "install":
+    if args.action == "history":
+        history(args.count)
+    elif args.action == "install":
         install()
     elif args.action == "start":
         shell("input", "keyevent", "KEYCODE_WAKEUP")
