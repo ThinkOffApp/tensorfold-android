@@ -47,7 +47,7 @@
         </HorizontalScrollView>
     </LinearLayout>
 
-    <TextView
+    <com.thinkoff.tensorfold.SelectableTextView
         android:id="@+id/detail_body"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

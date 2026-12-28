@@ -704,7 +704,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private TextView groupBtn;
     private TextView settingsBtn;
     private TextView voiceBtn;
-    private TextView actionBtn, effortBtn;
+    private TextView actionBtn, effortBtn, followBtn;
 
     private String effortKey() {
         return "reasoning." + ModelSpec.current(this).id + (coderMode() ? ".coder" : ".chat");
@@ -752,6 +752,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private String recoveryInstruction;
     private boolean scrollPending = false;
     private boolean userDraggingScroll = false;
+    private int lastUserScrollY;
     /** Whether streamed output is allowed to follow the newest message. User scrolling away disables it. */
     private boolean scrollAutoFollow = true;
     private volatile int epoch = 0;
@@ -1077,14 +1078,18 @@ public final class ChatActivity extends Activity implements FaceStage {
                 case android.view.MotionEvent.ACTION_DOWN:
                     scrollPending = false;
                     userDraggingScroll = true;
+                    lastUserScrollY = scroll.getScrollY();
                     break;
                 case android.view.MotionEvent.ACTION_MOVE:
                     userDraggingScroll = true;
+                    int currentY = scroll.getScrollY();
+                    if (currentY < lastUserScrollY && !isNearBottom()) setScrollAutoFollow(false);
+                    lastUserScrollY = currentY;
                     break;
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL:
                     userDraggingScroll = false;
-                    scrollAutoFollow = isNearBottom();
+                    if (!isNearBottom()) setScrollAutoFollow(false);
                     break;
                 default:
                     break;
@@ -1653,6 +1658,19 @@ public final class ChatActivity extends Activity implements FaceStage {
         });
         row.addView(statusCol, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        followBtn = new TextView(this);
+        followBtn.setTextSize(11);
+        followBtn.setTextColor(LAVENDER);
+        followBtn.setGravity(Gravity.CENTER);
+        followBtn.setMinWidth(dp(0));
+        followBtn.setMinHeight(dp(0));
+        followBtn.setPadding(dp(5), 0, dp(5), 0);
+        followBtn.setBackground(null);
+        followBtn.setOnClickListener(v -> setScrollAutoFollow(!scrollAutoFollow));
+        refreshScrollFollow();
+        row.addView(followBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         // Keep model effort beside the live status so it stays visible without consuming composer width.
         effortBtn = new TextView(this);
@@ -3364,6 +3382,21 @@ public final class ChatActivity extends Activity implements FaceStage {
         return remaining <= dp(72);
     }
 
+    private void refreshScrollFollow() {
+        if (followBtn == null) return;
+        followBtn.setText(scrollAutoFollow ? "↓ Follow" : "↓ Paused");
+        followBtn.setContentDescription("Keep at bottom: " + (scrollAutoFollow ? "on" : "off")
+                + ". Tap to turn " + (scrollAutoFollow ? "off" : "on"));
+        followBtn.setSelected(scrollAutoFollow);
+        followBtn.setAlpha(scrollAutoFollow ? 1f : 0.68f);
+    }
+
+    private void setScrollAutoFollow(boolean enabled) {
+        scrollAutoFollow = enabled;
+        refreshScrollFollow();
+        if (enabled) scrollToBottom(true);
+    }
+
     private void scrollToBottom(boolean force) {
         if (userDraggingScroll) return;
         if (!scrollAutoFollow) return;
@@ -3586,7 +3619,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         card.addView(header);
 
         // Body
-        TextView body = new TextView(this);
+        TextView body = new SelectableTextView(this);
         body.setText(modelLoadedOnce ? "Thinking…" : "Loading model & thinking…");
         body.setTextSize(15.5f);
         body.setLineSpacing(dp(3), 1.0f);
@@ -4129,7 +4162,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         String prompt = input.getText().toString().trim();
         if (busy || prompt.isEmpty()) return;
         // Starting a new user turn is an explicit request to follow the conversation again.
-        scrollAutoFollow = true;
+        setScrollAutoFollow(true);
         if (roomSlug != null) {
             // "Open Instagram" is for this phone, not for the room (S26, 24 Dec 2026: it was posted, nothing opened).
             // Only "open" and the exact name of an installed app: "show me the calendar" is a message for the room.
@@ -4950,8 +4983,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 : mayThink ? Thoughts.answer(fullReply, true) : fullReply;
                         AgentTools.Parsed parsed = (tools || mcpActive) && !stoppedByUser && !loopCut[0]
                                 ? AgentTools.parse(seen) : null;
-                        boolean remoteCall = mcpActive && parsed != null && !parsed.calls.isEmpty()
-                                && McpSettings.matchesToolCall(turnSuite, parsed.calls.get(0).name);
+                        boolean remoteCall = mcpActive && parsed != null && parsed.calls.stream()
+                                .anyMatch(call -> McpSettings.matchesToolCall(turnSuite, call.name));
                         String display = coder ? seen
                                 : tools ? Musing.orWhole(AgentTools.visible(seen)) : seen;
                         // What the voice has already begun to read, the thinking included.
@@ -5468,6 +5501,16 @@ public final class ChatActivity extends Activity implements FaceStage {
                 if (!reasoning.isEmpty()) assistant.put("reasoning_content", reasoning);
                 JSONObject saved = new JSONObject().put("role","assistant").put("text",msg)
                         .put("attempt",new JSONObject().put("name",name).put("arguments",arguments));
+                if (parsed.calls.size() > 1) {
+                    org.json.JSONArray attempts = new org.json.JSONArray();
+                    for (AgentTools.Call call : parsed.calls) {
+                        McpSettings.Binding attemptedBinding = McpSettings.resolveBinding(dest, call.name);
+                        String attemptedName = attemptedBinding == null ? call.name : attemptedBinding.callName;
+                        attempts.put(new JSONObject().put("name", attemptedName)
+                                .put("arguments", new JSONObject(call.args)));
+                    }
+                    saved.put("attempts", attempts);
+                }
                 ChatDetails.link(saved, assistant);
                 history.put(assistant);
                 bubbles.put(saved);
@@ -5485,9 +5528,9 @@ public final class ChatActivity extends Activity implements FaceStage {
             voice.generationFinished("", false);
         };
         if (parsed.calls.size() > 1) {
-            StringBuilder blocked = new StringBuilder("Only one MCP call is allowed per turn.");
+            StringBuilder blocked = new StringBuilder("No MCP calls were run. Send one MCP call per response, then wait for its result before sending another. Blocked calls:");
             for (AgentTools.Call attempt : parsed.calls)
-                blocked.append("\nBlocked: ").append(attempt.name).append(" ").append(attempt.args);
+                blocked.append("\n• ").append(attempt.name).append(" ").append(new JSONObject(attempt.args));
             end.accept(blocked.toString());
             return;
         }

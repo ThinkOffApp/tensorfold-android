@@ -239,7 +239,8 @@ final class ChatDisclosure {
     }
 
     private void renderTool() {
-        body.setTextIsSelectable(raw);
+        // Pretty and raw views both stay copyable; raw controls formatting only.
+        body.setTextIsSelectable(true);
         content = () -> toolDetails.display(raw);
         if (expanded) {
             body.setText(content.get());

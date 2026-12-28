@@ -77,6 +77,14 @@ public final class ChatAccessibilityTest {
         assertTrue("Every visible clickable control must expose text, a content description, a hint, or a named child: "
                         + snapshot.unnamedClickableNodes() + "\n" + snapshot.describe(),
                 snapshot.unnamedClickableNodes().isEmpty());
+        UiObject2 follow = device.findObject(By.descStartsWith("Keep at bottom: on"));
+        assertNotNull("Scroll-follow control must be visible and named", follow);
+        follow.click();
+        assertNotNull("Scroll-follow control must expose its paused state",
+                device.wait(Until.findObject(By.descStartsWith("Keep at bottom: off")), 2_000));
+        device.findObject(By.descStartsWith("Keep at bottom: off")).click();
+        assertNotNull("Scroll-follow control must be re-enableable",
+                device.wait(Until.findObject(By.descStartsWith("Keep at bottom: on")), 2_000));
     }
 
     @Test public void promptAndReasoningMenusOpenWithoutChangingTheChat() {
@@ -180,6 +188,13 @@ public final class ChatAccessibilityTest {
         assertTrue("Expected accessible reply containing '" + expected + "', got: " + finishedText
                         + "\n" + end.describe(),
                 normalized.contains(expected.toLowerCase(Locale.ROOT)));
+        UiObject2 copyable = device.findObject(By.clazz("android.widget.TextView")
+                .textContains(expected));
+        assertNotNull("Assistant response must expose selectable text", copyable);
+        copyable.longClick();
+        assertNotNull("Long-pressing an assistant response must expose Copy",
+                device.wait(Until.findObject(By.text("Copy")), 3_000));
+        device.pressBack();
     }
 
     @Test public void selectedSmallModelIsInstalledAndReadyForInference() throws Exception {

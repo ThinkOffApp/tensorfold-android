@@ -127,7 +127,11 @@ public class McpSettingsTest {
         Assert.assertTrue(p.contains("globally unique among available tools"));
         Assert.assertTrue(p.contains("with just `name`"));
         Assert.assertTrue(p.contains("provider Name or namespace"));
-        Assert.assertTrue(p.contains("Include every required argument"));
+        Assert.assertTrue(p.contains("include every required argument"));
+        Assert.assertTrue(p.contains("case-insensitive glob patterns"));
+        Assert.assertTrue(p.contains("`zword`, `zword__`, `zword__*` and `zword*`"));
+        Assert.assertTrue(p.contains("Make exactly one MCP tool call in a response"));
+        Assert.assertTrue(p.contains("not as detached background jobs"));
         Assert.assertTrue(p.contains("You may perform tool re-discovery on demand."));
         Assert.assertFalse(p.contains(".py"));
     }
