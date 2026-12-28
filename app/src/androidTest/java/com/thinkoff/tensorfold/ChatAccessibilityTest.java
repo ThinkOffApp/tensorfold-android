@@ -172,11 +172,14 @@ public final class ChatAccessibilityTest {
         requireReadyModel(model);
         int previousReplies = device.findObjects(By.descStartsWith("Assistant message from ")).size();
 
-        String sendCommand = "am start -n " + APP + "/" + ACTIVITY
-                + " -a android.intent.action.SEND -t text/plain"
-                + " --es android.intent.extra.TEXT " + shellQuote(prompt)
-                + " --ez " + EXTRA_DO_SUBMIT + " true";
-        device.executeShellCommand(sendCommand);
+        // UiAutomation splits shell commands on whitespace, including quoted extras.
+        android.content.Intent request = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setClassName(APP, ACTIVITY)
+                .setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT, prompt)
+                .putExtra(EXTRA_DO_SUBMIT, true)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        instrumentation.getTargetContext().startActivity(request);
 
         long deadline = android.os.SystemClock.elapsedRealtime() + timeoutSeconds * 1000;
         String finishedText = "";
@@ -272,7 +275,4 @@ public final class ChatAccessibilityTest {
         return result.toString();
     }
 
-    private static String shellQuote(String value) {
-        return "'" + value.replace("'", "'\\''") + "'";
-    }
 }
