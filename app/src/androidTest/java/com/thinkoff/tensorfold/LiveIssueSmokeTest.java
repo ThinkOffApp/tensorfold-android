@@ -95,6 +95,39 @@ public final class LiveIssueSmokeTest {
                 toolUi || dump.contains("blocked") || dump.contains("MCP call"));
     }
 
+    /** One read-only, operator-selected fixture. No model-generated calls or new saved permissions. */
+    @Test public void issue25_largeZwordResultSurvivesTransportAndHistory() throws Exception {
+        String binary = args.getString("binaryId", "");
+        String address = args.getString("address", "");
+        assumeTrue("Select an imported test binary and instruction address",
+                binary.matches("[0-9a-f]{64}") && address.matches("0x[0-9a-fA-F]+"));
+        android.content.Context context = instrumentation.getTargetContext();
+        new McpSettings(context).refreshSuiteBlocking();
+        McpSettings.Binding binding = McpSettings.resolveBinding(McpSettings.selected, "zword__instructions_at");
+        assertNotNull("Enable the local zword provider first", binding);
+        assertEquals(LocalMcpServers.ZWORD_URL, binding.link.getUrl());
+        assertEquals("instructions_at", binding.operation.getName());
+        assertFalse(McpSettings.isToolDenied(context, binding.link.getUrl(), binding.operation.getName()));
+        org.json.JSONObject request = new org.json.JSONObject().put("binary_id", binary)
+                .put("address", address).put("count", 64).put("compact", false);
+        String raw = binding.link.invoke(binding.operation, request.toString());
+        assertTrue("Need a single result over 6000 characters, got " + raw.length(), raw.length() > 6000);
+        org.json.JSONObject body = new org.json.JSONObject(raw);
+        int rows = body.getJSONArray("instructions").length();
+        assertTrue(rows > 0);
+        String result = ToolResult.forModel(raw, 49152);
+        assertEquals(raw, result);
+        org.json.JSONArray history = new org.json.JSONArray();
+        McpToolChain.appendResult(history, binding.callName, request, "", result);
+        org.json.JSONArray restored = new org.json.JSONArray(history.toString());
+        assertEquals(raw, restored.getJSONObject(1).getString("content"));
+        assertNotNull(McpToolChain.sourceCall(restored, 1));
+        assertTrue(ToolResult.oversizedResult(ToolResult.forModel(raw, 512)));
+        Bundle evidence = new Bundle();
+        evidence.putString("zword_result", rows + " rows, " + raw.length() + " characters");
+        instrumentation.sendStatus(2, evidence);
+    }
+
     @Test public void issue25_zwordToolResultNotSilentSixThousandCut() throws Exception {
         setEffort("Low");
         tapNewChat();
@@ -112,7 +145,7 @@ public final class LiveIssueSmokeTest {
                         + "64\n"
                         + "</parameter>\n"
                         + "<parameter=compact>\n"
-                        + "true\n"
+                        + "false\n"
                         + "</parameter>\n"
                         + "</function>\n"
                         + "</tool_call>");
@@ -137,17 +170,15 @@ public final class LiveIssueSmokeTest {
                     if (!content.contains("\"architecture\"") || !content.contains("\"instructions\"")) {
                         if (!content.contains("RESULT_TOO_LARGE")) continue;
                     }
-                    sawInstructions = true;
-                    assertNotEquals("Tool JSON still hard-cut at 6000 chars (#25)", 6000, content.length());
-                    if (content.startsWith("{")) {
-                        org.json.JSONObject body = new org.json.JSONObject(content);
-                        if (body.has("instructions"))
-                            assertTrue(body.getJSONArray("instructions").length() > 0);
-                    } else {
-                        assertTrue("Oversized tool must be explicit JSON (#25)", content.contains("RESULT_TOO_LARGE"));
+                    org.json.JSONObject body = new org.json.JSONObject(content);
+                    if (ToolResult.oversizedResult(content)) {
+                        sawInstructions |= body.getInt("characters") > 6000;
+                    } else if (body.has("instructions")) {
+                        assertTrue(body.getJSONArray("instructions").length() > 0);
+                        sawInstructions |= content.length() > 6000;
                     }
                 }
-                assertTrue("No zword instructions_at tool result in saved history (#25)", sawInstructions);
+                assertTrue("No single zword result over 6000 characters in saved history (#25)", sawInstructions);
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
