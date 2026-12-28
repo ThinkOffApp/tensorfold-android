@@ -29,8 +29,8 @@ final class ActionMenu extends ArrayAdapter<String> {
         row.setSingleLine(false);
         row.setEllipsize(null);
         row.setMinHeight(Math.round(48 * density));
-        row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Preserve ListView's own layout metadata when it reuses a measured row.
+        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         return row;
     }
 }
