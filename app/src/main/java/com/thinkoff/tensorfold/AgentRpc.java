@@ -3,7 +3,12 @@ package com.thinkoff.tensorfold;
 import org.json.*;
 import java.util.*;
 
-/** Translate client-owned functions. This adapter has no access to phone tools or MCP credentials. */
+/**
+ * Adapts an OpenAI-compatible request to the local engine and discovery tools.
+ * Client functions are returned to the caller as grouped calls. Private
+ * discovery calls are resolved inside the adapter and never exposed as client
+ * functions.
+ */
 final class AgentRpc {
     final JSONArray messages=new JSONArray(), tools=new JSONArray(), clientTools=new JSONArray();
     final Map<String,JSONObject> schemas=new LinkedHashMap<>();
@@ -110,7 +115,7 @@ final class AgentRpc {
         if(tools.length()>0 && p!=LiveAnswer.LOCAL && p!=LiveAnswer.PATCH && p!=CalloTurn.CALLO)return CalloTurn.MAIN;
         return p;
     }
-    // A group belongs entirely to the client or entirely to private discovery.
+    /** Parses client functions first and private discovery functions second. */
     JSONObject parse(String text, boolean stream) {
         String answer = Thoughts.answerContent(text);
         JSONObject result = client.parseCalls(answer, stream);
@@ -181,8 +186,8 @@ final class AgentRpc {
                 if (!nf.isEmpty() && !ToolGlob.tool(nf, tool, bare, server, null)) continue;
                 if(!df.isEmpty()&&!ToolGlob.matches(df,desc))continue;
             }
-            rows.put(new JSONObject().put("full_name", tool).put("description", desc)
-                    .put("input_schema", schemas.get(tool)));
+            rows.put(ToolExamples.describe(new JSONObject().put("full_name", tool).put("description", desc),
+                    schemas.get(tool), args.optBoolean("examples")));
             matches.put(tool, clientTools.getJSONObject(i));
         }
         String result = ToolDiscovery.forModel(ToolDiscovery.searchResult(rows, args, searchName), promptBudget, searchName);
@@ -200,6 +205,7 @@ final class AgentRpc {
             JSONObject props=new JSONObject();
             if(name.equals(listName))props.put("name",new JSONObject().put("type","string"));
             else props.put("name",new JSONObject().put("type","string")).put("description",new JSONObject().put("type","string"));
+            props.put("examples",new JSONObject().put("type","boolean").put("default",false));
             return new JSONObject().put("type","object").put("properties",props);
         }catch(Exception impossible){throw new AssertionError(impossible);}
     }

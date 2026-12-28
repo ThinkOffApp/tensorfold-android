@@ -66,7 +66,7 @@ final class CodingTools {
 
     static String discover(McpSettings.Selected suite, String name, String args) throws Exception {
         switch (name) {
-            case "list_servers": return McpSuiteBridge.listServersIn(suite, args);
+            case "list_tool_providers": case "list_servers": return McpSuiteBridge.listServersIn(suite, args);
             case "list_tools": return McpSuiteBridge.listToolsIn(suite, args);
             case "search_tools": return McpSuiteBridge.searchToolsIn(suite, args);
             default: throw new IllegalArgumentException("Unknown discovery operation");

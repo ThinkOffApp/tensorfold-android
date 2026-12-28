@@ -12,7 +12,14 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Per-request OpenAI function tools. Only the caller can execute a function. */
+/**
+ * Per-request OpenAI-compatible function tools.
+ *
+ * <p>Parsing returns every complete call in one assistant turn when
+ * {@code parallel_tool_calls} is enabled. Each call has a unique ID and a
+ * streaming index. The server never executes these functions. The client owns
+ * scheduling, permissions, execution, and the matching tool results.</p>
+ */
 final class ConnectTools {
     private static final String NAME = "[a-zA-Z0-9_-]{1,64}";
     private final Map<String, JSONObject> functions = new LinkedHashMap<>();
@@ -220,6 +227,7 @@ final class ConnectTools {
         return frames;
     }
 
+    /** Parses a complete group and keeps the call order used by the model. */
     JSONObject parseCalls(String reply, boolean stream) {
         int start = markupStart(reply, false, true);
         if (start < 0) return null;
@@ -257,6 +265,7 @@ final class ConnectTools {
             AgentTools.Call call = parsed.calls.get(i);
             McpSettings.Binding binding = McpSettings.resolveBinding(suite, call.name);
             if (binding == null || binding.operation == null) return null;
+            if (ManagedProviders.manages(binding)) return null;
             boolean lookup = McpSettings.isDiscoveryTool(binding);
             if (discovery != null && discovery != lookup) return null;
             discovery = lookup;

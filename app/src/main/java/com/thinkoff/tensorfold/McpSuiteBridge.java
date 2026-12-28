@@ -4,7 +4,12 @@ import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Answers {@code local_mcp} discovery tools against the live {@link McpSettings.Selected} suite. */
+/**
+ * Answers discovery tools against the live selected provider suite.
+ * Results contain qualified names, optional unqualified names, schemas, and
+ * provider metadata. This bridge only discovers and filters. It does not run
+ * a model-supplied operation.
+ */
 final class McpSuiteBridge {
     private McpSuiteBridge() {}
 
@@ -21,6 +26,7 @@ final class McpSuiteBridge {
         String filter = args.optString("name", "").trim();
         JSONObject result = new JSONObject();
         JSONArray servers = new JSONArray();
+        if(args.optBoolean("examples")) result.put("examples",ToolExamples.local("list_tool_providers"));
         for (McpSettings.ProviderInfo provider : s.providers) {
             if (!filter.isEmpty() && !ToolGlob.provider(filter, provider.namespace, provider.name)) continue;
             servers.put(new JSONObject().put("name", provider.name)
@@ -44,7 +50,7 @@ final class McpSuiteBridge {
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
             if (!filter.isEmpty() && !ToolGlob.provider(filter, b.serverName, b.projectName)) continue;
-            tools.put(toolJson(s, b));
+            tools.put(toolJson(s, b, args.optBoolean("examples")));
         }
         result.put("tools", tools);
         return report(s, result);
@@ -63,12 +69,12 @@ final class McpSuiteBridge {
             if (!name.isEmpty() && !ToolGlob.tool(name, b.callName, b.operation.getName(),
                     b.serverName, b.projectName)) continue;
             if (!description.isEmpty() && !ToolGlob.matches(description, b.operation.getDescription())) continue;
-            tools.put(toolJson(s, b));
+            tools.put(toolJson(s, b, args.optBoolean("examples")));
         }
         return report(s, new JSONObject(ToolDiscovery.searchResult(tools, args)));
     }
 
-    private static JSONObject toolJson(McpSettings.Selected s, McpSettings.Binding b) throws Exception {
+    private static JSONObject toolJson(McpSettings.Selected s, McpSettings.Binding b, boolean examples) throws Exception {
         int uses = 0;
         for (McpSettings.Binding x : s.bindings) if (x.operation.getName().equals(b.operation.getName())) uses++;
         JSONObject tool = new JSONObject().put("full_name", b.callName)
@@ -77,6 +83,9 @@ final class McpSuiteBridge {
                 .put("namespace_prefix", b.serverName + "__")
                 .put("description", b.operation.getDescription())
                 .put("input_schema", new JSONObject(b.operation.getSchema()));
+        ToolExamples.describe(tool,tool.getJSONObject("input_schema"),examples);
+        if (examples && "localfrontier".equals(b.serverName))
+            tool.put("examples",ToolExamples.local(b.operation.getName()));
         return tool;
     }
 

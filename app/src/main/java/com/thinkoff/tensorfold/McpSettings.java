@@ -653,6 +653,12 @@ final class McpSettings {
  }
 
  boolean nameInUse(String name,File except){
+  try { if(ManagedProviders.read(a).has(name.toLowerCase(Locale.ROOT)))return true; }
+  catch(Exception invalid){return true;}
+  return storedNameInUse(name,except);
+ }
+
+ boolean storedNameInUse(String name,File except){
   File[] files=dir.listFiles();if(files==null)return false;
   for(File f:files)if(!f.equals(except))try{
    String stored=readStoredEntry(f).getName();
@@ -748,7 +754,7 @@ final class McpSettings {
  static String promptSuiteHeader(Selected s){
   StringBuilder out=new StringBuilder("\n### MCP discovery tools\n| Qualified name | Unqualified name | Purpose | Arguments |\n|---|---|---|---|\n");
   String[][] discovery={
-      {"list_servers","Which providers are registered?","`{}` for all, or `{\"name\":\"zword\"}` for a provider name or namespace."},
+      {discoveryBinding(s,"list_tool_providers") == null ? "list_servers" : "list_tool_providers","Which providers are registered?","`{}` for all, or `{\"name\":\"zword\"}` for a provider name or namespace."},
       {"list_tools","Which tools does a provider offer?","`{}` for all, or `{\"name\":\"zword\"}` for a provider name or namespace."},
       {"search_tools","Find a tool by name or purpose.","Use `{\"name\":\"read_file\"}` or `{\"description\":\"*weather*\"}`. Both filters must match if combined."}
   };
@@ -760,7 +766,9 @@ final class McpSettings {
   }
   boolean search = discoveryBinding(s,"search_tools") != null;
   boolean list = discoveryBinding(s,"list_tools") != null;
-  if(search)out.append("\nSearch with just `name` for a known tool or provider. Use `description` for a purpose. Filters use case-insensitive glob patterns over the whole field. `*` matches any text and `?` one character. Try `*read*` for part of a name.\n");
+  if(search)out.append("\nSearch with just `name` for a known tool or provider. Use `description` for a purpose. Filters use case-insensitive glob patterns over the whole field. `*` matches any text and `?` one character. Try `*read*` for part of a name or `*termux*|zword|a??` for alternatives. Set `examples` to true for sample arguments.\n");
+  if(search && discoveryBinding(s,"register_tool_provider")!=null)
+   out.append("\nFor provider changes, search for `*_tool_provider`. Each change needs separate operator approval. Send it alone.\n");
   if(search || list)out.append("\nDiscovery only lists tools. To run one, call its `full_name` and include every required argument from `input_schema`. Group independent calls in separate `<tool_call>` blocks. Keep discovery separate from actions. Change the working directory alone. Wait for results before dependent calls or reporting success.\n");
   out
       .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. An unqualified name (`bare_name`) works only when globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
@@ -835,6 +843,9 @@ final class McpSettings {
 
  static Binding resolveBinding(Selected s,String toolName){
   if(s==null||toolName==null||toolName.isEmpty())return null;
+  if (("list_servers".equals(toolName) || "localfrontier__list_servers".equals(toolName))
+      && discoveryBinding(s,"list_tool_providers")!=null)
+   toolName="localfrontier__list_tool_providers";
   Binding bare=null;int matches=0;
   for(Binding b:s.bindings){
    if(toolName.equals(b.callName))return b;
@@ -893,7 +904,7 @@ final class McpSettings {
  static boolean isDiscoveryTool(Binding b){
   if(b==null||b.link==null||!McpConfig.isInProcess(b.link.getUrl()))return false;
   String n=b.operation.getName();
-  return "list_servers".equals(n)||"list_tools".equals(n)||"search_tools".equals(n);
+  return "list_tool_providers".equals(n)||"list_servers".equals(n)||"list_tools".equals(n)||"search_tools".equals(n);
  }
 
  /** Fits the available discovery schemas into {@code maxToolTokens}. */
@@ -940,7 +951,7 @@ final class McpSettings {
  }
 
  static boolean isSchemaDiscovery(Binding b){
-  return isDiscoveryTool(b) && !"list_servers".equals(b.operation.getName());
+  return isDiscoveryTool(b) && !"list_tool_providers".equals(b.operation.getName()) && !"list_servers".equals(b.operation.getName());
  }
 
  static JSONObject toolEntry(Binding b)throws Exception{

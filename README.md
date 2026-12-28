@@ -42,9 +42,9 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 <details>
 <summary>How Qwen4 discovers and calls MCP tools</summary>
 
-- **On-demand discovery** starts with three functions and a provider table. Coder mode also includes eight core functions when a project is open. `list_servers` shows providers and observed counts. `list_tools` lists available tools for one provider or all of them. `search_tools` filters names and descriptions with case-insensitive patterns; `foo`, `*foo`, `__foo` and `*__foo` can all find tool `foo`. Provider filters `zword`, `zword__`, `zword__*` and `zword*` select the same provider. Group independent lookups or independent actions. Each call has its own position, permission check and expandable result. Chat executes them in order and resumes after the group finishes. Large results become a compact name index for the model.
+- **On-demand discovery** starts with three functions and a provider table. Coder mode also includes eight core functions when a project is open. `list_tool_providers` shows providers and observed counts. `list_tools` lists available tools for one provider or all of them. `search_tools` filters names and descriptions with case-insensitive patterns; `foo`, `*foo`, `__foo` and `*__foo` can all find tool `foo`. Provider filters `zword`, `zword__`, `zword__*` and `zword*` select the same provider. Group independent lookups or independent actions. Each call has its own position, permission check and expandable result. Chat executes them in order and resumes after the group finishes. Large results become a compact name index for the model.
 - **Tool names.** Use the qualified name, such as `adbmcp__list_devices`. Its unqualified name, `list_devices`, works only when unique across available tools. Look up the arguments with `search_tools` and `{"name":"adbmcp__list_devices"}`.
-- **Visibility.** Disabled or fully denied providers remain visible in `list_servers`. Their tools are excluded from listings and searches.
+- **Visibility.** Disabled or fully denied providers remain visible in `list_tool_providers`. Their tools are excluded from listings and searches.
 
 </details>
 

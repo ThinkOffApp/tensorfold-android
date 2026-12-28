@@ -2007,6 +2007,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private McpSettings.Selected projectSuite(McpSettings.Selected base) throws Exception {
+        base = ManagedProviders.attach(this, chatId, base);
         if (project == null || coding == null || canvasMode) return base;
         return CodingTools.attach(this, base, coding.catalog(), coderMode());
     }
@@ -3565,6 +3566,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         final PhosphorText phosphor;
         ChatDisclosure thought, tool;
         ToolGroup group;
+        ManagedProviders.Change change;
         int toolIndex;
 
         ChatDetails toolDetails(String reasoning, String name, JSONObject arguments, String result, String state) {
@@ -4553,7 +4555,10 @@ public final class ChatActivity extends Activity implements FaceStage {
     private String withToolInstructions(String system) {
         boolean mcpSuite = enabledMcp != null && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty();
         String block = (system.isEmpty() ? "" : system + "\n");
-        if (mcpSuite) block += McpSettings.prompt(enabledMcp);
+        if (mcpSuite) {
+            try { block += McpSettings.prompt(ManagedProviders.attach(this, chatId, enabledMcp)); }
+            catch (Exception unavailable) { block += McpSettings.prompt(enabledMcp); }
+        }
         block += agentToolsBlock(mcpSuite);
         return block;
     }
@@ -4669,7 +4674,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (mcpTurn) {
             try {
                 turnSuite = projectSuite(enabledMcp);
-                if (turnSuite != enabledMcp) withNotes = project.forRequest(withNotes);
+                if (project != null && coding != null && turnSuite != enabledMcp) withNotes = project.forRequest(withNotes);
                 mcpPlan = McpSettings.planLabTools(turnSuite, promptBudget, withNotes);
             } catch (Exception planFailed) {
                 android.util.Log.w("TensorFold", "mcp prompt plan failed", planFailed);
@@ -5698,6 +5703,22 @@ public final class ChatActivity extends Activity implements FaceStage {
             end.accept("MCP call denied by a saved tool permission rule.");
             return;
         }
+        if (ManagedProviders.manages(binding)) {
+            if (chatId == null) chatId = ChatStore.newId();
+            try {
+                ManagedProviders.Change change = new ManagedProviders.Change(ManagedProviders.read(this), chatId,
+                        ManagedProviders.reserved(enabledMcp), toolName, arguments);
+                showTool(reply, reply.toolDetails(reasoning, name, arguments, "Review required", "approval"));
+                new AlertDialog.Builder(this).setTitle(toolName.replace('_',' '))
+                        .setMessage(change.review()+"\n\nThis approval applies only to this change.")
+                        .setPositiveButton("Approve once", (d,w) -> {
+                            reply.change = change;
+                            runApproved.run();
+                        }).setNegativeButton("Deny", (d,w) -> end.accept("Provider change denied."))
+                        .setOnCancelListener(d -> end.accept("Provider change cancelled.")).show();
+            } catch (Exception invalid) { end.accept("Provider change blocked. " + invalid.getMessage()); }
+            return;
+        }
         boolean automatic = !binding.coding && McpSettings.isAutoApproved(this, serverUrl, toolName);
         showTool(reply, reply.toolDetails(reasoning, name, arguments, "Checking permissions…",
                 automatic ? "running" : "approval"));
@@ -5908,7 +5929,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         mcpWorker=new Thread(()->{
             try{
                 String rawResult;
-                if (binding.coding) {
+                if (ManagedProviders.manages(binding)) {
+                    if (reply.change == null || epoch != turn || stoppedByUser) throw new IllegalStateException();
+                    rawResult = ManagedProviders.apply(this, reply.change);
+                } else if (binding.coding) {
                     JSONObject output;
                     try {
                         output = coding.call(workspace, op.getName(), new JSONObject(callArgs), rules, budget / 2);
@@ -6037,6 +6061,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 .setTitle("Delete this chat?")
                                 .setMessage(c.title + "\n\nIt is removed from this phone and cannot be brought back.")
                                 .setPositiveButton("Delete", (d3, w) -> {
+                                    try { ManagedProviders.forget(this,c.id); }
+                                    catch(Exception failed) { Toast.makeText(this,"Could not remove chat providers",Toast.LENGTH_LONG).show(); return; }
                                     ChatStore.delete(getFilesDir(), c.id);
                                     if (c.id.equals(chatId)) clearChat();
                                     dialog.dismiss();
@@ -6241,6 +6267,26 @@ public final class ChatActivity extends Activity implements FaceStage {
         startActivityForResult(intent, REQUEST_IMPORT_CHAT);
     }
 
+    private void reviewImportedProviders(String id, JSONArray rows, int index) {
+        if (destroyed || !id.equals(chatId) || index >= rows.length()) return;
+        Runnable next = () -> reviewImportedProviders(id, rows, index + 1);
+        try {
+            JSONObject row = rows.getJSONObject(index);
+            JSONObject args = new JSONObject().put("name",row.getString("name")).put("url",row.getString("url"));
+            ManagedProviders.Change change = new ManagedProviders.Change(ManagedProviders.read(this),id,
+                    ManagedProviders.reserved(McpSettings.selected),"register_tool_provider",args);
+            new AlertDialog.Builder(this).setTitle("Import provider for this chat?")
+                    .setMessage(change.review()).setPositiveButton("Import disabled", (d,w) -> {
+                        try { if (id.equals(chatId)) ManagedProviders.apply(this,change); }
+                        catch(Exception e) { Toast.makeText(this,"Provider import failed",Toast.LENGTH_LONG).show(); }
+                        next.run();
+                    }).setNegativeButton("Skip",(d,w) -> next.run()).setNeutralButton("Skip all",null).show();
+        } catch (Exception invalid) {
+            Toast.makeText(this,"Skipped invalid or conflicting provider",Toast.LENGTH_SHORT).show();
+            input.post(next);
+        }
+    }
+
     private void exportChatArchive(android.net.Uri destination, String id) {
         final ChatCheckpoint expected = id.equals(chatId) ? lastCheckpoint : null;
         new Thread(() -> {
@@ -6262,6 +6308,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 }
                 try (java.io.OutputStream out = getContentResolver().openOutputStream(destination, "w")) {
                     if (out == null) throw new java.io.IOException("Could not open the selected document");
+                    saved.put(ManagedProviders.ARCHIVE, ManagedProviders.exportChat(this,id));
                     ChatArchive.write(out, saved, modelId, revision, temporaryKv);
                 }
                 final boolean includedKv = temporaryKv != null;
@@ -6297,6 +6344,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 temporaryKv = imported.kv;
                 boolean keepKv = temporaryKv != null && ChatArchive.kvCompatible(this, imported.chat,
                         imported.modelId, imported.modelRevision, imported.kvFormat);
+                Object proposed = imported.chat.remove(ManagedProviders.ARCHIVE);
                 String id = ChatStore.importChat(getFilesDir(), imported.chat, keepKv ? temporaryKv : null,
                         imported.modelId, imported.modelRevision, keepKv ? imported.kvFormat : 0);
                 if (temporaryKv != null) temporaryKv.delete();
@@ -6309,6 +6357,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     ChatStore.setCurrent(getFilesDir(), id);
                     drawChat(saved);
                     queueArchivedCache(saved);
+                    if (proposed instanceof JSONArray) reviewImportedProviders(id,(JSONArray) proposed,0);
                     updateNewChatButton();
                     scrollToBottom();
                     Toast.makeText(this, keepKv ? "Chat imported with compatible KV snapshot"

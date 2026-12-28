@@ -20,15 +20,31 @@ The initial prompt lists the discovery functions and registered providers. Full 
 
 | Qualified name | Unqualified name | Example arguments | Result |
 |---|---|---|---|
-| `localfrontier__list_servers` | `list_servers` | `{}` | Registered providers, including excluded providers |
+| `localfrontier__list_tool_providers` | `list_tool_providers` | `{}` | Registered providers, including excluded providers |
 | `localfrontier__list_tools` | `list_tools` | `{"name":"adbmcp"}` | Available tools for one provider. Use `{}` for all providers. |
 | `localfrontier__search_tools` | `search_tools` | `{"name":"*__list_devices"}` | Available tools matching the name pattern |
 
-For `list_servers` and `list_tools`, `name` optionally filters by provider name or namespace. Forms such as `adbmcp`, `adbmcp__`, `adbmcp__*` and `adbmcp*` select the same provider. Omit `name` or pass `{}` to list all providers or tools.
+For `list_tool_providers` and `list_tools`, `name` optionally filters by provider name or namespace. Forms such as `adbmcp`, `adbmcp__`, `adbmcp__*` and `adbmcp*` select the same provider. Omit `name` or pass `{}` to list all providers or tools.
 
 For `search_tools`, `name` optionally matches a tool's unqualified name, qualified name, provider name or namespace. A bare `foo`, `*foo`, `__foo` and `*__foo` can all find a tool named `foo`. `description` optionally matches the published description. Patterns ignore case; `*` matches any text and `?` matches one character. If both filters are supplied, both must match.
 
-Search the whole field with a glob. For example, `{"description":"*fetch*"}` finds descriptions containing “fetch”.
+Discovery supports the `*` and `?` subset of [POSIX fnmatch](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fnmatch.html). Brackets and backslashes are literal. LocalFrontier adds case-insensitive matching and `|` for alternatives. The filter `*termux*|zword|a??` matches names containing termux, exactly zword, or a followed by two characters. File globs have separate rules.
+
+All three discovery calls accept optional `examples` (boolean, default `false`). Set it to `true` for sample arguments where available. `list_servers` remains an alias for `list_tool_providers`. For tool listings, each row then includes an array of example argument objects, empty when unavailable. Provider listings include a top-level example filter.
+
+### Manage tool providers
+
+Each operation needs a separate approval, even with Allow all. Send one change at a time. Names are unique across managed registrations, use 1–32 ASCII letters or digits and ignore case. Built-in and configured namespaces are reserved.
+
+| Operation | Arguments |
+|---|---|
+| `register_tool_provider` | Required `name` and HTTP(S) `url`. Optional `scope` defaults to `chat` and also accepts `persistent`. Optional boolean `enabled` defaults to false. |
+| `update_tool_provider` | Required current `name`. Optional `new_name`, `url`, `scope` and `enabled` replace only the supplied fields. |
+| `enable_tool_provider` | `name` connects and refreshes the tool list. A failed check leaves the registration disabled. |
+| `disable_tool_provider` | `name` hides the tools and keeps the registration. |
+| `unregister_tool_provider` | `name` removes the managed registration. |
+
+Use an already running endpoint without credentials, query or fragment. Changes return `name`, `registered`, `enabled` and an optional `error`. Export includes chat provider names and URLs. Import asks separately for each and saves approved entries disabled in the new chat. Persistent registrations stay on the original installation.
 
 For example, use `search_tools({"name":"read_file"})` to inspect the arguments. Then call the returned `full_name` to read the file. In **+ → Browse tools**, plain text matches part of a name, provider or description. Use `*read*` or `zword__*` for explicit patterns. Opening a result shows its details without running it.
 

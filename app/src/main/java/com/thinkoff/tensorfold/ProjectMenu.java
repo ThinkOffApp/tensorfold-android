@@ -120,7 +120,7 @@ final class ProjectMenu {
                 public void afterTextChanged(Editable s) {}
                 public void onTextChanged(CharSequence s, int start, int before, int count) {
                     String query = s.toString().trim();
-                    String pattern = query.contains("*") || query.contains("?") ? query : "*" + query + "*";
+                    String pattern = query.contains("*") || query.contains("?") || query.contains("|") ? query : "*" + query + "*";
                     visible.clear();
                     for (int i = 0; i < values.length; i++) {
                         McpSettings.Binding b = suite.bindings.get(i);

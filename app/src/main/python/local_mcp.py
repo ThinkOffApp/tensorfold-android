@@ -33,7 +33,7 @@ _TOOLS = (
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
-        "name": "list_servers",
+        "name": "list_tool_providers",
         "description": "List registered MCP providers with names, namespace prefixes, descriptions, enabled status, and distinct tool-name counts observed so far; a null count means no tool list has been recorded. Optional name filters providers with a case-insensitive exact name or glob.",
         "inputSchema": {
             "type": "object",
@@ -65,6 +65,32 @@ _TOOLS = (
         },
     },
 )
+
+
+for tool in _TOOLS[3:]:
+    props = tool["inputSchema"]["properties"]
+    props["examples"] = {"type": "boolean", "default": False, "description": "Include available example arguments."}
+    props["name"]["description"] += " Separate alternatives with |, as in *termux*|zword|a??."
+
+
+def provider_tool(action):
+    props = {"name": {"type": "string", "description": "Provider namespace, 1–32 ASCII letters or digits."}}
+    if action in ("register", "update"):
+        props.update(url={"type": "string", "description": "HTTP(S) MCP endpoint without secrets."},
+                     scope={"type": "string", "enum": ["chat", "persistent"]},
+                     enabled={"type": "boolean"})
+    if action == "update":
+        props["new_name"] = {"type": "string"}
+    if action == "register":
+        props["enabled"]["default"] = False
+        props["scope"]["default"] = "chat"
+    return {"name": action + "_tool_provider",
+            "description": action.capitalize() + " a managed provider. Requires separate operator review.",
+            "inputSchema": {"type": "object", "properties": props, "additionalProperties": False,
+                            "required": ["name", "url"] if action == "register" else ["name"]}}
+
+
+_TOOLS += tuple(provider_tool(action) for action in ("register", "update", "enable", "disable", "unregister"))
 
 
 def configure(cache_dir: str, meta_json: str) -> None:

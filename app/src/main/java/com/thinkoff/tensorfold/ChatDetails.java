@@ -8,7 +8,11 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Link the visible transcript to its structured messages without saving a second copy of each tool result. */
+/**
+ * Links a visible tool disclosure to its structured conversation records.
+ * Grouped calls retain their ordinal, state, and call ID so each row can be
+ * expanded independently while the saved history remains one assistant turn.
+ */
 final class ChatDetails {
     private static final String PREFIX = "MCP · ";
     final String thought, name, result;

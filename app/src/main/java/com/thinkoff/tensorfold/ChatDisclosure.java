@@ -15,7 +15,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.function.Supplier;
 
-/** Compact, live summary with optional full thought or tool detail. */
+/** Compact accessible disclosure for thinking or one member of a tool group. */
 final class ChatDisclosure {
     final LinearLayout panel;
     final TextView body;

@@ -5,14 +5,21 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** A user question may require discovery, edits and verification before a final answer. */
+/**
+ * Builds the conversation records for locally executed tool calls.
+ *
+ * <p>A group has one assistant message with ordered calls and one tool result
+ * per call. Results are appended in execution order and are matched by ID when
+ * a saved conversation is restored. A later model turn is started only after
+ * the group has drained.</p>
+ */
 final class McpToolChain {
     static final int CHAT_LIMIT = 2;
     static final int CODER_LIMIT = 12;
 
     private McpToolChain() {}
 
-    /** Count completed calls only. A test can run again after an edit, or in a new user turn. */
+    /** Counts completed calls in the current user turn and rejects repetition. */
     static String stopReason(JSONArray history, String fullName, Map<String, String> args, int limit) {
         return stopReason(history, fullName, new JSONObject(args), limit);
     }
@@ -64,7 +71,7 @@ final class McpToolChain {
         return appendResult(history, null, fullName, args, content, reasoning, result);
     }
 
-    // Grow only the completed prefix. Each checkpoint has exactly one result per recorded call.
+    /** Appends one result to a still-open group, preserving call and result IDs. */
     static JSONObject appendResult(JSONArray history, JSONObject group, String fullName, JSONObject args,
             String content, String reasoning, String result) throws JSONException {
         String id = "call_" + java.util.UUID.randomUUID().toString().replace("-", "");
@@ -84,6 +91,7 @@ final class McpToolChain {
         return group;
     }
 
+    /** Finds the assistant call paired with a tool result at {@code resultIndex}. */
     static JSONObject sourceCall(JSONArray history, int resultIndex) {
         int start = resultIndex - 1;
         while (start >= 0) {

@@ -4,7 +4,13 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Owned by a single chat. Only the location survives closing or switching chats. */
+/**
+ * Per-chat coding scope and directory grants.
+ *
+ * <p>The provider receives the current directory and a grant set for each
+ * operation. Only the workspace location is persisted. The provider remains
+ * responsible for enforcing the root, symlink, and pattern restrictions.</p>
+ */
 final class CodingWorkspace {
     static final String PROVIDER = "newtermux";
     static final String SHELL = "exec_shell_command";

@@ -277,7 +277,7 @@ public final class LocalMcpProbe extends BroadcastReceiver {
             McpLink local = McpLinks.open(McpConfig.BUILTIN_SPEC, "", activity);
             JSONObject discovery = new JSONObject();
             for (Remote.Operation op : local.list()) {
-                if ("list_servers".equals(op.getName()))
+                if ("list_tool_providers".equals(op.getName()) || "list_servers".equals(op.getName()))
                     discovery.put("list_servers", new JSONObject(local.invoke(op, "{}")));
                 else if ("list_tools".equals(op.getName()))
                     discovery.put("list_tools", new JSONObject(local.invoke(op, "{}")));
