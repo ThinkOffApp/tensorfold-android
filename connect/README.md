@@ -234,7 +234,8 @@ the generated call ID. Here is an example of the next request with a locally gen
 
 - On this Android fork, use either Qwen4 variant. The app passes function definitions to the native chat template once. Small automatic catalogs go directly to the model. Large automatic catalogs use internal list and search calls, with up to four lookups. Those calls only inspect the definitions in the request. Required or named selection bypasses lazy loading and quick replies.
 - The optional `reasoning_content` field is separate from assistant text and tool calls. Keep it separate when returning history. The composer’s effort preference is local to the app. Connect follows Coder mode for thinking.
-- One function per generation. Use `auto` (default), `none`, `required`, or
+- Independent functions can share one assistant response. Every entry in `tool_calls` has a distinct ID and a zero-based `index` when streaming. Wait for the complete response before executing. Return one tool message per ID, including failures, before requesting the next turn. The client controls execution order and concurrency. Use `parallel_tool_calls: false` for at most one call. A named choice requests exactly one.
+- Use `auto` (default), `none`, `required`, or
   `{"type":"function","function":{"name":"get_test_code"}}` for a specific function. For the next
   turn omit `tools` for a text answer, or send the definitions again with `auto` to allow another call.
 - Use small object schemas with named properties. Names use letters, digits, underscores and hyphens
@@ -247,7 +248,7 @@ the generated call ID. Here is an example of the next request with a locally gen
   `</tool_call>` only when the entire function and its required arguments pass the usual checks.
 - At the token limit, Connect returns `finish_reason: "length"` even for required calls. It keeps the
   preceding text and omits the unfinished call. Retry with more room. Otherwise, missing required calls,
-  malformed function blocks and multiple calls produce an error after one correction attempt. Never execute reply text.
+  malformed groups and disallowed multiple calls produce an error after one correction attempt. Never execute reply text.
 - With `stream: true` and functions enabled, Connect buffers the reply until it can distinguish a complete
   call from text. It sends an SSE comment (`: waiting`) about once a second while waiting, including before
   the first token. Ignore comments. A failed write stops generation for that request. Read
@@ -295,3 +296,5 @@ model behind one permission prompt. Talk to us: info@thinkoff.io
 
 The documentation and examples in this folder are MIT-licensed ([LICENSE](LICENSE)). LocalFrontier and the
 TensorFold engine have their own licences; see the [Licences](../README.md#licences) section of this repository.
+
+Run `python3 scripts/test-connect-tools.py BASE MODEL --multi` with `OPENAI_API_KEY` set to test streamed calls and reversed results. Use a trusted base URL ending in `/v1`.

@@ -28,7 +28,7 @@ Use [config.yaml](config.yaml) to try a Qwen4 model through an ADB forward. The 
 
 The URL in the environment must match the URL in the file. Use only the phone’s key. Keep the profile private because it can contain conversation history. The forward closes when the subshell exits. If the local port is occupied, change 18765 in the file and the commands together.
 
-Start with a short text question. Then ask for one tool at a time. Connect currently accepts matched multi-call history but generates one client function per response. Disabling Hermes tool search keeps small test catalogs directly available. It does not limit permissions.
+Start with a short text question. Then try two independent file reads in one response. Hermes should supply a result for each call before asking the model to continue. Disabling Hermes tool search keeps small test catalogs directly available. It does not limit permissions.
 
 ## What was verified
 

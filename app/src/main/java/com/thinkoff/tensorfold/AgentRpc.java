@@ -44,11 +44,12 @@ final class AgentRpc {
             searchName = unusedName("search_tools");
             tools.put(discoveryTool(listName));
             tools.put(discoveryTool(searchName));
-            discovery = new ConnectTools(new JSONObject().put("tools", tools));
+            discovery = new ConnectTools(new JSONObject().put("tools", tools).put("parallel_tool_calls", client.parallel));
         }
         Set<String> pending=new HashSet<>();
         JSONArray raw=body.getJSONArray("messages");
         boolean singleResult=false;
+        Map<String, Integer> positions = new LinkedHashMap<>();
         for(int i=0;i<raw.length();i++){
             JSONObject m=raw.getJSONObject(i);
             String role=m.getString("role");
@@ -75,12 +76,17 @@ final class AgentRpc {
             ConnectTools.history(m, msg, pending);
             if (msg.has("tool_calls")) {
                 history = true;
-                singleResult = msg.getJSONArray("tool_calls").length() == 1;
+                JSONArray calls = msg.getJSONArray("tool_calls");
+                singleResult = calls.length() == 1;
+                for (int k = 0; k < calls.length(); k++)
+                    positions.put(calls.getJSONObject(k).getString("id"), messages.length() + 1 + k);
             }
             if (role.equals("tool") && singleResult && i == raw.length()-1 && i == 2
                     && "user".equals(raw.getJSONObject(0).optString("role")))
                 literal = LiveAnswer.afterTool(prompt, text.toString());
-            messages.put(msg);
+            // The native template can omit IDs. Restore call order even if the client sends completion order.
+            if (role.equals("tool")) messages.put(positions.remove(msg.getString("tool_call_id")), msg);
+            else messages.put(msg);
         }
         require(messages.length()>0 && pending.isEmpty() && Arrays.asList("user","tool").contains(messages.getJSONObject(messages.length()-1).getString("role")),"End with user text or matched tool results.");
     }
@@ -104,11 +110,11 @@ final class AgentRpc {
         if(tools.length()>0 && p!=LiveAnswer.LOCAL && p!=LiveAnswer.PATCH && p!=CalloTurn.CALLO)return CalloTurn.MAIN;
         return p;
     }
-    // Keep the upstream single-call contract. Discovery functions are private to this request.
+    // A group belongs entirely to the client or entirely to private discovery.
     JSONObject parse(String text, boolean stream) {
         String answer = Thoughts.answerContent(text);
-        JSONObject result = client.parse(answer, stream);
-        if (result == null && listName != null) result = discovery.parse(answer, stream);
+        JSONObject result = client.parseCalls(answer, stream);
+        if (result == null && listName != null) result = discovery.parseCalls(answer, stream);
         return result;
     }
 
@@ -124,7 +130,7 @@ final class AgentRpc {
         if (client.enabled()) {
             if (length) visible = ConnectTools.truncatedContent(visible);
             else {
-                message = client.parse(visible, stream);
+                message = client.parseCalls(visible, stream);
                 if (message == null && (client.required || ConnectTools.hasMarkup(visible)))
                     throw new IllegalArgumentException("Invalid tool call");
             }
@@ -138,7 +144,9 @@ final class AgentRpc {
     }
 
     String correction() throws JSONException {
-        StringBuilder hint = new StringBuilder("Return complete tool calls using these functions and required arguments:");
+        StringBuilder hint = new StringBuilder(client.parallel
+                ? "Return one complete <tool_call> block per function. Functions and required arguments:"
+                : "Return one complete function call. Functions and required arguments:");
         for (int i = 0; i < tools.length(); i++) {
             JSONObject fn = tools.getJSONObject(i).getJSONObject("function");
             JSONObject params = fn.optJSONObject("parameters");

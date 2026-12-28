@@ -456,7 +456,7 @@ final class ConnectServer {
             if (result.has("tool_calls")) finish = "tool_calls";
             message = result.toString();
         } catch (org.json.JSONException | IllegalArgumentException invalid) {
-            String reason = "The model did not produce a valid single function call.";
+            String reason = "The model did not produce valid tool calls for this request.";
             if (stream) {
                 events.start();
                 events.fail(reason);

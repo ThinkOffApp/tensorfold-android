@@ -18,6 +18,38 @@ public class AgentRpcTest {
         assertNull(ChatContext.trimOldest(sent));
     }
 
+    @Test public void groupsValidateBeforeReturningAndMatchReversedResults() throws Exception {
+        JSONObject body = request();
+        AgentRpc rpc = new AgentRpc(body);
+        String pair = CALL + "\n" + CALL.replace("3","7");
+        JSONObject streamed = rpc.response("<think>plan</think>Checking.\n" + pair, true, false);
+        assertEquals("Checking.", streamed.getString("content"));
+        assertEquals("plan", streamed.getString("reasoning_content"));
+        JSONArray deltas = streamed.getJSONArray("tool_calls");
+        assertEquals(2, deltas.length());
+        for (int i=0;i<2;i++) assertEquals(i,deltas.getJSONObject(i).getInt("index"));
+        for (String bad : new String[]{CALL + " prose " + CALL, pair + " extra", CALL + "<function=x>",
+                CALL + CALL.replace("3","bad"), CALL + CALL.replace("test-1","other")})
+            assertNull(rpc.calls(bad,false));
+        assertNull(new AgentRpc(request().put("parallel_tool_calls",false)).calls(pair,false));
+        assertThrows(IllegalArgumentException.class, () -> new AgentRpc(request().put("parallel_tool_calls","false")));
+        JSONObject named = request();
+        assertNull(new AgentRpc(named.put("tool_choice",named.getJSONArray("tools").get(0))).calls(pair,false));
+        JSONObject answer = rpc.response(pair,false,false);
+        JSONArray calls = answer.getJSONArray("tool_calls");
+        assertFalse(calls.getJSONObject(1).has("index"));
+        assertNotEquals(calls.getJSONObject(0).getString("id"), calls.getJSONObject(1).getString("id"));
+        JSONArray history = body.getJSONArray("messages").put(answer);
+        for (int i=1;i>=0;i--) {
+            history.put(new JSONObject().put("role","tool").put("content","result"+i)
+                    .put("tool_call_id",calls.getJSONObject(i).getString("id")));
+            if (i == 1) assertThrows(IllegalArgumentException.class, () -> new AgentRpc(new JSONObject(body.toString())));
+        }
+        AgentRpc follow = new AgentRpc(body);
+        assertEquals("result0", follow.messages.getJSONObject(2).getString("content"));
+        assertEquals("result1", follow.messages.getJSONObject(3).getString("content"));
+    }
+
     @Test public void toolRoundTrip()throws Exception{
         JSONObject body=request();
         AgentRpc rpc=new AgentRpc(body);
@@ -44,7 +76,7 @@ public class AgentRpcTest {
         String discover="<tool_call><function=list_tools></function></tool_call>";
         JSONArray internal=rpc.calls(discover,false);
         assertTrue(rpc.internalDiscovery(internal));
-        assertNull(rpc.calls(discover + discover,false));
+        assertEquals(2, rpc.calls(discover + discover,false).length());
         assertNull(rpc.calls(discover + CALL,false));
         assertTrue(rpc.runDiscovery("list_tools",new JSONObject(),49152).contains("test-1"));
         assertEquals(3,rpc.tools.length());
@@ -70,7 +102,7 @@ public class AgentRpcTest {
     @Test public void requiredCallsAreNativeAndBounded() throws Exception {
         AgentRpc rpc = new AgentRpc(request().put("tool_choice", "required"));
         JSONArray sent = rpc.request(4096, true);
-        assertEquals("Call one function.", sent.getJSONObject(0).getString("content"));
+        assertTrue(sent.getJSONObject(0).getString("content").startsWith("Call one or more functions."));
         assertEquals(1, sent.getJSONObject(0).getJSONArray("lab_tools").length());
         assertEquals(1, rpc.messages.length());
         assertEquals(CalloTurn.MAIN, rpc.policy());

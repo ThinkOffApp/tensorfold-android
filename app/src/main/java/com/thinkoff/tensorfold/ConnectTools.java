@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 final class ConnectTools {
     private static final String NAME = "[a-zA-Z0-9_-]{1,64}";
     private final Map<String, JSONObject> functions = new LinkedHashMap<>();
-    final boolean required;
+    final boolean required, parallel;
 
     ConnectTools(JSONObject body) throws JSONException {
         JSONArray tools = body.isNull("tools") ? new JSONArray() : body.getJSONArray("tools");
@@ -28,6 +28,9 @@ final class ConnectTools {
             throw new IllegalArgumentException("Unsupported tool_choice.");
         }
         required = forced != null || "required".equals(choice);
+        if (!body.isNull("parallel_tool_calls") && !(body.opt("parallel_tool_calls") instanceof Boolean))
+            throw new IllegalArgumentException("parallel_tool_calls must be a boolean.");
+        parallel = forced == null && body.optBoolean("parallel_tool_calls", true);
         if ("none".equals(choice)) return;
         for (int i = 0; i < tools.length(); i++) {
             JSONObject fn = function(tools.getJSONObject(i));
@@ -91,10 +94,12 @@ final class ConnectTools {
 
     // Pass signatures once, through the pinned engine's native tool template.
     JSONArray prepare(JSONArray messages, int budget, JSONArray active, boolean thinking) throws JSONException {
-        if (required) {
+        if (required || (enabled() && !parallel)) {
             JSONObject first = messages.getJSONObject(0);
             boolean system = "system".equals(first.getString("role"));
-            String instruction = (system ? first.getString("content") + "\n" : "") + "Call one function.";
+            String instruction = (system ? first.getString("content") + "\n" : "") + (parallel
+                    ? "Call one or more functions. Use a separate <tool_call> block for each independent call."
+                    : required ? "Call one function." : "Call at most one function in this response.");
             JSONArray copy = new JSONArray().put(new JSONObject().put("role", "system").put("content", instruction));
             for (int i = system ? 1 : 0; i < messages.length(); i++) copy.put(messages.get(i));
             messages = copy;
@@ -112,8 +117,7 @@ final class ConnectTools {
         return sent;
     }
 
-    // TensorFold can strip the special tool_call tokens. Accept a sentence before a single
-    // complete function, but never extract one from a code fence or a sequence of calls.
+    // The engine can strip the outer tool_call tokens.
     private static final Pattern MARKUP = Pattern.compile("<tool_call>|<function=");
     private static final Pattern BLOCK = Pattern.compile(
             "<function=([a-zA-Z0-9_.-]{1,256})>(.*?)</function>", Pattern.DOTALL);
@@ -195,6 +199,49 @@ final class ConnectTools {
     }
 
     /** Validate the entire discovery batch before allowing the first lookup. */
+    // Split only a contiguous suffix. Never skip prose or a malformed member to salvage later calls.
+    private static java.util.List<String> frames(String text, int start, boolean allowFinalCloseMissing) {
+        java.util.List<String> frames = new java.util.ArrayList<>();
+        while (start < text.length()) {
+            boolean wrapped = text.startsWith("<tool_call>", start);
+            if (!wrapped && !text.startsWith("<function=", start)) return null;
+            int close = text.indexOf("</function>", start);
+            if (close < 0) return null;
+            int end = close + "</function>".length();
+            if (wrapped) {
+                while (end < text.length() && Character.isWhitespace(text.charAt(end))) end++;
+                if (text.startsWith("</tool_call>", end)) end += "</tool_call>".length();
+                else if (!allowFinalCloseMissing || end != text.length()) return null;
+            }
+            frames.add(text.substring(start, end));
+            start = end;
+            while (start < text.length() && Character.isWhitespace(text.charAt(start))) start++;
+        }
+        return frames;
+    }
+
+    JSONObject parseCalls(String reply, boolean stream) {
+        int start = markupStart(reply, false, true);
+        if (start < 0) return null;
+        java.util.List<String> blocks = frames(reply, start, true);
+        if (blocks == null || blocks.isEmpty() || (!parallel && blocks.size() > 1)) return null;
+        JSONArray calls = new JSONArray();
+        try {
+            for (String block : blocks) {
+                JSONObject one = parse(block, false);
+                if (one == null) return null;
+                JSONObject call = one.getJSONArray("tool_calls").getJSONObject(0);
+                if (stream) call.put("index", calls.length());
+                calls.put(call);
+            }
+            String prefix = reply.substring(0, start).trim();
+            return new JSONObject().put("role", "assistant").put("content", prefix.isEmpty() ? JSONObject.NULL : prefix)
+                    .put("tool_calls", calls);
+        } catch (JSONException invalid) {
+            return null;
+        }
+    }
+
     static java.util.List<String> discoveryFrames(String reply, AgentTools.Parsed parsed,
             McpSettings.Selected suite, JSONArray history, int limit) throws JSONException {
         if (parsed.calls.size() > limit) return null;
