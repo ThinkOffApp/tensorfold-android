@@ -77,6 +77,12 @@ Use **Reference file** for a filename fragment or glob, **Search project files**
 
 The saved chat retains the root and current directory. Directory rules last only while this chat stays open. Switching chats or restarting the app clears them. Imported archives require a new root selection. Previous paths, arguments and file contents can remain in an exported transcript.
 
+### Command environment
+
+Use **+ → Command environment** to add trusted directories such as `~/.local/bin` or `~/bin`, one per line. They precede the inherited PATH for project shell commands on this device. A command can supply its own `env.PATH`. The shell runs noninteractively. Use `get_info` for a shortlist of programs found before any wrapper runs. Check an individual executable with `command -v` in the project shell.
+
+**Install sample** creates [localfrontier-command-wrapper](../app/src/main/assets/coding/localfrontier-command-wrapper) under `~/.local/bin` without overwriting an existing file. Review it in NewTermux and add any required exports, then enable the wrapper and save. It receives the shell, `-c` and the command as separate arguments. Keep `exec "$@"` intact. Avoid printing startup messages or changing directories. An enabled but missing wrapper stops execution. Disable it and clear the path list to restore defaults. File operations and worker startup use the original environment.
+
 ### Project approvals
 
 The project uses the registered LocalFrontier provider and the chat's Tools switch. Its file operations resolve relative paths against the chat directory. A resolved path outside the project fails. An existing MCP auto-approval never authorizes a project operation.

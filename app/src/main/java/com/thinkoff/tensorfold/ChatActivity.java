@@ -6071,7 +6071,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         Runnable ask = () -> {
             if (epoch != turn || destroyed || workspace != project) return;
             if (stoppedByUser) { end.accept("Cancelled"); return; }
-            showToolApprovalCard(reply, "NewTermux · " + workspace.cwd(), op.getName(), callArgs,
+            String environment = CodingWorkspace.SHELL.equals(op.getName()) ? CommandEnvironment.summary(this) : "";
+            showToolApprovalCard(reply, "NewTermux · " + workspace.cwd() + environment, op.getName(), callArgs,
                     () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,next,true),
                     () -> end.accept("Project request denied."),
                     () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,next,false));

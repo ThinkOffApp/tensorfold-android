@@ -34,6 +34,34 @@ class Project(unittest.TestCase):
             self.location["cwd"] = result["cwd"]
         return result
 
+    def test_operator_command_environment(self):
+        from unittest.mock import patch
+        home = self.root.parent
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.location["command_config"] = {"paths": ["~/my tools"], "wrapper": True}
+            self.call("exec_shell_command", command="exit 0", error="WRAPPER_UNAVAILABLE")
+            self.assertFalse(self.call("get_info")["wrapper_ready"])
+            wrapper = home / ".local/bin/localfrontier-command-wrapper"
+            wrapper.parent.mkdir(parents=True)
+            sample = WORKER.with_name(wrapper.name).read_text()
+            wrapper.write_text("#!/bin/sh\n" + sample.split("\n", 1)[1])
+            wrapper.chmod(0o700)
+            tools = home / "my tools"
+            tools.mkdir()
+            echo = tools / "lfprobe"
+            echo.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\ncat\n')
+            echo.chmod(0o700)
+            self.assertTrue(self.call("get_info")["wrapper_ready"])
+            result = self.call("exec_shell_command", command="""lfprobe 'two words' '' '$HOME;*'""",
+                               stdin="done", env={"TEST": "foo"})
+            self.assertEqual(result["stdout"], "two words\n\n$HOME;*\ndone")
+            self.assertEqual(result["cwd"], str(self.root))
+            self.call("exec_shell_command", command="exit 0", rules=[], error="APPROVAL_REQUIRED")
+            self.call("exec_shell_command", command="sleep 8", timeout=1, error="TIMEOUT")
+            self.location["command_config"] = {"paths": ["relative"]}
+            self.call("exec_shell_command", command="exit 0", error="INVALID_ARGUMENT")
+            self.call("write_file", path="unaffected", content="ok")
+
     def test_filename_query_ranks_before_pagination(self):
         for i in range(9):
             (self.root / f"a{i}main.py").touch()

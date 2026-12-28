@@ -195,6 +195,13 @@ public final class CodingProjectTest {
         assertNotNull(ws);
         String root = ws.cwd();
         assertEquals(root, ok("get_info", new JSONObject()).getString("workspace_root"));
+        JSONObject probe = ok("exec_shell_command", new JSONObject().put("command",
+                "for name in python git clang make cmake node cargo rg termux-chroot; do "
+                + "if command -v \"$name\" >/dev/null; then echo \"$name=yes\"; else echo \"$name=no\"; fi; done\n"
+                + "for dir in .local/bin bin .cargo/bin; do case :$PATH: in "
+                + "*:$HOME/$dir:*) echo \"$dir=on\";; *) echo \"$dir=off\";; esac; done\n"
+                + "test \"$PWD\" = \"$(pwd)\""));
+        android.util.Log.i("ProjectUAT", probe.getString("stdout").trim().replace('\n', ' '));
         ok("write_file", path("lib/price.py").put("create_only", true)
                 .put("content", "def total(items):\n    return sum(items) - 1\n").put("line_ending", "crlf"));
         ok("write_file", path("check.py").put("content",

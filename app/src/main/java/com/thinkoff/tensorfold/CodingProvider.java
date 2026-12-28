@@ -64,6 +64,10 @@ final class NewTermuxCoding implements CodingProvider {
         request.put("operation", name).put("arguments", arguments).put("rules", rules)
                 .put("token", token).put("budget", Math.min(MAX_RESULT, Math.max(2048, budget)));
         boolean shell = CodingWorkspace.SHELL.equals(name);
+        if (shell || "get_info".equals(name))
+            request.put("command_config", CommandEnvironment.config(app));
+        if ("_install_wrapper".equals(name))
+            request.put("wrapper_source", asset("localfrontier-command-wrapper"));
         int seconds = shell ? Math.max(1, Math.min(600, arguments.optInt("timeout", 60))) : 0;
         try {
             return send(request, (seconds + 45) * 1000);

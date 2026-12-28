@@ -156,13 +156,13 @@ final class ProjectMenu {
     void show(McpSettings.Selected suite, Runnable prompt, String configuration, Runnable settings) {
         CodingWorkspace ws = current.get();
         String[] items = {"Working directory", "Reference file…", "Search project files…",
-                "Browse tools", "Project permissions", "System instructions", "Chat configuration"};
+                "Browse tools", "Project permissions", "System instructions", "Chat configuration", "Command environment"};
         AlertDialog.Builder menu = dialog(ws == null ? "Chat and tools" : ws.cwd());
         menu.setAdapter(new ActionMenu(menu.getContext(), items,
                 R.drawable.ic_folder, R.drawable.ic_document,
                 android.R.drawable.ic_menu_search, android.R.drawable.ic_menu_manage,
                 android.R.drawable.ic_lock_lock, android.R.drawable.ic_menu_edit,
-                android.R.drawable.ic_menu_preferences), (d, i) -> {
+                android.R.drawable.ic_menu_preferences, android.R.drawable.ic_menu_manage), (d, i) -> {
             if (i == 3) { tools(suite); return; }
             if (i == 5) { prompt.run(); return; }
             if (i == 6) {
@@ -179,6 +179,11 @@ final class ProjectMenu {
                 return;
             }
             if (!editable.get()) { note("Finish the current turn and enable Tools in a chat first."); return; }
+            if (i == 7) {
+                CommandEnvironment.show(activity, () -> call(ws, "_install_wrapper", new JSONObject(),
+                        result -> note("Wrapper installed. Enable it in Command environment.")));
+                return;
+            }
             if (i == 0 || ws == null) { directory(ws); return; }
             if (i == 4) { permissions(ws); return; }
             search(ws, i == 2);

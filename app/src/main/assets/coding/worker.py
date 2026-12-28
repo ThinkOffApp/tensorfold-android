@@ -277,6 +277,7 @@ class Workspace:
         self.budget = request["budget"] - 768
         self.rules = request.get("rules")
         self.op = request["operation"]
+        self.command_config = request.get("command_config", {})
 
     def resolve(self, name, writing=False):
         if not name or any(ord(c) < 32 for c in name):
@@ -307,11 +308,16 @@ class Workspace:
         raise Fault("APPROVAL_REQUIRED", "No matching directory grant")
 
     def info(self):
+        env, wrapper = command_environment(self.command_config)
+        names = "python git clang make cmake java javac gradle aapt2 node cargo rg termux-chroot"
+        available = [name for name in names.split() if shutil.which(name, path=env.get("PATH"))]
         return dict(provider="newtermux", cwd=str(self.cwd), workspace_root=str(self.root),
+                    commands_on_path=available, command_wrapper=str(wrapper) if wrapper else None,
+                    wrapper_ready=not wrapper or (wrapper.is_file() and os.access(wrapper, os.X_OK)),
                     shell=shell_path(), capabilities=dict(read=os.access(self.cwd, os.R_OK),
                     write=os.access(self.cwd, os.W_OK), execute=os.access(self.cwd, os.X_OK),
                     symlinks=hasattr(os, "symlink"), hardlinks=hasattr(os, "link"),
-                    git=bool(shutil.which("git"))))
+                    git="git" in available))
 
     def prepare(self, path, args, transform=None):
         self.authorize(path)
@@ -582,7 +588,7 @@ class Workspace:
         if op == "exec_shell_command":
             if self.rules is not None:
                 raise Fault("APPROVAL_REQUIRED", "Shell requires approval per command")
-            return run_shell(self.resolve(args.get("cwd", ".")), args, self.budget, token)
+            return run_shell(self.resolve(args.get("cwd", ".")), args, self.budget, token, self.command_config)
         if op == "apply_patch":
             return self.patch(args)
         if op in ("directory_tree", "file_glob_search", "grep_search"):
@@ -676,7 +682,31 @@ def cancel_path(token):
     return Path(tempfile.gettempdir()) / ("lf-cancel-" + token)
 
 
-def run_shell(cwd, args, budget, token):
+def command_environment(config):
+    """Resolve operator choices before applying any command-specific environment."""
+    env = os.environ.copy()
+    paths = []
+    for entry in config.get("paths", []):
+        if not entry.startswith(("/", "~/")) or ":" in entry or any(ord(c) < 32 for c in entry):
+            raise ValueError("Expected an absolute PATH directory or ~/directory")
+        paths.append(str(Path(entry).expanduser()))
+    if paths:
+        if env.get("PATH"):
+            paths.append(env["PATH"])
+        env["PATH"] = os.pathsep.join(paths)
+    wrapper = Path.home() / ".local/bin/localfrontier-command-wrapper" if config.get("wrapper") else None
+    return env, wrapper
+
+
+def run_shell(cwd, args, budget, token, config):
+    env, wrapper = command_environment(config)
+    argv = [shell_path(), "-c", args["command"]]
+    if wrapper:
+        if not wrapper.is_file() or not os.access(wrapper, os.X_OK):
+            raise Fault("WRAPPER_UNAVAILABLE", "localfrontier-command-wrapper is missing or not executable",
+                        "Check + → Command environment or disable the wrapper.")
+        argv.insert(0, str(wrapper))
+    env.update(args.get("env", {}))
     cancel = cancel_path(token)
     limit = min(args.get("max_output_size", budget), budget)
     start = time.monotonic()
@@ -687,9 +717,9 @@ def run_shell(cwd, args, budget, token):
     with tempfile.TemporaryFile() as stdin, selectors.DefaultSelector() as selector:
         stdin.write(args.get("stdin", "").encode())
         stdin.seek(0)
-        proc = subprocess.Popen([shell_path(), "-c", args["command"]], stdin=stdin,
+        proc = subprocess.Popen(argv, stdin=stdin,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
-                                env={**os.environ, **args.get("env", {})}, start_new_session=True)
+                                env=env, start_new_session=True)
         try:
             for name in buffers:
                 selector.register(getattr(proc, name), selectors.EVENT_READ, name)
@@ -721,6 +751,9 @@ def run_shell(cwd, args, budget, token):
                   **{k: v.decode("utf-8", "replace") for k, v in buffers.items()})
     if reason:
         result.update(failure(Fault(reason, "Command stopped", "Check for partial changes.")))
+    elif proc.returncode == 127:
+        result.update(failure(Fault("COMMAND_FAILED", "Command exited with 127",
+                                    "Check stderr, get_info and + → Command environment for missing programs or PATH entries.")))
     elif proc.returncode:
         result.update(failure(Fault("COMMAND_FAILED", f"Command exited with {proc.returncode}", "Check stdout and stderr.")))
     while len(packed(result)) > budget and (result["stdout"] or result["stderr"]):
@@ -732,6 +765,16 @@ def run_shell(cwd, args, budget, token):
 
 def dispatch(request, catalog):
     op, args = request["operation"], request["arguments"]
+    if op == "_install_wrapper":
+        target = Path.home() / ".local/bin/localfrontier-command-wrapper"
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if target.parent.resolve() != target.parent:
+            raise ValueError("Choose a non-symlinked ~/.local/bin")
+        with target.open("x", encoding="utf-8") as script:
+            script.write(request["wrapper_source"])
+            script.flush()
+            os.fchmod(script.fileno(), 0o700)
+        return {}
     if op == "_cancel":
         cancel_path(request["token"]).touch(exist_ok=False)
         return {}
