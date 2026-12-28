@@ -83,7 +83,7 @@ public final class CodingProjectTest {
         device.pressBack();
         find(device, By.desc("Project and chat tools")).click();
         find(device, By.text("Reference file…")).click();
-        find(device, By.desc("File glob")).setText("**/price.py");
+        find(device, By.descStartsWith("Filename or glob")).setText("**/price.py");
         find(device, By.res("android", "button1")).click();
         UiObject2 directory = find(device, By.desc("Directory " + root + "/lib"));
         assertTrue("Reference results must show the full parent directory",
