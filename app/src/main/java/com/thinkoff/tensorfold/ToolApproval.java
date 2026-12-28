@@ -91,7 +91,7 @@ final class ToolApproval {
         final String shownArgs;
         final boolean displayChanged;
 
-        final boolean project;
+        final boolean project, command;
 
         Prompt(String server, String tool, String args) {
             this(server, tool, args, false);
@@ -102,6 +102,7 @@ final class ToolApproval {
             this.server = server == null ? "" : server;
             this.tool = tool == null ? "" : tool;
             this.args = args == null ? "" : args;
+            command = project ? CodingWorkspace.SHELL.equals(tool) : CommandRules.commandTool(this.tool, this.args);
             Clean s = shownServer(this.server);
             Clean t = shownTool(this.tool);
             Clean a = project ? sanitize(this.args, NewTermuxCoding.MAX_ARGS, true) : shownArgs(this.args);
@@ -421,9 +422,10 @@ final class ToolApproval {
                     : new String[]{"Always deny this tool", "Always deny this provider", "Always deny all providers"};
             String[] choices = allow ? new String[]{CHOICE_ALWAYS_TOOL,CHOICE_ALWAYS_PROVIDER,CHOICE_ALWAYS_ALL}
                     : new String[]{CHOICE_DENY_TOOL,CHOICE_DENY_PROVIDER,CHOICE_DENY_ALL};
-            for(int i=0;i<(prompt.project ? 1 : labels.length);i++){
+            boolean chatOnly = prompt.project || allow && prompt.command;
+            for(int i=0;i<(chatOnly ? 1 : labels.length);i++){
                 final String choice=choices[i];
-                menu.getMenu().add(labels[i] + (prompt.project ? " in this chat" : ""))
+                menu.getMenu().add(labels[i] + (chatOnly ? " in this chat" : ""))
                         .setAlphabeticShortcut("tpa".charAt(i)).setOnMenuItemClickListener(item -> {
                     sink.onChoice(choice, SystemClock.elapsedRealtime()); return true;
                 });

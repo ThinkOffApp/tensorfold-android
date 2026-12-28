@@ -742,6 +742,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private LinearLayout composerBox;
     private CodingWorkspace project;
+    private final CommandRules commandRules = new CommandRules();
     private ProjectMenu projects;
     private CodingProvider coding;
     private McpSettings.Selected turnSuite;
@@ -1905,7 +1906,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         input = new EditText(this);
         if ("github".equals(BuildConfig.FLAVOR)) {
             coding = new NewTermuxCoding(this);
-            projects = new ProjectMenu(this, input, coding, () -> project, this::changeProject,
+            projects = new ProjectMenu(this, input, coding, commandRules, () -> project, this::changeProject,
                     () -> !busy && !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true));
             TextView plus = new TextView(this);
             plus.setText("+");
@@ -2028,6 +2029,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void changeProject(CodingWorkspace next) {
         if (busy) return;
         projects.clear();
+        commandRules.clearProject();
         project = next;
         keptFrom = 0;
         saveChat();
@@ -4343,6 +4345,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         contextOverrideEnabled = false;
         contextOverridePercent = 100;
         if (projects != null) projects.clear();
+        commandRules.clear();
         project = null;
         turnSuite = enabledMcp = null;
         mcpHistory = null;
@@ -5856,7 +5859,10 @@ public final class ChatActivity extends Activity implements FaceStage {
             } catch (Exception invalid) { end.accept("Provider change blocked. " + invalid.getMessage()); }
             return;
         }
-        boolean automatic = !binding.coding && McpSettings.isAutoApproved(this, serverUrl, toolName);
+        // Provider-wide defaults must never silently expand to arbitrary command execution.
+        boolean automatic = !binding.coding && (CommandRules.commandTool(toolName, callArgs)
+                ? commandRules.allows(new CommandRules.Request(serverUrl, toolName, callArgs, null))
+                : McpSettings.isAutoApproved(this, serverUrl, toolName));
         showTool(reply, reply.toolDetails(reasoning, name, arguments, "Checking permissions…",
                 automatic ? "running" : "approval"));
         if (binding.coding) {
@@ -5937,7 +5943,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         String choice=intent.getStringExtra(ToolApproval.EXTRA_CHOICE);
         intent.setAction(null);
         if(choice==null||pendingToolApproval==null||pendingToolApproval.token!=token)return true;
-        if (pendingToolApproval.prompt.project && !ToolApproval.CHOICE_DENY.equals(choice)) return true;
+        // Notification actions only cover the pending request. Rules require the in-app editor.
+        if (!ToolApproval.CHOICE_DENY.equals(choice) && (pendingToolApproval.prompt.project
+                || !ToolApproval.CHOICE_ONCE.equals(choice))) return true;
         chooseToolApproval(token,choice,android.os.SystemClock.elapsedRealtime(),false,true);
         return true;
     }
@@ -5965,18 +5973,31 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void finishToolApproval(int token,String choice){
         PendingToolApproval pending=pendingToolApproval;
         if(pending==null||pending.token!=token)return;
+        ToolApproval.Prompt prompt = pending.prompt;
+        if (prompt.command && (ToolApproval.CHOICE_ALWAYS_TOOL.equals(choice)
+                || ToolApproval.CHOICE_ALWAYS.equals(choice))) {
+            CodingWorkspace scope = project;
+            if (prompt.project && scope == null) return;
+            if (pending.confirm != null) pending.confirm.dismiss();
+            CommandRules.Request request = new CommandRules.Request(prompt.server, prompt.tool, prompt.args,
+                    prompt.project ? scope : null);
+            pending.confirm = CommandApproval.show(this, commandRules, request, (pattern, confirmed) -> {
+                if (pendingToolApproval != pending || project != scope) return;
+                commandRules.grant(request, pattern, confirmed);
+                dismissToolApprovalCard();
+                pending.allow.run();
+            });
+            return;
+        }
         if (pending.prompt.project) {
             if (ToolApproval.CHOICE_ALWAYS_TOOL.equals(choice) || ToolApproval.CHOICE_DENY_TOOL.equals(choice)) {
                 CodingWorkspace scope = project;
                 if (scope == null) return;
                 boolean allow = ToolApproval.CHOICE_ALWAYS_TOOL.equals(choice);
                 if (pending.confirm != null) pending.confirm.dismiss();
-                String detail = allow && CodingWorkspace.SHELL.equals(pending.prompt.tool)
-                        ? "Any shell command can run without another prompt, including commands outside the project.\n\n"
-                        : "";
                 pending.confirm = new AlertDialog.Builder(this)
                         .setTitle((allow ? "Always allow " : "Always deny ") + pending.prompt.shownTool + "?")
-                        .setMessage(detail + "Applies until you leave this chat or close the project. Revoke in + → Project permissions.")
+                        .setMessage("Applies until you leave this chat or close the project. Revoke in + → Project permissions.")
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton(allow ? "Always allow" : "Always deny", (d, i) -> {
                             if (pendingToolApproval != pending || project != scope) return;
@@ -6067,7 +6088,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         Boolean decision = binding.coding ? workspace.decision(op.getName()) : null;
         if (Boolean.FALSE.equals(decision)) { end.accept("Project tool denied in this chat."); return; }
-        final JSONArray rules = binding.coding && !approved && decision == null ? workspace.rules(op.getName()) : null;
+        boolean commandAllowed = binding.coding && CodingWorkspace.SHELL.equals(op.getName())
+                && commandRules.allows(new CommandRules.Request("", op.getName(), callArgs, workspace));
+        final JSONArray rules = binding.coding && !approved && !commandAllowed && decision == null
+                ? workspace.rules(op.getName()) : null;
         Runnable ask = () -> {
             if (epoch != turn || destroyed || workspace != project) return;
             if (stoppedByUser) { end.accept("Cancelled"); return; }

@@ -71,6 +71,30 @@ public final class ChatAccessibilityTest {
                 .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).iterator().next();
     }
 
+    @Test public void commandRuleWarningIsCancelableAndDoesNotSaveAGrant() {
+        CommandRules grants = new CommandRules();
+        CommandRules.Request request = new CommandRules.Request("provider", "exec",
+                "{\"command\":\"git status\"}", null);
+        Runnable open = () -> CommandApproval.show(resumed(), grants, request,
+                (pattern, confirmed) -> grants.grant(request, pattern, confirmed));
+        instrumentation.runOnMainSync(open);
+        UiObject2 pattern = device.wait(Until.findObject(By.desc("Command pattern")), 5000);
+        assertEquals("git status", pattern.getText());
+        pattern.setText("");
+        device.findObject(By.res("android", "button1")).click();
+        assertTrue(device.wait(Until.hasObject(By.text("Allow unrestricted execution?")), 5000));
+        device.findObject(By.res("android", "button2")).click();
+        instrumentation.waitForIdleSync();
+        assertTrue(grants.needsWarning(""));
+        assertFalse(grants.allows(request));
+        instrumentation.runOnMainSync(open);
+        device.wait(Until.findObject(By.desc("Command pattern")), 5000).setText("git stat*");
+        device.findObject(By.res("android", "button1")).click();
+        assertTrue(device.wait(Until.gone(By.desc("Command pattern")), 5000));
+        assertTrue(grants.allows(request));
+        assertTrue(grants.needsWarning(""));
+    }
+
     @Test public void browseToolsFiltersAndOpensTheMatchingEntry() {
         instrumentation.runOnMainSync(() -> {
             android.app.Activity activity = resumed();
@@ -88,7 +112,7 @@ public final class ChatAccessibilityTest {
                 };
                 suite.bindings.add(b);
             }
-            new ProjectMenu(activity, new android.widget.EditText(activity), null, () -> null, ws -> {}, () -> true)
+            new ProjectMenu(activity, new android.widget.EditText(activity), null, new CommandRules(), () -> null, ws -> {}, () -> true)
                     .show(suite, () -> {}, "", () -> {});
         });
         device.wait(Until.findObject(By.text("Browse tools")), 5000).click();

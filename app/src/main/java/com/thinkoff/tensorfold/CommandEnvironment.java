@@ -34,7 +34,7 @@ final class CommandEnvironment {
                 + (prefs.getBoolean(WRAPPER, false) ? " · " + LOCATION : "");
     }
 
-    static void show(Activity activity, Runnable install) {
+    static void show(Activity activity, Runnable changed, Runnable install) {
         SharedPreferences prefs = EngineSetup.prefs(activity);
         LinearLayout column = new LinearLayout(activity);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -77,7 +77,10 @@ final class CommandEnvironment {
                 }
                 paths.add(path);
             }
-            prefs.edit().putString(DIRS, String.join("\n", paths))
+            String value = String.join("\n", paths);
+            if (!value.equals(prefs.getString(DIRS, "")) || wrapper.isChecked() != prefs.getBoolean(WRAPPER, false))
+                changed.run();
+            prefs.edit().putString(DIRS, value)
                     .putBoolean(WRAPPER, wrapper.isChecked()).apply();
             dialog.dismiss();
         });

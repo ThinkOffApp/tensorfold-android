@@ -27,6 +27,7 @@ final class ProjectMenu {
     private final Activity activity;
     private final EditText input;
     private final CodingProvider provider;
+    private final CommandRules commands;
     private final Supplier<CodingWorkspace> current;
     private final Consumer<CodingWorkspace> change;
     private final Supplier<Boolean> editable;
@@ -36,11 +37,12 @@ final class ProjectMenu {
     private int query;
     private Runnable pending;
 
-    ProjectMenu(Activity activity, EditText input, CodingProvider provider,
+    ProjectMenu(Activity activity, EditText input, CodingProvider provider, CommandRules commands,
                 Supplier<CodingWorkspace> current, Consumer<CodingWorkspace> change, Supplier<Boolean> editable) {
         this.activity = activity;
         this.input = input;
         this.provider = provider;
+        this.commands = commands;
         this.current = current;
         this.change = change;
         this.editable = editable;
@@ -180,12 +182,12 @@ final class ProjectMenu {
             }
             if (!editable.get()) { note("Finish the current turn and enable Tools in a chat first."); return; }
             if (i == 7) {
-                CommandEnvironment.show(activity, () -> call(ws, "_install_wrapper", new JSONObject(),
+                CommandEnvironment.show(activity, commands::clearProject, () -> call(ws, "_install_wrapper", new JSONObject(),
                         result -> note("Wrapper installed. Enable it in Command environment.")));
                 return;
             }
-            if (i == 0 || ws == null) { directory(ws); return; }
             if (i == 4) { permissions(ws); return; }
+            if (i == 0 || ws == null) { directory(ws); return; }
             search(ws, i == 2);
         }).show();
     }
@@ -202,6 +204,8 @@ final class ProjectMenu {
             String name = b.operation.getName();
             Boolean decision = b.coding ? current.get().decision(name) : null;
             String approval = decision != null ? (decision ? "Allowed in this chat" : "Denied in this chat")
+                    : (b.coding ? CodingWorkspace.SHELL.equals(name) : CommandRules.commandTool(name, "{}"))
+                    ? "Command rules in + → Project permissions · ask otherwise"
                     : b.coding ? CodingWorkspace.grantable(name)
                     ? current.get().rules(name).length() + " directory rules · ask otherwise" : "Ask every time"
                     : McpSettings.isAutoApproved(activity, b.link.getUrl(), name) ? "Allowed" : "Ask";
@@ -223,10 +227,15 @@ final class ProjectMenu {
     }
 
     private void permissions(CodingWorkspace ws) {
-        String[] labels = ws.permissions();
-        if (labels.length == 0) { note("No saved permissions for this project in this chat."); return; }
+        String[] project = ws == null ? new String[0] : ws.permissions();
+        String[] grants = commands.labels();
+        String[] labels = java.util.Arrays.copyOf(project, project.length + grants.length);
+        System.arraycopy(grants, 0, labels, project.length, grants.length);
+        if (labels.length == 0) { note("No saved permissions in this chat."); return; }
         showWrappedItems("Revoke a rule for this chat", labels, i -> {
-            if (ws == current.get() && editable.get()) ws.revoke(i);
+            if (ws != current.get() || !editable.get()) return;
+            if (i < project.length) ws.revoke(i);
+            else commands.revoke(i - project.length);
         });
     }
 

@@ -128,7 +128,7 @@ public final class CodingProjectTest {
         instrumentation.runOnMainSync(() -> {
             android.app.Activity activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
                     .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).iterator().next();
-            ProjectMenu menu = new ProjectMenu(activity, new android.widget.EditText(activity), provider, () -> ws,
+            ProjectMenu menu = new ProjectMenu(activity, new android.widget.EditText(activity), provider, new CommandRules(), () -> ws,
                     next -> fail("Unexpected workspace change"), () -> true);
             ToolApproval.Prompt prompt = new ToolApproval.Prompt("NewTermux · " + ws.cwd(),
                     "read_file", "{\"path\":\"price.py\"}", true);
