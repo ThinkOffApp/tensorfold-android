@@ -723,11 +723,22 @@ def run_shell(cwd, args, budget, token, config):
         try:
             for name in buffers:
                 selector.register(getattr(proc, name), selectors.EVENT_READ, name)
+            # A capture limit is never a reason to close a pipe. Drain both
+            # streams even after the shell exits or a stop is requested.
             while selector.get_map() or proc.poll() is None:
-                if time.monotonic() >= deadline or cancel.exists():
+                now = time.monotonic()
+                if reason is None and (now >= deadline or cancel.exists()):
                     reason = "CANCELLED" if cancel.exists() else "TIMEOUT"
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    # A detached process can retain a writer indefinitely.
+                    deadline = now + 0.5
+                if reason and now >= deadline:
+                    truncated |= bool(selector.get_map())
                     break
-                for key, _ in selector.select(0.2):
+                for key, _ in selector.select(min(0.2, deadline - now)):
                     data = os.read(key.fd, 65536)
                     if not data:
                         selector.unregister(key.fileobj)
@@ -737,7 +748,7 @@ def run_shell(cwd, args, budget, token, config):
                     buf.extend(data[:room])
                     truncated |= len(data) > room
         finally:
-            if reason or proc.poll() is None:
+            if proc.poll() is None and reason is None:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:

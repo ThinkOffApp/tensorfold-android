@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,26 @@ class Project(unittest.TestCase):
         elif operation == "set_working_directory":
             self.location["cwd"] = result["cwd"]
         return result
+
+    def test_pipe_drain_after_capture_limit_and_exit(self):
+        # Exceed both pipe capacities. A closed reader fails the child before the marker.
+        producer = self.root / "streams.py"
+        producer.write_text("""
+import os
+for i in range(256):
+    for fd in (1, 2):
+        os.write(fd, b'x' * 8192)
+open('drained', 'w').close()
+""")
+        result = self.call("exec_shell_command", command=shlex.join([sys.executable, str(producer)]),
+                           max_output_size=32)
+        self.assertTrue(result["truncated"])
+        self.assertTrue((self.root / "drained").exists())
+        self.assertEqual(32, len(result["stdout"]) + len(result["stderr"]))
+        result = self.call("exec_shell_command", command="printf out; printf err >&2; sleep 8",
+                           timeout=1, error="TIMEOUT")
+        self.assertEqual(("out", "err"), (result["stdout"], result["stderr"]))
+        self.assertLess(result["duration_ms"], 4000)
 
     def test_operator_command_environment(self):
         from unittest.mock import patch
