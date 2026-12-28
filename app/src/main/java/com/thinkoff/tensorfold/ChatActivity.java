@@ -5721,12 +5721,8 @@ public final class ChatActivity extends Activity implements FaceStage {
             for (int i = 0; i < parsed.calls.size(); i++) {
                 AgentTools.Call call = parsed.calls.get(i);
                 McpSettings.Binding binding = McpSettings.resolveBinding(dest, call.name);
-                JSONObject args;
-                try {
-                    args = new JSONObject(call.args);
-                } catch (JSONException bad) {
-                    args = new JSONObject();
-                }
+                JSONObject args = call.args == null || call.args.isEmpty()
+                        ? new JSONObject() : new JSONObject(call.args);
                 group.queued.add(new ChatDetails("", binding == null ? call.name : binding.callName, args,
                         "Waiting for earlier calls.").display(i + 1, parsed.calls.size(), "queued"));
             }
