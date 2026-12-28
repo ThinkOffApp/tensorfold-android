@@ -48,7 +48,7 @@ public class McpToolChainTest {
                 .getJSONObject("function").getString("name"));
         Assert.assertEquals("tool", history.getJSONObject(3).getString("role"));
         Assert.assertEquals("1 failure", history.getJSONObject(3).getString("content"));
-        Assert.assertNotNull(McpToolChain.stopReason(history, RUN, TEST, McpToolChain.CODER_LIMIT));
+        Assert.assertNull(McpToolChain.stopReason(history, RUN, TEST, McpToolChain.CODER_LIMIT));
         Map<String, String> edit = Map.of("cmd", "apply_patch < fix.diff");
         Assert.assertNotNull(McpToolChain.stopReason(history, RUN, edit, 2));
         Assert.assertNull(McpToolChain.stopReason(history, RUN, edit, McpToolChain.CHAT_LIMIT));
@@ -57,6 +57,14 @@ public class McpToolChainTest {
         Assert.assertNull(McpToolChain.stopReason(history, RUN, TEST, McpToolChain.CODER_LIMIT));
         McpToolChain.appendResult(history, RUN, TEST, "", "passed");
         history.put(new JSONObject().put("role", "user").put("content", "Run it again."));
+        Assert.assertNull(McpToolChain.stopReason(history, RUN, TEST, McpToolChain.CHAT_LIMIT));
+    }
+
+    @Test public void identicalCallIsNotBlocked() throws Exception {
+        JSONArray history = new JSONArray();
+        McpToolChain.appendResult(history, RUN, TEST, "", "first");
+        Assert.assertNull(McpToolChain.stopReason(history, RUN, TEST, McpToolChain.CHAT_LIMIT));
+        McpToolChain.appendResult(history, RUN, TEST, "", "second");
         Assert.assertNull(McpToolChain.stopReason(history, RUN, TEST, McpToolChain.CHAT_LIMIT));
     }
 
@@ -95,7 +103,7 @@ public class McpToolChainTest {
         McpToolChain.appendResult(h, RUN, TEST, "", "ok");
         h.put(ChatContext.continuation("retry"));
         Assert.assertNotNull(McpToolChain.stopReason(h, "other", TEST, 1));
-        Assert.assertNotNull(McpToolChain.stopReason(h, RUN, TEST, 12));
+        Assert.assertNull(McpToolChain.stopReason(h, RUN, TEST, 12));
         Assert.assertNull(ChatContext.trimOldest(h));
     }
 }

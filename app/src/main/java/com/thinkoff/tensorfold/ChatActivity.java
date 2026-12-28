@@ -4648,7 +4648,6 @@ public final class ChatActivity extends Activity implements FaceStage {
             // A request for a service names its tool (and today's date) to the model before its first reply. A plain
             // "search Gmail for ..." is run by the app itself, below.
             appRanTool = false;
-            chainCalls.clear();
             // Canvas on too: a Gmail search is the app's own, and its answer is words, not a page (codexmb, 21 Dec 2026:
             // with Canvas on the request went to the page model and came back as HTML).
             gmailWords = sketchWhat == null && getPreferences(0).getBoolean(AgentTools.PREF, true) && GmailTools.usable(this)
@@ -5302,14 +5301,8 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 history.put(assistantMessage);
                                 StringBuilder lines = new StringBuilder(parsed.text);
                                 StringBuilder said = new StringBuilder(told == null ? parsed.text : told);
-                                boolean repeated = false, ranHere = false;
+                                boolean ranHere = false;
                                 for (AgentTools.Call c : parsed.calls) {
-                                    String key = c.name + "|" + new java.util.TreeMap<>(c.args);
-                                    if (depth > 0 && chainCalls.contains(key)) {
-                                        repeated = true;
-                                        continue;
-                                    }
-                                    chainCalls.add(key);
                                     if (c.name.equals("slack_send")) {
                                         // Never sent here: a card shows the message, Slack gets it only on Send.
                                         ranHere = true;
@@ -5350,13 +5343,6 @@ public final class ChatActivity extends Activity implements FaceStage {
                                     if (!r.answer) said.append(said.length() > 0 ? ". " : "").append(r.shown.replaceFirst("^\\S+\\s", ""));
                                     followUp |= r.answer;
                                 }
-                                if (repeated && !ranHere && webCalls.isEmpty() && phoneCalls.isEmpty()) {
-                                    // The same call again after its result (Qwen4 on the Duo, 20 Dec 2026): a second
-                                    // result can fill the context. Ask for the answer instead.
-                                    android.util.Log.i("TensorFold", "tool call repeated after its result: told the model to answer");
-                                    history.put(ChatContext.continuation(AgentTools.ANSWER_NOW));
-                                    followUp = true;
-                                }
                                 followUp &= depth < 2;
                                 display = lines.toString();
                                 settleText();
@@ -5367,15 +5353,12 @@ public final class ChatActivity extends Activity implements FaceStage {
                                         reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN);
                                 history.put(assistantMessage);
                                 if (tools) spoken = Musing.strip(told != null ? told : parsed == null ? AgentTools.visible(fullReply) : parsed.text, true);
-                                if (parsed != null && depth < 2 && askedTool != null && chainCalls.isEmpty()) {
-                                    android.util.Log.i("TensorFold", "reply without the " + askedTool + " call: " + BridgesCore.markupShape(fullReply));
+                                if (parsed != null && depth < 2 && askedTool != null) {
                                     java.util.Map<String, String> direct = depth == 0 && "add_event".equals(askedTool) ? chatEventArgs() : null;
                                     String[] slackDirect = depth == 0 && direct == null && "slack_send".equals(askedTool)
                                             ? BridgesCore.slackArgs(turnPrompt) : null;
                                     if (slackDirect != null) {
-                                        // The user's words name the channel and the message: the app puts them on the
-                                        // Send card itself. Nothing goes to Slack until the user taps Send.
-                                        android.util.Log.i("TensorFold", "the request needs slack_send, the reply had none and the words name it: the app made the card");
+                                        android.util.Log.i("TensorFold", "slack_send from the user's words: the app made the card");
                                         java.util.Map<String, String> a = new java.util.HashMap<>();
                                         a.put("channel", slackDirect[0]);
                                         a.put("text", slackDirect[1]);
@@ -5385,62 +5368,13 @@ public final class ChatActivity extends Activity implements FaceStage {
                                         settleText();
                                         reply.body.setText(styled(this, display));
                                     } else if (direct != null) {
-                                        // The chat already names the event (the flight Gmail found): the app opens it in
-                                        // the calendar now instead of asking the model again (Fold8, 21 Dec 2026: the model
-                                        // wrote a web page twice instead of the call). The user saves it in Calendar.
-                                        android.util.Log.i("TensorFold", "the request needs add_event, the reply had none and the chat names the event: the app made it");
+                                        android.util.Log.i("TensorFold", "add_event from the chat: the app made the event");
                                         AgentTools.Result r = AgentTools.run(this, new AgentTools.Call("add_event", direct));
                                         display = r.shown;
                                         spoken = AgentTools.eventSpoken(r);
                                         settleText();
                                         reply.body.setText(styled(this, display));
-                                    } else if (depth == 0) {
-                                        android.util.Log.i("TensorFold", "the request needs a tool and the reply had none: told the model to call it");
-                                        history.put(ChatContext.continuation(BridgesCore.serviceNudge(askedTool)));
-                                        followUp = true;
-                                        // That reply is not the answer (the model is told it was not shown): it leaves
-                                        // the screen and is not read out. It was a web page on the Fold8, 21 Dec 2026.
-                                        display = BridgesCore.workingLine(askedTool);
-                                        spoken = "";
-                                        settleText();
-                                        reply.body.setText(styled(this, display));
-                                    } else {
-                                        // A calendar request the model would not write as a call: the app opens the
-                                        // event from the chat's last answer that names a day and a time.
-                                        java.util.Map<String, String> args = "add_event".equals(askedTool) ? chatEventArgs() : null;
-                                        String line;
-                                        if (args != null) {
-                                            android.util.Log.i("TensorFold", "the request needs add_event and the model wrote none twice: the app made the event from the chat");
-                                            AgentTools.Result r = AgentTools.run(this, new AgentTools.Call("add_event", args));
-                                            line = r.shown;
-                                            spoken = AgentTools.eventSpoken(r);
-                                        } else {
-                                            android.util.Log.i("TensorFold", "the request needs a tool and the second reply had none: said so");
-                                            line = "⚠️ I could not do that this time. Please ask again.";
-                                            spoken = "I could not do that this time. Please ask again.";
-                                        }
-                                        String words = BridgesCore.plainReply(parsed.text);
-                                        display = (words.isEmpty() ? "" : words + "\n") + line;
-                                        settleText();
-                                        reply.body.setText(styled(this, display));
                                     }
-                                } else if (parsed != null && depth < 2 && !appRanTool && AgentTools.claimsAction(parsed.text)) {
-                                    // Said it did something, ran nothing: ask once more, out of the user's sight.
-                                    history.put(ChatContext.continuation(AgentTools.NUDGE));
-                                    display = BridgesCore.plainReply(parsed.text) + "\n⚠️ Not done yet: no tool ran. Asking the model to make the call…";
-                                    settleText();
-                                    reply.body.setText(styled(this, display));
-                                    followUp = true;
-                                } else if (parsed != null && depth < 2 && !appRanTool && chainCalls.isEmpty() && AgentTools.claimsLookup(parsed.text)
-                                        && (GmailTools.usable(this) || CalendarTools.usable(this) || DriveTools.usable(this)
-                                            || roomSlug == null && SlackConnection.usable(this))) {
-                                    // It said what a search gave, and no search ran since the user's message.
-                                    android.util.Log.i("TensorFold", "reply claimed a search result with no tool call: told the model to search");
-                                    history.put(ChatContext.continuation(AgentTools.LOOKUP_NUDGE));
-                                    display = BridgesCore.plainReply(parsed.text) + "\n⚠️ No search ran for that answer. Searching now…";
-                                    settleText();
-                                    reply.body.setText(styled(this, display));
-                                    followUp = true;
                                 }
                             }
                         } catch (JSONException e) {
@@ -5783,6 +5717,24 @@ public final class ChatActivity extends Activity implements FaceStage {
             } catch (JSONException invalid) {
                 android.util.Log.w("TensorFold", "Invalid tool group");
             }
+            ToolGroup group = new ToolGroup();
+            for (int i = 0; i < parsed.calls.size(); i++) {
+                AgentTools.Call call = parsed.calls.get(i);
+                McpSettings.Binding binding = McpSettings.resolveBinding(dest, call.name);
+                JSONObject args;
+                try {
+                    args = new JSONObject(call.args);
+                } catch (JSONException bad) {
+                    args = new JSONObject();
+                }
+                group.queued.add(new ChatDetails("", binding == null ? call.name : binding.callName, args,
+                        "Waiting for earlier calls.").display(i + 1, parsed.calls.size(), "queued"));
+            }
+            reply.group = group;
+            reply.spinner.setVisibility(View.GONE);
+            for (ChatDetails queued : group.queued) showTool(reply, queued);
+            runToolStep(reply, turn, depth, parsed, raw, null, 0);
+            return;
         }
         handleMcpStep(reply, turn, depth, parsed, raw, raw, null);
     }
@@ -5799,9 +5751,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         reply.toolIndex = index;
         AgentTools.Parsed step = new AgentTools.Parsed(index == 0 ? batch.text : "",
                 java.util.Collections.singletonList(batch.calls.get(index)));
-        Runnable next = index + 1 == frames.size() ? null : () ->
+        int steps = frames != null ? frames.size() : batch.calls.size();
+        Runnable next = index + 1 == steps ? null : () ->
                 runToolStep(reply, turn, depth, batch, raw, frames, index + 1);
-        handleMcpStep(reply, turn, depth, step, index == 0 ? raw : "", frames.get(index), next);
+        String frame = frames != null ? frames.get(index) : "";
+        handleMcpStep(reply, turn, depth, step, index == 0 ? raw : "", frame, next);
     }
 
     private void handleMcpStep(AssistantBubble reply, int turn, int depth, AgentTools.Parsed parsed,
@@ -5813,7 +5767,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         String reasoning = (coderMode() || !"Off".equals(turnEffort)) && reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN
                 ? Thoughts.reasoning(raw) : "";
         JSONObject validated = null;
-        if (binding != null && binding.operation != null && parsed.calls.size() == 1) {
+        if (binding != null && binding.operation != null && !frame.isEmpty()) {
             try {
                 validated = ConnectTools.localArguments(frame, c.name, binding.operation.getSchema());
             } catch (JSONException invalid) {
@@ -5871,44 +5825,13 @@ public final class ChatActivity extends Activity implements FaceStage {
             setStatus("Tool call stopped", DOT_ERROR, false);
             voice.generationFinished("", false);
         };
-        if (parsed.calls.size() > 1) {
-            StringBuilder blocked = new StringBuilder("No calls ran. Use complete calls within the remaining limit. Keep discovery, directory changes and other actions separate. Retry one at a time. Blocked calls:");
-            for (AgentTools.Call attempt : parsed.calls)
-                blocked.append("\n• ").append(attempt.name).append(" ").append(new JSONObject(attempt.args));
-            end.accept(blocked.toString());
-            return;
-        }
         if(dest==null||enabledMcp!=McpSettings.selected||dest.bindings.isEmpty()||mcpHistory!=history||parsed.calls.size()!=1){
             end.accept("MCP call blocked. Check the tool and start a new chat.");return;
         }
         if(binding==null||binding.operation==null){end.accept("MCP call blocked. Unknown tool "+c.name+".");return;}
-        if (validated == null) {
-            end.accept("MCP call blocked. Incomplete call or arguments do not match the tool.");
-            return;
-        }
         int limit = reply.options.calls;
         String stop = McpToolChain.stopReason(history, binding.callName, arguments, limit);
         if (stop != null) {
-            // Discovery-only repeats: nudge once so the model calls the action tool (#25).
-            if (McpSettings.isDiscoveryTool(binding) && stop.startsWith("Stopped a repeated")
-                    && recoveryInstruction == null && depth + 1 < Math.max(limit, 2)) {
-                android.util.Log.i("TensorFold", "discovery repeat: recovering toward action tool");
-                ChatDetails skipped = reply.toolDetails(reasoning, name, arguments, stop, "stopped");
-                showTool(reply, skipped);
-                try {
-                    JSONObject saved = new JSONObject().put("role", "assistant").put("text", stop)
-                            .put("attempt", new JSONObject().put("name", name).put("arguments", arguments));
-                    skipped.saveDisplay(saved);
-                    bubbles.put(saved);
-                } catch (JSONException ignored) {
-                }
-                recoveryInstruction = "Call the discovered action tool by its full_name with every "
-                        + "required argument from input_schema. Do not call search_tools or list_tools again.";
-                busy = false;
-                saveCompletedMessages();
-                generate(addAssistantBubble(), depth + 1, true);
-                return;
-            }
             end.accept(stop);
             return;
         }
@@ -6804,8 +6727,6 @@ public final class ChatActivity extends Activity implements FaceStage {
                 + "user taps Send. Do not say it was sent.", "💬 Slack message to " + channel + ": tap Send to post it", false);
     }
 
-    /** The tool calls already run since the user's last message (name and arguments). */
-    private final java.util.List<String> chainCalls = new java.util.ArrayList<>();
     /** The service tool this request needs ("add_event", "slack_send"...), named to the model before its reply. */
     private String askedTool;
     /** The app itself ran this turn's Gmail search: the reply that reports it is not a claim without a call. */

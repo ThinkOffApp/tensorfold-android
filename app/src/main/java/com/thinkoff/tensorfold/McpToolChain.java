@@ -19,7 +19,7 @@ final class McpToolChain {
 
     private McpToolChain() {}
 
-    /** Counts completed calls in the current user turn and rejects repetition. */
+    /** Counts completed calls in the current user turn; only the per-request limit can stop a new call. */
     static String stopReason(JSONArray history, String fullName, Map<String, String> args, int limit) {
         return stopReason(history, fullName, new JSONObject(args), limit);
     }
@@ -31,29 +31,10 @@ final class McpToolChain {
             if (message == null || ChatContext.startsTurn(message)) break;
             JSONArray recorded = message.optJSONArray("tool_calls");
             if (recorded == null || recorded.length() == 0) continue;
-            if (calls == 0) {
-                JSONObject last = recorded.optJSONObject(recorded.length() - 1);
-                JSONObject fn = last == null ? null : last.optJSONObject("function");
-                if (fn != null && fullName.equals(fn.optString("name"))
-                        && sameArguments(fn.optJSONObject("arguments"), args)) {
-                    return "Stopped a repeated call to " + fullName + ". Its previous result is in this chat.";
-                }
-            }
             calls += recorded.length();
             if (calls >= limit) return "Reached the limit of " + limit + " MCP calls for this request. Send a message to continue.";
         }
         return null;
-    }
-
-    private static boolean sameArguments(JSONObject previous, JSONObject args) {
-        if (previous == null || previous.length() != args.length()) return false;
-        java.util.Iterator<String> keys = args.keys();
-        while (keys.hasNext()) {
-            String key = keys.next();
-            if (!previous.has(key) || !String.valueOf(args.opt(key)).equals(String.valueOf(previous.opt(key))))
-                return false;
-        }
-        return true;
     }
 
     static JSONObject appendResult(JSONArray history, String fullName, Map<String, String> args,

@@ -66,7 +66,7 @@ public class LabProfileTest {
   assertEquals(0,history.length());
   assertNull(ConnectTools.localFrames(batch,parsed,suite,history,1));
   assertNull(ConnectTools.localFrames(batch+" extra",parsed,suite,history,2));
-  assertNull(ConnectTools.localFrames(a+a,AgentTools.parse(a+a),suite,history,2));
+  assertEquals(2,ConnectTools.localFrames(a+a,AgentTools.parse(a+a),suite,history,2).size());
   String actions=b.replace("list_tools","read_file")+b.replace("list_tools","write_file");
   assertEquals(2,ConnectTools.localFrames(actions,AgentTools.parse(actions),suite,history,2).size());
   String mixed=a+b.replace("list_tools","write_file");
