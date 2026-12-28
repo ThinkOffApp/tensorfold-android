@@ -8,11 +8,10 @@ final class PhosphorPalette {
     static final float DEFAULT_BRIGHT = 1f;
     static final float DEFAULT_DIM = 1f;
     private static final float XS_PEAK_TOWARD_WHITE = 0.36f;
-    private static final float XS_DIM_TOWARD_BLACK = 0.94f;
 
     static final float[] SCALE_CHOICES = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
     static final String[] SCALE_LABELS = {
-            "50%", "75%", "100% (xscreensaver)", "125%", "150%", "200%",
+            "50%", "75%", "100% (default)", "125%", "150%", "200%",
     };
 
     private PhosphorPalette() {}
@@ -66,9 +65,9 @@ final class PhosphorPalette {
 
     static int[] ramp(int baseArgb, float brightScale, float dimScale, int ticks) {
         float peakMix = clamp(XS_PEAK_TOWARD_WHITE * brightScale, 0f, 1f);
-        float dimMix = clamp(XS_DIM_TOWARD_BLACK * dimScale, 0f, 1f);
+        float dimMix;
         if (brightScale > 1f) peakMix = clamp(peakMix + (brightScale - 1f) * 0.25f, 0f, 1f);
-        if (dimScale < 1f) dimMix = clamp(dimMix * dimScale, 0f, 1f);
+        dimMix = clamp(1f - dimScale, 0f, 0.75f);
         int peak = blend(baseArgb, 0xFFFFFFFF, peakMix);
         int dim = blend(baseArgb, 0xFF000000, dimMix);
         int[] colors = new int[ticks];

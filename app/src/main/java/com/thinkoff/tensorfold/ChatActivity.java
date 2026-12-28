@@ -7153,7 +7153,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         phosphorHead.setPadding(dp(16), dp(10), dp(16), dp(4));
         panel.addView(phosphorHead);
         TextView phosphorHelp = new TextView(this);
-        phosphorHelp.setText("Uses your Assistant and Thinking colors. 100% matches xscreensaver's brightest and dimmest scale.");
+        phosphorHelp.setText("Uses your Assistant and Thinking colors. At 100%, settled text uses your selected text color.");
         phosphorHelp.setTextColor(TEXT_MUTED);
         phosphorHelp.setTextSize(12f);
         phosphorHelp.setPadding(dp(16), 0, dp(16), dp(8));
