@@ -23,6 +23,7 @@ mkdir -p "$artifact_dir"
 # the instrumentation test also checks this to catch a screen relock between preflight and launch.
 adb -s "$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true
 adb -s "$serial" shell input keyevent 224 >/dev/null 2>&1 || true
+adb -s "$serial" shell cmd statusbar collapse
 adb -s "$serial" shell am start -n "$app_id/com.thinkoff.tensorfold.ChatActivity" >/dev/null 2>&1 || true
 sleep 2
 foreground=$(adb -s "$serial" shell dumpsys activity activities | sed -n 's/.*mFocusedApp=.* u[0-9][0-9]* \([^ /]*\)\/.*/\1/p' | head -1 | tr -d '\r')

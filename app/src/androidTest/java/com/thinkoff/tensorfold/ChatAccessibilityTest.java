@@ -46,6 +46,7 @@ public final class ChatAccessibilityTest {
         args = InstrumentationRegistry.getArguments();
         device.executeShellCommand("wm dismiss-keyguard");
         device.wakeUp();
+        device.executeShellCommand("cmd statusbar collapse");
         device.executeShellCommand("am start -n " + APP + "/" + ACTIVITY);
         KeyguardManager keyguard = instrumentation.getTargetContext().getSystemService(KeyguardManager.class);
         assertTrue("Unlock the phone before running accessibility tests; keyguard is locked",
