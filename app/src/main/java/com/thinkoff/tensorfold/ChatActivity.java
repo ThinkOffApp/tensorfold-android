@@ -6058,7 +6058,9 @@ public final class ChatActivity extends Activity implements FaceStage {
             ChatStore.Summary c = chats.get(pos);
             new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle(c.title)
-                    .setItems(new String[]{"Chat details", "Delete chat"}, (d2, choice) -> {
+                    .setAdapter(new ActionMenu(new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Dialog_Alert),
+                            new String[]{"Chat details", "Delete chat"}, android.R.drawable.ic_menu_info_details,
+                            android.R.drawable.ic_menu_delete), (d2, choice) -> {
                         if (choice == 0) showChatInfo(c);
                         else new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                                 .setTitle("Delete this chat?")

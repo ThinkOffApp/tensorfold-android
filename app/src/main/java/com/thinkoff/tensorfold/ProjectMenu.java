@@ -157,7 +157,12 @@ final class ProjectMenu {
         CodingWorkspace ws = current.get();
         String[] items = {"Working directory", "Reference file…", "Search project files…",
                 "Browse tools", "Directory rules", "System instructions", "Chat configuration"};
-        dialog(ws == null ? "Chat and tools" : ws.cwd()).setItems(items, (d, i) -> {
+        AlertDialog.Builder menu = dialog(ws == null ? "Chat and tools" : ws.cwd());
+        menu.setAdapter(new ActionMenu(menu.getContext(), items,
+                R.drawable.ic_folder, R.drawable.ic_document,
+                android.R.drawable.ic_menu_search, android.R.drawable.ic_menu_manage,
+                android.R.drawable.ic_lock_lock, android.R.drawable.ic_menu_edit,
+                android.R.drawable.ic_menu_preferences), (d, i) -> {
             if (i == 3) { tools(suite); return; }
             if (i == 5) { prompt.run(); return; }
             if (i == 6) {
