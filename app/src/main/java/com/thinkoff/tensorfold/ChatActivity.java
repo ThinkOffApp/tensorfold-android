@@ -3713,9 +3713,16 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (run.end <= run.start) continue;
             int color;
             switch (run.kind) {
-                case KEYWORD: color = ChatFonts.syntaxJsonKeyword(context); break;
+                case JSON_KEY: color = ChatFonts.syntaxJsonKey(context); break;
+                case JSON_LITERAL: color = ChatFonts.syntaxJsonLiteral(context); break;
                 case STRING: color = ChatFonts.syntaxJsonString(context); break;
                 case NUMBER: color = ChatFonts.syntaxJsonNumber(context); break;
+                case JSON_LBRACE: color = ChatFonts.syntaxJsonLBrace(context); break;
+                case JSON_RBRACE: color = ChatFonts.syntaxJsonRBrace(context); break;
+                case JSON_LBRACKET: color = ChatFonts.syntaxJsonLBracket(context); break;
+                case JSON_RBRACKET: color = ChatFonts.syntaxJsonRBracket(context); break;
+                case JSON_COLON: color = ChatFonts.syntaxJsonColon(context); break;
+                case JSON_COMMA: color = ChatFonts.syntaxJsonComma(context); break;
                 default: color = look.color; break;
             }
             sb.setSpan(new android.text.style.ForegroundColorSpan(color), base + run.start, base + run.end, flags);

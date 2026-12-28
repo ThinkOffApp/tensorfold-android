@@ -11,7 +11,10 @@ import java.util.Set;
  * Android spans. A code block that is still streaming (no closing ```) is styled as code up to the end.
  */
 final class RichText {
-    enum Kind { CODE_BLOCK, CODE_INLINE, BOLD, KEYWORD, STRING, COMMENT, NUMBER, TAG, ATTRIBUTE, FUNCTION, LABEL }
+    enum Kind {
+        CODE_BLOCK, CODE_INLINE, BOLD, KEYWORD, STRING, COMMENT, NUMBER, TAG, ATTRIBUTE, FUNCTION, LABEL,
+        JSON_KEY, JSON_LITERAL, JSON_LBRACE, JSON_RBRACE, JSON_LBRACKET, JSON_RBRACKET, JSON_COLON, JSON_COMMA
+    }
 
     static final class Run {
         final int start, end;
@@ -217,14 +220,28 @@ final class RichText {
                 }
                 int k = i;
                 while (k < src.length() && Character.isWhitespace(src.charAt(k))) k++;
-                runs.add(new Run(start, out.length(), k < src.length() && src.charAt(k) == ':' ? Kind.KEYWORD : Kind.STRING));
+                runs.add(new Run(start, out.length(), k < src.length() && src.charAt(k) == ':' ? Kind.JSON_KEY : Kind.STRING));
             } else if ((c == 't' && src.startsWith("true", i)) || (c == 'f' && src.startsWith("false", i))
                     || (c == 'n' && src.startsWith("null", i))) {
                 int len = c == 't' ? 4 : c == 'f' ? 5 : 4;
                 int start = out.length();
                 out.append(src, i, i + len);
-                runs.add(new Run(start, out.length(), Kind.KEYWORD));
+                runs.add(new Run(start, out.length(), Kind.JSON_LITERAL));
                 i += len;
+            } else if (c == '{' || c == '}' || c == '[' || c == ']' || c == ':' || c == ',') {
+                int start = out.length();
+                out.append(c);
+                Kind kind;
+                switch (c) {
+                    case '{': kind = Kind.JSON_LBRACE; break;
+                    case '}': kind = Kind.JSON_RBRACE; break;
+                    case '[': kind = Kind.JSON_LBRACKET; break;
+                    case ']': kind = Kind.JSON_RBRACKET; break;
+                    case ':': kind = Kind.JSON_COLON; break;
+                    default: kind = Kind.JSON_COMMA; break;
+                }
+                runs.add(new Run(start, out.length(), kind));
+                i++;
             } else if (Character.isDigit(c) || c == '-' && i + 1 < src.length() && Character.isDigit(src.charAt(i + 1))) {
                 int start = out.length();
                 out.append(c);

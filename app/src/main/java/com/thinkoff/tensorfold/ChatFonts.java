@@ -143,9 +143,16 @@ final class ChatFonts {
         view.setTypeface(typefaceFor(look.family), styleFlags(look));
     }
 
-    static int syntaxJsonKeyword(Context context) { return 0xFFE040FB; }
+    static int syntaxJsonKey(Context context) { return 0xFFE040FB; }
+    static int syntaxJsonLiteral(Context context) { return 0xFF80D8FF; }
     static int syntaxJsonString(Context context) { return 0xFFB2FF59; }
     static int syntaxJsonNumber(Context context) { return 0xFFFF9800; }
+    static int syntaxJsonLBrace(Context context) { return 0xFFFFD740; }
+    static int syntaxJsonRBrace(Context context) { return 0xFFFFB300; }
+    static int syntaxJsonLBracket(Context context) { return 0xFF4DD0E1; }
+    static int syntaxJsonRBracket(Context context) { return 0xFF00ACC1; }
+    static int syntaxJsonColon(Context context) { return 0xFFFF80AB; }
+    static int syntaxJsonComma(Context context) { return 0xFF9894A8; }
 
     static void applyRoleSpan(SpannableStringBuilder text, Context context, Role role) {
         applyRoleSpan(text, context, role, 0, text.length());
