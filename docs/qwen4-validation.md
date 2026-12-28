@@ -16,6 +16,8 @@ On the development branch, opening the app with Server mode enabled or enabling 
 
 Record the first authenticated completion after launch before sending a local prompt. Compare a Java-only update with a changed engine, and verify that interrupted validation leaves no false pass, failure or crash marker. Check that an empty HTTP request receives 400 and a subsequent valid request still works.
 
+Run the same suite with `--mode tools` to request two streamed calls and return fresh values in reverse call order. It verifies the IDs and the final answer, records an attempt and removes its temporary adb forward. Neither lookup executes generated code.
+
 ## Hermes wired-harness setup
 
 For an interactive session, start with the [Hermes example](../connect/examples/hermes/README.md). The automated suite below creates its own temporary profile.

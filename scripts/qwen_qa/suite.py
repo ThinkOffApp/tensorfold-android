@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,7 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--revision", required=True)
     p.add_argument("--arm", choices=["A","B"], default="A")
-    p.add_argument("--mode", choices=["smoke","repairs"], default="repairs")
+    p.add_argument("--mode", choices=["smoke","tools","repairs"], default="repairs")
     p.add_argument("--task", choices=TASKS)
     p.add_argument("--effort", choices=["high","xhigh"])
     p.add_argument("--deadline", type=int, default=3600)
@@ -82,8 +83,8 @@ def main():
             raise RuntimeError("Select Qwen4")
         runs = [(t,e) for t in ([args.task] if args.task else TASKS)
                 for e in ([args.effort] if args.effort else ("high","xhigh"))]
-        if args.mode=="smoke":
-            runs = [("smoke","off")]
+        if args.mode in ("smoke", "tools"):
+            runs = [(args.mode, "off")]
         for pair in range(args.pairs):
             for task, effort in runs:
                 row = dict(schema=1,run_id=uuid.uuid4().hex,task=task,effort=effort,model=model,
@@ -102,7 +103,13 @@ def main():
                 before = engine()
                 start=time.monotonic()
                 try:
-                    if task=="smoke":
+                    if task == "tools":
+                        # Reuse the standalone probe without handing the key to a shell or argv.
+                        probe = HERE.parent / "test-connect-tools.py"
+                        row["probe_sha"] = digest(probe.read_text())
+                        runpy.run_path(str(probe))["check"](base, key, model, multi=True)
+                        row.update(status="completed", correct=True)
+                    elif task=="smoke":
                         prompt="Return only the string ORANGE."
                         row["prompt_sha"]=digest(prompt)
                         body = dict(model=model, messages=[dict(role="user",content=prompt)],
