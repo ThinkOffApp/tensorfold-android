@@ -82,8 +82,8 @@ The saved chat retains the root and current directory. Directory rules last only
 The project uses the registered LocalFrontier provider and the chat's Tools switch. Its file operations resolve relative paths against the chat directory. A resolved path outside the project fails. An existing MCP auto-approval never authorizes a project operation.
 
 - **Allow once** covers the displayed request. **Directory rule** allows the same operation under a chosen directory. Both the project and the grant record the directory's filesystem identity. Replacing that directory invalidates the grant.
-- File patterns are case-sensitive. `**` covers the entire subtree, `*.kt` matches a basename at any depth and `src/**/*.kt` covers Kotlin files under `src`. Moves, copies, batches and patches check every operand. Tree searches and directory changes cover whole subtrees. Revoke an entry under **+ → Directory rules**.
-- **Shell commands** require review in the chat for each call. A shell runs with NewTermux's access, including outside the project. Review the command, input, environment and files it may execute. A command prefix never earns an approval. Other MCP providers have their own permissions and can have wider access.
+- File patterns are case-sensitive. `**` covers the entire subtree, `*.kt` matches a basename at any depth and `src/**/*.kt` covers Kotlin files under `src`. Moves, copies, batches and patches check every operand. Tree searches and directory changes cover whole subtrees. Revoke an entry under **+ → Project permissions**.
+- **Always allow** and **Always deny** apply to one project tool until you leave the chat or close the project. A tool decision takes precedence over directory rules. Shell commands ask each time by default. Always allowing the shell covers every command in this project chat. A shell runs with NewTermux's access, including outside the project. Review the command, input, environment and files it may execute. A command prefix never earns an approval. Other MCP providers have their own permissions and can have wider access.
 
 ### Coding API
 

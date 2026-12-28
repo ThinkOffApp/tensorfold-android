@@ -324,13 +324,11 @@ final class ToolApproval {
         actions.setOrientation(LinearLayout.VERTICAL);
         LinearLayout denyRow = actionRow(a);
         denyRow.addView(button(a, "Deny once", CHOICE_DENY, sink));
-        if (!prompt.project) denyRow.addView(scopeButton(a, sink, false));
+        denyRow.addView(scopeButton(a, prompt, sink, false));
         actions.addView(denyRow);
         LinearLayout allowRow = actionRow(a);
         allowRow.addView(button(a, LABEL_ONCE, CHOICE_ONCE, sink));
-        if (!prompt.project) allowRow.addView(scopeButton(a, sink, true));
-        else if (CodingWorkspace.grantable(prompt.tool))
-            allowRow.addView(button(a, "Directory rule…", CHOICE_DIRECTORY, sink));
+        allowRow.addView(scopeButton(a, prompt, sink, true));
         actions.addView(allowRow);
         box.addView(actions);
         return box;
@@ -408,18 +406,25 @@ final class ToolApproval {
         return b;
     }
 
-    private static Button scopeButton(Activity a, ChoiceSink sink, boolean allow) {
+    private static Button scopeButton(Activity a, Prompt prompt, ChoiceSink sink, boolean allow) {
         Button b = button(a, allow ? "Always allow ▾" : "Always deny ▾", allow?CHOICE_ALWAYS_TOOL:CHOICE_DENY_TOOL, sink);
         b.setContentDescription(allow ? "Always allow options" : "Always deny options");
         b.setOnClickListener(v -> {
             android.widget.PopupMenu menu = new android.widget.PopupMenu(a, b);
+            menu.getMenu().setQwertyMode(true);
+            if (prompt.project && allow && CodingWorkspace.grantable(prompt.tool))
+                menu.getMenu().add("Directory rule…").setAlphabeticShortcut('d').setOnMenuItemClickListener(item -> {
+                    sink.onChoice(CHOICE_DIRECTORY, SystemClock.elapsedRealtime());
+                    return true;
+                });
             String[] labels = allow ? new String[]{"Always allow this tool", "Always allow this provider", "Always allow all providers"}
                     : new String[]{"Always deny this tool", "Always deny this provider", "Always deny all providers"};
             String[] choices = allow ? new String[]{CHOICE_ALWAYS_TOOL,CHOICE_ALWAYS_PROVIDER,CHOICE_ALWAYS_ALL}
                     : new String[]{CHOICE_DENY_TOOL,CHOICE_DENY_PROVIDER,CHOICE_DENY_ALL};
-            for(int i=0;i<labels.length;i++){
+            for(int i=0;i<(prompt.project ? 1 : labels.length);i++){
                 final String choice=choices[i];
-                menu.getMenu().add(labels[i]).setOnMenuItemClickListener(item -> {
+                menu.getMenu().add(labels[i] + (prompt.project ? " in this chat" : ""))
+                        .setAlphabeticShortcut("tpa".charAt(i)).setOnMenuItemClickListener(item -> {
                     sink.onChoice(choice, SystemClock.elapsedRealtime()); return true;
                 });
             }

@@ -140,6 +140,8 @@ public final class CodingProjectTest {
             }));
             card.show();
         });
+        find(device, By.desc("Always allow options")).click();
+        find(device, By.text("Always allow this tool in this chat"));
         find(device, By.text(java.util.regex.Pattern.compile("(?i)directory rule.*"))).click();
         find(device, By.desc("Relative file glob")).setText("**/*.py");
         find(device, By.res("android", "button1")).click();

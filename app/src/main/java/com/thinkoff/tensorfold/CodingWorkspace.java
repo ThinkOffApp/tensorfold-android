@@ -17,6 +17,7 @@ final class CodingWorkspace {
     final String root, identity;
     private String cwd;
     private final java.util.List<JSONObject> grants = new java.util.ArrayList<>();
+    private final java.util.Map<String, Boolean> decisions = new java.util.LinkedHashMap<>();
 
     private CodingWorkspace(JSONObject data) throws JSONException {
         root = data.getString("workspace_root");
@@ -83,17 +84,27 @@ final class CodingWorkspace {
         return matches;
     }
 
+    // Session decisions deliberately stay out of location(), saved chats and imports.
+    void remember(String name, boolean allow) { decisions.put(name, allow); }
+    Boolean decision(String name) { return decisions.get(name); }
+
     String[] permissions() {
-        String[] labels = new String[grants.size()];
+        String[] labels = new String[grants.size() + decisions.size()];
         for (int i = 0; i < labels.length; ++i) {
             JSONObject grant = grants.get(i);
             labels[i] = grant.optString("operation") + "\n" + grant.optString("directory") + "/"
                     + grant.optString("pattern");
         }
+        int index = grants.size();
+        for (String name : decisions.keySet())
+            labels[index++] = (decisions.get(name) ? "Always allow " : "Always deny ") + name + " in this chat";
         return labels;
     }
 
-    void revoke(int index) { grants.remove(index); }
+    void revoke(int index) {
+        if (index < grants.size()) grants.remove(index);
+        else decisions.remove(new java.util.ArrayList<>(decisions.keySet()).get(index - grants.size()));
+    }
 
     // Android's JSONObject.quote escapes slash characters, which makes pasted paths unusable.
     static String quotePath(String path) { return JSONObject.quote(path).replace("\\/", "/"); }

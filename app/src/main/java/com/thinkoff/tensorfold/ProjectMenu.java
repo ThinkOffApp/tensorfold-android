@@ -156,7 +156,7 @@ final class ProjectMenu {
     void show(McpSettings.Selected suite, Runnable prompt, String configuration, Runnable settings) {
         CodingWorkspace ws = current.get();
         String[] items = {"Working directory", "Reference file…", "Search project files…",
-                "Browse tools", "Directory rules", "System instructions", "Chat configuration"};
+                "Browse tools", "Project permissions", "System instructions", "Chat configuration"};
         AlertDialog.Builder menu = dialog(ws == null ? "Chat and tools" : ws.cwd());
         menu.setAdapter(new ActionMenu(menu.getContext(), items,
                 R.drawable.ic_folder, R.drawable.ic_document,
@@ -195,7 +195,9 @@ final class ProjectMenu {
         showWrappedItems("Available tools", names, i -> {
             McpSettings.Binding b = suite.bindings.get(i);
             String name = b.operation.getName();
-            String approval = b.coding ? CodingWorkspace.grantable(name)
+            Boolean decision = b.coding ? current.get().decision(name) : null;
+            String approval = decision != null ? (decision ? "Allowed in this chat" : "Denied in this chat")
+                    : b.coding ? CodingWorkspace.grantable(name)
                     ? current.get().rules(name).length() + " directory rules · ask otherwise" : "Ask every time"
                     : McpSettings.isAutoApproved(activity, b.link.getUrl(), name) ? "Allowed" : "Ask";
             String schema = b.operation.getSchema();
@@ -217,7 +219,7 @@ final class ProjectMenu {
 
     private void permissions(CodingWorkspace ws) {
         String[] labels = ws.permissions();
-        if (labels.length == 0) { note("No directory rules. Create one when approving a project tool."); return; }
+        if (labels.length == 0) { note("No saved permissions for this project in this chat."); return; }
         showWrappedItems("Revoke a rule for this chat", labels, i -> {
             if (ws == current.get() && editable.get()) ws.revoke(i);
         });

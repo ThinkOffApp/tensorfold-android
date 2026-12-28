@@ -5966,6 +5966,26 @@ public final class ChatActivity extends Activity implements FaceStage {
         PendingToolApproval pending=pendingToolApproval;
         if(pending==null||pending.token!=token)return;
         if (pending.prompt.project) {
+            if (ToolApproval.CHOICE_ALWAYS_TOOL.equals(choice) || ToolApproval.CHOICE_DENY_TOOL.equals(choice)) {
+                CodingWorkspace scope = project;
+                if (scope == null) return;
+                boolean allow = ToolApproval.CHOICE_ALWAYS_TOOL.equals(choice);
+                if (pending.confirm != null) pending.confirm.dismiss();
+                String detail = allow && CodingWorkspace.SHELL.equals(pending.prompt.tool)
+                        ? "Any shell command can run without another prompt, including commands outside the project.\n\n"
+                        : "";
+                pending.confirm = new AlertDialog.Builder(this)
+                        .setTitle((allow ? "Always allow " : "Always deny ") + pending.prompt.shownTool + "?")
+                        .setMessage(detail + "Applies until you leave this chat or close the project. Revoke in + → Project permissions.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton(allow ? "Always allow" : "Always deny", (d, i) -> {
+                            if (pendingToolApproval != pending || project != scope) return;
+                            scope.remember(pending.prompt.tool, allow);
+                            dismissToolApprovalCard();
+                            if (allow) pending.allow.run(); else pending.deny.run();
+                        }).show();
+                return;
+            }
             if (ToolApproval.CHOICE_DIRECTORY.equals(choice)) {
                 if (pending.confirm != null) pending.confirm.dismiss();
                 projects.grant(pending.prompt.tool, () -> pendingToolApproval == pending, () -> {
@@ -6045,7 +6065,9 @@ public final class ChatActivity extends Activity implements FaceStage {
             end.accept("Tool access changed. Review the current tools before retrying.");
             return;
         }
-        final JSONArray rules = binding.coding && !approved ? workspace.rules(op.getName()) : null;
+        Boolean decision = binding.coding ? workspace.decision(op.getName()) : null;
+        if (Boolean.FALSE.equals(decision)) { end.accept("Project tool denied in this chat."); return; }
+        final JSONArray rules = binding.coding && !approved && decision == null ? workspace.rules(op.getName()) : null;
         Runnable ask = () -> {
             if (epoch != turn || destroyed || workspace != project) return;
             if (stoppedByUser) { end.accept("Cancelled"); return; }

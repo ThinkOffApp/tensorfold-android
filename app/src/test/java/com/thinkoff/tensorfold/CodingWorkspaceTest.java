@@ -13,6 +13,19 @@ public class CodingWorkspaceTest {
                 .put("workspace_root", "/project").put("identity", "1:2").put("cwd", "/project"));
     }
 
+    @Test public void toolDecisionsExpireAndCanBeRevokedIndependently() throws Exception {
+        CodingWorkspace ws = open();
+        ws.remember(CodingWorkspace.SHELL, true);
+        ws.remember("get_info", false);
+        assertEquals(Boolean.TRUE, ws.decision(CodingWorkspace.SHELL));
+        assertEquals(Boolean.FALSE, ws.decision("get_info"));
+        assertNull(ws.decision("read_file"));
+        assertEquals(0, CodingWorkspace.restore(ws.location()).permissions().length);
+        ws.revoke(0);
+        assertNull(ws.decision(CodingWorkspace.SHELL));
+        assertEquals(Boolean.FALSE, ws.decision("get_info"));
+    }
+
     @Test public void isolationAndContextThroughDirectoryChanges() throws Exception {
         CodingWorkspace ws = open();
         JSONArray history = new JSONArray().put(new JSONObject().put("role", "system").put("content", "Help."))
