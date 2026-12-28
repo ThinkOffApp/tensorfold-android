@@ -1140,7 +1140,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
-            if (scrollAutoFollow && y < oldY && scroll.canScrollVertically(1)) setScrollAutoFollow(false);
+            boolean atEnd = !scroll.canScrollVertically(1);
+            if (scrollAutoFollow && y < oldY && !atEnd) setScrollAutoFollow(false);
+            else if (!scrollAutoFollow && y > oldY && atEnd) setScrollAutoFollow(true);
         });
 
         LinearLayout scrollContent = new LinearLayout(this);
@@ -1718,7 +1720,15 @@ public final class ChatActivity extends Activity implements FaceStage {
         followBtn.setMinHeight(dp(0));
         followBtn.setPadding(dp(5), 0, dp(5), 0);
         followBtn.setBackground(null);
-        followBtn.setOnClickListener(v -> setScrollAutoFollow(!scrollAutoFollow));
+        followBtn.setOnClickListener(v -> {
+            if (!scrollAutoFollow) {
+                // An explicit jump ends a selection pause and any fling away from the newest reply.
+                View focused = scroll.findFocus();
+                if (focused instanceof SelectableTextView) focused.clearFocus();
+                scroll.fling(0);
+                setScrollAutoFollow(true);
+            } else setScrollAutoFollow(false);
+        });
         refreshScrollFollow();
         row.addView(followBtn, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));

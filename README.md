@@ -37,7 +37,7 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 - **Bring your own agent.** Connect an OpenAI-compatible Chat Completions client to port 8765. The phone generates replies and function calls. The client executes its own functions and returns results by call ID. The endpoint supports [required and named functions](connect/README.md#client-functions-on-android), streaming text and buffered tool responses with keepalives. Request independent calls together or set `parallel_tool_calls` to `false` for one at a time. LAN access is optional and uses a server key.
 - **Find tools** under **+ → Browse tools**. Search by name, provider or description, then tap a match to inspect its arguments and permissions.
 - **Review tool calls.** Tap a call to see its arguments and result, or turn on **Expand tool calls**. Tool details remain selectable and copyable in pretty or raw view. Review project requests in chat. Other MCP requests also accept notification approvals and saved rules for a tool, a provider or all providers. The **Tools** switch turns off built-in and MCP tools together.
-- **Streaming controls.** The status row has a **Follow / Paused** control for streamed output. Scrolling up pauses follow; a new prompt starts following again. Turn it back on to return to the latest output.
+- **Streaming controls.** The status row has a **Follow / Paused** control for streamed output. Scroll up to pause. Scroll back to the bottom or tap **Paused** to resume following new output. A new prompt also resumes Follow.
 
 <details>
 <summary>How Qwen4 discovers and calls MCP tools</summary>

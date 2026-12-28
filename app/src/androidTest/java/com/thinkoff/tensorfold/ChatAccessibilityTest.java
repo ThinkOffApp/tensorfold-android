@@ -14,6 +14,7 @@ import android.os.Bundle;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.BySelector;
 import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
 import androidx.test.uiautomator.Until;
@@ -174,6 +175,24 @@ public final class ChatAccessibilityTest {
         device.findObject(By.descStartsWith("Keep at bottom: off")).click();
         assertNotNull("Scroll-follow control must be re-enableable",
                 device.wait(Until.findObject(By.descStartsWith("Keep at bottom: on")), 2_000));
+    }
+
+    @Test public void longChatResumesFollowAtEndOrOnTap() {
+        UiObject2 chat = device.wait(Until.findObject(By.clazz("android.widget.ScrollView").scrollable(true)), 5000);
+        assumeTrue("Requires a chat longer than the screen", chat != null);
+        android.graphics.Rect bounds = chat.getVisibleBounds();
+        int x = bounds.centerX(), top = bounds.top + bounds.height()/4, bottom = bounds.bottom - bounds.height()/4;
+        BySelector following = By.descStartsWith("Keep at bottom: on");
+        BySelector paused = By.descStartsWith("Keep at bottom: off");
+        if (device.hasObject(paused)) device.findObject(paused).click();
+        for (boolean tap : new boolean[]{false,true}) {
+            device.swipe(x, top, x, bottom, 36);
+            assertTrue("Scrolling up should pause", device.wait(Until.hasObject(paused), 3000));
+            if (tap) device.findObject(paused).click();
+            else for (int i=0; i<5 && device.hasObject(paused); i++)
+                device.swipe(x, bottom, x, top, 22);
+            assertTrue("Follow should resume at the bottom", device.wait(Until.hasObject(following), 3000));
+        }
     }
 
     @Test public void promptAndReasoningMenusOpenWithoutChangingTheChat() {
