@@ -71,12 +71,15 @@ public final class ChatAccessibilityTest {
                 .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).iterator().next();
     }
 
-    @Test public void commandRuleWarningIsCancelableAndDoesNotSaveAGrant() {
+    @Test public void commandRuleWarningIsCancelableAndDoesNotSaveAGrant() throws Exception {
         CommandRules grants = new CommandRules();
         CommandRules.Request request = new CommandRules.Request("provider", "exec",
                 "{\"command\":\"git status\"}", null);
-        Runnable open = () -> CommandApproval.show(resumed(), grants, request,
-                (pattern, confirmed) -> grants.grant(request, pattern, confirmed));
+        java.util.concurrent.CountDownLatch saved = new java.util.concurrent.CountDownLatch(1);
+        Runnable open = () -> CommandApproval.show(resumed(), grants, request, (pattern, confirmed) -> {
+            grants.grant(request, pattern, confirmed);
+            saved.countDown();
+        });
         instrumentation.runOnMainSync(open);
         UiObject2 pattern = device.wait(Until.findObject(By.desc("Command pattern")), 5000);
         assertEquals("git status", pattern.getText());
@@ -90,8 +93,9 @@ public final class ChatAccessibilityTest {
         instrumentation.runOnMainSync(open);
         device.wait(Until.findObject(By.desc("Command pattern")), 5000).setText("git stat*");
         device.findObject(By.res("android", "button1")).click();
-        assertTrue(device.wait(Until.gone(By.desc("Command pattern")), 5000));
+        assertTrue("Pattern save callback missing", saved.await(5, java.util.concurrent.TimeUnit.SECONDS));
         assertTrue(grants.allows(request));
+        assertFalse(grants.allows(new CommandRules.Request("provider", "exec", "{\"command\":\"git diff\"}", null)));
         assertTrue(grants.needsWarning(""));
     }
 
