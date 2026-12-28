@@ -13,6 +13,20 @@ final class ChatDetails {
     private static final String PREFIX = "MCP · ";
     final String thought, name, result;
     final JSONObject arguments;
+    int position = 1, total = 1;
+    String state = "done";
+
+    ChatDetails display(int position, int total, String state) {
+        this.position = position;
+        this.total = total;
+        this.state = state;
+        return this;
+    }
+
+    void saveDisplay(JSONObject bubble) throws JSONException {
+        if (total > 1) bubble.put("position", position).put("total", total);
+        if (!"done".equals(state)) bubble.put("tool_state", state);
+    }
 
     ChatDetails(String thought, String name, JSONObject arguments, String result) {
         this.thought = thought;
@@ -23,7 +37,7 @@ final class ChatDetails {
 
     String label() {
         int separator = name.indexOf("__");
-        return PREFIX + (separator < 0 ? name : name.substring(separator + 2));
+        return (total > 1 ? position + "/" + total + " · " : PREFIX) + (separator < 0 ? name : name.substring(separator + 2));
     }
 
     String display(boolean raw) {
@@ -34,6 +48,14 @@ final class ChatDetails {
     }
 
     static void link(JSONObject bubble, JSONObject assistant) throws JSONException {
+        JSONArray calls = assistant.optJSONArray("tool_calls");
+        if (calls != null && calls.length() > 0) {
+            String callId = calls.getJSONObject(calls.length() - 1).optString("id");
+            if (!callId.isEmpty()) {
+                bubble.put("message_id", callId);
+                return;
+            }
+        }
         String id = UUID.randomUUID().toString();
         assistant.put("id", id);
         bubble.put("message_id", id);
@@ -58,6 +80,18 @@ final class ChatDetails {
         Map<String, ChatDetails> byId = new HashMap<>();
         ArrayList<ChatDetails> legacy = new ArrayList<>();
         for (int i = 0; i < history.length(); i++) {
+            JSONObject output = history.optJSONObject(i);
+            if (output != null && "tool".equals(output.optString("role")) && output.has("tool_call_id")) {
+                JSONObject call = McpToolChain.sourceCall(history, i);
+                JSONObject fn = call == null ? null : call.optJSONObject("function");
+                if (fn != null && fn.optJSONObject("arguments") != null) {
+                    JSONObject previous = history.optJSONObject(i - 1);
+                    String thought = "assistant".equals(previous.optString("role")) ? previous.optString("reasoning_content") : "";
+                    byId.put(call.optString("id"), new ChatDetails(thought, fn.optString("name"),
+                            fn.optJSONObject("arguments"), output.optString("content")));
+                }
+                continue;
+            }
             ChatDetails d = read(history, i);
             if (d == null) continue;
             String id = history.optJSONObject(i).optString("id");
@@ -73,7 +107,8 @@ final class ChatDetails {
             JSONObject attempt = b.optJSONObject("attempt");
             if (attempt != null) d = new ChatDetails(d == null ? "" : d.thought, attempt.optString("name"),
                     attempt.optJSONObject("arguments"), b.optString("text"));
-            if (d != null) found.put(i, d);
+            if (d != null) found.put(i, d.display(b.optInt("position", 1), b.optInt("total", 1),
+                    b.optString("tool_state", attempt == null ? "done" : "stopped")));
             else if (!b.has("message_id") && b.optString("text").startsWith(PREFIX)) labels.add(i);
         }
         if (labels.size() != legacy.size()) return found;

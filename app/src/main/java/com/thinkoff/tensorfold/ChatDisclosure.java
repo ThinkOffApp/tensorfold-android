@@ -105,7 +105,8 @@ final class ChatDisclosure {
         header.setText(symbol + (open ? " ▾" : " ▸"));
         androidx.core.view.ViewCompat.setStateDescription(header, open ? "Expanded" : "Collapsed");
         header.setContentDescription((symbol.equals("🔧") ? "Tool call" : "Thinking")
-                + " details, tap to " + (open ? "collapse" : "expand"));
+                + " details, tap to " + (open ? "collapse" : "expand")
+                + (toolDetails == null || toolDetails.total == 1 ? "" : ", " + toolDetails.label() + ", " + toolDetails.state));
         header.setSelected(open);
     }
 
@@ -250,12 +251,12 @@ final class ChatDisclosure {
 
     void tool(ChatDetails details, boolean open, boolean rawTools) {
         isTool = true;
+        toolDetails = details;
         setChip("🔧", expanded);
         body.setTypeface(Typeface.MONOSPACE);
-        toolDetails = details;
         raw = rawTools;
-        boolean pending = "Pending".equals(details.result);
-        setPreview(details.label() + (pending ? " · running" : " · done"), false);
+        boolean pending = "running".equals(details.state) || "approval".equals(details.state);
+        setPreview(details.label() + " · " + details.state, false);
         renderTool();
         setWorking(pending);
         initialize(open);

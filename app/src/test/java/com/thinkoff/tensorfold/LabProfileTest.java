@@ -26,7 +26,7 @@ public class LabProfileTest {
   assertEquals("mcp_other",parsed.calls.get(1).name);
  }
  @Test public void discoveryBatchValidatesAllFramesBeforeDispatch() throws Exception {
-  McpSettings.Selected suite=McpSettingsTest.suite(McpConfig.BUILTIN_SPEC,"list_servers","list_tools","write_file");
+  McpSettings.Selected suite=McpSettingsTest.suite(McpConfig.BUILTIN_SPEC,"list_servers","list_tools","write_file","read_file");
   String a="<tool_call><function=list_servers></function></tool_call>";
   String b="<function=list_tools></function>";
   String batch="<think>"+McpLab.sample+"</think>"+a+" "+b;
@@ -34,12 +34,14 @@ public class LabProfileTest {
   assertEquals(2,parsed.calls.size());
   assertTrue(AgentTools.parse("Example: "+a+" "+b).calls.isEmpty());
   JSONArray history=new JSONArray();
-  assertEquals(java.util.List.of(a,b),ConnectTools.discoveryFrames(batch,parsed,suite,history,2));
+  assertEquals(java.util.List.of(a,b),ConnectTools.localFrames(batch,parsed,suite,history,2));
   assertEquals(0,history.length());
-  assertNull(ConnectTools.discoveryFrames(batch,parsed,suite,history,1));
-  assertNull(ConnectTools.discoveryFrames(batch+" extra",parsed,suite,history,2));
-  assertNull(ConnectTools.discoveryFrames(a+a,AgentTools.parse(a+a),suite,history,2));
+  assertNull(ConnectTools.localFrames(batch,parsed,suite,history,1));
+  assertNull(ConnectTools.localFrames(batch+" extra",parsed,suite,history,2));
+  assertNull(ConnectTools.localFrames(a+a,AgentTools.parse(a+a),suite,history,2));
+  String actions=b.replace("list_tools","read_file")+b.replace("list_tools","write_file");
+  assertEquals(2,ConnectTools.localFrames(actions,AgentTools.parse(actions),suite,history,2).size());
   String mixed=a+b.replace("list_tools","write_file");
-  assertNull(ConnectTools.discoveryFrames(mixed,AgentTools.parse(mixed),suite,history,2));
+  assertNull(ConnectTools.localFrames(mixed,AgentTools.parse(mixed),suite,history,2));
  }
 }

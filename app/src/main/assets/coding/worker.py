@@ -3,6 +3,7 @@ import codecs
 import difflib
 import fnmatch
 import hashlib
+import heapq
 import json
 import os
 from pathlib import Path
@@ -549,7 +550,18 @@ class Workspace:
                         item["after"] = content[n:n+context]
                     yield item
 
-        for item in matches():
+        candidates = matches()
+        query = args.get("query", "").casefold() if self.op == "file_glob_search" else ""
+        if query:
+            # Rank across the whole tree before applying the popup or page limit.
+            def rank(path):
+                name = os.path.basename(path).casefold()
+                return (0 if name == query else 1 if name.startswith(query) else 2, path.casefold(), path)
+            def contains(path):
+                target = path if "/" in query else os.path.basename(path)
+                return query in target.casefold()
+            candidates = heapq.nsmallest(offset + limit + 1, filter(contains, candidates), key=rank)
+        for item in candidates:
             count += 1
             if args.get("count_only") or count <= offset:
                 continue

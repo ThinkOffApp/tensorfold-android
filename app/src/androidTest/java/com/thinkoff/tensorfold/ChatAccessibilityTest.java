@@ -62,6 +62,75 @@ public final class ChatAccessibilityTest {
         assertScreen(ready, "Chat did not expose its model selector");
     }
 
+    private android.app.Activity resumed() {
+        return androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).iterator().next();
+    }
+
+    @Test public void browseToolsFiltersAndOpensTheMatchingEntry() {
+        instrumentation.runOnMainSync(() -> {
+            android.app.Activity activity = resumed();
+            McpSettings.Selected suite = new McpSettings.Selected();
+            for (String name : new String[]{"list_tools","search_tools"}) {
+                McpSettings.Binding b = new McpSettings.Binding();
+                b.serverName = "localfrontier";
+                b.projectName = "LocalFrontier";
+                b.callName = b.serverName + "__" + name;
+                b.operation = new Remote.Operation(name, "Discover functions", "{}");
+                b.link = new McpLink() {
+                    public String getUrl() { return McpConfig.BUILTIN_SPEC; }
+                    public java.util.List<Remote.Operation> list() { throw new AssertionError(); }
+                    public String invoke(Remote.Operation op, String args) { throw new AssertionError(); }
+                };
+                suite.bindings.add(b);
+            }
+            new ProjectMenu(activity, new android.widget.EditText(activity), null, () -> null, ws -> {}, () -> true)
+                    .show(suite, () -> {}, "", () -> {});
+        });
+        device.wait(Until.findObject(By.text("Browse tools")), 5000).click();
+        UiObject2 filter = device.wait(Until.findObject(By.desc("Name, provider or description")), 5000);
+        assertNotNull(filter);
+        filter.setText("*search*");
+        assertTrue(device.wait(Until.gone(By.textStartsWith("localfrontier__list_tools")), 5000));
+        device.wait(Until.findObject(By.textStartsWith("localfrontier__search_tools")), 5000).click();
+        assertTrue(device.wait(Until.hasObject(By.textContains("Also callable as search_tools")), 5000));
+        device.pressBack();
+    }
+
+    @Test public void groupedToolRowsUpdateIndependently() {
+        ChatDisclosure[] rows = new ChatDisclosure[2];
+        android.app.Dialog[] holder = new android.app.Dialog[1];
+        instrumentation.runOnMainSync(() -> {
+            android.app.Activity activity = resumed();
+            android.widget.LinearLayout card = new android.widget.LinearLayout(activity);
+            card.setOrientation(android.widget.LinearLayout.VERTICAL);
+            for (int i = 0; i < rows.length; i++) {
+                android.widget.LinearLayout header = new android.widget.LinearLayout(activity);
+                card.addView(header);
+                SelectableTextView text = new SelectableTextView(activity);
+                card.addView(text);
+                rows[i] = new ChatDisclosure(card, text, false);
+                rows[i].placeBesideModel(header);
+                rows[i].tool(new ChatDetails("", "test__read", new org.json.JSONObject(), "waiting")
+                        .display(i+1, 2, i == 0 ? "running" : "queued"), false, false);
+            }
+            holder[0] = new android.app.AlertDialog.Builder(activity).setView(card).show();
+        });
+        try {
+            UiObject2 second = device.wait(Until.findObject(By.descContains("2/2 · read, queued")), 5000);
+            assertNotNull(second);
+            second.click();
+            instrumentation.runOnMainSync(() -> rows[1].tool(
+                    new ChatDetails("", "test__read", new org.json.JSONObject(), "result two")
+                            .display(2, 2, "done"), false, false));
+            assertTrue(device.wait(Until.hasObject(By.textContains("result two")), 5000));
+            assertTrue(device.hasObject(By.descContains("1/2 · read, running")));
+            assertTrue(device.hasObject(By.descContains("2/2 · read, done")));
+        } finally {
+            instrumentation.runOnMainSync(() -> holder[0].dismiss());
+        }
+    }
+
     @Test public void streamedThoughtKeepsSelectionUntilCopyCloses() {
         instrumentation.runOnMainSync(() -> {
             android.content.Context context = instrumentation.getTargetContext();

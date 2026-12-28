@@ -10,6 +10,31 @@ public class McpToolChainTest {
     private static final String RUN = "termux__run";
     private static final Map<String, String> TEST = Map.of("cmd", "python -m unittest");
 
+    @Test public void groupedResultsRestoreInPlaceAndKeepOneThought() throws Exception {
+        JSONArray history = new JSONArray(), bubbles = new JSONArray();
+        JSONObject group = null;
+        for (int i = 1; i <= 2; i++) {
+            group = McpToolChain.appendResult(history, group, RUN, new JSONObject().put("n", i),
+                    "checking", "plan", "output" + i);
+            JSONObject bubble = new JSONObject().put("role", "assistant").put("position", i).put("total", 2);
+            ChatDetails.link(bubble, group);
+            bubbles.put(bubble);
+            Assert.assertEquals(i + 1, history.length());
+            Assert.assertEquals(i, group.getJSONArray("tool_calls").length());
+            Assert.assertEquals(bubble.getString("message_id"), history.getJSONObject(i).getString("tool_call_id"));
+            Assert.assertEquals(i, ChatDetails.restore(history, bubbles).size());
+        }
+        Map<Integer, ChatDetails> restored = ChatDetails.restore(new JSONArray(history.toString()), bubbles);
+        Assert.assertEquals("plan", restored.get(0).thought);
+        Assert.assertEquals("", restored.get(1).thought);
+        Assert.assertEquals("2/2 · run", restored.get(1).label());
+        Assert.assertEquals("output2", restored.get(1).result);
+        Assert.assertNotNull(McpToolChain.stopReason(history, "different", TEST, 2));
+        history.getJSONObject(2).put("tool_call_id","different");
+        Assert.assertNull(McpToolChain.sourceCall(history, 2));
+        Assert.assertNull(ChatDetails.restore(history, bubbles).get(1));
+    }
+
     @Test public void discoveryEditTestAndFollowUp() throws Exception {
         JSONArray history = new JSONArray();
         McpToolChain.appendResult(history, "localfrontier__search_tools", Map.of("name", RUN), "", "schema");

@@ -252,10 +252,12 @@ the generated call ID. Here is an example of the next request with a locally gen
 - With `stream: true` and functions enabled, Connect buffers the reply until it can distinguish a complete
   call from text. It sends an SSE comment (`: waiting`) about once a second while waiting, including before
   the first token. Ignore comments. A failed write stops generation for that request. Read
-  `delta.tool_calls[0]` (index 0), then the finish reason and `[DONE]`. Ordinary chat still streams incrementally.
+  every entry in `delta.tool_calls` by index, then the finish reason and `[DONE]`. Ordinary chat still streams incrementally.
 - Tool definitions share the configured context. Connect reserves space for the requested answer and
   fits recent whole turns. If the estimated system prompt, definitions and latest turn are too large,
   reduce the tool list, result size or requested reply length. A missing or unmatched result ID gets HTTP 400.
+
+Run `python3 scripts/test-connect-tools.py BASE MODEL --multi` with `OPENAI_API_KEY` set to test streamed calls and reversed results. Use a trusted base URL ending in `/v1`.
 
 **Limits**
 
@@ -296,5 +298,3 @@ model behind one permission prompt. Talk to us: info@thinkoff.io
 
 The documentation and examples in this folder are MIT-licensed ([LICENSE](LICENSE)). LocalFrontier and the
 TensorFold engine have their own licences; see the [Licences](../README.md#licences) section of this repository.
-
-Run `python3 scripts/test-connect-tools.py BASE MODEL --multi` with `OPENAI_API_KEY` set to test streamed calls and reversed results. Use a trusted base URL ending in `/v1`.

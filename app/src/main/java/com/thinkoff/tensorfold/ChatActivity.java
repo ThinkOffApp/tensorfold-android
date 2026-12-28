@@ -3564,6 +3564,13 @@ public final class ChatActivity extends Activity implements FaceStage {
         final ChatOptions options;
         final PhosphorText phosphor;
         ChatDisclosure thought, tool;
+        ToolGroup group;
+        int toolIndex;
+
+        ChatDetails toolDetails(String reasoning, String name, JSONObject arguments, String result, String state) {
+            return new ChatDetails(reasoning, name, arguments, result)
+                    .display(toolIndex + 1, group == null ? 1 : group.rows.size(), state);
+        }
         String loopStats;
         String loopExcerpt;
         String stoppedThought;
@@ -3620,7 +3627,20 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (reply.tool == null) {
             reply.tool = new ChatDisclosure(reply.card, reply.body, false);
             toolViews.add(reply.tool);
-            reply.tool.placeBesideModel((LinearLayout) reply.spinner.getParent());
+            LinearLayout header = (LinearLayout) reply.spinner.getParent();
+            if (details.total > 1) {
+                widenBubble(reply);
+                reply.card.setPadding(dp(10), dp(3), dp(10), dp(3));
+                View row = (View) reply.card.getParent();
+                if (details.position < details.total)
+                    ((LinearLayout.LayoutParams) row.getLayoutParams()).bottomMargin = dp(2);
+                if (details.position > 1) {
+                    // The continuation rows share the model label at the top of the group.
+                    for (int i = 0; i < header.getChildCount(); i++)
+                        header.getChildAt(i).setVisibility(View.GONE);
+                }
+            }
+            reply.tool.placeBesideModel(header);
         }
         reply.tool.tool(details, reply.options.expandTools, reply.options.rawTools);
         reply.body.setVisibility(View.GONE);
@@ -3711,7 +3731,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         showThought(reply, reply.loopStats != null ? (reply.stoppedThought == null ? "" : reply.stoppedThought)
                 : details == null ? old.thought : details.thought, false);
         if (details != null && details.arguments != null) showTool(reply, details);
-        if (b.has("attempt") || b.optBoolean("tool_prose")) reply.body.setVisibility(View.VISIBLE);
+        if ((b.has("attempt") && !"skipped".equals(b.optString("tool_state"))) || b.optBoolean("tool_prose")) reply.body.setVisibility(View.VISIBLE);
     }
 
     private void addFinishedAssistantBubble(String text, boolean page) {
@@ -5538,26 +5558,48 @@ public final class ChatActivity extends Activity implements FaceStage {
         int limit = coderMode() ? reply.options.calls : McpToolChain.CHAT_LIMIT;
         if (parsed.calls.size() > 1) {
             try {
-                java.util.List<String> frames = ConnectTools.discoveryFrames(raw, parsed, dest, history, limit);
+                java.util.List<String> frames = ConnectTools.localFrames(raw, parsed, dest, history, limit);
                 if (frames != null) {
-                    runDiscoveryStep(reply, turn, depth, parsed, raw, frames, 0);
+                    ToolGroup group = new ToolGroup();
+                    for (int i = 0; i < frames.size(); i++) {
+                        AgentTools.Call call = parsed.calls.get(i);
+                        McpSettings.Binding binding = McpSettings.resolveBinding(dest, call.name);
+                        group.queued.add(new ChatDetails("", binding.callName,
+                                ConnectTools.localArguments(frames.get(i), call.name, binding.operation.getSchema()),
+                                "Waiting for earlier calls.").display(i + 1, frames.size(), "queued"));
+                    }
+                    for (int i = 0; i < frames.size(); i++) {
+                        AssistantBubble row = i == 0 ? reply : addAssistantBubble();
+                        row.group = group;
+                        row.toolIndex = i;
+                        row.spinner.setVisibility(View.GONE);
+                        group.rows.add(row);
+                        showTool(row, group.queued.get(i));
+                    }
+                    runToolStep(reply, turn, depth, parsed, raw, frames, 0);
                     return;
                 }
             } catch (JSONException invalid) {
-                android.util.Log.w("TensorFold", "Invalid discovery batch");
+                android.util.Log.w("TensorFold", "Invalid tool group");
             }
         }
         handleMcpStep(reply, turn, depth, parsed, raw, raw, null);
     }
 
-    private void runDiscoveryStep(AssistantBubble reply, int turn, int depth, AgentTools.Parsed batch,
+    private static final class ToolGroup {
+        final java.util.List<AssistantBubble> rows = new java.util.ArrayList<>();
+        final java.util.List<ChatDetails> queued = new java.util.ArrayList<>();
+        JSONObject assistant;
+    }
+
+    private void runToolStep(AssistantBubble reply, int turn, int depth, AgentTools.Parsed batch,
             String raw, java.util.List<String> frames, int index) {
         if (epoch != turn || destroyed || stoppedByUser) return;
         reply.spinner.setVisibility(View.GONE);
         AgentTools.Parsed step = new AgentTools.Parsed(index == 0 ? batch.text : "",
                 java.util.Collections.singletonList(batch.calls.get(index)));
         Runnable next = index + 1 == frames.size() ? null : () ->
-                runDiscoveryStep(addAssistantBubble(), turn, depth, batch, raw, frames, index + 1);
+                runToolStep(reply.group.rows.get(index + 1), turn, depth, batch, raw, frames, index + 1);
         handleMcpStep(reply, turn, depth, step, index == 0 ? raw : "", frames.get(index), next);
     }
 
@@ -5580,7 +5622,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         final JSONObject arguments = validated == null ? new JSONObject(c.args) : validated;
         java.util.function.Consumer<String> end=msg->{
             if(epoch!=turn)return;
-            showTool(reply, new ChatDetails(reasoning, name, arguments, msg));
+            ChatDetails stopped = reply.toolDetails(reasoning, name, arguments, msg, "stopped");
+            showTool(reply, stopped);
             reply.body.setVisibility(View.VISIBLE);
             reply.body.setText(msg);
             try{
@@ -5599,9 +5642,22 @@ public final class ChatActivity extends Activity implements FaceStage {
                     }
                     saved.put("attempts", attempts);
                 }
+                stopped.saveDisplay(saved);
                 ChatDetails.link(saved, assistant);
                 history.put(assistant);
                 bubbles.put(saved);
+                ToolGroup group = reply.group;
+                if (group != null) for (int i = reply.toolIndex + 1; i < group.rows.size(); i++) {
+                    AssistantBubble row = group.rows.get(i);
+                    ChatDetails queued = group.queued.get(i);
+                    ChatDetails skipped = row.toolDetails("", queued.name, queued.arguments,
+                            "Skipped because an earlier call stopped.", "skipped");
+                    showTool(row, skipped);
+                    JSONObject entry = new JSONObject().put("role","assistant").put("text",skipped.result)
+                            .put("attempt",new JSONObject().put("name",queued.name).put("arguments",queued.arguments));
+                    skipped.saveDisplay(entry);
+                    bubbles.put(entry);
+                }
             } catch (JSONException error) {
                 android.util.Log.w("TensorFold", "Could not record the attempted tool call", error);
             }
@@ -5616,7 +5672,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             voice.generationFinished("", false);
         };
         if (parsed.calls.size() > 1) {
-            StringBuilder blocked = new StringBuilder("No calls ran. Only complete, independent discovery calls within the remaining limit can be grouped. Retry one at a time. Blocked calls:");
+            StringBuilder blocked = new StringBuilder("No calls ran. Use complete calls within the remaining limit. Keep discovery, directory changes and other actions separate. Retry one at a time. Blocked calls:");
             for (AgentTools.Call attempt : parsed.calls)
                 blocked.append("\n• ").append(attempt.name).append(" ").append(new JSONObject(attempt.args));
             end.accept(blocked.toString());
@@ -5642,12 +5698,14 @@ public final class ChatActivity extends Activity implements FaceStage {
             end.accept("MCP call denied by a saved tool permission rule.");
             return;
         }
-        showTool(reply, new ChatDetails(reasoning, name, arguments, "Pending"));
+        boolean automatic = !binding.coding && McpSettings.isAutoApproved(this, serverUrl, toolName);
+        showTool(reply, reply.toolDetails(reasoning, name, arguments, "Checking permissions…",
+                automatic ? "running" : "approval"));
         if (binding.coding) {
             runMcpInvoke(reply,turn,depth,parsed.text,binding,callArgs,reasoning,end,next,false);
             return;
         }
-        if(McpSettings.isAutoApproved(this,serverUrl,toolName)){
+        if (automatic) {
             runApproved.run();
             return;
         }
@@ -5694,7 +5752,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         boxLp.topMargin=dp(8);
         reply.card.addView(box,boxLp);
         pendingToolApproval.card=box;
-        scrollToBottom();
+        if (reply.group == null) scrollToBottom();
+        else box.post(() -> {
+            if (scrollAutoFollow && !userDraggingScroll && box.isAttachedToWindow())
+                box.requestRectangleOnScreen(new android.graphics.Rect(0, 0, box.getWidth(), box.getHeight()));
+        });
         if(!hasWindowFocus())showToolApprovalNotificationIfNeeded();
     }
 
@@ -5836,6 +5898,12 @@ public final class ChatActivity extends Activity implements FaceStage {
         };
         if (rules != null && rules.length() == 0) { ask.run(); return; }
         int budget = chatPromptBudget(EngineSetup.replyLimit(this, CHAT_REPLY_TOKENS));
+        try {
+            showTool(reply, reply.toolDetails(reasoning, binding.callName, new JSONObject(callArgs), "Waiting for result…", "running"));
+        } catch (JSONException invalid) {
+            end.accept("Invalid tool arguments.");
+            return;
+        }
         setStatus("Waiting for tool…",MAGENTA,true);
         mcpWorker=new Thread(()->{
             try{
@@ -5871,12 +5939,18 @@ public final class ChatActivity extends Activity implements FaceStage {
                             if (workspace != project) { end.accept("Project changed."); return; }
                             workspace.accept(op.getName(), new JSONObject(result));
                         }
-                        JSONObject assistant = McpToolChain.appendResult(history, binding.callName, new JSONObject(callArgs), prose, reasoning, result);
+                        ToolGroup group = reply.group;
+                        JSONObject assistant = McpToolChain.appendResult(history, group == null ? null : group.assistant,
+                                binding.callName, new JSONObject(callArgs), prose, reasoning, result);
+                        if (group != null) group.assistant = assistant;
                         appRanTool = true;
-                        ChatDetails details = new ChatDetails(reasoning, binding.callName, new JSONObject(callArgs), result);
+                        boolean failed = binding.coding && !new JSONObject(result).optBoolean("ok", true);
+                        ChatDetails details = reply.toolDetails(reasoning, binding.callName, new JSONObject(callArgs),
+                                result, failed ? "error" : "done");
                         JSONObject saved = new JSONObject().put("role","assistant")
                                 .put("text", prose.isEmpty() ? details.label() : prose)
                                 .put("tool_prose", !prose.isEmpty());
+                        details.saveDisplay(saved);
                         ChatDetails.link(saved, assistant);
                         bubbles.put(saved);
                         showTool(reply, details);

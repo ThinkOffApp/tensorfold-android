@@ -50,6 +50,8 @@ final class ToolDiscovery {
         if (tools.length() == 0 && !filters.optString("description").trim().isEmpty()
                 && !filters.optString("name").trim().isEmpty()) {
             result.put("hint", "No tool matched both filters. Retry " + searchName + " with just name. Omit description.");
+        } else if (tools.length() == 0) {
+            result.put("hint", "No matches. Try a partial name like *read* or a description like *weather*.");
         }
         return result.toString();
     }

@@ -242,7 +242,7 @@ final class ConnectTools {
         }
     }
 
-    static java.util.List<String> discoveryFrames(String reply, AgentTools.Parsed parsed,
+    static java.util.List<String> localFrames(String reply, AgentTools.Parsed parsed,
             McpSettings.Selected suite, JSONArray history, int limit) throws JSONException {
         if (parsed.calls.size() > limit) return null;
         String text = Thoughts.answerContent(reply).trim();
@@ -250,25 +250,23 @@ final class ConnectTools {
         if (start < 0) return null;
         JSONArray pending = new JSONArray();
         for (int i = 0; i < history.length(); i++) pending.put(history.get(i));
-        java.util.List<String> frames = new java.util.ArrayList<>();
-        for (AgentTools.Call call : parsed.calls) {
+        java.util.List<String> frames = frames(text, start, false);
+        if (frames == null || frames.size() != parsed.calls.size()) return null;
+        Boolean discovery = null;
+        for (int i = 0; i < frames.size(); i++) {
+            AgentTools.Call call = parsed.calls.get(i);
             McpSettings.Binding binding = McpSettings.resolveBinding(suite, call.name);
-            if (!McpSettings.isDiscoveryTool(binding)) return null;
-            boolean wrapped = text.startsWith("<tool_call>", start);
-            String close = wrapped ? "</tool_call>" : "</function>";
-            int end = text.indexOf(close, start);
-            if (end < 0) return null;
-            end += close.length();
-            String frame = text.substring(start, end);
-            JSONObject args = localArguments(frame, call.name, binding.operation.getSchema());
-            if (args == null || args.toString().length() > 4096
+            if (binding == null || binding.operation == null) return null;
+            boolean lookup = McpSettings.isDiscoveryTool(binding);
+            if (discovery != null && discovery != lookup) return null;
+            discovery = lookup;
+            if (binding.coding && "set_working_directory".equals(binding.operation.getName())) return null;
+            JSONObject args = localArguments(frames.get(i), call.name, binding.operation.getSchema());
+            if (args == null || args.toString().length() > (binding.coding ? NewTermuxCoding.MAX_ARGS : 4096)
                     || McpToolChain.stopReason(pending, binding.callName, args, limit) != null) return null;
             McpToolChain.appendResult(pending, binding.callName, args, "", "");
-            frames.add(frame);
-            start = end;
-            while (start < text.length() && Character.isWhitespace(text.charAt(start))) start++;
         }
-        return start == text.length() ? frames : null;
+        return frames;
     }
 
     /** Local dispatch validates the original frame against the selected operation.

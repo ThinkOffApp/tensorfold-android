@@ -38,27 +38,27 @@ _TOOLS = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Optional provider Name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. For example, zword, zword__, zword__* and zword* select the same provider."}
+                "name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try zword for one provider."}
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "list_tools",
-        "description": "List currently available MCP tools. Optional name filters by provider Name or namespace prefix using a case-insensitive exact name or glob. Omit name to list tools from all providers.",
+        "description": "List currently available MCP tools. Optional name filters by provider name or namespace prefix using a case-insensitive exact name or glob. Omit name to list tools from all providers.",
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "Optional provider Name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. For example, zword, zword__, zword__* and zword* select the same provider."}},
+            "properties": {"name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try zword for one provider."}},
             "additionalProperties": False,
         },
     },
     {
         "name": "search_tools",
-        "description": "Find a tool and see how to call it. If you know the tool name, pass only name. Both filters must match when supplied.",
+        "description": "Find tools without running them. Use name for a known tool or description for a purpose. Both filters must match if combined.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Optional tool name, provider Name or namespace. Case-insensitive; * matches any text and ? matches one character. A leading __ is treated as *__. Examples: foo or *__foo."},
+                "name": {"type": "string", "description": "Optional tool name, provider name or namespace. Case-insensitive; * matches any text and ? matches one character. Try read_file or *read*."},
                 "description": {"type": "string", "description": "Optional glob for the tool's published description, for example *weather*. If name and description are both supplied, both must match."}
             },
             "additionalProperties": False,

@@ -61,13 +61,43 @@ final class McpToolChain {
 
     static JSONObject appendResult(JSONArray history, String fullName, JSONObject args,
             String content, String reasoning, String result) throws JSONException {
-        JSONObject call = new JSONObject().put("type","function").put("function",
+        return appendResult(history, null, fullName, args, content, reasoning, result);
+    }
+
+    // Grow only the completed prefix. Each checkpoint has exactly one result per recorded call.
+    static JSONObject appendResult(JSONArray history, JSONObject group, String fullName, JSONObject args,
+            String content, String reasoning, String result) throws JSONException {
+        String id = "call_" + java.util.UUID.randomUUID().toString().replace("-", "");
+        JSONObject call = new JSONObject().put("id", id).put("type","function").put("function",
                 new JSONObject().put("name", fullName).put("arguments", args));
-        JSONObject assistant = new JSONObject().put("role", "assistant").put("content", content)
-                .put("tool_calls", new JSONArray().put(call));
-        if (!reasoning.isEmpty()) assistant.put("reasoning_content", reasoning);
-        history.put(assistant);
-        history.put(new JSONObject().put("role", "tool").put("content", result));
-        return assistant;
+        JSONObject output = new JSONObject().put("role", "tool").put("tool_call_id", id).put("content", result);
+        if (group == null) {
+            group = new JSONObject().put("role", "assistant").put("content", content)
+                    .put("tool_calls", new JSONArray());
+            if (!reasoning.isEmpty()) group.put("reasoning_content", reasoning);
+            history.put(group);
+        } else if (history.optJSONObject(history.length() - 1 - group.getJSONArray("tool_calls").length()) != group) {
+            throw new JSONException("Tool group is no longer current");
+        }
+        group.getJSONArray("tool_calls").put(call);
+        history.put(output);
+        return group;
+    }
+
+    static JSONObject sourceCall(JSONArray history, int resultIndex) {
+        int start = resultIndex - 1;
+        while (start >= 0) {
+            JSONObject previous = history.optJSONObject(start);
+            if (previous == null || !"tool".equals(previous.optString("role"))) break;
+            start--;
+        }
+        JSONObject assistant = history.optJSONObject(start);
+        if (assistant == null || !"assistant".equals(assistant.optString("role"))) return null;
+        JSONArray calls = assistant.optJSONArray("tool_calls");
+        JSONObject call = calls == null ? null : calls.optJSONObject(resultIndex - start - 1);
+        if (call == null) return null;
+        String id = call.optString("id");
+        if (id.isEmpty() && calls.length() != 1) return null;
+        return id.equals(history.optJSONObject(resultIndex).optString("tool_call_id")) ? call : null;
     }
 }

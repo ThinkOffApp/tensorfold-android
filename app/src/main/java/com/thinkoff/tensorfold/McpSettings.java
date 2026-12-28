@@ -748,9 +748,9 @@ final class McpSettings {
  static String promptSuiteHeader(Selected s){
   StringBuilder out=new StringBuilder("\n### MCP discovery tools\n| Qualified name | Unqualified name | Purpose | Arguments |\n|---|---|---|---|\n");
   String[][] discovery={
-      {"list_servers","List registered MCP providers with names, namespace prefixes, and observed tool counts.","Use `{}` for every provider. Optional `name` filters provider Name or namespace with a case-insensitive exact name or glob."},
-      {"list_tools","List available tools.","Use `{}` for every provider. Optional `name` filters provider Name or namespace with a case-insensitive exact name or glob."},
-      {"search_tools","Find available tools by name or by words in their published descriptions.","Optional `name` matches a tool name, provider or namespace. Optional `description` is a glob such as `*weather*`. If both are supplied, both must match."}
+      {"list_servers","Which providers are registered?","`{}` for all, or `{\"name\":\"zword\"}` for a provider name or namespace."},
+      {"list_tools","Which tools does a provider offer?","`{}` for all, or `{\"name\":\"zword\"}` for a provider name or namespace."},
+      {"search_tools","Find a tool by name or purpose.","Use `{\"name\":\"read_file\"}` or `{\"description\":\"*weather*\"}`. Both filters must match if combined."}
   };
   for(String[] row:discovery){
    Binding b=discoveryBinding(s,row[0]);
@@ -760,10 +760,8 @@ final class McpSettings {
   }
   boolean search = discoveryBinding(s,"search_tools") != null;
   boolean list = discoveryBinding(s,"list_tools") != null;
-  if(search)out.append("\nStart with one focused search. `name` and `description` are case-insensitive glob patterns: `*` means any text and `?` means one character. Match the whole field. Use `{\"description\":\"*fetch*\"}` to find descriptions containing fetch. `read_file` or `localfrontier__read_file` finds that tool; `*__read_file` finds that suffix; `zword`, `zword__`, `zword__*` and `zword*` all select provider `zword`. A leading `__read_file` also means `*__read_file`. Do not narrate possible calls or send a batch of guesses.\n");
-  if(search)out.append("1. To look up a known tool, call `search_tools` with just `name`, for example `{\"name\":\"localfrontier__search_tools\"}`. Omit `description`.\n");
-  else if(list)out.append("\n1. Call `list_tools` to find available tools.\n");
-  if(search || list)out.append("2. Group only independent discovery calls. Send other calls one at a time. Call the returned `full_name` with the arguments listed in `input_schema`; include every required argument. Wait for results before dependent calls or reporting success. These tools run as request-and-result turns, not as detached background jobs.\n");
+  if(search)out.append("\nSearch with just `name` for a known tool or provider. Use `description` for a purpose. Filters use case-insensitive glob patterns over the whole field. `*` matches any text and `?` one character. Try `*read*` for part of a name.\n");
+  if(search || list)out.append("\nDiscovery only lists tools. To run one, call its `full_name` and include every required argument from `input_schema`. Group independent calls in separate `<tool_call>` blocks. Keep discovery separate from actions. Change the working directory alone. Wait for results before dependent calls or reporting success.\n");
   out
       .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. An unqualified name (`bare_name`) works only when globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
       .append("\n### MCP servers\n| Namespace prefix | Name | Description | Tool count |\n|---|---|---|---:|\n");
@@ -855,7 +853,7 @@ final class McpSettings {
  static String promptToolIndex(Selected s){
   if(s==null||s.bindings.isEmpty())return "MCP tool list empty. Open Settings → MCP servers.\n";
   StringBuilder out=new StringBuilder();
-  out.append("MCP tools (only discovery calls may be grouped):\n");
+  out.append("MCP tools (group independent calls only):\n");
   String lastServer="";
   for(Binding b:s.bindings){
    String server=ToolApproval.shownServer(b.link.getUrl()).text;
@@ -925,9 +923,9 @@ final class McpSettings {
    JSONObject result=history.optJSONObject(i);
    if(result==null||"user".equals(result.optString("role")))break;
    if(!"tool".equals(result.optString("role")))continue;
-   JSONArray calls=history.getJSONObject(i-1).optJSONArray("tool_calls");
-   if(calls==null||calls.length()!=1)continue;
-   String name=calls.getJSONObject(0).getJSONObject("function").getString("name");
+   JSONObject call=McpToolChain.sourceCall(history,i);
+   if(call==null)continue;
+   String name=call.getJSONObject("function").getString("name");
    Binding source=resolveBinding(s,name);
    if(!isSchemaDiscovery(source))continue;
    ToolDiscovery.activate(fitted,result.getString("content"),budget,fullName->{

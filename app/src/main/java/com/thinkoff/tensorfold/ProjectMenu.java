@@ -77,14 +77,21 @@ final class ProjectMenu {
 
     private AlertDialog showWrappedItems(String title, String[] values,
                                          java.util.function.IntConsumer selected) {
+        return showWrappedItems(title, values, selected, null);
+    }
+
+    private AlertDialog showWrappedItems(String title, String[] values, java.util.function.IntConsumer selected,
+                                         McpSettings.Selected suite) {
+        java.util.List<Integer> visible = new java.util.ArrayList<>();
+        for (int i = 0; i < values.length; i++) visible.add(i);
         ListView list = new ListView(activity);
         list.setAdapter(new BaseAdapter() {
-            @Override public int getCount() { return values.length; }
-            @Override public Object getItem(int position) { return values[position]; }
+            @Override public int getCount() { return visible.size(); }
+            @Override public Object getItem(int position) { return values[visible.get(position)]; }
             @Override public long getItemId(int position) { return position; }
             @Override public View getView(int position, View recycled, ViewGroup parent) {
                 TextView row = recycled instanceof TextView ? (TextView) recycled : new TextView(activity);
-                row.setText(values[position]);
+                row.setText(values[visible.get(position)]);
                 row.setTextSize(14);
                 row.setTextColor(0xFFE6E2EF);
                 row.setSingleLine(false);
@@ -93,14 +100,44 @@ final class ProjectMenu {
                 row.setEllipsize(null);
                 int padding = dp(14);
                 row.setPadding(padding, padding, padding, padding);
-                row.setContentDescription(values[position]);
+                row.setContentDescription(values[visible.get(position)]);
                 return row;
             }
         });
-        AlertDialog result = dialog(title).setView(list).show();
+        View content = list;
+        if (suite != null) {
+            LinearLayout column = new LinearLayout(activity);
+            column.setOrientation(LinearLayout.VERTICAL);
+            EditText filter = field("Name, provider or description", "");
+            column.addView(filter);
+            TextView hint = new TextView(activity);
+            hint.setPadding(dp(12), dp(4), dp(12), dp(4));
+            column.addView(hint);
+            column.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+            content = column;
+            filter.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                public void afterTextChanged(Editable s) {}
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    String query = s.toString().trim();
+                    String pattern = query.contains("*") || query.contains("?") ? query : "*" + query + "*";
+                    visible.clear();
+                    for (int i = 0; i < values.length; i++) {
+                        McpSettings.Binding b = suite.bindings.get(i);
+                        if (ToolGlob.tool(pattern, b.callName, b.operation.getName(), b.serverName, b.projectName)
+                                || ToolGlob.matches(pattern, b.operation.getDescription())) visible.add(i);
+                    }
+                    hint.setText((visible.isEmpty() ? "No matches" : visible.size() == 1 ? "1 tool" : visible.size() + " tools")
+                            + " · Try read_file, *read* or zword__*");
+                    ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
+                }
+            });
+            filter.setText("");
+        }
+        AlertDialog result = dialog(title).setView(content).show();
         list.setOnItemClickListener((parent, view, position, id) -> {
             result.dismiss();
-            selected.accept(position);
+            selected.accept(visible.get(position));
         });
         result.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
                 Math.min((int) (activity.getResources().getDisplayMetrics().heightPixels * 0.65f), dp(480)));
@@ -146,7 +183,10 @@ final class ProjectMenu {
     private void tools(McpSettings.Selected suite) {
         if (suite == null || suite.bindings.isEmpty()) { note("No tools available"); return; }
         String[] names = new String[suite.bindings.size()];
-        for (int i = 0; i < names.length; i++) names[i] = suite.bindings.get(i).callName;
+        for (int i = 0; i < names.length; i++) {
+            McpSettings.Binding tool = suite.bindings.get(i);
+            names[i] = tool.callName + "\n" + ToolApproval.sanitize(tool.operation.getDescription(), 110, false).text;
+        }
         showWrappedItems("Available tools", names, i -> {
             McpSettings.Binding b = suite.bindings.get(i);
             String name = b.operation.getName();
@@ -155,7 +195,9 @@ final class ProjectMenu {
                     : McpSettings.isAutoApproved(activity, b.link.getUrl(), name) ? "Allowed" : "Ask";
             String schema = b.operation.getSchema();
             try { schema = new JSONObject(schema).toString(2); } catch (Exception ignored) {}
-            AlertDialog details = dialog(b.callName).setMessage(b.projectName + "\n" + approval + "\n\n"
+            String shortName = McpSettings.shortToolName(suite, b);
+            String alias = shortName.equals(name) ? "Also callable as " + shortName : "Use the full name";
+            AlertDialog details = dialog(b.callName).setMessage(b.projectName + "\n" + alias + "\n" + approval + "\n\n"
                     + b.operation.getDescription() + "\n\n" + schema)
                     .setPositiveButton("Back", (a, j) -> tools(suite)).show();
             android.widget.TextView message = details.findViewById(android.R.id.message);
@@ -165,7 +207,7 @@ final class ProjectMenu {
                 message.setEllipsize(null);
                 message.setTextIsSelectable(true);
             }
-        });
+        }, suite);
     }
 
     private void permissions(CodingWorkspace ws) {
@@ -265,11 +307,12 @@ final class ProjectMenu {
     }
 
     private void search(CodingWorkspace ws, boolean text) {
-        EditText filter = field(text ? "Text to find" : "File glob", text ? "" : "**");
+        EditText filter = field(text ? "Text to find" : "Filename or glob, e.g. *.kt", "");
         dialog(text ? "Search project files" : "Reference a file").setView(filter)
                 .setPositiveButton("Search", (d, i) -> {
                     String value = filter.getText().toString();
-                    JSONObject params = args(text ? "pattern" : "include", value);
+                    boolean glob = value.contains("*") || value.contains("?") || value.contains("[");
+                    JSONObject params = args(text ? "pattern" : glob ? "include" : "query", value);
                     try {
                         if (text) params.put("literal", true).put("files_only", true);
                         params.put("path", ws.root);
@@ -307,18 +350,11 @@ final class ProjectMenu {
         if (!word.matches("[\\p{L}\\p{N}_./-]*")) return;
         int id = query;
         pending = () -> {
-            JSONObject params = args("include", "*" + word + "*");
+            JSONObject params = args("query", word);
             try { params.put("limit", 6); } catch (Exception impossible) { return; }
             call(ws, "file_glob_search", params, result -> {
                 if (query != id || input.getSelectionStart() != end || !input.hasFocus()) return;
                 String[] values = paths(result);
-                java.util.Arrays.sort(values, (left, right) -> {
-                    int leftRank = basenameRank(left, word);
-                    int rightRank = basenameRank(right, word);
-                    int rank = Integer.compare(leftRank, rightRank);
-                    if (rank != 0) return rank;
-                    return String.CASE_INSENSITIVE_ORDER.compare(left, right);
-                });
                 if (values.length == 0) return;
                 matchPaths.clear();
                 java.util.Collections.addAll(matchPaths, values);
@@ -328,14 +364,6 @@ final class ProjectMenu {
             });
         };
         input.postDelayed(pending, 350);
-    }
-
-    private static int basenameRank(String path, String query) {
-        String name = new File(path).getName();
-        if (name.equalsIgnoreCase(query)) return 0;
-        if (name.regionMatches(true, 0, query, 0, query.length())) return 1;
-        if (name.toLowerCase(java.util.Locale.ROOT).contains(query.toLowerCase(java.util.Locale.ROOT))) return 2;
-        return 3;
     }
 
     private void pathPicker(CodingWorkspace ws, String[] paths, boolean truncated) {

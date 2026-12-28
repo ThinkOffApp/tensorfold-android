@@ -205,7 +205,7 @@ final class AgentRpc {
     }
     private JSONObject discoveryTool(String name){
         try{return new JSONObject().put("type","function").put("function",new JSONObject().put("name",name)
-            .put("description",name.equals(listName)?"List available functions, optionally by provider name":"Find a function and see its arguments. Use name alone for a known function. The optional description filter must also match if supplied. Use * for any text and ? for one character. Case is ignored.")
+            .put("description",name.equals(listName)?"List functions. Use {} for all or name for a provider.":"Find functions without running them. Use name for a full name, short name or provider, or description for a purpose like *weather*. Both filters must match if combined. Ignore case. * matches any text and ? one character.")
             .put("parameters",discoverySchema(name)));}
         catch(Exception impossible){throw new AssertionError(impossible);}
     }

@@ -89,8 +89,8 @@ public class McpSettingsTest {
         String full = McpSettings.promptWithToolIndex(s);
         Assert.assertFalse(chat.contains("list_tools"));
         Assert.assertFalse(chat.contains("search_tools"));
-        Assert.assertFalse(chat.contains("MCP tools (only discovery calls may be grouped):"));
-        Assert.assertTrue(full.contains("MCP tools (only discovery calls may be grouped):"));
+        Assert.assertFalse(chat.contains("MCP tools (group independent calls only):"));
+        Assert.assertTrue(full.contains("MCP tools (group independent calls only):"));
         Assert.assertTrue(full.length() > chat.length());
     }
 
@@ -126,12 +126,12 @@ public class McpSettingsTest {
         Assert.assertTrue(p.contains("`<namespace>__<tool>`"));
         Assert.assertTrue(p.contains("globally unique among available tools"));
         Assert.assertTrue(p.contains("with just `name`"));
-        Assert.assertTrue(p.contains("provider Name or namespace"));
+        Assert.assertTrue(p.contains("provider name or namespace"));
         Assert.assertTrue(p.contains("include every required argument"));
         Assert.assertTrue(p.contains("case-insensitive glob patterns"));
-        Assert.assertTrue(p.contains("`zword`, `zword__`, `zword__*` and `zword*`"));
-        Assert.assertTrue(p.contains("Group only independent discovery calls"));
-        Assert.assertTrue(p.contains("not as detached background jobs"));
+        Assert.assertTrue(p.contains("`*read*`"));
+        Assert.assertTrue(p.contains("Group independent calls"));
+        Assert.assertTrue(p.contains("Keep discovery separate from actions"));
         Assert.assertTrue(p.contains("You may perform tool re-discovery on demand."));
         Assert.assertFalse(p.contains(".py"));
     }

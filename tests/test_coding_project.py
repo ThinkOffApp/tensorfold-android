@@ -34,6 +34,19 @@ class Project(unittest.TestCase):
             self.location["cwd"] = result["cwd"]
         return result
 
+    def test_filename_query_ranks_before_pagination(self):
+        for i in range(9):
+            (self.root / f"a{i}main.py").touch()
+        (self.root / "main.py.old").touch()
+        (self.root / "z").mkdir()
+        (self.root / "z/Main.py").touch()
+        hit = self.call("file_glob_search", query="main.py", limit=1)
+        self.assertEqual(hit["matches"], ["z/Main.py"])
+        self.assertTrue(hit["truncated"])
+        page = self.call("file_glob_search", query="main.py", offset=1, limit=2)
+        self.assertEqual(page["matches"], ["main.py.old", "a0main.py"])
+        self.assertEqual(self.call("file_glob_search", include="main.py")["matches"], [])
+
     def test_review_edit_patch_and_verify(self):
         file = self.root / "sample.txt"
         original = "α\r\n \tbbb\rc\nfour\u2028five"

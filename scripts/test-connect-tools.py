@@ -23,7 +23,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def check(base, key, model, multi=False):
     names = ["lookup_red", "lookup_blue"] if multi else ["get_test_code"]
     prompt = ("Call lookup_red and lookup_blue together in one response, once each, then return just "
-              "the two codes separated by a space, red first." if multi else
+              "the two codes separated by a space, red first. Plain text only. No Markdown or punctuation." if multi else
               "Call get_test_code once and reply with just the returned code.")
     tools = [dict(type="function", function=dict(name=name, description="Get the " + name[7:] + " code."
                   if multi else "Read the current test code.", parameters=dict(type="object", properties={})))
@@ -64,10 +64,14 @@ def check(base, key, model, multi=False):
     for call in reversed(calls):
         messages.append(dict(role="tool", tool_call_id=call["id"], content=values[call["function"]["name"]]))
     nonce = " ".join(values.values())
-    with post(base, key, dict(model=model, messages=messages, max_tokens=256, stream=False)) as response:
+    follow = dict(model=model, messages=messages, max_tokens=256, stream=False)
+    if multi:
+        follow["reasoning_effort"] = "off"
+    with post(base, key, follow) as response:
         choice = json.load(response)["choices"][0]
     if choice["finish_reason"] != "stop" or choice["message"]["content"].strip() != nonce:
-        raise RuntimeError("Expected exactly the fresh code in the answer")
+        raise RuntimeError(f"Expected exact fresh codes, finish={choice['finish_reason']}, "
+                           f"answer length={len(choice['message'].get('content') or '')}")
     print("PASS. The model returned the exact code generated after the function call.")
 
 
