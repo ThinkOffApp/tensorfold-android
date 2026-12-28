@@ -168,7 +168,11 @@ final class AgentTools {
         List<Call> found = new ArrayList<>();
         Matcher m = BLOCK.matcher(reply);
         while (m.find()) {
-            if (quotedExample(reply, m.start())) continue;
+            // A second frame may follow the first on the same line. Only extend an
+            // already accepted call sequence, never an example or quoted block.
+            boolean adjacent = !spans.isEmpty()
+                    && reply.substring(spans.get(spans.size() - 1)[1], m.start()).trim().isEmpty();
+            if (!adjacent && quotedExample(reply, m.start())) continue;
             Map<String, String> args = new LinkedHashMap<>();
             Matcher p = PARAM.matcher(m.group(2));
             while (p.find()) args.put(p.group(1), p.group(2).trim());

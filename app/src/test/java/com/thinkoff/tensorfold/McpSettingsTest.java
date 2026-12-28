@@ -89,8 +89,8 @@ public class McpSettingsTest {
         String full = McpSettings.promptWithToolIndex(s);
         Assert.assertFalse(chat.contains("list_tools"));
         Assert.assertFalse(chat.contains("search_tools"));
-        Assert.assertFalse(chat.contains("MCP tools (call one per turn):"));
-        Assert.assertTrue(full.contains("MCP tools (call one per turn):"));
+        Assert.assertFalse(chat.contains("MCP tools (only discovery calls may be grouped):"));
+        Assert.assertTrue(full.contains("MCP tools (only discovery calls may be grouped):"));
         Assert.assertTrue(full.length() > chat.length());
     }
 
@@ -130,7 +130,7 @@ public class McpSettingsTest {
         Assert.assertTrue(p.contains("include every required argument"));
         Assert.assertTrue(p.contains("case-insensitive glob patterns"));
         Assert.assertTrue(p.contains("`zword`, `zword__`, `zword__*` and `zword*`"));
-        Assert.assertTrue(p.contains("Make exactly one MCP tool call in a response"));
+        Assert.assertTrue(p.contains("Group only independent discovery calls"));
         Assert.assertTrue(p.contains("not as detached background jobs"));
         Assert.assertTrue(p.contains("You may perform tool re-discovery on demand."));
         Assert.assertFalse(p.contains(".py"));

@@ -64,7 +64,7 @@ final class ChatDisclosure {
             expand(!expanded);
         });
         body.setOnClickListener(v -> {
-            if (expanded) {
+            if (expanded && !body.hasSelection()) {
                 touched = true;
                 expand(false);
             }

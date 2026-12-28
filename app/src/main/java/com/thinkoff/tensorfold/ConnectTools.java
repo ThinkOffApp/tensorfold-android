@@ -194,7 +194,36 @@ final class ConnectTools {
         return start < 0 ? reply : reply.substring(0, start).trim();
     }
 
-    /** Build the assistant message or SSE delta, keeping any introduction outside the call. */
+    /** Validate the entire discovery batch before allowing the first lookup. */
+    static java.util.List<String> discoveryFrames(String reply, AgentTools.Parsed parsed,
+            McpSettings.Selected suite, JSONArray history, int limit) throws JSONException {
+        if (parsed.calls.size() > limit) return null;
+        String text = Thoughts.answerContent(reply).trim();
+        int start = markupStart(text, false, true);
+        if (start < 0) return null;
+        JSONArray pending = new JSONArray();
+        for (int i = 0; i < history.length(); i++) pending.put(history.get(i));
+        java.util.List<String> frames = new java.util.ArrayList<>();
+        for (AgentTools.Call call : parsed.calls) {
+            McpSettings.Binding binding = McpSettings.resolveBinding(suite, call.name);
+            if (!McpSettings.isDiscoveryTool(binding)) return null;
+            boolean wrapped = text.startsWith("<tool_call>", start);
+            String close = wrapped ? "</tool_call>" : "</function>";
+            int end = text.indexOf(close, start);
+            if (end < 0) return null;
+            end += close.length();
+            String frame = text.substring(start, end);
+            JSONObject args = localArguments(frame, call.name, binding.operation.getSchema());
+            if (args == null || args.toString().length() > 4096
+                    || McpToolChain.stopReason(pending, binding.callName, args, limit) != null) return null;
+            McpToolChain.appendResult(pending, binding.callName, args, "", "");
+            frames.add(frame);
+            start = end;
+            while (start < text.length() && Character.isWhitespace(text.charAt(start))) start++;
+        }
+        return start == text.length() ? frames : null;
+    }
+
     /** Local dispatch validates the original frame against the selected operation.
      * Display-parser guesses must never supply executable arguments. */
     static JSONObject localArguments(String reply, String name, String schema) throws JSONException {

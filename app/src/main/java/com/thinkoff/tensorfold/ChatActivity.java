@@ -752,7 +752,6 @@ public final class ChatActivity extends Activity implements FaceStage {
     private String recoveryInstruction;
     private boolean scrollPending = false;
     private boolean userDraggingScroll = false;
-    private int lastUserScrollY;
     /** Whether streamed output is allowed to follow the newest message. User scrolling away disables it. */
     private boolean scrollAutoFollow = true;
     private volatile int epoch = 0;
@@ -1070,35 +1069,31 @@ public final class ChatActivity extends Activity implements FaceStage {
         splitRow.addView(chatPane, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
 
-        scroll = new ScrollView(this);
+        scroll = new ScrollView(this) {
+            @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN) userDraggingScroll = true;
+                try {
+                    return super.dispatchTouchEvent(event);
+                } finally {
+                    if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                        userDraggingScroll = false;
+                        scrollToBottom();
+                    }
+                }
+            }
+        };
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOnTouchListener((v, event) -> {
-            switch (event.getActionMasked()) {
-                case android.view.MotionEvent.ACTION_DOWN:
-                    scrollPending = false;
-                    userDraggingScroll = true;
-                    lastUserScrollY = scroll.getScrollY();
-                    break;
-                case android.view.MotionEvent.ACTION_MOVE:
-                    userDraggingScroll = true;
-                    int currentY = scroll.getScrollY();
-                    if (currentY < lastUserScrollY && !isNearBottom()) setScrollAutoFollow(false);
-                    lastUserScrollY = currentY;
-                    break;
-                case android.view.MotionEvent.ACTION_UP:
-                case android.view.MotionEvent.ACTION_CANCEL:
-                    userDraggingScroll = false;
-                    if (!isNearBottom()) setScrollAutoFollow(false);
-                    break;
-                default:
-                    break;
-            }
-            return false;
+        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+            if (scrollAutoFollow && y < oldY && scroll.canScrollVertically(1)) setScrollAutoFollow(false);
         });
 
         LinearLayout scrollContent = new LinearLayout(this);
         scrollContent.setOrientation(LinearLayout.VERTICAL);
+        scrollContent.addOnLayoutChangeListener((v, l, t, r, bottom, ol, ot, or, oldBottom) -> {
+            if (busy && bottom > oldBottom) scrollToBottom();
+        });
         scrollContent.setPadding(dp(14), dp(14), dp(14), dp(12));
         scroll.addView(scrollContent, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
@@ -1356,7 +1351,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (any) drawBubbles(canvasMode);
         welcomeContainer.setVisibility(any ? View.GONE : View.VISIBLE);
         refreshModelCheck();
-        scrollToBottom(true);
+        scrollToBottom();
     }
 
     /** Back to the model chat: called by + New and by opening a saved chat. */
@@ -1393,7 +1388,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                         if (mine) addUserBubble(m.body == null ? "" : m.body);
                         else addRoomReply(m);
                     }
-                    if (first) scrollToBottom(true);
+                    if (first) scrollToBottom();
                 }
                 uiHandler.postDelayed(() -> { if (my == roomEpoch && !destroyed) pollRoom(my); }, 4000);
             });
@@ -1445,7 +1440,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         lp.rightMargin = dp(44);
         lp.bottomMargin = dp(10);
         messages.addView(box, lp);
-        scrollToBottom(false);
+        scrollToBottom();
     }
 
     private View buildTopBar() {
@@ -1920,7 +1915,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         // running coding turn look frozen because Thinking/Writing/Ready disappeared.
         if (telemetryBar != null) telemetryBar.setVisibility(View.VISIBLE);
         if (input != null) input.setMaxLines(visible ? 3 : 5);
-        if (visible && scroll != null) scroll.post(() -> scrollToBottom(true));
+        if (visible && scroll != null) scroll.post(() -> scrollToBottom());
     }
 
     private PromptTemplates oneShot;
@@ -3336,7 +3331,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rowLp.bottomMargin = dp(10);
         messages.addView(row, rowLp);
-        scrollToBottom(true);
+        scrollToBottom();
     }
 
     /** What this phone said in face to face. Shown only: the talk is not part of the saved chat. */
@@ -3354,7 +3349,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         lp.rightMargin = dp(44);
         lp.bottomMargin = dp(10);
         messages.addView(v, lp);
-        scrollToBottom(true);
+        scrollToBottom();
     }
 
     /** This turn in the model's memory: the person's words without the drawing rules, and a line for the answer. */
@@ -3375,13 +3370,6 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
     }
 
-    private boolean isNearBottom() {
-        View child = scroll.getChildAt(0);
-        if (child == null) return true;
-        int remaining = child.getBottom() - (scroll.getScrollY() + scroll.getHeight());
-        return remaining <= dp(72);
-    }
-
     private void refreshScrollFollow() {
         if (followBtn == null) return;
         followBtn.setText(scrollAutoFollow ? "↓ Follow" : "↓ Paused");
@@ -3394,20 +3382,23 @@ public final class ChatActivity extends Activity implements FaceStage {
     private void setScrollAutoFollow(boolean enabled) {
         scrollAutoFollow = enabled;
         refreshScrollFollow();
-        if (enabled) scrollToBottom(true);
+        if (enabled) scrollToBottom();
     }
 
-    private void scrollToBottom(boolean force) {
+    private void scrollToBottom() {
         if (userDraggingScroll) return;
         if (!scrollAutoFollow) return;
-        if (!force && !isNearBottom()) return;
+        View focused = scroll.findFocus();
+        if (focused instanceof SelectableTextView && ((TextView) focused).hasSelection()) {
+            setScrollAutoFollow(false);
+            return;
+        }
         if (scrollPending) return;
         scrollPending = true;
         scroll.post(() -> {
             scrollPending = false;
             if (userDraggingScroll) return;
             if (!scrollAutoFollow) return;
-            if (!force && !isNearBottom()) return;
             View child = scroll.getChildAt(0);
             if (child == null) return;
             int target = Math.max(0, child.getBottom() - scroll.getHeight());
@@ -3449,7 +3440,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         pacedAt = now;
         String cut = TextPacer.cut(pacedText, n);
         pacedReply.body.setText(styled(cut));
-        scrollToBottom(false);
+        scrollToBottom();
         if (pacedDone && cut.length() == pacedText.length()) { pacedReply = null; return; }
         uiHandler.postDelayed(paceTask, TextPacer.intervalMs(pacedText.length()));
     }
@@ -3640,7 +3631,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rowLp.bottomMargin = dp(12);
         messages.addView(row, rowLp);
-        scrollToBottom(true);
+        scrollToBottom();
 
         return new AssistantBubble(body, spinner, card, ChatOptions.read(getPreferences(0)));
     }
@@ -3753,7 +3744,12 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     /** Saves the chat when no reply is streaming; a reply cut short by a kill is simply not kept. */
     private void saveChat() {
-        if (busy || bubbles.length() == 0) return;
+        if (busy) return;
+        saveCompletedMessages();
+    }
+
+    private void saveCompletedMessages() {
+        if (bubbles.length() == 0) return;
         if (chatId == null) chatId = ChatStore.newId();
         ChatStore.save(getFilesDir(), chatId, history, bubbles, canvasMode, lastCanvasHtml,
                 lastRequestContext, lastRequestBudget, lastRequestReplyLimit, lastRequestModel, lastRequestModelId, project);
@@ -4617,6 +4613,17 @@ public final class ChatActivity extends Activity implements FaceStage {
             messageBudget = promptBudget - mcpPlan.tokenReserve;
             if (messageBudget < 128) messageBudget = 128;
         }
+        // Reserve the correction before dropping old turns. Keep it out of saved history.
+        if (recoveryInstruction != null) {
+            try {
+                JSONArray corrected = new JSONArray();
+                for (int i = 0; i < withNotes.length(); i++) corrected.put(withNotes.get(i));
+                withNotes = corrected.put(ChatContext.continuation(recoveryInstruction));
+                recoveryInstruction = null;
+            } catch (JSONException invalid) {
+                throw new IllegalStateException("Invalid recovery request", invalid);
+            }
+        }
         keptFrom = ChatContext.keepFrom(withNotes, messageBudget, keptFrom);
         JSONArray sent = ChatContext.from(withNotes, keptFrom);
         if (sent.length() < withNotes.length() && !contextTrimNoted) {
@@ -4629,10 +4636,6 @@ public final class ChatActivity extends Activity implements FaceStage {
         try {
             sent = ChatContext.request(sent, mcpPlan == null ? null : mcpPlan.labTools, effort);
             if (retryWithoutThinking) sent = ChatContext.withThinking(sent, false);
-            if (recoveryInstruction != null) {
-                sent.put(ChatContext.continuation(recoveryInstruction));
-                recoveryInstruction = null;
-            }
             if (ModelSpec.current(this).isQwen4()) sent = ChatContext.withBudget(sent, promptBudget);
             lastRequestContext = new JSONArray(sent.toString());
             lastRequestBudget = promptBudget;
@@ -4867,7 +4870,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     double secs = (System.nanoTime() - firstTokenNano) / 1e9;
                     double tps = secs > 0.05 ? Math.max(0, count[0] - 1) / secs : 0;
                     setStatus(!diagnosticsOn() ? "Writing…" : String.format("Generating · %d tok · %.1f tok/s", count[0], tps), MAGENTA, true);
-                    scrollToBottom(false);
+                    scrollToBottom();
                 });
                 Runnable setup = () -> applyEngineEnv(fastModeOn());
                 if (quickPolicy == CalloTurn.MAIN) {
@@ -4982,7 +4985,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                         final String seen = (coder || qwenFrames) ? Thoughts.answerContent(fullReply)
                                 : mayThink ? Thoughts.answer(fullReply, true) : fullReply;
                         AgentTools.Parsed parsed = (tools || mcpActive) && !stoppedByUser && !loopCut[0]
-                                ? AgentTools.parse(seen) : null;
+                                ? AgentTools.parse(fullReply.contains("<think>") ? Thoughts.answerContent(fullReply) : seen) : null;
                         boolean remoteCall = mcpActive && parsed != null && parsed.calls.stream()
                                 .anyMatch(call -> McpSettings.matchesToolCall(turnSuite, call.name));
                         String display = coder ? seen
@@ -5476,6 +5479,35 @@ public final class ChatActivity extends Activity implements FaceStage {
         if(epoch!=turn)return;
         settleText();
         McpSettings.Selected dest=turnSuite;
+        int limit = coderMode() ? reply.options.calls : McpToolChain.CHAT_LIMIT;
+        if (parsed.calls.size() > 1) {
+            try {
+                java.util.List<String> frames = ConnectTools.discoveryFrames(raw, parsed, dest, history, limit);
+                if (frames != null) {
+                    runDiscoveryStep(reply, turn, depth, parsed, raw, frames, 0);
+                    return;
+                }
+            } catch (JSONException invalid) {
+                android.util.Log.w("TensorFold", "Invalid discovery batch");
+            }
+        }
+        handleMcpStep(reply, turn, depth, parsed, raw, raw, null);
+    }
+
+    private void runDiscoveryStep(AssistantBubble reply, int turn, int depth, AgentTools.Parsed batch,
+            String raw, java.util.List<String> frames, int index) {
+        if (epoch != turn || destroyed || stoppedByUser) return;
+        reply.spinner.setVisibility(View.GONE);
+        AgentTools.Parsed step = new AgentTools.Parsed(index == 0 ? batch.text : "",
+                java.util.Collections.singletonList(batch.calls.get(index)));
+        Runnable next = index + 1 == frames.size() ? null : () ->
+                runDiscoveryStep(addAssistantBubble(), turn, depth, batch, raw, frames, index + 1);
+        handleMcpStep(reply, turn, depth, step, index == 0 ? raw : "", frames.get(index), next);
+    }
+
+    private void handleMcpStep(AssistantBubble reply, int turn, int depth, AgentTools.Parsed parsed,
+            String raw, String frame, Runnable next) {
+        McpSettings.Selected dest = turnSuite;
         AgentTools.Call c=parsed.calls.get(0);
         McpSettings.Binding binding = McpSettings.resolveBinding(dest, c.name);
         String name = binding == null ? c.name : binding.callName;
@@ -5484,7 +5516,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         JSONObject validated = null;
         if (binding != null && binding.operation != null && parsed.calls.size() == 1) {
             try {
-                validated = ConnectTools.localArguments(raw, c.name, binding.operation.getSchema());
+                validated = ConnectTools.localArguments(frame, c.name, binding.operation.getSchema());
             } catch (JSONException invalid) {
                 android.util.Log.w("TensorFold", "Invalid MCP arguments or schema");
             }
@@ -5528,7 +5560,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             voice.generationFinished("", false);
         };
         if (parsed.calls.size() > 1) {
-            StringBuilder blocked = new StringBuilder("No MCP calls were run. Send one MCP call per response, then wait for its result before sending another. Blocked calls:");
+            StringBuilder blocked = new StringBuilder("No calls ran. Only complete, independent discovery calls within the remaining limit can be grouped. Retry one at a time. Blocked calls:");
             for (AgentTools.Call attempt : parsed.calls)
                 blocked.append("\n• ").append(attempt.name).append(" ").append(new JSONObject(attempt.args));
             end.accept(blocked.toString());
@@ -5549,14 +5581,14 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (callArgs.length() > (binding.coding ? NewTermuxCoding.MAX_ARGS : 4096)) {end.accept("MCP call blocked. Arguments too large.");return;}
         final String serverUrl=binding.link.getUrl();
         final String toolName=binding.operation.getName();
-        Runnable runApproved=()->runMcpInvoke(reply,turn,depth,parsed.text,binding,callArgs,reasoning,end,true);
+        Runnable runApproved=()->runMcpInvoke(reply,turn,depth,parsed.text,binding,callArgs,reasoning,end,next,true);
         if(McpSettings.isToolDenied(this,serverUrl,toolName)){
             end.accept("MCP call denied by a saved tool permission rule.");
             return;
         }
         showTool(reply, new ChatDetails(reasoning, name, arguments, "Pending"));
         if (binding.coding) {
-            runMcpInvoke(reply,turn,depth,parsed.text,binding,callArgs,reasoning,end,false);
+            runMcpInvoke(reply,turn,depth,parsed.text,binding,callArgs,reasoning,end,next,false);
             return;
         }
         if(McpSettings.isAutoApproved(this,serverUrl,toolName)){
@@ -5606,7 +5638,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         boxLp.topMargin=dp(8);
         reply.card.addView(box,boxLp);
         pendingToolApproval.card=box;
-        scrollToBottom(true);
+        scrollToBottom();
         if(!hasWindowFocus())showToolApprovalNotificationIfNeeded();
     }
 
@@ -5724,7 +5756,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private void runMcpInvoke(AssistantBubble reply,int turn,int depth,String prose,McpSettings.Binding binding,
-            String callArgs,String reasoning,java.util.function.Consumer<String> end,boolean approved){
+            String callArgs,String reasoning,java.util.function.Consumer<String> end,Runnable next,boolean approved){
         if(epoch!=turn||stoppedByUser||binding==null){end.accept("Cancelled");return;}
         final Remote.Operation op=binding.operation;
         final McpSettings.Selected suite = turnSuite;
@@ -5742,9 +5774,9 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (epoch != turn || destroyed || workspace != project) return;
             if (stoppedByUser) { end.accept("Cancelled"); return; }
             showToolApprovalCard(reply, "NewTermux · " + workspace.cwd(), op.getName(), callArgs,
-                    () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,true),
+                    () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,next,true),
                     () -> end.accept("Project request denied."),
-                    () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,false));
+                    () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,next,false));
         };
         if (rules != null && rules.length() == 0) { ask.run(); return; }
         int budget = chatPromptBudget(EngineSetup.replyLimit(this, CHAT_REPLY_TOKENS));
@@ -5800,8 +5832,12 @@ public final class ChatActivity extends Activity implements FaceStage {
                         end.accept("Could not record the MCP result.");
                         return;
                     }
+                    saveCompletedMessages();
+                    if (next != null) {
+                        next.run();
+                        return;
+                    }
                     busy=false;
-                    saveChat();
                     generate(addAssistantBubble(),depth+1,true);
                 });
             } catch (Exception e) {
@@ -6144,7 +6180,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     drawChat(saved);
                     queueArchivedCache(saved);
                     updateNewChatButton();
-                    scrollToBottom(true);
+                    scrollToBottom();
                     Toast.makeText(this, keepKv ? "Chat imported with compatible KV snapshot"
                             : "Chat imported; KV will be rebuilt from its messages", Toast.LENGTH_LONG).show();
                 });
@@ -6182,7 +6218,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         drawChat(saved);
         queueArchivedCache(saved);
         updateNewChatButton();
-        scrollToBottom(false);
+        scrollToBottom();
     }
 
     private static void truncate(JSONArray a, int length) {

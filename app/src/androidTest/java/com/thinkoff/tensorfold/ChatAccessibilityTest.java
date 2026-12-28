@@ -62,6 +62,26 @@ public final class ChatAccessibilityTest {
         assertScreen(ready, "Chat did not expose its model selector");
     }
 
+    @Test public void streamedThoughtKeepsSelectionUntilCopyCloses() {
+        instrumentation.runOnMainSync(() -> {
+            android.content.Context context = instrumentation.getTargetContext();
+            android.widget.LinearLayout card = new android.widget.LinearLayout(context);
+            SelectableTextView answer = new SelectableTextView(context);
+            card.addView(answer);
+            ChatDisclosure thought = new ChatDisclosure(card, answer, false);
+            thought.thought("first", true, ChatOptions.ThinkingDisplay.EXPANDED);
+            android.widget.TextView body = thought.body;
+            assertTrue(body.isTextSelectable());
+            android.view.ActionMode.Callback selection = body.getCustomSelectionActionModeCallback();
+            assertTrue(selection.onCreateActionMode(null, null));
+            thought.thought("first second", true, ChatOptions.ThinkingDisplay.EXPANDED);
+            thought.thought("first second third", false, ChatOptions.ThinkingDisplay.EXPANDED);
+            assertEquals("first", body.getText().toString());
+            selection.onDestroyActionMode(null);
+            assertEquals("first second third", body.getText().toString());
+        });
+    }
+
     @Test public void primaryChatControlsAreExposedByAccessibility() throws Exception {
         AccessibilitySnapshot snapshot = snapshot();
         assertNotNull("Model selector must have a semantic name\n" + snapshot.describe(),
@@ -188,12 +208,13 @@ public final class ChatAccessibilityTest {
         assertTrue("Expected accessible reply containing '" + expected + "', got: " + finishedText
                         + "\n" + end.describe(),
                 normalized.contains(expected.toLowerCase(Locale.ROOT)));
-        UiObject2 copyable = device.findObject(By.clazz("android.widget.TextView")
-                .textContains(expected));
+        List<UiObject2> answers = device.findObjects(By.descStartsWith("Assistant message from "));
+        UiObject2 copyable = answers.get(answers.size() - 1).findObject(By.text(java.util.regex.Pattern.compile(
+                "(?is).*" + java.util.regex.Pattern.quote(expected) + ".*")));
         assertNotNull("Assistant response must expose selectable text", copyable);
         copyable.longClick();
         assertNotNull("Long-pressing an assistant response must expose Copy",
-                device.wait(Until.findObject(By.text("Copy")), 3_000));
+                device.wait(Until.findObject(By.text(java.util.regex.Pattern.compile("(?i)copy"))), 3_000));
         device.pressBack();
     }
 

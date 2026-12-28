@@ -28,7 +28,7 @@ For `list_servers` and `list_tools`, `name` optionally filters by provider name 
 
 For `search_tools`, `name` optionally matches a tool's unqualified name, qualified name, provider name or namespace. A bare `foo`, `*foo`, `__foo` and `*__foo` can all find a tool named `foo`. `description` optionally matches the published description. Patterns ignore case; `*` matches any text and `?` matches one character. If both filters are supplied, both must match.
 
-The prompt shows the wildcard rules and examples. Models should make one MCP call in a response, then wait for its result before another call. This is a request/result cycle; it does not create a detached background job. If a model emits several MCP calls at once, the app runs none of them, shows every blocked call and its arguments, and records them for review. This avoids racing multiple approval cards or changing chat history while one tool is still running.
+Search the whole field with a glob. For example, `{"description":"*fetch*"}` finds descriptions containing “fetch”. Chat accepts a group of independent built-in discovery calls. It validates the group first, then processes each lookup in order with its own permission check and saved result. The model resumes after the last result. Denial, cancellation or a provider exception stops the remaining lookups. Send project actions and other MCP calls individually. Mixed or malformed groups fail before dispatch. Connect clients still request one function at a time.
 
 Thinking text that says “I will call …” is only model narration. A tool runs only when the response contains a parsed tool-call block. The chat keeps thinking separate from the answer and does not treat hypothetical tool names in thinking as calls.
 

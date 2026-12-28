@@ -760,10 +760,10 @@ final class McpSettings {
   }
   boolean search = discoveryBinding(s,"search_tools") != null;
   boolean list = discoveryBinding(s,"list_tools") != null;
-  if(search)out.append("\nSearch one specific tool at a time. `name` and `description` are case-insensitive glob patterns: `*` means any text and `?` means one character. Examples: `read_file` or `localfrontier__read_file` finds that tool; `*__read_file` finds that suffix; `zword`, `zword__`, `zword__*` and `zword*` all select provider `zword`. A leading `__read_file` also means `*__read_file`. Do not narrate possible calls or send a batch of guesses.\n");
+  if(search)out.append("\nStart with one focused search. `name` and `description` are case-insensitive glob patterns: `*` means any text and `?` means one character. Match the whole field. Use `{\"description\":\"*fetch*\"}` to find descriptions containing fetch. `read_file` or `localfrontier__read_file` finds that tool; `*__read_file` finds that suffix; `zword`, `zword__`, `zword__*` and `zword*` all select provider `zword`. A leading `__read_file` also means `*__read_file`. Do not narrate possible calls or send a batch of guesses.\n");
   if(search)out.append("1. To look up a known tool, call `search_tools` with just `name`, for example `{\"name\":\"localfrontier__search_tools\"}`. Omit `description`.\n");
   else if(list)out.append("\n1. Call `list_tools` to find available tools.\n");
-  if(search || list)out.append("2. Make exactly one MCP tool call in a response. Call the returned `full_name` with the arguments listed in `input_schema`; include every required argument. Wait for its result before making another call or reporting what happened. These tools run as request-and-result turns, not as detached background jobs.\n");
+  if(search || list)out.append("2. Group only independent discovery calls. Send other calls one at a time. Call the returned `full_name` with the arguments listed in `input_schema`; include every required argument. Wait for results before dependent calls or reporting success. These tools run as request-and-result turns, not as detached background jobs.\n");
   out
       .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. An unqualified name (`bare_name`) works only when globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
       .append("\n### MCP servers\n| Namespace prefix | Name | Description | Tool count |\n|---|---|---|---:|\n");
@@ -855,7 +855,7 @@ final class McpSettings {
  static String promptToolIndex(Selected s){
   if(s==null||s.bindings.isEmpty())return "MCP tool list empty. Open Settings → MCP servers.\n";
   StringBuilder out=new StringBuilder();
-  out.append("MCP tools (call one per turn):\n");
+  out.append("MCP tools (only discovery calls may be grouped):\n");
   String lastServer="";
   for(Binding b:s.bindings){
    String server=ToolApproval.shownServer(b.link.getUrl()).text;
