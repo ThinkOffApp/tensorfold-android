@@ -47,7 +47,7 @@ final class ChatDetails {
     String display(boolean raw) {
         String output = result == null ? "" : result;
         if (raw) return name + "\n" + arguments + "\n" + output;
-        return label() + "\n\nArguments\n" + pretty(arguments.toString())
+        return (total > 1 ? name : label()) + "\n\nArguments\n" + pretty(arguments.toString())
                 + "\n\nResult\n" + (output.isEmpty() ? "(empty)" : pretty(output));
     }
 

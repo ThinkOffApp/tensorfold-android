@@ -3581,7 +3581,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
         ChatDetails toolDetails(String reasoning, String name, JSONObject arguments, String result, String state) {
             return new ChatDetails(reasoning, name, arguments, result)
-                    .display(toolIndex + 1, group == null ? 1 : group.rows.size(), state);
+                    .display(toolIndex + 1, group == null ? 1 : group.queued.size(), state);
         }
         String loopStats;
         String loopExcerpt;
@@ -3640,22 +3640,11 @@ public final class ChatActivity extends Activity implements FaceStage {
             reply.tool = new ChatDisclosure(reply.card, reply.body, false);
             toolViews.add(reply.tool);
             LinearLayout header = (LinearLayout) reply.spinner.getParent();
-            if (details.total > 1) {
-                widenBubble(reply);
-                reply.card.setPadding(dp(10), dp(3), dp(10), dp(3));
-                View row = (View) reply.card.getParent();
-                if (details.position < details.total)
-                    ((LinearLayout.LayoutParams) row.getLayoutParams()).bottomMargin = dp(2);
-                if (details.position > 1) {
-                    // The continuation rows share the model label at the top of the group.
-                    for (int i = 0; i < header.getChildCount(); i++)
-                        header.getChildAt(i).setVisibility(View.GONE);
-                }
-            }
+            widenBubble(reply);
             reply.tool.placeBesideModel(header);
         }
         reply.tool.tool(details, reply.options.expandTools, reply.options.rawTools);
-        reply.body.setVisibility(View.GONE);
+        if (details.position == 1) reply.body.setVisibility(View.GONE);
     }
 
     private AssistantBubble addAssistantBubble() {
@@ -3729,7 +3718,7 @@ public final class ChatActivity extends Activity implements FaceStage {
      * chips when it made a Canvas page.
      */
     /** A saved reply; one from before the "page" mark has a page when its chat was saved in Canvas mode. */
-    private void addSavedReply(JSONObject b, boolean canvas, ChatDetails details) {
+    private AssistantBubble addSavedReply(JSONObject b, boolean canvas, ChatDetails details) {
         String text = b.optString("text");
         // Old versions put the entire tagged reply in the display transcript.
         Thoughts.Frame old = new Thoughts.Frame(text, true);
@@ -3744,6 +3733,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 : details == null ? old.thought : details.thought, false);
         if (details != null && details.arguments != null) showTool(reply, details);
         if ((b.has("attempt") && !"skipped".equals(b.optString("tool_state"))) || b.optBoolean("tool_prose")) reply.body.setVisibility(View.VISIBLE);
+        return reply;
     }
 
     private void addFinishedAssistantBubble(String text, boolean page) {
@@ -3916,11 +3906,18 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void drawBubbles(boolean canvas) {
         java.util.Map<Integer, ChatDetails> details = ChatDetails.restore(history, bubbles);
+        AssistantBubble current = null;
         for (int i = 0; i < bubbles.length(); i++) {
             JSONObject b = bubbles.optJSONObject(i);
             if (b == null) continue;
-            if ("user".equals(b.optString("role"))) addUserBubble(b.optString("text"));
-            else addSavedReply(b, canvas, details.get(i));
+            ChatDetails item = details.get(i), previous = details.get(i-1);
+            if ("user".equals(b.optString("role"))) {
+                addUserBubble(b.optString("text"));
+                current = null;
+            } else if (current != null && item != null && previous != null && item.position > 1
+                    && item.position == previous.position + 1 && item.total == previous.total) {
+                showTool(current, item);
+            } else current = addSavedReply(b, canvas, item);
         }
     }
 
@@ -5583,14 +5580,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 ConnectTools.localArguments(frames.get(i), call.name, binding.operation.getSchema()),
                                 "Waiting for earlier calls.").display(i + 1, frames.size(), "queued"));
                     }
-                    for (int i = 0; i < frames.size(); i++) {
-                        AssistantBubble row = i == 0 ? reply : addAssistantBubble();
-                        row.group = group;
-                        row.toolIndex = i;
-                        row.spinner.setVisibility(View.GONE);
-                        group.rows.add(row);
-                        showTool(row, group.queued.get(i));
-                    }
+                    reply.group = group;
+                    reply.spinner.setVisibility(View.GONE);
+                    for (ChatDetails queued : group.queued) showTool(reply, queued);
                     runToolStep(reply, turn, depth, parsed, raw, frames, 0);
                     return;
                 }
@@ -5602,7 +5594,6 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private static final class ToolGroup {
-        final java.util.List<AssistantBubble> rows = new java.util.ArrayList<>();
         final java.util.List<ChatDetails> queued = new java.util.ArrayList<>();
         JSONObject assistant;
     }
@@ -5611,10 +5602,11 @@ public final class ChatActivity extends Activity implements FaceStage {
             String raw, java.util.List<String> frames, int index) {
         if (epoch != turn || destroyed || stoppedByUser) return;
         reply.spinner.setVisibility(View.GONE);
+        reply.toolIndex = index;
         AgentTools.Parsed step = new AgentTools.Parsed(index == 0 ? batch.text : "",
                 java.util.Collections.singletonList(batch.calls.get(index)));
         Runnable next = index + 1 == frames.size() ? null : () ->
-                runToolStep(reply.group.rows.get(index + 1), turn, depth, batch, raw, frames, index + 1);
+                runToolStep(reply, turn, depth, batch, raw, frames, index + 1);
         handleMcpStep(reply, turn, depth, step, index == 0 ? raw : "", frames.get(index), next);
     }
 
@@ -5662,12 +5654,11 @@ public final class ChatActivity extends Activity implements FaceStage {
                 history.put(assistant);
                 bubbles.put(saved);
                 ToolGroup group = reply.group;
-                if (group != null) for (int i = reply.toolIndex + 1; i < group.rows.size(); i++) {
-                    AssistantBubble row = group.rows.get(i);
+                if (group != null) for (int i = reply.toolIndex + 1; i < group.queued.size(); i++) {
                     ChatDetails queued = group.queued.get(i);
-                    ChatDetails skipped = row.toolDetails("", queued.name, queued.arguments,
-                            "Skipped because an earlier call stopped.", "skipped");
-                    showTool(row, skipped);
+                    ChatDetails skipped = new ChatDetails("", queued.name, queued.arguments,
+                            "Skipped because an earlier call stopped.").display(i+1,group.queued.size(),"skipped");
+                    showTool(reply, skipped);
                     JSONObject entry = new JSONObject().put("role","assistant").put("text",skipped.result)
                             .put("attempt",new JSONObject().put("name",queued.name).put("arguments",queued.arguments));
                     skipped.saveDisplay(entry);
@@ -5978,7 +5969,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 binding.callName, new JSONObject(callArgs), prose, reasoning, result);
                         if (group != null) group.assistant = assistant;
                         appRanTool = true;
-                        boolean failed = binding.coding && !new JSONObject(result).optBoolean("ok", true);
+                        boolean failed = result.startsWith("Tool error:") ||
+                                (binding.coding && !new JSONObject(result).optBoolean("ok", true)) ||
+                                (ManagedProviders.manages(binding) && new JSONObject(result).has("error"));
                         ChatDetails details = reply.toolDetails(reasoning, binding.callName, new JSONObject(callArgs),
                                 result, failed ? "error" : "done");
                         JSONObject saved = new JSONObject().put("role","assistant")

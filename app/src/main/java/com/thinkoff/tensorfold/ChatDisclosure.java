@@ -15,7 +15,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.function.Supplier;
 
-/** Compact accessible disclosure for thinking or one member of a tool group. */
+/** One expandable disclosure per thought or tool turn, updated in request order. */
 final class ChatDisclosure {
     final LinearLayout panel;
     final TextView body;
@@ -59,6 +59,7 @@ final class ChatDisclosure {
         previewPhosphor = animate ? new PhosphorText(preview) : null;
         header.setBackground(new RippleDrawable(ColorStateList.valueOf(0x407D65A8), chipShape, null));
         summaryRow.setOnClickListener(v -> header.performClick());
+        preview.setOnClickListener(v -> header.performClick());
         header.setOnClickListener(v -> {
             touched = true;
             expand(!expanded);
@@ -106,7 +107,7 @@ final class ChatDisclosure {
         androidx.core.view.ViewCompat.setStateDescription(header, open ? "Expanded" : "Collapsed");
         header.setContentDescription((symbol.equals("🔧") ? "Tool call" : "Thinking")
                 + " details, tap to " + (open ? "collapse" : "expand")
-                + (toolDetails == null || toolDetails.total == 1 ? "" : ", " + toolDetails.label() + ", " + toolDetails.state));
+                + (isTool ? ", " + summary : ""));
         header.setSelected(open);
     }
 
@@ -116,7 +117,7 @@ final class ChatDisclosure {
         // The scrolling preview is a compact substitute for the detail, not a
         // second copy of it. Keep the disclosure control, but remove the
         // redundant preview as soon as the full content is opened.
-        scroller.setVisibility(open && isTool ? View.GONE : View.VISIBLE);
+        scroller.setVisibility(View.VISIBLE);
         if (open && content != null) {
             body.setText(content.get());
             content = null;
@@ -230,11 +231,12 @@ final class ChatDisclosure {
         return started + elapsed;
     }
 
-    private ChatDetails toolDetails;
+    private final java.util.SortedMap<Integer,ChatDetails> calls = new java.util.TreeMap<>();
+    private String summary = "";
     private boolean raw;
 
     void setRaw(boolean value) {
-        if (toolDetails == null || value == raw) return;
+        if (calls.isEmpty() || value == raw) return;
         raw = value;
         renderTool();
     }
@@ -242,7 +244,16 @@ final class ChatDisclosure {
     private void renderTool() {
         // Pretty and raw views both stay copyable; raw controls formatting only.
         body.setTextIsSelectable(true);
-        content = () -> toolDetails.display(raw);
+        content = () -> {
+            StringBuilder out = new StringBuilder();
+            for (ChatDetails item : calls.values()) {
+                if (out.length() > 0) out.append("\n\n");
+                if (item.total > 1) out.append(item.position).append('/').append(item.total)
+                        .append(" · ").append(item.state).append('\n');
+                out.append(item.display(raw));
+            }
+            return out.toString();
+        };
         if (expanded) {
             body.setText(content.get());
             content = null;
@@ -251,12 +262,28 @@ final class ChatDisclosure {
 
     void tool(ChatDetails details, boolean open, boolean rawTools) {
         isTool = true;
-        toolDetails = details;
+        calls.put(details.position, details);
+        int finished = 0;
+        boolean pending = false;
+        String status = "done";
+        for (ChatDetails item : calls.values()) {
+            switch (item.state) {
+                case "running": case "approval": pending = true; status = item.state; break;
+                case "queued": break;
+                case "done": finished++; break;
+                case "error": finished++; status = "error"; break;
+                case "skipped": case "stopped": status = "stopped"; break;
+            }
+        }
+        if (!pending && finished < details.total && status.equals("done"))
+            status = calls.size() < details.total ? "incomplete" : "queued";
+        String label = details.total == 1 ? details.name.substring(details.name.indexOf("__") < 0
+                ? 0 : details.name.indexOf("__") + 2) : "tools";
+        summary = finished + "/" + details.total + " · " + label + " · " + status;
         setChip("🔧", expanded);
         body.setTypeface(Typeface.MONOSPACE);
         raw = rawTools;
-        boolean pending = "running".equals(details.state) || "approval".equals(details.state);
-        setPreview(details.label() + " · " + details.state, false);
+        setPreview(summary, false);
         renderTool();
         setWorking(pending);
         initialize(open);

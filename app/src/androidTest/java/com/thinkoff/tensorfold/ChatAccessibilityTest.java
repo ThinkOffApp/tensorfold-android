@@ -99,34 +99,36 @@ public final class ChatAccessibilityTest {
     }
 
     @Test public void groupedToolRowsUpdateIndependently() {
-        ChatDisclosure[] rows = new ChatDisclosure[2];
+        ChatDisclosure[] widget = new ChatDisclosure[1];
         android.app.Dialog[] holder = new android.app.Dialog[1];
         instrumentation.runOnMainSync(() -> {
             android.app.Activity activity = resumed();
             android.widget.LinearLayout card = new android.widget.LinearLayout(activity);
             card.setOrientation(android.widget.LinearLayout.VERTICAL);
-            for (int i = 0; i < rows.length; i++) {
-                android.widget.LinearLayout header = new android.widget.LinearLayout(activity);
-                card.addView(header);
-                SelectableTextView text = new SelectableTextView(activity);
-                card.addView(text);
-                rows[i] = new ChatDisclosure(card, text, false);
-                rows[i].placeBesideModel(header);
-                rows[i].tool(new ChatDetails("", "test__read", new org.json.JSONObject(), "waiting")
-                        .display(i+1, 2, i == 0 ? "running" : "queued"), false, false);
-            }
+            SelectableTextView text = new SelectableTextView(activity);
+            card.addView(text);
+            widget[0] = new ChatDisclosure(card, text, false);
+            widget[0].tool(new ChatDetails("", "test__read", new org.json.JSONObject(), "waiting")
+                    .display(1,1,"running"), false, false);
             holder[0] = new android.app.AlertDialog.Builder(activity).setView(card).show();
         });
         try {
-            UiObject2 second = device.wait(Until.findObject(By.descContains("2/2 · read, queued")), 5000);
-            assertNotNull(second);
-            second.click();
-            instrumentation.runOnMainSync(() -> rows[1].tool(
-                    new ChatDetails("", "test__read", new org.json.JSONObject(), "result two")
-                            .display(2, 2, "done"), false, false));
-            assertTrue(device.wait(Until.hasObject(By.textContains("result two")), 5000));
-            assertTrue(device.hasObject(By.descContains("1/2 · read, running")));
-            assertTrue(device.hasObject(By.descContains("2/2 · read, done")));
+            assertTrue(device.wait(Until.hasObject(By.descContains("0/1 · read")),5000));
+            instrumentation.runOnMainSync(() -> {
+                for(int i=1;i<=2;i++) widget[0].tool(new ChatDetails("", "test__read", new org.json.JSONObject(), "waiting")
+                        .display(i,2,"running"), false, false);
+            });
+            device.wait(Until.findObject(By.descContains("0/2 · tools")),5000).click();
+            instrumentation.runOnMainSync(() -> widget[0].tool(new ChatDetails("", "test__read",
+                    new org.json.JSONObject(), "result two").display(2,2,"done"),false,false));
+            assertTrue(device.wait(Until.hasObject(By.descContains("1/2 · tools")),5000));
+            assertTrue(device.wait(Until.hasObject(By.textContains("result two")),5000));
+            instrumentation.runOnMainSync(() -> widget[0].tool(new ChatDetails("", "test__read",
+                    new org.json.JSONObject(), "result one").display(1,2,"done"),false,false));
+            assertTrue(device.wait(Until.hasObject(By.descContains("2/2 · tools")),5000));
+            String body = device.findObject(By.textContains("result two")).getText();
+            assertTrue(body.contains("result one") && body.indexOf("result one") < body.indexOf("result two"));
+            assertEquals(1,device.findObjects(By.descStartsWith("Tool call details")).size());
         } finally {
             instrumentation.runOnMainSync(() -> holder[0].dismiss());
         }
