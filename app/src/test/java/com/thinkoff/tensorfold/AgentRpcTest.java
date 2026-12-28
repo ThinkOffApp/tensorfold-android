@@ -101,6 +101,18 @@ public class AgentRpcTest {
         assertNull(auto.calls("<think>" + CALL + "</think>", false));
     }
 
+    @Test public void discoveryGlobAliases() throws Exception {
+        AgentRpc rpc = new AgentRpc(new JSONObject(request().toString().replace("test-1", "zword__foo")));
+        for (String pattern : new String[]{"ZWORD","zword__","zword__*","zword*","foo","*foo","__foo","*__foo","F?O"}) {
+            JSONObject args = new JSONObject().put("name", pattern);
+            assertTrue(pattern, rpc.runDiscovery("search_tools",args,49152).contains("zword__foo"));
+            if (pattern.startsWith("z")) assertTrue(rpc.runDiscovery("list_tools",args,49152).contains("zword__foo"));
+        }
+        assertFalse(ToolGlob.matches("f.o","foo"));
+        assertTrue(ToolGlob.matches("*BAR","foo\nbar"));
+        assertFalse(ToolGlob.matches("foo","foobar"));
+    }
+
     @Test public void plain()throws Exception{
         JSONObject body=request();
         body.remove("tools");

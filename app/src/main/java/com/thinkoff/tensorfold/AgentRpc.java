@@ -165,11 +165,13 @@ final class AgentRpc {
             String server=serverName(tool);
             if(name.equals(listName)){
                 String selected=args.optString("name","").trim();
-                if(!selected.isEmpty()&&!selected.equalsIgnoreCase(server))continue;
+                if(!selected.isEmpty()&&!ToolGlob.provider(selected, server, null))continue;
             }else{
                 String nf=args.optString("name","").trim(), df=args.optString("description","").trim();
-                if(!nf.isEmpty()&&!glob(nf,tool))continue;
-                if(!df.isEmpty()&&!glob(df,desc))continue;
+                int split = tool.indexOf("__");
+                String bare = split > 0 ? tool.substring(split + 2) : tool;
+                if (!nf.isEmpty() && !ToolGlob.tool(nf, tool, bare, server, null)) continue;
+                if(!df.isEmpty()&&!ToolGlob.matches(df,desc))continue;
             }
             rows.put(new JSONObject().put("full_name", tool).put("description", desc)
                     .put("input_schema", schemas.get(tool)));
@@ -184,11 +186,6 @@ final class AgentRpc {
         int namespaceEnd=tool.indexOf("__");
         if(namespaceEnd>0)return tool.substring(0,namespaceEnd);
         return "client";
-    }
-    private static boolean glob(String glob,String value){
-        StringBuilder p=new StringBuilder("(?i)^\\Q");
-        for(int i=0;i<glob.length();i++){char c=glob.charAt(i);if(c=='*')p.append("\\E.*\\Q");else if(c=='?')p.append("\\E.\\Q");else p.append(c);}
-        p.append("\\E$");return value.matches(p.toString());
     }
     private JSONObject discoverySchema(String name){
         try{

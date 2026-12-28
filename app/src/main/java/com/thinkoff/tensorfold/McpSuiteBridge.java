@@ -22,7 +22,7 @@ final class McpSuiteBridge {
         JSONObject result = new JSONObject();
         JSONArray servers = new JSONArray();
         for (McpSettings.ProviderInfo provider : s.providers) {
-            if (!filter.isEmpty() && !matchesProviderName(filter, provider.namespace, provider.name)) continue;
+            if (!filter.isEmpty() && !ToolGlob.provider(filter, provider.namespace, provider.name)) continue;
             servers.put(new JSONObject().put("name", provider.name)
                     .put("namespace_prefix", provider.namespace + "__")
                     .put("description", provider.description)
@@ -43,7 +43,7 @@ final class McpSuiteBridge {
         JSONObject result = new JSONObject();
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
-            if (!filter.isEmpty() && !matchesProviderName(filter, b.serverName, b.projectName)) continue;
+            if (!filter.isEmpty() && !ToolGlob.provider(filter, b.serverName, b.projectName)) continue;
             tools.put(toolJson(s, b));
         }
         result.put("tools", tools);
@@ -58,13 +58,11 @@ final class McpSuiteBridge {
         JSONObject args = argsJson == null || argsJson.isEmpty() ? new JSONObject() : new JSONObject(argsJson);
         String name = args.optString("name", "").trim();
         String description = args.optString("description", "").trim();
-        name = normalizeToolPattern(name);
         JSONArray tools = new JSONArray();
         for (McpSettings.Binding b : s.bindings) {
-            if (!name.isEmpty() && !glob(name, b.callName) && !glob(name, b.operation.getName())
-                    && !glob(name, b.serverName) && !glob(name, b.serverName + "__")
-                    && !glob(name, b.projectName)) continue;
-            if (!description.isEmpty() && !glob(description, b.operation.getDescription())) continue;
+            if (!name.isEmpty() && !ToolGlob.tool(name, b.callName, b.operation.getName(),
+                    b.serverName, b.projectName)) continue;
+            if (!description.isEmpty() && !ToolGlob.matches(description, b.operation.getDescription())) continue;
             tools.put(toolJson(s, b));
         }
         return report(s, new JSONObject(ToolDiscovery.searchResult(tools, args)));
@@ -80,30 +78,6 @@ final class McpSuiteBridge {
                 .put("description", b.operation.getDescription())
                 .put("input_schema", new JSONObject(b.operation.getSchema()));
         return tool;
-    }
-
-    private static boolean matchesProviderName(String filter, String namespace, String providerName) {
-        String pattern = normalizeToolPattern(filter);
-        return glob(pattern, namespace) || glob(pattern, namespace + "__") || glob(pattern, providerName);
-    }
-
-    private static String normalizeToolPattern(String pattern) {
-        String value = pattern == null ? "" : pattern.trim();
-        // A suffix-only qualified search such as "__read_file" means any provider's read_file.
-        return value.startsWith("__") ? "*" + value : value;
-    }
-
-    private static boolean glob(String pattern, String value) {
-        StringBuilder regex = new StringBuilder("(?i)^\\Q");
-        for (int i=0;i<pattern.length();i++) {
-            char c=pattern.charAt(i);
-            if (c=='*') regex.append("\\E.*\\Q");
-            else if (c=='?') regex.append("\\E.\\Q");
-            else regex.append(c);
-        }
-        regex.append("\\E$");
-        try { return value != null && value.matches(regex.toString()); }
-        catch (Exception invalid) { return false; }
     }
 
     private static McpSettings.Selected refreshSelected(Context ctx) throws Exception {
