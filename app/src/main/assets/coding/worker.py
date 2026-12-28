@@ -738,7 +738,13 @@ def run_shell(cwd, args, budget, token, config):
                 if reason and now >= deadline:
                     truncated |= bool(selector.get_map())
                     break
-                for key, _ in selector.select(min(0.2, deadline - now)):
+                # Stop waits only for bytes already available. Never spend the
+                # safety window waiting for a detached writer to close its fd.
+                ready = selector.select(0 if reason else min(0.2, deadline - now))
+                if reason and not ready:
+                    truncated |= bool(selector.get_map())
+                    break
+                for key, _ in ready:
                     data = os.read(key.fd, 65536)
                     if not data:
                         selector.unregister(key.fileobj)

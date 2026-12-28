@@ -72,16 +72,22 @@ final class NewTermuxCoding implements CodingProvider {
         try {
             return send(request, (seconds + 45) * 1000);
         } catch (InterruptedException e) {
-            if (shell) {
-                try {
-                    send(new JSONObject().put("operation", "_cancel").put("arguments", new JSONObject())
-                            .put("token", token).put("budget", 2048), 5000);
-                } catch (Exception ignored) {
-                    android.util.Log.w("TensorFold", "Could not confirm command cancellation");
-                }
-            }
+            // The original worker owns both pipes and reaps its process group.
+            // Release the interrupted caller without waiting for the second
+            // NewTermux result broadcast. Cancellation is tied to this UUID.
+            if (shell) new Thread(() -> cancel(token), "Project-cancel").start();
             Thread.currentThread().interrupt();
             throw e;
+        }
+    }
+
+    private void cancel(String token) {
+        try {
+            JSONObject result = send(new JSONObject().put("operation", "_cancel").put("arguments", new JSONObject())
+                    .put("token", token).put("budget", 2048), 5000);
+            if (!result.optBoolean("ok")) throw new IllegalStateException();
+        } catch (Exception ignored) {
+            android.util.Log.w("TensorFold", "Could not confirm command cancellation");
         }
     }
 
