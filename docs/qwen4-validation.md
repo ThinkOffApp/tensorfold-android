@@ -18,6 +18,8 @@ Record the first authenticated completion after launch before sending a local pr
 
 ## Hermes wired-harness setup
 
+For an interactive session, start with the [Hermes example](../connect/examples/hermes/README.md). The automated suite below creates its own temporary profile.
+
 The coding comparison uses the actual Hermes `AIAgent` loop with TensorFold Connect on the phone. It does not run model-generated Python: Hermes receives three test tools (`read_sources`, `patch_source`, and `test_sources`), and the test tool grades the edited files in a temporary directory. The fixtures cover storage ownership, streaming-frame handling, and migration formatting. The separate smoke arm calls Connect directly and is not counted as an agentic coding pass.
 
 Set up a Hermes source checkout with its documented Python dependencies. Point `PYTHONPATH` at the checkout containing `run_agent.py` and the `tools` package. In the app, select Qwen4, enable Connect, and leave the app reachable over ADB. `scripts/qwen_qa/suite.py` reads the app's Connect key over `run-as`, creates a temporary ADB forward to port 8765, and removes that forward when it exits. Each repair attempt gets a temporary `HOME` and `HERMES_HOME` with tool discovery disabled; the selected tools are registered by the test itself. No persistent Hermes config or user credentials are written by the suite.

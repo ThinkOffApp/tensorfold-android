@@ -167,7 +167,7 @@ Content-Type: application/json
  "stream": true}
 ```
 
-A plain-Kotlin client with no libraries is in [examples/android](examples/android/ConnectClient.kt).
+A plain-Kotlin client with no libraries is in [examples/android](examples/android/ConnectClient.kt). For a desktop coding agent, try the [Hermes configuration and ADB setup](examples/hermes/README.md).
 
 ## API reference
 
