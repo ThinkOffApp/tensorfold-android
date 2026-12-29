@@ -331,21 +331,19 @@ JDK 17 or newer, Android SDK 36, NDK 27.2, Zig 0.17.1, and an engine checkout at
 The lab packaging check requires `libhmx_prefill_skel.so`. To build it yourself, use Qualcomm’s Hexagon SDK 6.7 under its own licence. Phones without a supported NPU read prompts on the GPU.
 
 ```sh
-export ANDROID_HOME=...          # Android SDK
-export ANDROID_NDK_HOME=...      # NDK 27.2
-export ZIG=...                   # Zig 0.17.1
+# On the configured build host, scripts/setup-android-env.sh supplies defaults.
+# Override ANDROID_HOME, ANDROID_NDK_HOME, NDK_HOST_TAG or ZIG for another layout.
 git clone --branch main https://github.com/brianreborn/TensorFold ../TensorFold
 git -C ../TensorFold checkout --detach "$(sed -n 's/.*"commit": *"\([0-9a-f]*\)".*/\1/p' engine-pin.json)"
-export LAB_PROFDATA="$PWD/s26/tools/lab5.profdata"
-export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
-sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
-# If you need to build the NPU library, use the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
-# container image named hexagon-cc:amd64, see the engine's vulkan_m1/hmx/build_skel.sh)
-HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
-cp ../TensorFold/vulkan_m1/hmx/build/libhmx_prefill_skel.so app/src/main/jniLibs/arm64-v8a/
-sh scripts/assemble-github-debug.sh --skip-native   # Gradle + verify libhmx_prefill_skel.so is in the APK (SM8850)
+export TENSORFOLD_ENGINE_DIR="$PWD/../TensorFold"
+# If needed, build the NPU library first with the Hexagon SDK and hexagon-cc:amd64 image.
+# HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
+# Alternatively, set HMX_SKEL to a compatible prebuilt libhmx_prefill_skel.so.
+sh scripts/assemble-github-debug.sh
 # app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
+
+The one-step script uses the Linux compatibility environment at `/compat/ubuntu` for Gradle on the development host. It builds native code first, then checks the packaged ABI and HMX library. An adjacent `../s26-engine` checkout at the pin is detected automatically. Use `--skip-native` only when intentionally reusing matching libraries. Profile guidance is off by default.
 
 The lab build is `github` (`com.thinkoff.tensorfold.lab`): the release APK, the abliterated model list, sideload updates, and **Control my phone**. `play` is the Google Play channel and is not the lab target. `control` keeps the same phone-control sources under the older package id.
 

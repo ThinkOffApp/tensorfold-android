@@ -102,6 +102,12 @@ The saved chat retains the root and current directory. Directory rules last only
 
 Use **+ → Command environment** to add trusted directories such as `~/.local/bin` or `~/bin`, one per line. They precede the inherited PATH for project shell commands on this device. A command can supply its own `env.PATH`. The shell runs noninteractively. Use `get_info` for a shortlist of programs found before any wrapper runs. Check an individual executable with `command -v` in the project shell.
 
+Check `get_info` before installing packages. `commands_on_path` and `commands_missing` describe a fixed list of executables before the wrapper runs. A missing command may exist outside PATH. `android_platforms` lists numeric SDK platforms with an `android.jar`. An empty list means the worker found no such platform in the selected SDK.
+
+Project commands preserve the existing environment. With a NewTermux prefix, the worker adds missing package and system binary directories. It can infer `JAVA_HOME` from a packaged `javac` linked into a JDK with a release file. It checks `ANDROID_HOME`, then `ANDROID_SDK_ROOT`, then `~/Android/Sdk` and `$PREFIX/share/android-sdk`. Existing platform-tools and latest command-line tools directories go at the end of PATH. For nonstandard layouts, set the variables in your wrapper. Only use binaries built for the phone's architecture.
+
+The shared `termux__run` service starts with `$PREFIX/bin:/system/bin` and skips login profiles. Project PATH choices and wrappers apply to `exec_shell_command` only. Restart the local provider to pick up launcher changes. A Gradle wrapper can supply Gradle, but Android builds still need a suitable JDK, SDK platform and compatible build tools.
+
 **Install sample** creates [localfrontier-command-wrapper](../app/src/main/assets/coding/localfrontier-command-wrapper) under `~/.local/bin` without overwriting an existing file. Review it in NewTermux and add any required exports, then enable the wrapper and save. It receives the shell, `-c` and the command as separate arguments. Keep `exec "$@"` intact. Avoid printing startup messages or changing directories. An enabled but missing wrapper stops execution. Disable it and clear the path list to restore defaults. File operations and worker startup use the original environment.
 
 ### Project approvals
