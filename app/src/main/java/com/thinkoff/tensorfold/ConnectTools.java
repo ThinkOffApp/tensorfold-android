@@ -845,11 +845,12 @@ final class ConnectTools {
                 try {
                     JSONObject raw = new JSONObject(text.substring(brace, end));
                     JSONObject unwrapped = unwrapJsonCall(raw);
-                    String name = unwrapped == null ? null : firstJsonString(unwrapped, "name", "function_name", "function", "tool", "tool_name", "tool_call");
+                    String name = unwrapped == null ? null : singleJsonName(unwrapped, "name", "function_name", "function", "tool", "tool_name", "tool_call");
+                    int argKeys = unwrapped == null ? 0 : countJsonArgKeys(unwrapped);
                     Object rawArgs = unwrapped == null ? null : (unwrapped.has("arguments") ? unwrapped.opt("arguments")
                             : (unwrapped.has("parameters") ? unwrapped.opt("parameters") : unwrapped.opt("params")));
-                    boolean validArgs = rawArgs instanceof JSONObject;
-                    if (!validArgs && rawArgs instanceof String) {
+                    boolean validArgs = argKeys <= 1 && rawArgs instanceof JSONObject;
+                    if (!validArgs && argKeys <= 1 && rawArgs instanceof String) {
                         JSONTokener t = new JSONTokener((String) rawArgs);
                         Object pa = t.nextValue();
                         validArgs = pa instanceof JSONObject && t.nextClean() == 0;
@@ -1148,9 +1149,11 @@ final class ConnectTools {
             JSONObject json = new JSONObject(body.substring(m.end() - 1, end));
             JSONObject callObj = unwrapJsonCall(json);
             if (callObj == null) return null;
-            name = firstJsonString(callObj, "name", "function_name", "function", "tool", "tool_name", "tool_call");
+            name = singleJsonName(callObj, "name", "function_name", "function", "tool", "tool_name", "tool_call");
             if (name == null) return null;
-            boolean hasArgs = callObj.has("arguments") || callObj.has("parameters") || callObj.has("params");
+            int argKeys = countJsonArgKeys(callObj);
+            if (argKeys > 1) return null;
+            boolean hasArgs = argKeys == 1;
             if (!hasArgs) {
                 for (Iterator<String> keys = callObj.keys(); keys.hasNext();) {
                     if (!JSON_META_KEYS.contains(keys.next())) return null;
@@ -1385,12 +1388,21 @@ final class ConnectTools {
         return raw;
     }
 
-    private static String firstJsonString(JSONObject raw, String... keys) {
+    private static String singleJsonName(JSONObject raw, String... keys) {
+        String found = null;
         for (String k : keys) {
+            if (!raw.has(k)) continue;
             Object v = raw.opt(k);
-            if (v instanceof String && !((String) v).isEmpty()) return (String) v;
+            if (!(v instanceof String) || ((String) v).isEmpty()) return null;
+            String s = (String) v;
+            if (found != null && !found.equals(s)) return null;
+            found = s;
         }
-        return null;
+        return found;
+    }
+
+    private static int countJsonArgKeys(JSONObject raw) {
+        return (raw.has("arguments") ? 1 : 0) + (raw.has("parameters") ? 1 : 0) + (raw.has("params") ? 1 : 0);
     }
 
     private static String[] unwrapNamedParam(String rawVal) {

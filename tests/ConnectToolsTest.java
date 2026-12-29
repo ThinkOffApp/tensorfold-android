@@ -681,6 +681,12 @@ public final class ConnectToolsTest {
                 "reject multi-item tool_calls array");
         check(vTools.parse("{\"name\":\"gather\",\"arguments\":{\"count\":1},\"extra\":true}", false) == null,
                 "reject unknown extra top-level JSON key");
+        check(vTools.parse("{\"name\":\"gather\",\"tool\":\"inspect_block\",\"arguments\":{\"block\":\"dirt\"}}", false) == null,
+                "reject contradictory JSON name keys");
+        check(vTools.parse("{\"name\":\"gather\",\"arguments\":{\"block\":\"dirt\"},\"parameters\":{\"block\":\"stone\"}}", false) == null,
+                "reject multiple JSON argument keys (arguments + parameters)");
+        check(vTools.parse("{\"name\":\"gather\",\"arguments\":{\"block\":\"dirt\"},\"params\":{\"block\":\"stone\"}}", false) == null,
+                "reject multiple JSON argument keys (arguments + params)");
         check(vTools.parse("<tool_call>{\"block\":\"dirt\",\"count\":8}</tool_call>", false) == null,
                 "reject nameless JSON");
         JSONObject literalParam = vTools.parse("<tool_call>\n<function=inspect_block>\n<parameter>plain text</parameter>\n</function>\n</tool_call>", false);
