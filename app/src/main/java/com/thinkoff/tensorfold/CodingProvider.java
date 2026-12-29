@@ -70,7 +70,10 @@ final class NewTermuxCoding implements CodingProvider {
             request.put("wrapper_source", asset("localfrontier-command-wrapper"));
         int seconds = shell ? Math.max(1, Math.min(600, arguments.optInt("timeout", 60))) : 0;
         try {
-            return send(request, (seconds + 45) * 1000);
+            JSONObject result = send(request, (seconds + 45) * 1000);
+            if ("get_info".equals(name) && result.optBoolean("ok"))
+                result.put("model", ConnectServer.modelInfo(app));
+            return result;
         } catch (InterruptedException e) {
             // The original worker owns both pipes and reaps its process group.
             // Release the interrupted caller without waiting for the second
