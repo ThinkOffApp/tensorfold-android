@@ -92,6 +92,11 @@ final class LocalMcpServers {
         configureTermux.setOnClickListener(v -> NewTermuxSetup.show(activity, settingsOverlay));
         box.addView(configureTermux);
 
+        Button installTermuxApi = new Button(activity);
+        installTermuxApi.setText("Install Termux:API for NewTermux");
+        installTermuxApi.setOnClickListener(v -> TermuxApiInstaller.start(activity));
+        box.addView(installTermuxApi);
+
         Switch socket = serverSwitch(activity, "mcp-socket on 127.0.0.1:" + SOCKET_PORT);
         Switch adb = serverSwitch(activity, "adbmcp on 127.0.0.1:" + ADB_PORT);
         Switch termux = serverSwitch(activity, "termux-mcp on 127.0.0.1:" + TERMUX_PORT);
@@ -107,6 +112,7 @@ final class LocalMcpServers {
             + "mcp-socket is cinit/mcp-socket, started with private-network access so local addresses work. "
             + "adbmcp is @yhuangsh/adbmcp, started with Node because the npm launcher expects /usr/bin/env. "
             + "termux-mcp is termuxgpt/termux-mcp 0.15.0, AGPL, started as termux-native-mcp with its token required. "
+            + "NewTermux uses the compatible com.termux package and command interface. Install adds the termux-api command package. Tap Install Termux:API for NewTermux to download and checksum the matching GitHub debug-signed companion, then confirm Android's installer. "
             + "zword is brianreborn/zword, built in NewTermux and served on loopback with a token. "
             + "Its import root is Documents/LocalFrontier when NewTermux storage can see that folder. "
             + "adbmcp can start only after NewTermux adb lists a device.");
@@ -187,6 +193,7 @@ final class LocalMcpServers {
         }, () -> stop(activity, "zword"));
 
         ScrollView scroll = new ScrollView(activity);
+        NewTermuxSetup.stylePanel(box);
         scroll.addView(box);
         AlertDialog dialog = new AlertDialog.Builder(activity)
             .setTitle("Local MCP servers")
@@ -197,11 +204,18 @@ final class LocalMcpServers {
         dialog.show();
     }
 
+    static void ensureApiCommands() throws Exception {
+        JSONObject result = run(env() + "set -e\ncommand -v termux-download >/dev/null || pkg install -y termux-api\ncommand -v termux-download", INSTALL_TIMEOUT_MS);
+        if (result.optInt("exitCode", -1) != 0)
+            throw new IllegalStateException(shortResult(result, "Could not install termux-api"));
+    }
+
     static String installScript() {
         return env()
             + "set -e\n"
             + "mkdir -p \"$HOME/LocalFrontier-mcp\"\n"
-            + "pkg install -y nodejs-lts git android-tools python-cryptography python-rpds-py\n"
+            + "pkg install -y nodejs-lts git android-tools python-cryptography python-rpds-py termux-api\n"
+            + "command -v termux-download >/dev/null\n"
             + "python -m pip install --extra-index-url https://termux-user-repository.github.io/pypi/ 'mcp>=1.28.0,<2'\n"
             + "if [ ! -d \"$HOME/LocalFrontier-mcp/mcp-socket/.git\" ]; then\n"
             + "  git clone https://github.com/cinit/mcp-socket.git \"$HOME/LocalFrontier-mcp/mcp-socket\"\n"

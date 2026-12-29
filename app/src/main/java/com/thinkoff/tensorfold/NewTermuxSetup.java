@@ -107,6 +107,20 @@ final class NewTermuxSetup {
         }
     }
 
+    /** Keep the setup controls readable even when the device overrides dialog colors. */
+    static void stylePanel(LinearLayout panel) {
+        panel.setBackgroundColor(0xFF17151F);
+        for (int i = 0; i < panel.getChildCount(); i++) {
+            android.view.View child = panel.getChildAt(i);
+            if (!(child instanceof TextView)) continue;
+            TextView label = (TextView) child;
+            label.setTextColor(0xFFFFFFFF);
+            if (child instanceof Button && !(child instanceof Switch)) {
+                label.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF42385C));
+            }
+        }
+    }
+
     static void show(Activity activity) {
         show(activity, null);
     }
@@ -204,6 +218,7 @@ final class NewTermuxSetup {
             paint.run();
         });
 
+        stylePanel(box);
         AlertDialog dialog = new AlertDialog.Builder(activity)
             .setTitle("Set up NewTermux")
             .setView(box)

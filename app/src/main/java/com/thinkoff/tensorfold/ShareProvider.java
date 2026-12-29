@@ -91,6 +91,7 @@ public final class ShareProvider extends ContentProvider {
     public String getType(Uri uri) {
         String path = uri.getPath();
         if (path == null) return "text/html";
+        if (path.endsWith(".apk")) return "application/vnd.android.package-archive";
         if (path.endsWith(".jpg")) return "image/jpeg";
         if (path.endsWith(".zip")) return "application/zip";
         return path.endsWith(".txt") ? "text/plain" : "text/html";
