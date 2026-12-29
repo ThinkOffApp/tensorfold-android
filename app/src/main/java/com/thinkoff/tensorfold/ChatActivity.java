@@ -10326,6 +10326,13 @@ public final class ChatActivity extends Activity implements FaceStage {
                 advanced.getVisibility()==View.VISIBLE ? View.GONE : View.VISIBLE));
         diagCard.addView(advanced);
         advanced.addView(tuning);
+        if (BuildConfig.DEBUG) {
+            android.widget.Switch zeroPleNan = addSettingsSwitchRow(advanced, "Replace NaN PLE scale with zero",
+                    "Development only: continue with an invalid Qwen4 checkpoint; output is unreliable",
+                    EngineSetup.prefs(this).getBoolean("dev_zero_ple_nan", false), true);
+            zeroPleNan.setOnCheckedChangeListener((button, on) ->
+                    EngineSetup.prefs(this).edit().putBoolean("dev_zero_ple_nan", on).apply());
+        }
         addCalloOptions(advanced, options);
         String overrideKey = EngineSetup.gpuOverrideKey(this);
         if (getPreferences(0).getBoolean(overrideKey, false)) {

@@ -459,6 +459,7 @@ final class EngineSetup {
             env.put("TF_VK_CHAT_MAX_TOKENS", String.valueOf(profile == null ? replyLimit(c, maxTokens) : Math.min(maxTokens, profile.replyLimit())));
             env.put("TF_VK_EXP_Q2", fastMode ? "1" : "0");
             env.put("TF_VK_HMX_PREFILL", npu ? "1" : "0");
+            env.put("TF_VK_DEV_ZERO_PLE_NAN", BuildConfig.DEBUG && prefs(c).getBoolean("dev_zero_ple_nan", false) ? "1" : null);
             // 512-token chunks (the engine's cap). S26 Ultra bench, engine 9e9809a24, 551-token prompt, three
             // alternating pairs on 13 Dec 2026: 61.74, 63.22, 63.52 tok/s against 54.74, 59.15, 57.95 with 256-token
             // chunks, the same tokens, the same peak memory (5.24 to 5.33 GB); writing after it 13.71 against 11.27

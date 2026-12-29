@@ -346,8 +346,17 @@ public final class ChatAccessibilityTest {
 
         long deadline = android.os.SystemClock.elapsedRealtime() + timeoutSeconds * 1000;
         String finishedText = "";
+        boolean overrodeGpuCheck = false;
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
             if (device.hasObject(By.textContains("GPU not supported yet")) || device.hasObject(By.text("Try anyway"))) {
+                UiObject2 tryAnyway = device.findObject(By.text(java.util.regex.Pattern.compile("(?i)try anyway")));
+                if ("true".equalsIgnoreCase(args.getString("tryAnyway", "false")) && !overrodeGpuCheck && tryAnyway != null) {
+                    tryAnyway.click();
+                    overrodeGpuCheck = true;
+                    instrumentation.getTargetContext().startActivity(request);
+                    Thread.sleep(1_000);
+                    continue;
+                }
                 fail("Device exposed a GPU compatibility stop; no override was selected.\n" + snapshot().describe());
             }
             if (device.hasObject(By.pkg(APP).clazz("android.widget.Button").text("Deny once"))
@@ -369,8 +378,7 @@ public final class ChatAccessibilityTest {
                 if (!candidateText.contains("Loading model") && !candidateText.contains("Thinking…")
                         && !candidateText.contains("Retrying without thinking")) {
                     finishedText = candidateText;
-                    if (candidateText.toLowerCase(Locale.ROOT).contains(expected.toLowerCase(Locale.ROOT))) break;
-                    if (candidateText.startsWith("IllegalStateException:") || candidateText.contains("Backtrace:")) break;
+                    break;
                 }
             }
             Thread.sleep(1_000);
