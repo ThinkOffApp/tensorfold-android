@@ -16,6 +16,6 @@
     "tf_vk_chat_background"
   ],
   "npu_library": "libhmx_prefill_skel.so (vulkan_m1/hmx/build_skel.sh: MIT kernels adapted from llama.cpp ggml-hexagon, no Qualcomm SDK source compiled in; built with Hexagon SDK 6.7 tools, v81)",
-  "library_sha256": "ae6df8f96ba4d30c1b8f3d2028af040b6762699f0459c3798a68ede9821d6bc8",
+  "library_sha256": "dda86e0c3bc3fbefb7b71c969f5dfb508606a050f8e5331ef38cdac1f810b843",
   "note": "One library, five models: Qwen4 (engine and shaders of 0.5), MiniCPM5-2B and LFM3-1.7B in 8 bits (vk_dense.zig), MiniCPM5-15B-A2.5B with NVFP4 experts (vk_minicpm5.zig) and Inkling 2 Mini in EXL3 (vk_inkling2.zig)."
 }

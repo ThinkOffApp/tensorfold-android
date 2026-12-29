@@ -15,20 +15,12 @@ if [ "$HEAD" != "$PIN" ] && [ "${TF_ALLOW_UNPINNED:-0}" != 1 ]; then
   echo "engine checkout is at $HEAD, engine-pin.json says $PIN (set TF_ALLOW_UNPINNED=1 to build anyway)" >&2
   exit 1
 fi
-ENGINE_PATCH="$ROOT/patches/engine/model-file-map.patch"
-if [ ! -f "$ENGINE_PATCH" ]; then
-  echo "build-native: missing required engine patch $ENGINE_PATCH" >&2
+if ! grep -q 'pub fn resolveModelFile' "$TENSORFOLD_ENGINE_DIR/zig/src/core/checkpoint.zig" ||
+   ! grep -q 'checkpoint.Checkpoint.openModelMapped' "$TENSORFOLD_ENGINE_DIR/zig/src/families/qwen4/reader.zig"; then
+  echo "build-native: engine is missing the model-files.tsv resolver required by this app" >&2
   exit 1
 fi
-if git -C "$TENSORFOLD_ENGINE_DIR" apply --reverse --check "$ENGINE_PATCH" >/dev/null 2>&1; then
-  echo "build-native: model-files.tsv resolver already present"
-elif git -C "$TENSORFOLD_ENGINE_DIR" apply --check "$ENGINE_PATCH" >/dev/null 2>&1; then
-  git -C "$TENSORFOLD_ENGINE_DIR" apply "$ENGINE_PATCH"
-  echo "build-native: applied model-files.tsv resolver"
-else
-  echo "build-native: engine source does not match the model-files.tsv patch; update patches/engine/model-file-map.patch for this engine pin" >&2
-  exit 1
-fi
+echo "build-native: model-files.tsv resolver present in engine"
 VK_OUT_DIR=${VK_OUT_DIR:-$ROOT/.native}
 export VK_OUT_DIR
 HOST=${NDK_HOST_TAG:-darwin-x86_64}
