@@ -8,6 +8,8 @@ import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -43,10 +45,98 @@ final class PromptEditor {
 
     static void chooseDefault(Activity a, Runnable changed) {
         new AlertDialog.Builder(a).setTitle("Default prompt editor")
-                .setItems(new String[]{"Android editor app…", "Termux CLI editor…"}, (d, which) -> {
+                .setItems(new String[]{"Choose installed Android editor…", "Get a free Android editor…",
+                        "Install Vim in NewTermux", "Install Neovim in NewTermux",
+                        "Install Nano in NewTermux", "Configure another CLI editor…"}, (d, which) -> {
                     if (which == 0) chooseAndroid(a, changed);
+                    else if (which == 1) chooseFreeAndroidEditor(a);
+                    else if (which == 2) installCliPackage(a, "vim", "vim", changed);
+                    else if (which == 3) installCliPackage(a, "neovim", "nvim", changed);
+                    else if (which == 4) installCliPackage(a, "nano", "nano", changed);
                     else chooseCli(a, changed);
                 }).setNegativeButton("Cancel", null).show();
+    }
+
+    private static void chooseFreeAndroidEditor(Activity a) {
+        new AlertDialog.Builder(a).setTitle("Free Android text editors")
+                .setItems(new String[]{"Markor · Markdown and text", "Simple Text Editor · plain text",
+                        "Xed-Editor · code and text"}, (d, which) -> {
+                    if (which == 0) openFossEditorPage(a, "net.gsantner.markor", "Markor");
+                    else if (which == 1) openFossEditorPage(a, "com.maxistar.textpad", "Simple Text Editor");
+                    else openFossEditorPage(a, "com.rk.xededitor", "Xed-Editor");
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private static void openFossEditorPage(Activity a, String packageName, String label) {
+        try {
+            a.startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://f-droid.org/packages/" + packageName + "/")));
+            Toast.makeText(a, "Install " + label + " from F-Droid, then return and choose it as the default editor.",
+                    Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(a, "Could not open the F-Droid listing: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static void installCliPackage(Activity a, String packageName, String command, Runnable changed) {
+        new AlertDialog.Builder(a).setTitle("Install " + packageName + " in NewTermux?")
+                .setMessage("This runs `pkg install -y " + packageName + "` in NewTermux. "
+                        + "It may download packages. After success, " + command + " becomes the default prompt editor.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Install", (d, w) -> {
+                    NewTermuxBridge.attach(a);
+                    String blocked = NewTermuxBridge.blockedReason(a);
+                    if (blocked != null) {
+                        new AlertDialog.Builder(a).setTitle("Set up NewTermux")
+                                .setMessage(blocked)
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Set up NewTermux", (setup, ignored) -> NewTermuxSetup.show(a)).show();
+                        return;
+                    }
+                    runCliInstall(a, packageName, command, changed);
+                }).show();
+    }
+
+    private static void runCliInstall(Activity a, String packageName, String command, Runnable changed) {
+        LinearLayout progressView = new LinearLayout(a);
+        progressView.setOrientation(LinearLayout.HORIZONTAL);
+        int pad = Math.round(20 * a.getResources().getDisplayMetrics().density);
+        progressView.setPadding(pad, pad, pad, pad);
+        ProgressBar spinner = new ProgressBar(a);
+        progressView.addView(spinner);
+        TextView message = new TextView(a);
+        message.setText("Installing " + packageName + " in NewTermux…");
+        message.setPadding(pad, 0, 0, 0);
+        progressView.addView(message);
+        AlertDialog progress = new AlertDialog.Builder(a).setTitle("Installing editor")
+                .setView(progressView).setCancelable(false).create();
+        progress.show();
+        new Thread(() -> {
+            String failure = null;
+            try {
+                JSONObject request = new JSONObject().put("command", "pkg")
+                        .put("args", new JSONArray().put("install").put("-y").put(packageName))
+                        .put("background", true).put("capture", true).put("timeout_ms", 180000);
+                JSONObject response = new JSONObject(NewTermuxBridge.executeJson(request.toString()));
+                if (response.optInt("exitCode", -1) != 0) {
+                    String detail = response.optString("stderr", "");
+                    if (detail.isEmpty()) detail = response.optString("errmsg", "");
+                    if (detail.isEmpty()) detail = response.optBoolean("timedOut", false)
+                            ? "NewTermux did not finish installing the package in three minutes."
+                            : "NewTermux did not report a successful package install.";
+                    throw new IllegalStateException(detail);
+                }
+            } catch (Exception e) { failure = e.getMessage(); }
+            final String error = failure;
+            a.runOnUiThread(() -> {
+                progress.dismiss();
+                if (error == null) {
+                    a.getPreferences(0).edit().putString(PREF_MODE, "termux").putString(PREF_CLI, command).apply();
+                    changed.run();
+                    Toast.makeText(a, packageName + " installed. Default editor set to " + command + ".",
+                            Toast.LENGTH_LONG).show();
+                } else Toast.makeText(a, "Could not install " + packageName + ": " + error, Toast.LENGTH_LONG).show();
+            });
+        }, "prompt-editor-package-install").start();
     }
 
     private static void chooseAndroid(Activity a, Runnable changed) {
