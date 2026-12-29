@@ -773,8 +773,8 @@ final class ConnectTools {
     private static final Pattern STRAY = Pattern.compile("</tool_call>\\s*(?=<tool_call>|<function=)");
     /** "<tool_call> =find <parameter=...": "function" left out. */
     private static final Pattern EQUALS = Pattern.compile("=\\s*(" + NAME + ")(?![a-zA-Z0-9_-])\\s*>?");
-    /** "<tool_call> find: report.pdf </tool_call>" or "<tool_call>\n[inventory]\n</tool_call>" */
-    private static final Pattern PLAIN = Pattern.compile("(?:\\[(" + NAME + ")\\]\\s*|(" + NAME + ")\\s*(?::([^<]*))?)</tool(?:_call)?>");
+    /** "<tool_call> find: report.pdf </tool_call>", "<tool_call>\n[inventory]\n</tool_call>", or "<tool_call>\ninventory>\n\n</tool_call>" */
+    private static final Pattern PLAIN = Pattern.compile("(?:\\[(" + NAME + ")\\]\\s*|(" + NAME + ")>?\\s*(?::([^<]*))?)</tool(?:_call)?>");
     /** "<tool_call>\npost_chat\n{\"text\": \"...\"}" (closing </tool_call> may be stripped as a special token). */
     private static final Pattern NAMED_JSON = Pattern.compile("(" + NAME + ")\\s*(?=\\{)");
     private static final Pattern TAG = Pattern.compile("<(" + NAME + ")>");

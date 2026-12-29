@@ -815,6 +815,14 @@ public final class ConnectToolsTest {
                 "reject contradictory names inside toolCalls");
         check(bdTools.parse("{\"tool_calls\": [{\"name\": \"inventory\", \"arguments\": {}}], \"toolCalls\": [{\"name\": \"return_home\", \"arguments\": {}}]}", false) == null,
                 "reject both tool_calls and toolCalls keys");
+        JSONObject trailingAngle = bdTools.parse("<tool_call>\ninventory>\n\n</tool_call>", false);
+        check(trailingAngle != null
+                && "inventory".equals(trailingAngle.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(trailingAngle.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "<tool_call>\\ninventory>\\n\\n</tool_call>");
+        check(bdTools.parse("inventory>", false) == null, "reject bare inventory> without <tool_call>");
+        check(bdTools.parse("Let me open the example:\n<tool_call>\ninventory>\n</tool_call>", false) == null,
+                "reject inventory> after LEAD example phrase");
 
         System.out.println("ConnectToolsTest ok");
     }
