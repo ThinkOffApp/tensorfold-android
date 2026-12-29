@@ -2,6 +2,8 @@
 
 **Release candidate notes · unpublished** — Android, GitHub lab build. These notes cover the fork since Beta 35 and its integration with LocalFrontier 0.8.0. The [published Beta 35 APK](https://github.com/brianreborn/tensorfold-android/releases/tag/s26-beta35) predates these changes.
 
+**Interim test build** — compiled from `9ea13b5` and installed/launched on the Galaxy S26+. This verifies packaging and startup only. The combined changes have not had a full regression suite or feature acceptance pass. APK SHA-256: `a48069b6e12cff61177fd47a4c32b9d741e6c482eff6612d615144b104802d51`.
+
 ## Try the new Qwen4 checkpoints
 
 Choose **Qwen4 SC117 Abliterated v3.5** or **Qwen4 UD v3.5** in the model picker. Each has its own pinned NVFP4 files. Both await phone validation. [Storage requirements and switching instructions](README.md#switch-qwen4-checkpoints)

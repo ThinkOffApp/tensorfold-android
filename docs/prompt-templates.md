@@ -10,6 +10,8 @@ The discovery table prints the complete JSON Schema for each discovery tool, inc
 
 ## Edit a template
 
+![The composed system prompt template editor on Android](img/prompt-editor/01-template-editor.png)
+
 Choose **Edit for new chat**. The editor shows the composed prompt for the current model and Chat/Coder mode. Its generated section uses plain text markers:
 
 ```text
