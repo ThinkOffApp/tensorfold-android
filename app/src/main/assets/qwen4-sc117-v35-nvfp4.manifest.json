@@ -148,5 +148,10 @@
   "attribution": [
     "Qwen4-35B-A3B by Qwen. BrianReborn NVFP4 conversion from the Unsloth Dynamic v3.5 BF16 base.",
     "Includes the SC117 P3 rank-2 adapter merged before conversion."
-  ]
+  ],
+  "license": {
+    "id": "apache-2.0",
+    "name": "Apache License 2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
 }
