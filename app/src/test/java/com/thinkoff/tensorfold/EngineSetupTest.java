@@ -6,6 +6,23 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 
 public final class EngineSetupTest {
+    @Test public void coderAutoBudgetsFitLongToolTurns() {
+        ChatOptions coder = new ChatOptions();
+        coder.coder = true;
+        assertEquals(65536, ChatOptions.defaultContext(true));
+        assertEquals(4096, ChatOptions.defaultContext(false));
+        assertEquals(16384, ChatOptions.contexts(true)[0]);
+        for (int context : ChatOptions.contexts(true)) {
+            coder.context = context;
+            assertEquals(context / 4, coder.replyLimit());
+            assertEquals(context * 3 / 4 - 256, coder.promptBudget(coder.replyLimit()));
+        }
+        coder.context = 65536;
+        coder.input = 60 * 1024;
+        assertEquals(48896, coder.promptBudget(coder.replyLimit()));
+        assertEquals(61184, coder.promptBudget(4096));
+    }
+
     @Test public void denseContextChoicesAndReplyCapsStayInSync() {
         assertEquals(0, EngineSetup.denseContextIndex(4096));
         assertEquals(0, EngineSetup.denseContextIndex(16384));

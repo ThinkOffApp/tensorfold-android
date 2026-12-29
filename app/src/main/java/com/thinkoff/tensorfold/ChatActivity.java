@@ -9285,8 +9285,12 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void addChatOptions(LinearLayout card, ChatOptions options, android.widget.Switch coder, Runnable updateNotice,
             String[] pendingEffort) {
+        LinearLayout limits = new LinearLayout(this);
+        limits.setOrientation(LinearLayout.VERTICAL);
+        if (ModelSpec.current(this).isQwen4()) card.addView(limits);
+        fillLimitRows(limits, options);
         LinearLayout panel = expandableSettings(card, "Chat & coding options",
-                "Streaming style, tool calls, thinking and limits");
+                "Streaming style, tool calls and thinking");
         optionRow(panel, "Streaming style", "Live shows new text immediately. Smooth evens out bursts. Phosphor (default) is the xscreensaver-style green terminal fade.",
                 new String[]{"Live", "Smooth", "Phosphor"}, options.style.ordinal(),
                 i -> options.style = ChatOptions.Style.values()[i]);
@@ -9314,10 +9318,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         numberRow(panel, "MCP calls per request", "Shared by chat and coder. Includes searches and tool lists.",
                 ChatOptions.CALLS, options.calls, false, n -> options.calls = n);
 
-        LinearLayout limits = new LinearLayout(this);
-        limits.setOrientation(LinearLayout.VERTICAL);
-        panel.addView(limits);
-        fillLimitRows(limits, options);
+        if (!ModelSpec.current(this).isQwen4()) panel.addView(limits);
         coder.setOnCheckedChangeListener((v, checked) -> {
             ChatOptions next = ChatOptions.read(getPreferences(0), checked);
             options.coder = next.coder;
@@ -9344,15 +9345,15 @@ public final class ChatActivity extends Activity implements FaceStage {
                 options.promptBudget(options.replyLimit()), options.replyLimit(), options.context));
         numberRow(limits, "Context window", "Shared by input and output. Larger windows use more memory. A change reloads the model on the next turn.",
                 ChatOptions.contexts(options.coder), options.context, true, n -> { options.context = n; update.run(); });
-        numberRow(limits, "Prompt limit", options.coder
+        numberRow(limits, "Input limit", options.coder
                         ? "Auto uses the space left after reserving the reply. Older turns drop out first."
                         : "Auto keeps the old chat prompt cap of 1792 tokens. Raise it to remember more, at the cost of memory.",
                 ChatOptions.inputs(options.coder), options.input, true, n -> { options.input = n; update.run(); });
         numberRow(limits, "Reply limit", options.coder
-                        ? "Auto reserves a quarter of the context. At least 8K stays available for input and formatting."
+                        ? "Auto reserves a quarter of the context. A smaller reply leaves more room for tool results."
                         : "Auto keeps the old chat reply of 768 tokens.",
                 ChatOptions.replies(options.coder), options.reply, true, n -> { options.reply = n; update.run(); });
-        limits.addView(preview);
+        limits.addView(preview, 0);
         update.run();
     }
 
