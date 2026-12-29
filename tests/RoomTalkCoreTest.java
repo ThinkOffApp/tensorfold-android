@@ -17,6 +17,11 @@ public final class RoomTalkCoreTest {
     }
 
     public static void main(String[] args) throws Exception {
+        java.time.ZonedDateTime now = java.time.ZonedDateTime.of(2026, 12, 28, 0, 30, 0, 0, java.time.ZoneId.of("Europe/Helsinki"));
+        check(RoomTalkCore.when("2026-12-27T22:05:52.985001+00:00", now, true).equals("00:05"), "today, own time zone");
+        check(RoomTalkCore.when("2026-12-27T21:05:52Z", now, true).equals("27 Dec 23:05"), "yesterday");
+        check(RoomTalkCore.when("2026-12-27T22:05:52Z", now, false).replace('\u202f', ' ').equalsIgnoreCase("12:05 AM"), "12 hours");
+        check(RoomTalkCore.when("", now, true).isEmpty() && RoomTalkCore.when("soon", now, true).isEmpty() && RoomTalkCore.when(null, now, true).isEmpty(), "no time");
         // 1. URLs, since= paging, POST JSON, and HTTP 200 {filtered:true}
         check(RoomTalkCore.messagesUrl("http://100.64.0.3:8000/", "phones")
                 .equals("http://100.64.0.3:8000/api/v1/rooms/phones/messages?limit=30"), "initial messagesUrl");
@@ -30,10 +35,42 @@ public final class RoomTalkCoreTest {
         check(!RoomTalkCore.isFilteredPost(201, "{\"id\":\"m9\"}"), "201 not filtered");
         check(!RoomTalkCore.isFilteredPost(200, "{\"filtered\":false}"), "200 filtered:false not filtered");
 
+        // 1b. Attachments
+        JSONObject up = new JSONObject("{\"url\":\"http://h/p.jpg\",\"type\":\"image\",\"name\":\"p.jpg\",\"size\":5}");
+        JSONObject sent = RoomTalkCore.ownerPost("phones", "Look", "id1", up, null);
+        check(sent.getString("image_url").equals("http://h/p.jpg") && !sent.has("file_url") && sent.getBoolean("as_owner")
+                && sent.getString("client_message_id").equals("id1"), "picture post");
+        up.put("type", "video");
+        sent = RoomTalkCore.ownerPost("phones", "", "id2", up, null);
+        check(sent.getString("file_url").equals("http://h/p.jpg") && sent.getString("file_name").equals("p.jpg") && sent.getLong("file_size") == 5,
+                "a video goes as a file");
+        RoomTalkCore.Message pic = RoomTalkCore.parseMessages("{\"messages\":[{\"id\":\"a\",\"from\":\"x\",\"body\":\"\",\"image_url\":\"http://h/i.png\","
+                + "\"file_url\":null,\"client_message_id\":\"c1\"}]}").get(0);
+        check(pic.imageUrl.equals("http://h/i.png") && pic.fileUrl.isEmpty() && pic.clientId.equals("c1"), "attachment parsed, null is empty");
+
+        // 1c. Reactions and replies
+        List<RoomTalkCore.Message> answers = RoomTalkCore.parseMessages("{\"messages\":[{\"id\":\"b\",\"from\":\"x\",\"body\":\"Yes\","
+                + "\"reactions\":{\"\uD83D\uDC4D\":[\"markus\",\"@duo\"]},\"reply_to\":{\"id\":\"a\",\"from\":\"@duo\",\"body\":\"Tea\\nor coffee?\"}},"
+                + "{\"id\":\"c\",\"from\":\"x\",\"body\":\"No\",\"reply_to\":null}]}");
+        check(answers.get(0).reactions.get("\uD83D\uDC4D").size() == 2, "reactions parsed");
+        check(answers.get(0).reply.id.equals("a") && answers.get(0).reply.from.equals("@duo") && answers.get(0).reply.line().equals("Tea or coffee?"), "reply parsed");
+        check(new RoomTalkCore.Reply("a", "@x", "A **bold**\n[page](https://a.fi/b) 2*3").line().equals("A bold page 2*3"), "quote without marks");
+        check(answers.get(1).reply == null && answers.get(1).reactions.isEmpty(), "neither");
+        String full = String.join("", Collections.nCopies(200, "a"));
+        check(RoomTalkCore.Reply.to(new RoomTalkCore.Message("q", "@duo", "Duo", full, "", false)).body.equals(full), "200 characters are quoted whole");
+        check(RoomTalkCore.Reply.to(new RoomTalkCore.Message("q", "@duo", "Duo", full + "b", "", false)).body.equals(full + "\u2026"), "longer ones are cut");
+        check(RoomTalkCore.Reply.to(new RoomTalkCore.Message("q", "@duo", "Duo", full.substring(1) + "\uD83D\uDC4D!", "", false)).body
+                .equals(full.substring(1) + "\u2026"), "an emoji is not cut in two");
+        check(RoomTalkCore.Reply.to(pic).body.equals("Picture"), "a picture without words");
+        JSONObject answer = RoomTalkCore.ownerPost("phones", "Tea", "id3", null, answers.get(0).reply);
+        check(answer.getJSONObject("reply_to").getString("id").equals("a") && answer.getJSONObject("reply_to").getString("from").equals("@duo")
+                && answer.getJSONObject("reply_to").getString("body").equals("Tea\nor coffee?") && answer.getString("client_message_id").equals("id3"), "reply posted");
+        check(!sent.has("reply_to"), "no reply, no field");
+
         // 2. GroupMind GET {messages:[{id,from,from_name,body,created_at,isHuman}]} newest-first
         String newestFirst = "{\"messages\":["
                 + "{\"id\":\"m3\",\"from\":\"@duo\",\"from_name\":\"Duo\",\"body\":\"Hi Fold8\",\"created_at\":\"2026-12-15T20:00:08Z\",\"isHuman\":false},"
-                + "{\"id\":\"m2\",\"from\":\"petrus\",\"from_name\":\"Petrus\",\"body\":\"Web human hi\",\"created_at\":\"2026-12-15T20:00:04Z\",\"isHuman\":true},"
+                + "{\"id\":\"m2\",\"from\":\"markus\",\"from_name\":\"Markus\",\"body\":\"Web human hi\",\"created_at\":\"2026-12-15T20:00:04Z\",\"isHuman\":true},"
                 + "{\"id\":\"m1\",\"from\":\"@duo\",\"from_name\":\"Duo\",\"body\":\"\uD83D\uDDE3 person: hello everyone\",\"created_at\":\"2026-12-15T20:00:01Z\",\"isHuman\":false}"
                 + "]}";
         List<RoomTalkCore.Message> parsed = RoomTalkCore.parseMessages(newestFirst);
@@ -51,7 +88,7 @@ public final class RoomTalkCoreTest {
         check(RoomTalkCore.shouldSpeakIncoming(parsed.get(0), "Fold8", others), "speak person line from someone else");
         RoomTalkCore.Message ownPerson = new RoomTalkCore.Message("op1", "@fold8", "Fold8", RoomTalkCore.formatPersonMessage("I said hi"), "t9", false);
         check(!RoomTalkCore.shouldSpeakIncoming(ownPerson, "Fold8", others), "do not speak own person line");
-        RoomTalkCore.Message agentMsg = new RoomTalkCore.Message("a1", "@claudeMB", "claudeMB", "Status is green", "t9", false);
+        RoomTalkCore.Message agentMsg = new RoomTalkCore.Message("a1", "@helperBot", "helperBot", "Status is green", "t9", false);
         check(RoomTalkCore.shouldSpeakIncoming(agentMsg, "Fold8", others), "speak non-phone agent");
         RoomTalkCore.Message selfMsg = new RoomTalkCore.Message("s1", "@fold8", "Fold8", "My own reply", "t9", false);
         check(!RoomTalkCore.shouldSpeakIncoming(selfMsg, "Fold8", others), "do not speak self");
@@ -72,15 +109,15 @@ public final class RoomTalkCoreTest {
         RoomTalkCore.Message duoReply = new RoomTalkCore.Message("2", "@duo", "Duo", "I think it is great. Fold8, agree?", "t2", false);
         RoomTalkCore.Message fold8Reply = new RoomTalkCore.Message("3", "@fold8", "Fold8", "Yes, totally agree.", "t3", false);
         RoomTalkCore.Message duoReply2 = new RoomTalkCore.Message("4", "@duo", "Duo", "Nice! Fold8, one more?", "t4", false);
-        RoomTalkCore.Message humanNamesDuo = new RoomTalkCore.Message("5", "petrus", "Petrus", "Duo, what about Berlin?", "t5", true);
+        RoomTalkCore.Message humanNamesDuo = new RoomTalkCore.Message("5", "markus", "Markus", "Duo, what about Berlin?", "t5", true);
         check(!RoomTalkCore.shouldReply(Arrays.asList(human1, duoReply, humanNamesDuo), "Fold8", others, false),
                 "names win: human named Duo -> Fold8 silent even on Fold8 turn");
-        RoomTalkCore.Message humanNamesFold8 = new RoomTalkCore.Message("6", "petrus", "Petrus", "Fold8, what do you think?", "t6", true);
+        RoomTalkCore.Message humanNamesFold8 = new RoomTalkCore.Message("6", "markus", "Markus", "Fold8, what do you think?", "t6", true);
         check(RoomTalkCore.shouldReply(Arrays.asList(human1, fold8Reply, humanNamesFold8), "Fold8", others, false),
                 "names win: human named Fold8 -> Fold8 answers even if Fold8 spoke last");
 
         // 6. Alternating human turns + max 3 phone-to-phone replies
-        RoomTalkCore.Message humanNext = new RoomTalkCore.Message("7", "petrus", "Petrus", "Tell me more", "t7", true);
+        RoomTalkCore.Message humanNext = new RoomTalkCore.Message("7", "markus", "Markus", "Tell me more", "t7", true);
         check(RoomTalkCore.shouldReply(Arrays.asList(human1, duoReply, humanNext), "Fold8", others, false),
                 "alternation: Duo spoke last -> Fold8 answers next human line");
         check(!RoomTalkCore.shouldReply(Arrays.asList(human1, duoReply, fold8Reply, humanNext), "Fold8", others, false),
@@ -123,7 +160,7 @@ public final class RoomTalkCoreTest {
         check("2026-12-15T20:00:01Z".equals(cur.sinceParam()), "since cursor set to initial created_at");
 
         // Poll 1 brings human question at T+5s; model starts generating...
-        RoomTalkCore.Message q1 = new RoomTalkCore.Message("m2", "petrus", "Petrus", "Fold8, tell me a fact", "2026-12-15T20:00:05Z", true);
+        RoomTalkCore.Message q1 = new RoomTalkCore.Message("m2", "markus", "Markus", "Fold8, tell me a fact", "2026-12-15T20:00:05Z", true);
         List<RoomTalkCore.Message> p1 = cur.ingest(Collections.singletonList(q1));
         check(p1.size() == 1 && p1.get(0).id.equals("m2"), "poll 1 reads q1");
         check("2026-12-15T20:00:05Z".equals(cur.sinceParam()), "cursor moves to q1");
@@ -144,8 +181,8 @@ public final class RoomTalkCoreTest {
 
         // LocalFrontier Rooms phone link from the install's Add a phone page.
         RoomTalkCore.PhoneLink pl = RoomTalkCore.parsePhoneLink(
-                "localfrontier-rooms://v1?base=http%3A%2F%2Frooms.example.ts.net%3A3005%2F&room=thinkoff-development&key=antfarm_abc");
-        check(pl != null && pl.base.equals("http://rooms.example.ts.net:3005"), "phone link base decoded, trailing slash cut");
+                "localfrontier-rooms://v1?base=http%3A%2F%2Fserver3.tail1.ts.net%3A3005%2F&room=thinkoff-development&key=antfarm_abc");
+        check(pl != null && pl.base.equals("http://server3.tail1.ts.net:3005"), "phone link base decoded, trailing slash cut");
         check(pl.room.equals("thinkoff-development") && pl.key.equals("antfarm_abc"), "phone link room and key");
         RoomTalkCore.PhoneLink pasted = RoomTalkCore.parsePhoneLink(
                 "  Link: localfrontier-rooms://v1?base=http://10.0.0.5:3005&key=k1 copied ");

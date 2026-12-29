@@ -26,6 +26,7 @@ public class SlackCoreTest {
         check(auth.contains("chat%3Awrite") && !auth.contains("chat%3Awrite.public"));
         check("#team".equals(SlackCore.channel("#Team")) && "#launch-2027".equals(SlackCore.channel(" launch-2027 ")));
         check("C0123ABCD".equals(SlackCore.channel("C0123ABCD")));
+        for (String team : new String[] {"my team", "our team", "The team", "#team."}) check("#team".equals(SlackCore.channel(team)));
         check(SlackCore.channel("")==null && SlackCore.channel(null)==null && SlackCore.channel("#team; drop")==null
                 && SlackCore.channel("the whole team")==null);
         check(SlackCore.sendText("  \n ")==null && "hi".equals(SlackCore.sendText(" hi ")));
@@ -72,6 +73,9 @@ public class SlackCoreTest {
         check(!SlackCore.isStale("localfrontier://slack?code=a&state=new","new"));
         check("a".equals(SlackCore.code("localfrontier://slack/?code=a&state=ok","ok")));
         check(SlackCore.shape("localfrontier://slack/?code=SECRET&state=ALSO#x").equals("localfrontier://slack path=\"/\" params=[code,state] fragment=yes"));
+        check(SlackCore.sendProblem(false,"Slack could not be reached. Try again.").equals("Not sent to Slack: Slack could not be reached. Try again."));
+        String unclear = SlackCore.sendProblem(true,"Slack could not be reached. Try again.");
+        check(unclear.contains("may have been sent") && !unclear.contains("Not sent") && !unclear.contains("ry again"));
         System.out.println("SlackCoreTest: "+n+" checks passed");
     }
 }

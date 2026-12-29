@@ -1,16 +1,23 @@
 package com.thinkoff.tensorfold;
 
-import java.util.concurrent.locks.ReentrantLock;
-
 /**
- * The native engine. One generation at a time in the whole process: the chat waits for the lock, a connected app
- * (ConnectServer) only tries it and answers "busy" when the chat or another app holds it.
+ * The native engine. One generation at a time in the whole process: the app's own chat goes ahead, the callers of
+ * Connect (ConnectServer) wait in line behind it (see EngineRuns).
  */
 final class EngineBridge {
     static final int KV_FORMAT_VERSION = 2;
-    // Identity is per generation. All reads and writes of liveKv are under LOCK.
+    // Identity is per generation. All reads and writes of liveKv are under the EngineRuns lease.
     private static ChatCheckpoint liveKv;
     interface Stream { void token(byte[] text); }
+
+    interface NativeHooks {
+        boolean ready();
+        void generate(String model, byte[] messages, Stream stream);
+        void stop();
+    }
+
+    /** A pretend engine for the tests on the computer; null in the app. */
+    static volatile NativeHooks hooks;
 
     private static final boolean loaded;
     private static final String loadError;
@@ -68,12 +75,29 @@ final class EngineBridge {
         loadFailure = failure;
         loaded = ok;
     }
-    private static final ReentrantLock LOCK = new ReentrantLock();
+    /** Package-visible for the chat screen's chatTurn and the tests. */
+    static final EngineRuns RUNS = new EngineRuns(new EngineRuns.Native() {
+        @Override public void generate(String model, byte[] messages, Stream stream) {
+            NativeHooks h = hooks;
+            if (h != null) h.generate(model, messages, stream);
+            else {
+                liveKv = null;
+                dispatchNative(model, messages, stream);
+            }
+        }
+        @Override public void stop() {
+            NativeHooks h = hooks;
+            if (h != null) h.stop();
+            else if (loaded) stopNative();
+        }
+        @Override public void linkLost(String name) {
+            android.util.Log.w("TensorFold", "engine link lost (" + name + "), running once more");
+        }
+    });
 
     // Cancellation belongs to a request, even while Callo or the Java lock is waiting.
     private static final Object dispatch = new Object();
     private static final ThreadLocal<CalloTurn.Signal> scope = new ThreadLocal<>();
-    private static CalloTurn.Signal owner;
     private static String activeModel;
     static long offer(String model,byte[] wire){
         synchronized(dispatch){
@@ -84,89 +108,93 @@ final class EngineBridge {
     static void bind(CalloTurn.Signal signal){
         if(signal==null)scope.remove();else scope.set(signal);
     }
-    static void cancel(CalloTurn.Signal signal){
-        if(signal==null)return;
-        synchronized(dispatch){
-            signal.cancelled=true;
-            if(owner==signal)stop();
-        }
+    static void cancel(CalloTurn.Signal signal) {
+        if (signal == null) return;
+        signal.cancelled = true;
+        RUNS.cancel(signal.active);
     }
     private static void check(){
         if(current()!=null && current().is_set())throw new java.util.concurrent.CancellationException();
     }
-    private static void enter(){
-        if(current()==null){ LOCK.lock();return; }
-        try{
-            while(true){
-                check();
-                if(LOCK.tryLock(50,java.util.concurrent.TimeUnit.MILLISECONDS))return;
-            }
-        }catch(InterruptedException ex){
-            Thread.currentThread().interrupt();
-            throw new java.util.concurrent.CancellationException();
-        }
-    }
-
-    static boolean ready() { return loaded; }
     static String loadError() { return loadError; }
     static void reportLoadFailure() {
         if (loadFailure != null) android.util.Log.e("TensorFold", "Native engine library load failed", loadFailure);
     }
+    static boolean ready() {
+        NativeHooks h = hooks;
+        return h != null ? h.ready() : loaded;
+    }
+
+    /** A run has the engine now: the next one waits. */
+    static boolean busy() { return RUNS.busy(); }
+
+    /** See EngineRuns.deletedWhileOpen. */
+    static boolean deletedWhileOpen(String model, long bytes) { return RUNS.deletedWhileOpen(model, bytes); }
+
+    /** Bytes of deleted model files that Android gives back when the app is closed fully, or another model has run. */
+    static long heldBytes() { return RUNS.heldBytes(); }
 
     static void generate(String model, String prompt, Stream stream) {
         generate(model, prompt, null, stream);
+    }
+
+    static void generate(String model, String prompt, Runnable setup, Stream stream) {
+        generate(new EngineRuns.Run(), model, prompt, setup, stream);
     }
 
     /**
      * setup runs while holding the lock, just before the engine starts: the engine reads its switches (reply length,
      * fast mode) at the start of each run, and the chat and connected apps may want different ones.
      */
-    static void generate(String model, String prompt, Runnable setup, Stream stream) {
-        generate(model, prompt, setup, stream, null);
-    }
+    private static final ThreadLocal<ChatCheckpoint> pending = new ThreadLocal<>();
 
-    static void generate(String model, String prompt, Runnable setup, Stream stream, ChatCheckpoint checkpoint) {
-        if (!loaded) throw new IllegalStateException("Native engine unavailable");
-        // Stop pressed while this run waited for the lock: the engine clears its stop flag when a run begins, so that
-        // Stop would be lost and the run would go ahead (codexmb, 18 Dec 2026, a tester: "stop button does not work").
-        int asked = stops.get();
-        enter();
+    static void generateChat(EngineRuns.Run run, String model, String prompt, Runnable setup,
+                             Stream stream, ChatCheckpoint checkpoint) {
+        pending.set(checkpoint);
         try {
-            check();
-            if (stops.get() != asked) return;
-            if (setup != null) setup.run();
-            byte[] input = asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            liveKv = null;
-            if (checkpoint != null && checkpoint.restore != null)
-                queueKvNative(checkpoint.restore.getAbsolutePath());
-            run(model, input, stream);
-            if (stops.get() == asked) liveKv = checkpoint;
+            generate(run, model, prompt, setup, stream, () -> {
+                if (!run.cut()) liveKv = checkpoint;
+            });
         } finally {
-            LOCK.unlock();
+            pending.remove();
         }
     }
 
-    /** Like generate, but returns false at once when another generation is running. */
+    static void generate(EngineRuns.Run run, String model, String prompt, Runnable setup, Stream stream) {
+        generate(run, model, prompt, setup, stream, null);
+    }
+
+    /** cleanup runs after setup in any case, before anyone else can have the engine. */
+    static void generate(EngineRuns.Run run, String model, String prompt, Runnable setup, Stream stream, Runnable cleanup) {
+        if (!ready()) throw new IllegalStateException("Native engine unavailable");
+        CalloTurn.Signal signal = current();
+        if (signal != null) signal.active = run;
+        try {
+            check();
+            RUNS.generate(run, true, model, utf8(prompt), setup, stream, cleanup);
+        } finally {
+            if (signal != null) signal.active = null;
+        }
+    }
+
+    /** Group mode and Talk in room: false at once while the chat has the engine; waits a moment for a connected app's run. */
     static boolean tryGenerate(String model, String prompt, Runnable setup, Stream stream) {
-        return tryGenerate(model, prompt, setup, stream, null);
+        if (!ready()) throw new IllegalStateException("Native engine unavailable");
+        return RUNS.generate(new EngineRuns.Run(), false, model, utf8(prompt), setup, stream);
     }
 
-    static boolean tryGenerate(String model, String prompt, Runnable setup, Stream stream, Runnable cleanup) {
-        if (!loaded) throw new IllegalStateException("Native engine unavailable");
-        if (!LOCK.tryLock()) return false;
-        try {
-            check();
-            if (setup != null) setup.run();
-            run(model, asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8), stream);
-            return true;
-        } finally {
-            // Disarm this request's disconnect handler before another caller can own the engine.
-            try {
-                if (cleanup != null) cleanup.run();
-            } finally {
-                LOCK.unlock();
-            }
-        }
+    /** For Connect: waits in line, see EngineRuns.generateQueued. */
+    static boolean generateQueued(EngineRuns.Place place, boolean keep, EngineRuns.Run run, String prompt,
+                                  EngineRuns.PreRun before, Stream stream, Runnable cleanup, EngineRuns.WaitPoll poll) {
+        if (!ready()) throw new IllegalStateException("Native engine unavailable");
+        return RUNS.generateQueued(place, keep, run, utf8(prompt), before, stream, cleanup, poll);
+    }
+
+    /** Gives up a place in line that was kept. */
+    static void leave(EngineRuns.Place place) { RUNS.leave(place); }
+
+    private static byte[] utf8(String prompt) {
+        return asMessages(prompt).getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /**
@@ -193,25 +221,8 @@ final class EngineBridge {
         return out.toString();
     }
 
-    private static final java.util.concurrent.atomic.AtomicInteger stops = new java.util.concurrent.atomic.AtomicInteger();
-
-    /**
-     * Android can cut the engine's link to the phone's AI chip or GPU while the app is in the background
-     * (HmxGemmFailed with "Broken pipe", Fold8, 17 Dec 2026). The engine then drops everything and loads again on
-     * the next run, so a run that lost the link before writing anything is run once more instead of shown as an error.
-     */
-    private static void run(String model, byte[] messages, Stream stream) {
-        liveKv = null;
-        int before = stops.get();
-        LostLink lost = new LostLink();
-        try {
-            dispatchNative(model, messages, text -> { if (!lost.holds(text)) stream.token(text); });
-        } catch (IllegalStateException e) {
-            if (!lost.again() || stops.get() != before) throw e;
-            android.util.Log.w("TensorFold", "engine link lost (" + lost.name() + "), running once more");
-            dispatchNative(model, messages, stream);
-        }
-    }
+    /** The person's Stop: ends the app's own run that writes and every one that waits, never a Connect caller's. */
+    static void stop() { RUNS.stop(); }
 
     static final class PromptTooLong extends IllegalArgumentException {
         PromptTooLong(String count) {
@@ -224,10 +235,13 @@ final class EngineBridge {
         synchronized(dispatch){
             check();
             LabProfile.arm();
-            owner=active;
             activeModel=model;
         }
         try{
+            ChatCheckpoint checkpoint = pending.get();
+            pending.remove();
+            if (checkpoint != null && checkpoint.restore != null)
+                queueKvNative(checkpoint.restore.getAbsolutePath());
             while (true) {
                 try {
                     generateNative(model, messages, bytes -> {
@@ -247,22 +261,19 @@ final class EngineBridge {
                 }
             }
         }finally{
-            synchronized(dispatch){owner=null;activeModel=null;}
+            synchronized(dispatch){activeModel=null;}
         }
         check();
     }
 
-    static void stop() {
-        stops.incrementAndGet();
-        if (loaded) stopNative();
-    }
+    static void finishOutput() { RUNS.finishOutput(); }
+
     private static final java.util.concurrent.atomic.AtomicBoolean releasing =
             new java.util.concurrent.atomic.AtomicBoolean();
     static void releaseUnderPressure(android.app.ActivityManager manager) {
         if (!loaded || !releasing.compareAndSet(false, true)) return;
         new Thread(() -> {
-            LOCK.lock();
-            try {
+            try (EngineRuns.Maintenance access = RUNS.maintenance(true)) {
                 if (!PhoneLab.active.get()) {
                     long freed = -1;
                     try {
@@ -282,52 +293,69 @@ final class EngineBridge {
                     }
                     // Unsupported, already trimmed, or still under pressure.
                     EngineSetup.reduceAutomaticCache();
-                    liveKv = null; resetNative();
+                    resetOwned(access);
                 }
             } finally {
-                LOCK.unlock();
                 releasing.set(false);
             }
         }, "cache-release").start();
     }
     // The controlled drill never silently substitutes a full reset.
     static long trimExpertsForLab() {
-        if (!PhoneLab.active.get() || !LOCK.tryLock()) return -8;
-        try { return LabProfile.shrinkExperts(); }
-        finally { LOCK.unlock(); }
+        if (!PhoneLab.active.get()) return -8;
+        try (EngineRuns.Maintenance access = RUNS.maintenance(false)) {
+            return access == null ? -8 : LabProfile.shrinkExperts();
+        }
     }
 
     static long cleanModels(ModelStore.Cleanup approved, ModelStore.Refresh refresh) throws Exception {
-        if (!LOCK.tryLock()) throw new java.io.IOException("The model is in use. Try again when it finishes.");
-        try {
-            if (approved.kind != ModelStore.Kind.ORPHAN) reset();
+        try (EngineRuns.Maintenance access = RUNS.maintenance(false)) {
+            if (access == null) throw new java.io.IOException("The model is in use. Try again when it finishes.");
+            if (approved.kind != ModelStore.Kind.ORPHAN) resetOwned(access);
             return ModelStore.execute(approved, refresh);
-        } finally { LOCK.unlock(); }
+        }
+    }
+
+    private static void resetOwned(EngineRuns.Maintenance access) {
+        liveKv = null;
+        if (loaded) resetNative();
+        access.reset();
     }
 
     static void reset() {
-        if (!loaded) return;
-        LOCK.lock();
-        try { liveKv = null; resetNative(); }
-        finally { LOCK.unlock(); }
+        try (EngineRuns.Maintenance access = RUNS.maintenance(true)) {
+            resetOwned(access);
+        }
     }
 
-    /** Snapshot the live Vulkan KV checkpoint to a private file while holding the engine lock. */
     static boolean exportKv(java.io.File destination, ChatCheckpoint expected, String chat, String model, String revision) {
         if (!loaded || destination == null) return false;
-        LOCK.lock();
-        try {
+        try (EngineRuns.Maintenance access = RUNS.maintenance(true)) {
             check();
             if (expected == null || !expected.owns(liveKv, chat, model, revision)) return false;
             return exportKvNative(destination.getAbsolutePath()) == 1;
-        } finally {
-            LOCK.unlock();
         }
     }
+
+    static void cancel(EngineRuns.Run run) { RUNS.cancel(run); }
+
+    /** Whether this engine can give most of its cache back while it stays open. */
+    static boolean canGiveMemoryBack() { return loaded && canGiveMemoryBackNative(); }
+
+    /** on: give most of the cache back now, or at the next word of a running answer. off: the next answer takes it again. */
+    static void background(boolean on) {
+        if (!loaded) return;
+        long t = android.os.SystemClock.elapsedRealtime();
+        backgroundNative(on);
+        android.util.Log.i("TensorFold", (on ? "memory: asked to give back, " : "memory: may be large again, ") + (android.os.SystemClock.elapsedRealtime() - t) + " ms");
+    }
+
 
     private static native void generateNative(String model, byte[] prompt, Stream stream);
     private static native void stopNative();
     private static native void resetNative();
     private static native int exportKvNative(String path);
     private static native int queueKvNative(String path);
+    private static native boolean canGiveMemoryBackNative();
+    private static native void backgroundNative(boolean on);
 }

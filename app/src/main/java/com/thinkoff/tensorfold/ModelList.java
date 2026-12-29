@@ -377,7 +377,7 @@ final class ModelList {
             throw new IOException("There is no valid model list at that address.");
         }
         if (addedIn(c, entries) == null) throw new IOException("That list has no extra model this version of the app can run.");
-        write(addedFile(c), body);
+        if (!write(addedFile(c), body)) throw new IOException("The list could not be saved. Free some storage and try again.");
         c.getSharedPreferences("tf.model", Context.MODE_PRIVATE).edit().putString(PREF_ADDED, address).apply();
         applyAdded(c);
         ModelDownloader.Manifest m = addedManifest(c);
@@ -447,18 +447,20 @@ final class ModelList {
         }
     }
 
-    private static void write(File f, String text) {
+    private static boolean write(File f, String text) {
         File dir = f.getParentFile();
-        if (dir != null && !dir.isDirectory() && !dir.mkdirs()) return;
+        if (dir != null && !dir.isDirectory() && !dir.mkdirs()) return false;
         File tmp = new File(f.getPath() + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();
         } catch (IOException e) {
             tmp.delete();
-            return;
+            return false;
         }
-        if (!tmp.renameTo(f)) tmp.delete();
+        if (tmp.renameTo(f)) return true;
+        tmp.delete();
+        return false;
     }
 
     /** The manifests the cached list offers this build, by family. */
@@ -498,7 +500,7 @@ final class ModelList {
         ModelDownloader.Manifest kept = parseOrNull(read(keptFile));
         ModelDownloader.Manifest listed = parseOrNull(listedJson);
         // A manifest another one updates (the draft-head shards now from our repo, same sizes) is out: it would
-        // match the old folder by size and keep it on the old shards for good (codexmb, 15 Dec 2026).
+        // match the old folder by size and keep it on the old shards for good (a reviewer, 15 Dec 2026).
         ModelDownloader.Manifest[] all = {kept, bundled, listed};
         for (ModelDownloader.Manifest a : all) {
             if (ModelDownloader.updatesSourced(a, kept)) kept = null;

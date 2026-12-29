@@ -138,10 +138,10 @@ final class AgentRpc {
         String visible = frame.answer;
         JSONObject message = null;
         if (client.enabled()) {
-            if (length) visible = ConnectTools.truncatedContent(visible);
+            if (length) visible = client.truncatedContent(visible);
             else {
                 message = client.parseCalls(visible, stream);
-                if (message == null && (client.required || ConnectTools.hasMarkup(visible)))
+                if (message == null && (client.required || client.hasMarkup(visible)))
                     throw new IllegalArgumentException("Invalid tool call");
             }
         }

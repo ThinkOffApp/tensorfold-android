@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.util.function.BooleanSupplier;
-import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -15,10 +14,11 @@ final class ShardTransfer {
     private ShardTransfer() {}
     private static final Pattern RANGE = Pattern.compile("(?i)bytes ([0-9]+)-([0-9]+)/([0-9]+)");
 
+    interface Progress { void accept(long written) throws IOException; }
     interface Source { HttpURLConnection open(long offset) throws IOException; }
 
     static void receive(Source source, File part, long size, BooleanSupplier cancelled,
-                        LongConsumer progress) throws IOException {
+                        Progress progress) throws IOException {
         long offset = part.length();
         if (offset == size && part.isFile()) return;
         if (offset > size) offset = 0;

@@ -61,8 +61,11 @@ public final class ShareProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        if (uri.toString().endsWith(".zip")) return "application/zip";
-        return uri.toString().endsWith(".txt") ? "text/plain" : "text/html";
+        String path = uri.getPath();
+        if (path == null) return "text/html";
+        if (path.endsWith(".jpg")) return "image/jpeg";
+        if (path.endsWith(".zip")) return "application/zip";
+        return path.endsWith(".txt") ? "text/plain" : "text/html";
     }
 
     @Override

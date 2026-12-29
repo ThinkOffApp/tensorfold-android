@@ -34,6 +34,9 @@ final class ServerMode {
 
     static boolean on(Context c) { return prefs(c).getBoolean("on", false); }
 
+    /** Why Server mode is on but does not answer, or null. While the service is still starting there is no problem yet. */
+    static String problem(Context c) { return on(c) ? ServerModeService.problem : null; }
+
     /** Also answer devices on the user's Tailscale network (off by default; the key is still needed). */
     static boolean tailscale(Context c) { return prefs(c).getBoolean("tailscale", false); }
 
@@ -86,6 +89,17 @@ final class ServerMode {
         Intent i = new Intent(c, ServerModeService.class).setAction(start ? ACTION_START : ACTION_STOP);
         if (start && Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
         else c.startService(i);
+    }
+
+    /** Server mode is on but the phone was restarted or the app updated since: the service starts again. Nothing
+     *  changes when it is running. Called with the app in front, where Android allows it. */
+    static void resume(Context c) {
+        if (!on(c)) return;
+        try {
+            setOn(c, true);
+        } catch (RuntimeException e) {
+            android.util.Log.w("TFConnect", "server mode could not start again: " + e.getClass().getSimpleName());
+        }
     }
 
     /** The key other devices send as Authorization: Bearer <key>; made when first asked for. */

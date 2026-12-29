@@ -113,17 +113,24 @@ final class ConnectHttp {
         private final java.io.OutputStream out;
         private boolean started;
         StreamReply(java.io.OutputStream out) { this.out = out; }
-        void start() throws IOException {
+        synchronized void start() throws IOException {
             if (started) return;
             out.write(STREAM_HEAD);
             started = true;
         }
-        void fail(String message) throws IOException {
+        synchronized void comment(byte[] bytes) throws IOException {
+            start();
+            out.write(bytes);
+            out.flush();
+        }
+        void fail(String message) throws IOException { fail(503, "server_error", message); }
+        /** The status can be told only while nothing is written yet. After that the event has the type. */
+        synchronized void fail(int status, String type, String message) throws IOException {
             if (!started) {
-                out.write(error(503, "server_error", message));
+                out.write(error(status, type, message));
                 return;
             }
-            out.write(event("{\"error\":{\"message\":" + quote(message) + ",\"type\":\"server_error\"}}"));
+            out.write(event("{\"error\":{\"message\":" + quote(message) + ",\"type\":" + quote(type) + "}}"));
             out.write(DONE);
         }
     }
@@ -179,6 +186,17 @@ final class ConnectHttp {
     static final byte[] DONE = "data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8);
 
     static byte[] event(String json) { return ("data: " + json + "\n\n").getBytes(StandardCharsets.UTF_8); }
+
+    /** Why the server could not open its port, for the notification and Settings. */
+    static String startProblem(Exception e, int port) {
+        return e instanceof java.net.BindException ? "Port " + port + " is used by another app" : "The server could not start";
+    }
+
+    /** The reply length a request asks for, within 1 and most. A null is the same as leaving it out, as in OpenAI's API. */
+    static int replyTokens(org.json.JSONObject body, int usual, int most) throws org.json.JSONException {
+        int asked = !body.isNull("max_completion_tokens") ? body.getInt("max_completion_tokens") : body.optInt("max_tokens", usual);
+        return Math.max(1, Math.min(asked, most));
+    }
 
     static String reason(int status) {
         switch (status) {

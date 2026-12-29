@@ -1,0 +1,16 @@
+package com.thinkoff.tensorfold;
+
+import android.content.Context;
+
+/** ConnectServerTest's stand-in: keeps what the engine would have been told. */
+final class EngineSetup {
+    static final int MAX_CTX = 4096, REPLY_ROOM = 2048;
+    static volatile int limit;
+
+    static String modelPath(Context c) { return System.getProperty("java.io.tmpdir"); }
+    static boolean gpuChecked(Context c) { return true; }
+    static boolean fastModeOn(Context c) { return true; }
+    static void apply(Context c, boolean fastMode, int maxTokens) { limit = maxTokens; }
+    /** As in the app. */
+    static int promptBudget(int replyTokens) { return Math.min(1792, MAX_CTX - Math.min(replyTokens, REPLY_ROOM)) - 64; }
+}

@@ -4,6 +4,12 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.system.Os;
 
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
 /**
  * The engine's switches, set from the app's settings before a generation. Shared by the chat (ChatActivity) and
  * connected apps (ConnectServer), which can run in a process where the chat screen was never opened.
@@ -116,7 +122,7 @@ final class EngineSetup {
     static final long PACK_FREE_BYTES = 12L * 1024 * 1024 * 1024;
 
     /**
-     * Whether Fast Mode uses packed experts (the engine's experts_q2.bin, 10.4 GB next to the model). On unless
+     * Whether Fast Mode uses packed experts (the engine's experts_q2.bin, 10.4 GB, see packDir). On unless
      * Settings says otherwise (13 Dec 2026): when the file is already there, or when the phone has room to
      * build it. A phone without the room keeps reading the model files, and is asked again on the next start.
      */
@@ -127,8 +133,101 @@ final class EngineSetup {
         if (p.contains("q2_pack")) return p.getBoolean("q2_pack", false);
         String dir = modelPath(c);
         if (dir == null) return false;
-        if (new java.io.File(dir, "experts_q2.bin").exists()) return true;
-        return new java.io.File(dir).getUsableSpace() >= PACK_FREE_BYTES;
+        if (new java.io.File(dir, PACK_FILE).exists()) return true;
+        java.io.File inside = packDir(c, ModelSpec.current(c));
+        if (new java.io.File(inside, PACK_FILE).exists()) return true;
+        return c.getNoBackupFilesDir().getUsableSpace() >= PACK_FREE_BYTES;
+    }
+
+    static final String PACK_FILE = "experts_q2.bin";
+
+    /**
+     * Where a model's packed experts are kept: the app's internal storage. The model's own folder is on shared
+     * storage, which goes through FUSE, and on the RedMagic NX819J direct reads return zeros there. The same two
+     * questions ran at 20.4 and 16.5 tok/s with the file on internal storage against 17.2 and 14.4 (22 Dec 2026,
+     * engine run over adb).
+     */
+    static java.io.File packDir(Context c, ModelSpec m) {
+        return new java.io.File(new java.io.File(c.getNoBackupFilesDir(), "packs"), m.dirName);
+    }
+
+    /** Use internal storage, unless only the old place has the file and there is no room to make it again. */
+    static boolean packInside(boolean insideHasIt, boolean oldPlaceHasIt, long freeBytes) {
+        return insideHasIt || !oldPlaceHasIt || freeBytes >= PACK_FREE_BYTES;
+    }
+
+    /**
+     * The folder the engine gets for the packed file. A file from an earlier version stays until a reply has come from
+     * the one on internal storage ({@link #dropOldPack}).
+     */
+    private static java.io.File choosePackDir(Context c, ModelSpec m) {
+        java.io.File inside = packDir(c, m), old = m.dir(c);
+        boolean has = new java.io.File(inside, PACK_FILE).exists();
+        java.io.File oldFile = old == null ? null : new java.io.File(old, PACK_FILE);
+        if (has) return inside;
+        inside.mkdirs();
+        if (!inside.isDirectory()) return old;
+        return packInside(false, oldFile != null && oldFile.exists(), inside.getUsableSpace()) ? inside : old;
+    }
+
+    /** True when the older packed file may go: the engine is reading the new one, and that is whole. */
+    static boolean oldPackDone(boolean newInUse, long insideBytes, long oldBytes) {
+        return newInUse && oldBytes > 0 && insideBytes == oldBytes;
+    }
+
+    /**
+     * True when this process has the file open. The engine keeps the packed file open only after its size, header and
+     * signature were right, or after it wrote the file again; without one it answers from the model's own files.
+     */
+    static boolean isOpen(java.io.File file) {
+        java.io.File[] open = new java.io.File("/proc/self/fd").listFiles();
+        if (open == null) return false;
+        try {
+            String wanted = file.getCanonicalPath();
+            for (java.io.File fd : open) {
+                try {
+                    if (wanted.equals(fd.getCanonicalPath())) return true;
+                } catch (java.io.IOException gone) {
+                    // Closed since the list was made.
+                }
+            }
+        } catch (java.io.IOException e) {
+            return false;
+        }
+        return false;
+    }
+
+    /**
+     * Called at the first word of a reply: the engine has then opened the packed file on internal storage or given it
+     * up. Only when it is in use can the copy an earlier version left in the model folder go.
+     */
+    static void dropOldPack(Context c) {
+        ModelSpec m = ModelSpec.current(c);
+        java.io.File dir = m.dir(c);
+        if (dir == null || !packDir(c, m).getAbsolutePath().equals(System.getenv("TF_VK_Q2_PACK_DIR"))) return;
+        java.io.File old = new java.io.File(dir, PACK_FILE), inside = new java.io.File(packDir(c, m), PACK_FILE);
+        if (!old.exists()) return;
+        boolean done = oldPackDone(isOpen(inside), inside.length(), old.length());
+        android.util.Log.i("TensorFold", done ? "the new packed file is in use: the old one goes" : "the new packed file is not in use: the old one stays");
+        if (done && ModelDownloader.acquireStore()) {
+            try {
+                if (!ModelStore.referencedByVariant(c, old) && !isOpen(old)) old.delete();
+            } catch (java.io.IOException unavailable) {
+                android.util.Log.w("TensorFold", "Keeping legacy pack until model maps are readable");
+            } finally {
+                ModelDownloader.releaseStore();
+            }
+        }
+    }
+
+    /** Deletes a model's packed experts, in both places. */
+    static void deletePack(Context c, ModelSpec m) {
+        if (m.isQwen4()) return; // ModelStore previews and revalidates both locations.
+        for (java.io.File d : new java.io.File[] {packDir(c, m), m.dir(c)}) {
+            if (d == null) continue;
+            new java.io.File(d, PACK_FILE).delete();
+            new java.io.File(d, PACK_FILE + ".tmp").delete();
+        }
     }
 
     /**
@@ -228,23 +327,30 @@ final class EngineSetup {
         return android.os.Build.VERSION.SDK_INT >= 31 && ("SM8850".equals(android.os.Build.SOC_MODEL) || "SM8975".equals(android.os.Build.SOC_MODEL));
     }
 
-    private static int automaticCache = -1;
-
-    // Bound subsequent automatic allocations for this process only.
-    static synchronized void reduceAutomaticCache() {
-        automaticCache = automaticCache <= 0 ? 1024 : Math.max(512, automaticCache / 2);
+    private static boolean gen3() {
+        return android.os.Build.VERSION.SDK_INT >= 31 && "SM8650".equals(android.os.Build.SOC_MODEL);
     }
 
-    /** Once per run: a changed value makes the engine load again. */
-    private static synchronized int automaticCacheMb(Context c) {
-        if (automaticCache < 0) {
+    private static final int[] automaticCache = {-1, -1};
+
+    static synchronized void reduceAutomaticCache() {
+        for (int i = 0; i < automaticCache.length; i++) {
+            int mb = automaticCache[i];
+            automaticCache[i] = mb <= 0 ? 1024 : Math.max(512, mb / 2);
+        }
+    }
+
+    /** Once per run for each kind (givesBack or not): a changed value makes the engine load again. */
+    private static synchronized int automaticCacheMb(Context c, boolean givesBack) {
+        int kind = givesBack ? 1 : 0;
+        if (automaticCache[kind] < 0) {
             android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
             ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
-            automaticCache = automaticCacheMb(android.os.Build.MANUFACTURER, mem.totalMem >> 20, mem.availMem >> 20);
-            if (npuChipKnown() && automaticCache > 0) automaticCache = Math.min(1024, automaticCache);
-            android.util.Log.i("LF-F2F", "expert cache " + automaticCache + " MB, free " + (mem.availMem >> 20) + " MB");
+            automaticCache[kind] = automaticCacheMb(android.os.Build.MANUFACTURER, mem.totalMem >> 20, mem.availMem >> 20, givesBack);
+            if (npuChipKnown() && !givesBack) automaticCache[kind] = Math.min(1024, automaticCache[kind]);
+            android.util.Log.i("LF-F2F", "expert cache " + automaticCache[kind] + " MB, free " + (mem.availMem >> 20) + " MB");
         }
-        return automaticCache;
+        return automaticCache[kind];
     }
 
     static final int HOT_MIB = 512;
@@ -254,37 +360,78 @@ final class EngineSetup {
     }
 
     /**
-     * nubia (RedMagic) and ZTE: their system closes any app over 3,500 MB (3,584,000 KB), whatever is free, unless the
-     * person locks it in the recent apps. Four of four runs with larger caches were closed on the RedMagic NX819J, 21
-     * Dec 2026. The rest of the app takes about 1,800 MB beside the cache.
+     * nubia (RedMagic) and ZTE: their system closes any app over 3,500 MB (3,584,000 KB) that has left the screen, whatever
+     * is free and also when it is locked in the recent apps. With an engine that gives memory back (givesBack, see
+     * FrontMemory) they get the same cache as other phones; without it a small one. Four of four runs with larger caches were closed on the RedMagic NX819J, 21
+     * Dec 2026. The rest of the app takes 1,870 to 2,000 MB beside the cache: with 1536 MB the app had 3,530 MB and was
+     * closed in the background, with 1280 MB it stayed at 3,148 to 3,208 MB (measured on the REDMAGIC 12 Pro, 25 Dec 2026).
      * 16 GB phones: 4608 MB, as in 0.7. The engine's own choice went up to 7680 MB, which left the RedMagic 730 MB.
      */
-    static int automaticCacheMb(String maker, long totalMb, long availMb) {
-        int cap = "nubia".equalsIgnoreCase(maker) || "ZTE".equalsIgnoreCase(maker) ? 1536 : totalMb >= 13_500 ? 4608 : 3072;
+    static int automaticCacheMb(String maker, long totalMb, long availMb, boolean givesBack) {
+        int cap = FrontMemory.needed(maker) && !givesBack ? 1280 : totalMb >= 13_500 ? 4608 : 3072;
         return (int) Math.max(512, Math.min(cap, availMb - 2200));
+    }
+
+    /** A size typed in Settings counts as typed, except where it could not be given back and the phone would close the app. */
+    static int typedCacheMb(String maker, int typedMb, boolean givesBack) {
+        return FrontMemory.needed(maker) && !givesBack ? Math.min(typedMb, 1280) : typedMb;
+    }
+
+    /** Only the Qwen4 engine in Fast Mode can give its cache back: Exact Mode and the other models stay small there. */
+    static boolean givesBack(boolean works, boolean qwen4, boolean fastMode) { return works && qwen4 && fastMode; }
+
+    /**
+     * What the engine keeps of a prompt's start: 65 MB and 22 KB a token, and it keeps two (engine 79992f1dc). Two of
+     * Connect's largest, about 1,700 tokens each, take 205 MB.
+     */
+    static final int SAVED_STARTS_MB = 205;
+    /** What should stay free with all of it in use. */
+    private static final int SAVED_STARTS_LEFT_MB = 928;
+    private static boolean savingStarts;
+
+    /**
+     * Whether the engine may keep the start of a prompt as read. Asked before every run; "no" frees what is kept.
+     * {@code before}: the last answer. What is kept is no longer free memory, so it needs less of that than a new start:
+     * with one limit for both, a start could be freed because it had been saved, before it was ever used.
+     * nubia and ZTE: never, behind another app the cache already takes the app close to where their system closes it.
+     */
+    static boolean savedStarts(String maker, long availMb, boolean lowMemory, boolean before) {
+        return !FrontMemory.needed(maker) && !lowMemory && availMb >= SAVED_STARTS_LEFT_MB + (before ? 0 : SAVED_STARTS_MB);
+    }
+
+    private static boolean savedStarts(Context c) {
+        if (!ModelSpec.current(c).isQwen4()) return savingStarts = false;
+        android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+        return savingStarts = savedStarts(android.os.Build.MANUFACTURER, mem.availMem >> 20, mem.lowMemory, savingStarts);
     }
 
     static void apply(Context c, boolean fastMode, int maxTokens) {
         apply(c, fastMode, maxTokens, null);
     }
 
-    static void apply(Context c, boolean fastMode, int maxTokens, ChatOptions profile) {
+    static synchronized void apply(Context c, boolean fastMode, int maxTokens, ChatOptions profile) {
+        android.content.Context app = c.getApplicationContext();
+        if (app instanceof android.app.Application) FrontMemory.install((android.app.Application) app, true);
+        boolean givesBack = givesBack(FrontMemory.works(), ModelSpec.current(c).isQwen4(), fastMode);
         // The NPU library is built for Hexagon v81 (Snapdragon 8 Elite Gen 5, SM8850), the only chip it was run on
         // (S26 Ultra, Fold8). Other Snapdragons read the prompt on the GPU. A Fold7 (SM8750, Hexagon v79) crashed
         // on its first message with 0.4.4 (report on X, 13 Dec 2026; cause not measured).
         boolean npu = fastMode && npuChipKnown();
+        // Null: unset, which leaves the engine's default.
+        Map<String, String> env = new LinkedHashMap<>();
         try {
             EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
-            Os.setenv("TF_LF_BETA", MODE_VALUES[mode(c)], true);
-            Os.setenv("TF_VK_MAX_CTX", String.valueOf(profile == null ? contextTokens(c) : profile.context), true);
+            env.put("TF_LF_BETA", MODE_VALUES[mode(c)]);
+            env.put("TF_VK_MAX_CTX", String.valueOf(profile == null ? contextTokens(c) : profile.context));
             ModelSpec current = ModelSpec.current(c);
             if (current.usesDenseContext())
-                Os.setenv("TF_VK_DENSE_MAX_CTX", String.valueOf(denseContextTokens(c)), true);
+                env.put("TF_VK_DENSE_MAX_CTX", String.valueOf(denseContextTokens(c)));
             else
-                Os.unsetenv("TF_VK_DENSE_MAX_CTX");
-            Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(profile == null ? replyLimit(c, maxTokens) : Math.min(maxTokens, profile.replyLimit())), true);
-            Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
-            Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
+                env.put("TF_VK_DENSE_MAX_CTX", null);
+            env.put("TF_VK_CHAT_MAX_TOKENS", String.valueOf(profile == null ? replyLimit(c, maxTokens) : Math.min(maxTokens, profile.replyLimit())));
+            env.put("TF_VK_EXP_Q2", fastMode ? "1" : "0");
+            env.put("TF_VK_HMX_PREFILL", npu ? "1" : "0");
             // 512-token chunks (the engine's cap). S26 Ultra bench, engine 9e9809a24, 551-token prompt, three
             // alternating pairs on 13 Dec 2026: 61.74, 63.22, 63.52 tok/s against 54.74, 59.15, 57.95 with 256-token
             // chunks, the same tokens, the same peak memory (5.24 to 5.33 GB); writing after it 13.71 against 11.27
@@ -295,19 +442,36 @@ final class EngineSetup {
             // 551-token prompt, three alternating pairs on 13 Dec 2026: 100.86, 99.42, 99.67 tok/s against 77.66,
             // 78.68, 76.24 with 512-token chunks on c9848cccc, the same 32 answer tokens; peak memory 5.69 to 5.81 GB
             // against 5.54 to 5.72 GB. Not measured on the Fold8.
-            Os.setenv("TF_VK_PREFILL_CHUNK", npu ? "1024" : "0", true);
-            Os.setenv("TF_VK_PREFILL_MOE_MB", fastMode ? "1" : "0", true);
+            // Snapdragon 8 Gen 3 reads on the GPU in 256-token chunks: 103 s against 225 s to the first word of a
+            // 541-token prompt (S24 Ultra, one run each, 26 Dec 2026). 1024 fails there (VkSubmitFailed); Exact is untried.
+            env.put("TF_VK_PREFILL_CHUNK", npu ? "1024" : fastMode && gen3() ? "256" : "0");
+            env.put("TF_VK_PREFILL_MOE_MB", fastMode ? "1" : "0");
             // The other batched prompt kernels (attention, GDN, HC) with the ping-pong overlap, Fast mode only. With
             // them and the NPU the S26 Ultra's bench read the 551-token prompt at 56.26 and 59.19 tok/s, the same 32
             // answer tokens as before (engine 9e9809a24, 13 Dec 2026; that bench also had packed experts on).
-            Os.setenv("TF_VK_PREFILL_MB", fastMode ? "1" : "0", true);
-            // Packed experts: the engine writes experts_q2.bin, 10.4 GB, into the model folder on first use, and
-            // reads the model files as before when it cannot.
-            if (fastMode && packOn(c)) Os.setenv("TF_VK_Q2_PACK", "1", true);
-            else Os.unsetenv("TF_VK_Q2_PACK");
+            env.put("TF_VK_PREFILL_MB", fastMode ? "1" : "0");
+            // Packed experts: the engine writes experts_q2.bin, 10.4 GB, into this folder on first use, and reads the
+            // model files as before when it cannot.
+            java.io.File pack = fastMode && packOn(c) ? choosePackDir(c, ModelSpec.current(c)) : null;
+            if (pack != null) {
+                env.put("TF_VK_Q2_PACK_DIR", pack.getAbsolutePath());
+                env.put("TF_VK_Q2_PACK", "1");
+            } else {
+                env.put("TF_VK_Q2_PACK", null);
+                env.put("TF_VK_Q2_PACK_DIR", null);
+            }
+            // Poll for the GPU instead of sleeping until it is done. The same answers to the last bit (6 questions of 256
+            // tokens on the RedMagic, 27 Dec 2026) and no warmer there: 45.2 C at the peak with and without, together with
+            // the short word list below. Heat is not measured on other phones, so their release builds sleep as before.
+            if (BuildConfig.DEBUG || FrontMemory.needed(android.os.Build.MANUFACTURER)) env.put("TF_VK_SPIN", "1");
+            // The guesses search the word list with a short list first; every written word is still chosen from the full list.
+            // On the RedMagic (28 Dec 2026, 6 questions of 256 tokens, on/off/off/on order): the same answers to the
+            // last bit, 13.6 instead of 12.4 tok/s, no warmer. 1 would use the short list for the written words too, and
+            // changed one word in 1,536.
+            if (BuildConfig.DEBUG || FrontMemory.needed(android.os.Build.MANUFACTURER)) env.put("TF_VK_HEAD1B", "2");
             // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
             // on the next turn. From olekslev's PR #1.
-            boolean sharedModel = npu && ModelSpec.current(c) == ModelSpec.QWEN4;
+            boolean sharedModel = npu && ModelSpec.current(c).isQwen4();
             boolean competing = sharedModel && !PhoneLab.active.get() &&
                     (ServerMode.on(c) || !ConnectGrants.packages(c).isEmpty());
             Os.setenv("TF_LF_SLICE", competing ? "1" : "0", true);
@@ -315,17 +479,51 @@ final class EngineSetup {
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
             // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android
             // closed the app in the middle of a talk (16 Dec 2026, LOW_MEMORY).
-            int automatic = cacheMb == 0 && !sharedModel ? automaticCacheMb(c) : 0;
+            int automatic = cacheMb == 0 && !sharedModel ? automaticCacheMb(c, givesBack) : 0;
             if (cacheMb == 0 && prefs(c).getBoolean("expert_cache_memory_saver", false) && automatic > 0)
                 automatic = Math.max(512, automatic - 1024);
             cacheMb = expertBudget(cacheMb, sharedModel, automatic);
-            if (cacheMb >= 256) Os.setenv("TF_VK_CACHE_MB", String.valueOf(cacheMb), true);
-            else Os.unsetenv("TF_VK_CACHE_MB");
+            cacheMb = typedCacheMb(android.os.Build.MANUFACTURER, cacheMb, givesBack);
+            if (cacheMb >= 256) env.put("TF_VK_CACHE_MB", String.valueOf(cacheMb));
+            else env.put("TF_VK_CACHE_MB", null);
+            // The cache in four parts, so three can be given back. Only there: other phones keep the shaders they were tested with.
+            if (givesBack) env.put("TF_VK_BG_BANKS", "1");
+            else env.put("TF_VK_BG_BANKS", null);
+            // Test builds only until its memory is measured in the app: the start of a prompt (Connect's list of functions,
+            // the chat's own instructions) stays in memory as read, so the next question with the same start is read
+            // much faster. Vernon Stinebaker proposed it for the engine (TensorFold PR #7).
+            env.put("TF_VK_PREFIX_SAVE", BuildConfig.DEBUG && savedStarts(c) ? "1" : "0");
+            if (BuildConfig.DEBUG)
+                TrialSwitches.apply(env, trialSwitches(new java.io.File(c.getFilesDir(), "engine.env")), TRIED);
+            for (Map.Entry<String, String> e : env.entrySet()) {
+                if (e.getValue() == null) Os.unsetenv(e.getKey());
+                else Os.setenv(e.getKey(), e.getValue(), true);
+            }
             // The NPU looks for its kernel library in the app's own native library folder first.
             Os.setenv("ADSP_LIBRARY_PATH", c.getApplicationInfo().nativeLibraryDir
                     + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
         } catch (Exception ignored) {
             // A switch that cannot be set leaves the engine's default.
         }
+    }
+
+    /** The switches engine.env changed last time. */
+    private static final Set<String> TRIED = new HashSet<>();
+
+    /** Test builds only: engine switches to try, one TF_VK_NAME=value per line, in a file only this app can read. */
+    private static Map<String, String> trialSwitches(java.io.File f) {
+        Map<String, String> tried = new LinkedHashMap<>();
+        if (!f.isFile()) return tried;
+        java.util.List<String> leftOut = new java.util.ArrayList<>();
+        try {
+            if (f.length() > 8192) leftOut.add("the whole file: more than 8 KB");
+            else tried = TrialSwitches.parse(new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), leftOut);
+        } catch (java.io.IOException | SecurityException e) {
+            android.util.Log.w("TensorFold", "engine.env not read: " + e.getClass().getSimpleName());
+        }
+        for (Map.Entry<String, String> e : tried.entrySet())
+            android.util.Log.i("TensorFold", "trial switch " + e.getKey() + "=" + e.getValue());
+        for (String line : leftOut) android.util.Log.w("TensorFold", "engine.env, left out: " + line);
+        return tried;
     }
 }

@@ -9,25 +9,36 @@ import java.util.List;
 final class OutlookTools {
     private OutlookTools() {}
 
-    /** Outlook is offered to the model only when connected AND Premium is active. */
+    /** Outlook is offered to the model when connected, during the free day or with Premium. */
     static boolean usable(Context c) {
-        return Outlook.connected(c) && BridgeAccess.open(c);
+        return Outlook.connected(c) && open(c);
+    }
+
+    /** With the user's own Microsoft client ID Outlook is not part of what Premium sells, so it is not locked either. */
+    static boolean open(Context c) {
+        return !Outlook.builtInClientId(c) || BridgeAccess.open(c);
     }
 
     static AgentTools.Result run(Context c, AgentTools.Call call) {
         if (!Outlook.connected(c)) return AgentTools.Result.refused("Outlook is not connected. Connect it in Settings first");
-        if (!BridgeAccess.open(c)) return AgentTools.Result.refused("Outlook is part of Premium. It works again once Premium is active");
+        if (!open(c)) return AgentTools.Result.refused("Outlook is part of Premium. It works again once Premium is active");
         try {
             return once(c, call, false);
         } catch (OutlookGraph.Unauthorized e) {
             try {
                 return once(c, call, true);
-            } catch (IOException again) {
+            } catch (OutlookGraph.Unauthorized again) {
                 return AgentTools.Result.refused("the Outlook session expired. Reconnect Outlook in Settings");
+            } catch (IOException offline) {
+                return unreachable(offline);
             }
         } catch (IOException e) {
-            return AgentTools.Result.refused("could not reach Microsoft Graph (" + e.getMessage() + ")");
+            return unreachable(e);
         }
+    }
+
+    private static AgentTools.Result unreachable(IOException e) {
+        return AgentTools.Result.refused("could not reach Microsoft Graph (" + e.getMessage() + ")");
     }
 
     private static AgentTools.Result once(Context c, AgentTools.Call call, boolean forceRefresh) throws IOException {

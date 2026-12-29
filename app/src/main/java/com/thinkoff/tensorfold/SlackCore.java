@@ -27,11 +27,12 @@ final class SlackCore {
         return "slack_search".equals(name) || "slack_read".equals(name) || "slack_send".equals(name);
     }
 
-    /** "#Team", "team" or an id like C0123ABCD: what chat.postMessage takes, or null (same rules as the iPhone). */
+    /** "#Team", "team", "my team", "#team." or an id like C0123ABCD: what chat.postMessage takes, or null (same rules as the iPhone). */
     static String channel(String raw) {
         String t = raw == null ? "" : raw.trim();
         if (t.matches("[CGD][A-Z0-9]{6,20}")) return t;
-        String name = (t.startsWith("#") ? t.substring(1) : t).toLowerCase(java.util.Locale.ROOT);
+        String name = (t.startsWith("#") ? t.substring(1) : t).toLowerCase(java.util.Locale.ROOT)
+                .replaceFirst("^(?:my|the|our)\\s+", "").replaceFirst("\\.+$", "");
         return name.matches("[a-z0-9][a-z0-9._-]{0,79}") ? "#" + name : null;
     }
 
@@ -43,6 +44,11 @@ final class SlackCore {
 
     static JSONObject sendBody(String channel, String text) throws JSONException {
         return new JSONObject().put("channel", channel).put("text", text);
+    }
+
+    /** What the user sees when a send failed. Without an answer the message may be in the channel, so no "try again". */
+    static String sendProblem(boolean mayHaveArrived, String reason) {
+        return mayHaveArrived ? "No answer from Slack. It may have been sent: check the channel first." : "Not sent to Slack: " + reason;
     }
     static String random() {
         byte[] b = new byte[32];

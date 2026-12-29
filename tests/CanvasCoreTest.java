@@ -8,6 +8,13 @@ public final class CanvasCoreTest {
         if (!value) throw new AssertionError(what);
     }
 
+    /** Where the page is stopped when its text grows by so many characters at a time, or -1. */
+    private static int loopAt(String text, int step) {
+        for (int n = step; n < text.length() + step; n += step)
+            if (CanvasCore.pageLoops(text.substring(0, Math.min(n, text.length())))) return Math.min(n, text.length());
+        return -1;
+    }
+
     public static void main(String[] args) {
         check(CanvasCore.shareFileName("Make fireworks I can launch by tapping.").equals("Make fireworks I can launch by.html"),
                 CanvasCore.shareFileName("Make fireworks I can launch by tapping."));
@@ -62,8 +69,43 @@ public final class CanvasCoreTest {
             check(!CanvasCore.isRemark(q), "request: " + q);
         // Tetris on the RedMagic, 22 Dec 2026: the list of pieces again and again.
         String pieces = "const pieces=[\n[[1,1,1,1]],\n[[2,2],[2,2]],\n[[3,3,3],[0,0,0]],\n[[0,0,3,3],[3,3,0,0]],\n];\n";
-        check(!CanvasCore.pageLoops("<script>\n" + pieces + pieces), "twice is no loop");
-        check(CanvasCore.pageLoops("<script>\n" + pieces + pieces + pieces), "three times is");
+        for (int step : new int[] {1, 3, 7, 40}) {
+            check(loopAt("<script>\n" + pieces.repeat(12), step) < 0, "twelve times is no loop");
+            int at = loopAt("<script>\n" + pieces.repeat(60), step);
+            check(at > 0 && at < 2600, "again and again is: " + at);
+            check(CanvasCore.withoutLoop(("<script>\n" + pieces.repeat(60)).substring(0, at)).equals("<script>\n" + pieces.trim()), "one copy stays");
+            at = loopAt("<script>\n" + "  ctx.fillRect(player.x, player.y, player.width, player.height);\n".repeat(90), step);
+            check(at > 0 && at < 2600, "one line again and again is: " + at);
+            // One element again and again stops too, later than other lines: a board has many equal squares.
+            String input = "<input type=\"text\" maxlength=\"1\" class=\"cell\" inputmode=\"numeric\">\n";
+            String square = "<div class=\"square\" onclick=\"handleSquareClick(this)\"></div>\n";
+            at = loopAt("<div>\n" + square.repeat(200), step);
+            check(at > 0 && at <= 6 + 90 * square.length() + 40, "one element again and again is: " + at);
+            // Good pages that repeat themselves (review, 25 Dec 2026): a map, a board, the cards of a memory game.
+            String row = "  [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],\n";
+            String other = "  [1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 1],\n";
+            String button = "<button class=\"cell\" onclick=\"play(this)\" aria-label=\"empty\"></button>\n";
+            String card = "<div class=\"card\" onclick=\"flip(this)\">\n  <div class=\"front\">?</div>\n  <div class=\"back\"></div>\n</div>\n";
+            // Equal blocks of several lines (third review): the rows of a sudoku with a line for each cell, product cards.
+            String cells = "<tr>\n" + "<td><input maxlength=\"1\"></td>\n".repeat(9) + "</tr>\n";
+            String product = "<div class=\"card\">\n  <img src=\"photo.jpg\" alt=\"Product photo\">\n  <h3>Product name</h3>\n  <p>Short description of the "
+                    + "product goes here, two lines long at most on a phone.</p>\n  <button onclick=\"buy()\">Buy now</button>\n</div>\n";
+            String wide = "<tr>\n" + "<td class=\"cell\"></td>\n".repeat(20) + "</tr>\n";
+            for (String part : new String[] {cells.repeat(9), product.repeat(12), product.repeat(16), product.repeat(24), wide.repeat(20)}) {
+                String page = "```html\n<!DOCTYPE html><html><body>\n" + part + "</body></html>\n```";
+                check(loopAt(page, step) < 0, "a good page of blocks: " + part.substring(0, 40) + " cut at " + loopAt(page, step));
+                check(CanvasCore.withoutLoop(page).equals(page), "unchanged");
+            }
+            at = loopAt("<div>\n" + product.repeat(60), step);
+            check(at > 0 && at <= 6 + 26 * product.length() && CanvasCore.withoutLoop(("<div>\n" + product.repeat(60)).substring(0, at)).equals("<div>\n" + product.trim()),
+                    "endless cards stop, one copy stays: " + at);
+            for (String part : new String[] {row.repeat(20), (row + other).repeat(10), button.repeat(9), button.repeat(25), card.repeat(12),
+                    card.repeat(20), input.repeat(81), square.repeat(64), ("    " + square).repeat(64), input.trim().repeat(81), "<div class=\"square\"></div>\n".repeat(64)}) {
+                String page = "```html\n<!DOCTYPE html><html><body>\n" + part + "</body></html>\n```";
+                check(loopAt(page, step) < 0, "a good page: " + part.substring(0, 40));
+                check(CanvasCore.withoutLoop(page).equals(page), "unchanged");
+            }
+        }
         check(!CanvasCore.pageLoops("let board=[\n" + "[0,0,0,0,0,0,0,0,0,0],\n".repeat(20)), "an empty board");
         check(!CanvasCore.pageLoops("//" + "-".repeat(900)), "a line of dashes");
         check(!CanvasCore.pageLoops(""), "empty");
@@ -75,6 +117,11 @@ public final class CanvasCoreTest {
         check(CanvasCore.pageShown("```python\nprint(1)\n```", CanvasCore.UNFINISHED) == null, "python stays, done");
         for (String half : new String[]{"`", "``", "```", "```h", "```html", "<", "<!", "<!doc", "<!DOCTYPE", "<!DOCTYPE ht", "<ht", "<html"})
             check(head.trim().equals(CanvasCore.pageShown(head + half, w)), "half mark " + half + ": " + CanvasCore.pageShown(head + half, w));
+        check(CanvasCore.unfenced("```html\nOslo\n```").equals("Oslo"), "an answer in an html block");
+        check(CanvasCore.unfenced("Sure:\n```HTML\nOslo\n\nNorway").equals("Sure:\nOslo\n\nNorway"), "cut, with words before");
+        for (String same : new String[] {"Oslo", "```html\n<p>Oslo</p>\n```", "```html\n<!DOCTYPE html>", "```python\nprint(1)\n```", "```\nls\n```", "", "costs $1"})
+            check(CanvasCore.unfenced(same).equals(same), "stays: " + same);
+        check(CanvasCore.unfenced("```html\n$1 and \\2\n```").equals("$1 and \\2"), "signs stay");
         check(CanvasCore.pageShown("```html", w).isEmpty(), "nothing yet");
         check(CanvasCore.pageShown(head + "```html\n<!DOCTYPE html>\n<style>", w).equals(head
                 + "🛠 Building your page: 2 lines so far\nFirst how it looks. This can take a few minutes."), "look");
@@ -126,6 +173,12 @@ public final class CanvasCoreTest {
         for (int i = 0; i < 200; i++) CanvasCore.pageShown(big, w);
         check((System.nanoTime() - t0) / 200 < 20_000_000L, "slow");
         check(CanvasCore.pageNote("hello").isEmpty() && CanvasCore.pageNote(head + "```html\n<html>\n<body>").equals("Building your page: 2 lines"), "note");
+        // The Turkish İ is two characters in lower case: pages were cut at the wrong place, or the app closed.
+        String turkish = "<!DOCTYPE HTML>\n<HTML>\n<body><h1>İstanbul</h1></body>\n</HTML>";
+        check(turkish.equals(CanvasCore.pickPage(turkish)) && turkish.equals(CanvasCore.pickPage("Here: " + turkish)), "İ, bare page");
+        for (int i = 0; i <= turkish.length(); i++) CanvasCore.pageShown(turkish.substring(0, i), w);
+        check(CanvasCore.pageShown(turkish + "\nEnjoy", ok).equals("✅ Your page is ready: 4 lines\n\nEnjoy"), "İ, words after");
+        check(CanvasCore.shared(turkish).contains("</div></body>\n</HTML>"), "İ, footer before </body>");
         System.out.println("CanvasCoreTest ok");
     }
 

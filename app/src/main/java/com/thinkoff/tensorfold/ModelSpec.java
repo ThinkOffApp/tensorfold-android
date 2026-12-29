@@ -158,8 +158,10 @@ final class ModelSpec {
 
     /** Deletes the model's files, those in its subfolders too. */
     void deleteFiles(Context c) {
+        if (isQwen4()) throw new IllegalStateException("Shared weights require ModelStore cleanup");
         File d = dir(c);
         if (d != null) deleteInside(d);
+        EngineSetup.deletePack(c, this);
     }
 
     private static void deleteInside(File dir) {

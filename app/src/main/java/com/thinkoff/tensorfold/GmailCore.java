@@ -160,10 +160,18 @@ final class GmailCore {
             {"nbsp", " "}, {"lt", "<"}, {"gt", ">"}, {"quot", "\""}, {"apos", "'"}, {"rsquo", "\u2019"}, {"lsquo", "\u2018"},
             {"rdquo", "\u201d"}, {"ldquo", "\u201c"}, {"ndash", "\u2013"}, {"mdash", "\u2014"}, {"hellip", "\u2026"},
             {"euro", "\u20ac"}, {"pound", "\u00a3"}, {"copy", "\u00a9"}, {"reg", "\u00ae"}, {"trade", "\u2122"},
-            {"middot", "\u00b7"}, {"bull", "\u2022"}, {"zwnj", ""}, {"zwj", ""}, {"shy", ""}, {"amp", "&"}};
+            {"middot", "\u00b7"}, {"bull", "\u2022"}, {"zwnj", ""}, {"zwj", ""}, {"shy", ""}, {"amp", "&"},
+            {"OElig", "\u0152"}, {"oelig", "\u0153"}, {"Scaron", "\u0160"}, {"scaron", "\u0161"}, {"Yuml", "\u0178"}};
+
+    /** HTML's names for the letters from U+00C0 to U+00FF, in that order ("M&auml;rz"). Capitals have names of their own. */
+    private static final java.util.List<String> LETTERS = java.util.Arrays.asList((
+            "Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml "
+            + "ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig "
+            + "agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml "
+            + "eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml").split(" "));
 
     /**
-     * HTML entities as text: the common named ones and every numeric one (&#8217; &#x2019;), then the invisible marks
+     * HTML entities as text: the common named ones, the Latin letters and every numeric one (&#8217; &#x2019;), then the invisible marks
      * marketing mails pad their preview text with (U+034F, zero-width spaces and joiners, soft hyphens) are removed.
      */
     static String unescapeHtml(String t) {
@@ -180,6 +188,8 @@ final class GmailCore {
                 } catch (NumberFormatException ignored) { }
             } else {
                 for (String[] n : NAMED) if (n[0].equals(e)) { r = n[1]; break; }
+                int letter = LETTERS.indexOf(e);
+                if (letter >= 0) r = String.valueOf((char) (0xC0 + letter));
             }
             m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(r == null ? m.group() : r));
         }

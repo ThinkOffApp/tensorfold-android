@@ -1,5 +1,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- "Pendant Remote" (GitHub and control builds): the ESP32 board over Bluetooth LE, never used for location. -->
+    <!-- Set up Remote asks once, in Android's own question, to keep listening in the background. Never in the Play build. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
+    <!-- "Turn on do not disturb": the user allows it in Android's own list. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
+    <!-- "Call Margit": see the GitHub edition's manifest. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS"/>
+    <uses-permission android:name="android.permission.CALL_PHONE"/>
+    <uses-feature android:name="android.hardware.telephony" android:required="false"/>
     <!-- Control edition only (GitHub distribution, never Play): the model reads the screen and acts in other apps
          through this accessibility service. The user turns it on in Android's Accessibility settings; the app never
          does. Opening an app by name needs to see the launcher's app list. -->
@@ -11,8 +25,12 @@
     </queries>
     <!-- Its own name, so it can be told from the Google Play app on the same phone. -->
     <application
-        android:label="LocalFrontier Control"
+        android:label="LF Control"
         tools:replace="android:label">
+        <activity
+            android:name=".RemoteSetupActivity"
+            android:exported="false"
+            android:launchMode="singleTask"/>
         <service
             android:name=".PhoneControlService"
             android:label="@string/phone_control_label"

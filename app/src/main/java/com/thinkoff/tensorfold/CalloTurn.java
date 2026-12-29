@@ -81,7 +81,7 @@ public final class CalloTurn {
             if(done!=null){text=done;stop=done.endsWith("}")?"brace":"fence";}
             else if(brief && (DirectAnswer.handoff(text) && !text.trim().isEmpty() ||
                     text.trim().contains("\n") || text.contains("```"))){stop="defer";}
-            if(!stop.equals("eos"))EngineBridge.stop();
+            if(!stop.equals("eos"))EngineBridge.finishOutput();
             if(display!=null)display.token(done==null?bytes:text.getBytes(StandardCharsets.UTF_8));
         }
     }
@@ -112,6 +112,7 @@ public final class CalloTurn {
         return Python.getInstance().getModule("phone_callo");
     }
     public static final class Signal {
+        volatile EngineRuns.Run active;
         volatile boolean cancelled;
         public boolean is_set(){return cancelled;}
         void cancel(){EngineBridge.cancel(this);}

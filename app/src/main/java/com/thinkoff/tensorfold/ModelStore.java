@@ -351,14 +351,33 @@ final class ModelStore {
         }
     }
 
+    static boolean referencedByVariant(Context context, File file) throws IOException {
+        for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
+            File dir = spec.dir(context);
+            if (dir == null || references(dir).contains(file.getCanonicalPath())) return true;
+        }
+        return false;
+    }
+
     static Cleanup preview(Context context, Kind kind, ModelSpec owner) throws Exception {
         File dir = owner.dir(context);
         File other = (owner == ModelSpec.QWEN4 ? ModelSpec.QWEN4_ADDED : ModelSpec.QWEN4).dir(context);
         if (dir == null || other == null) throw new IOException("Model storage is unavailable.");
         ModelSpec keep = owner == ModelSpec.QWEN4 ? ModelSpec.QWEN4_ADDED : ModelSpec.QWEN4;
-        return plan(kind, dir, other,
+        Cleanup result = plan(kind, dir, other,
                 kind == Kind.VARIANT ? ModelDownloader.loadManifest(context, owner) : null,
                 kind == Kind.VARIANT ? ModelDownloader.loadManifest(context, keep) : null);
+        if (kind == Kind.PACKED) {
+            File internal = EngineSetup.packDir(context, owner);
+            File root = context.getNoBackupFilesDir().getCanonicalFile();
+            if (!internal.getCanonicalFile().equals(new File(new File(root, "packs"), owner.dirName)))
+                throw new IOException("Check the internal packed weights directory before cleanup.");
+            Set<String> protectedPaths = references(other);
+            protectedPaths.addAll(references(dir));
+            for (String suffix : new String[]{"", ".tmp"})
+                result.add(new File(internal, EngineSetup.PACK_FILE + suffix), protectedPaths);
+        }
+        return result;
     }
 
     static Cleanup plan(Kind kind, File dir, File other, ModelDownloader.Manifest remove,
@@ -480,6 +499,10 @@ final class ModelStore {
             File dir = spec.dir(context);
             if (dir == null) continue;
             try {
+                for (String suffix : new String[]{"", ".tmp"}) {
+                    File pack = new File(EngineSetup.packDir(context, spec), EngineSetup.PACK_FILE + suffix);
+                    if (pack.isFile() && seen.add(canonical(pack))) bytes += pack.length();
+                }
                 for (Mapping mapped : readMap(dir).values()) {
                     if (!isWithinStore(context, mapped.file) && mapped.file.isFile()) {
                         String key = canonical(mapped.file);
