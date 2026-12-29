@@ -309,6 +309,7 @@ final class ModelDownloader {
     }
 
     static Manifest bundledManifest(Context ctx, ModelSpec spec) throws Exception {
+        if (spec == ModelSpec.QWEN4_SC117) return Qwen4Sc117.manifest(ctx);
         try (InputStream in = ctx.getAssets().open(spec.manifestAsset)) {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
