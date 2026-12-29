@@ -5023,7 +5023,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void showThought(AssistantBubble reply, String text, boolean live, boolean restored) {
         if (text == null) text = "";
-        if (reply.options.thinkingDisplay == ChatOptions.ThinkingDisplay.HIDDEN && reply.loopStats == null) {
+        if (reply.options.thinkingDisplay == ChatOptions.ThinkingDisplay.HIDDEN) {
             if (reply.thought != null) reply.thought.hideDetails();
             return;
         }
@@ -6245,14 +6245,6 @@ public final class ChatActivity extends Activity implements FaceStage {
     /** The words of this turn's "search Gmail for ..." when the app runs the search itself. */
     private String gmailWords;
 
-    private JSONObject historyAssistant(String reply, boolean thinking, boolean keep) throws JSONException {
-        JSONObject message = new JSONObject().put("role", "assistant");
-        String reasoning = thinking ? Thoughts.reasoning(reply) : "";
-        message.put("content", thinking ? Thoughts.answerContent(reply) : reply);
-        if (keep && !reasoning.isEmpty()) message.put("reasoning_content", reasoning);
-        return message;
-    }
-
     /**
      * One model pass. MCP results keep discovery and dispatch enabled for the next pass.
      * McpToolChain bounds calls per question independently of the built-in lookup nudges.
@@ -6781,8 +6773,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 // chat template writes past tool calls the same way). Its prompt plus this reply is what
                                 // the engine has read, and it reuses that next run only if the chat starts with exactly
                                 // those tokens; a call rebuilt from its parts did not match (Fold8, 21 Dec 2026).
-                                assistantMessage = historyAssistant(fullReply, coder || qwenFrames,
-                                        reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN);
+                                assistantMessage = ChatContext.assistant(fullReply, coder || qwenFrames);
                                 history.put(assistantMessage);
                                 StringBuilder lines = new StringBuilder(Musing.strip(parsed.text, true));   // a thought before the call is not shown either
                                 StringBuilder said = new StringBuilder(Musing.strip(told == null ? parsed.text : told, true));
@@ -6907,8 +6898,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                                 reply.body.setText(styled(this, display));
                                 spoken = said.toString();
                             } else {
-                                assistantMessage = historyAssistant(fullReply, coder || qwenFrames,
-                                        reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN);
+                                assistantMessage = ChatContext.assistant(fullReply, coder || qwenFrames);
                                 if (!nothing) history.put(assistantMessage);
                                 else if (depth == 0) truncate(history, turnHistoryMark);   // the question goes too
                                 if (tools) {
@@ -7419,7 +7409,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         AgentTools.Call c=parsed.calls.get(0);
         McpSettings.Binding binding = McpSettings.resolveBinding(dest, c.name);
         String name = binding == null ? c.name : binding.callName;
-        String reasoning = (coderMode() || !"Off".equals(turnEffort)) && reply.options.thinkingDisplay != ChatOptions.ThinkingDisplay.HIDDEN
+        String reasoning = ModelSpec.current(this).isQwen4() || !"Off".equals(turnEffort)
                 ? Thoughts.reasoning(raw) : "";
         JSONObject validated = null;
         if (binding != null && binding.operation != null && !frame.isEmpty()) {
@@ -9327,7 +9317,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         int effortIndex = Math.max(0, java.util.Arrays.asList(effortLabels).indexOf(pendingEffort[0]));
         TextView effortValue = optionRow(panel, "Effort", "Default follows the model. Qwen4 starts at High. Off turns thinking off.",
                 effortLabels, effortIndex, i -> pendingEffort[0] = effortLabels[i]);
-        optionRow(panel, "Thinking trace", "Show, collapse, or hide Qwen4's separate reasoning trace.",
+        optionRow(panel, "Thinking trace", "Hidden only changes the display. Qwen4 reasoning stays in chat history and exported chats.",
                 new String[]{"Hidden", "Collapsed initially", "Expanded initially"},
                 options.thinkingDisplay.ordinal(), i -> options.thinkingDisplay = ChatOptions.ThinkingDisplay.values()[i]);
         numberRow(panel, "Thinking safety limit", "Stop a thought that runs on too long, then retry once with thinking disabled.",

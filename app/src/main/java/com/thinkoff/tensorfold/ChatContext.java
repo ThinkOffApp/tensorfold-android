@@ -11,6 +11,16 @@ import org.json.JSONObject;
 final class ChatContext {
     private ChatContext() {}
 
+    /** Qwen4 replays its own reasoning through the template, independently of disclosure settings.
+     * An absent trace stays absent, including on a turn generated with thinking disabled. */
+    static JSONObject assistant(String raw, boolean framed) throws org.json.JSONException {
+        JSONObject message = new JSONObject().put("role", "assistant");
+        if (!framed) return message.put("content", raw);
+        Thoughts.Frame frame = new Thoughts.Frame(raw, true);
+        if (!frame.thought.isEmpty()) message.put("reasoning_content", frame.thought);
+        return message.put("content", frame.answer);
+    }
+
     /** Options belong to this generation only. Never persist them or edit the chat's first message in place. */
     static JSONArray request(JSONArray messages, JSONArray tools, boolean thinking) throws org.json.JSONException {
         if (messages.length() == 0 || (!thinking && (tools == null || tools.length() == 0))) return messages;

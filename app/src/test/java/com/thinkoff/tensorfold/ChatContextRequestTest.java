@@ -8,6 +8,21 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public final class ChatContextRequestTest {
+    @Test public void historySurvivesDisplayAndEffortChangesWithoutLeakingIntoAnswers() throws Exception {
+        JSONObject first = ChatContext.assistant("<think>trace one</think>answer", true);
+        JSONArray history = new JSONArray()
+                .put(new JSONObject().put("role", "user").put("content", "first"))
+                .put(first)
+                .put(new JSONObject().put("role", "user").put("content", "second"));
+        McpToolChain.appendResult(history, "list_tools", new JSONObject(), "trace two", "tools");
+        history.put(ChatContext.assistant("done", true));
+        JSONArray replay = ChatContext.withThinking(ChatContext.fit(new JSONArray(history.toString()), 48896), false);
+        org.junit.Assert.assertEquals("answer", replay.getJSONObject(1).getString("content"));
+        org.junit.Assert.assertEquals("trace one", replay.getJSONObject(1).getString("reasoning_content"));
+        org.junit.Assert.assertEquals("trace two", replay.getJSONObject(3).getString("reasoning_content"));
+        assertFalse(replay.getJSONObject(5).has("reasoning_content"));
+    }
+
     @Test public void recoveryCanExplicitlyDisableThinkingWithoutChangingSavedMessages() throws Exception {
         JSONArray history = new JSONArray()
                 .put(new JSONObject().put("role", "system").put("content", "Be concise."))
