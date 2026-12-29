@@ -79,12 +79,15 @@ final class ModelSpec {
     /** Its converted files are on Hugging Face since 17 Dec 2026. false: it shows only on a phone that has them. */
     private static final boolean MINICPM5_15B_PUBLISHED = true;
 
+    static final List<ModelSpec> QWEN_VARIANTS = Collections.unmodifiableList(
+            Arrays.asList(QWEN4, QWEN4_ADDED));
+
     private static final List<ModelSpec> ALL = Collections.unmodifiableList(
             Arrays.asList(LFM3_1_7B, MINICPM5_2B, MINICPM5_15B, INKLING2_EXL3, QWEN4, QWEN4_ADDED));
 
     /** Runs on the Qwen4 engine, with its modes, packed experts and draft head. */
     boolean isQwen4() {
-        return this == QWEN4 || this == QWEN4_ADDED;
+        return QWEN_VARIANTS.contains(this);
     }
 
     /** The dense Vulkan runner owns a model-specific KV/RoPE context budget. */

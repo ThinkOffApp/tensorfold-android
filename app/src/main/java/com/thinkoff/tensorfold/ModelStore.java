@@ -163,11 +163,23 @@ final class ModelStore {
 
     static void checkStagingPath(File dir, File target) throws IOException {
         File partial = part(target);
-        File sibling = new File(dir.getParentFile(), "model".equals(dir.getName()) ? "model-listed" : "model");
         if (java.nio.file.Files.isSymbolicLink(partial.toPath())
-                || references(dir).contains(partial.getCanonicalPath())
-                || references(sibling).contains(partial.getCanonicalPath()))
+                || allReferences(dir, true).contains(partial.getCanonicalPath()))
             throw new IOException("A model uses the temporary file for " + target.getName());
+    }
+
+    /** Include live and interrupted downloads, even for variants absent from the picker. */
+    private static Set<String> allReferences(File dir, boolean includeOwner) throws IOException {
+        Set<String> refs = new HashSet<>();
+        File base = dir.getParentFile().getCanonicalFile();
+        for (ModelSpec spec : ModelSpec.QWEN_VARIANTS) {
+            if (!includeOwner && spec.dirName.equals(dir.getName())) continue;
+            File folder = new File(base, spec.dirName);
+            if (!folder.equals(folder.getCanonicalFile()) || (folder.exists() && !folder.isDirectory()))
+                throw new IOException("Check model storage at " + folder);
+            refs.addAll(references(folder));
+        }
+        return refs;
     }
 
     static Set<String> references(File dir) throws IOException {
@@ -229,7 +241,7 @@ final class ModelStore {
     }
 
     static boolean hasLegacyQwenShards(Context context) {
-        for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
+        for (ModelSpec spec : ModelSpec.QWEN_VARIANTS) {
             File dir = spec.dir(context);
             if (dir == null) continue;
             File[] files = dir.listFiles();
@@ -243,7 +255,7 @@ final class ModelStore {
 
     static long legacyQwenBytes(Context context) {
         long bytes = 0;
-        for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
+        for (ModelSpec spec : ModelSpec.QWEN_VARIANTS) {
             File dir = spec.dir(context);
             File[] files = dir == null ? null : dir.listFiles();
             if (files == null) continue;
@@ -262,7 +274,7 @@ final class ModelStore {
     private static void migrateLocked(Context context, MigrationProgress progress) throws IOException {
         List<File> sources = new ArrayList<>();
         long total = 0;
-        for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
+        for (ModelSpec spec : ModelSpec.QWEN_VARIANTS) {
             File dir = spec.dir(context);
             File[] files = dir == null ? null : dir.listFiles();
             if (files == null) continue;
@@ -352,7 +364,7 @@ final class ModelStore {
     }
 
     static boolean referencedByVariant(Context context, File file) throws IOException {
-        for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
+        for (ModelSpec spec : ModelSpec.QWEN_VARIANTS) {
             File dir = spec.dir(context);
             if (dir == null || references(dir).contains(file.getCanonicalPath())) return true;
         }
@@ -361,37 +373,31 @@ final class ModelStore {
 
     static Cleanup preview(Context context, Kind kind, ModelSpec owner) throws Exception {
         File dir = owner.dir(context);
-        File other = (owner == ModelSpec.QWEN4 ? ModelSpec.QWEN4_ADDED : ModelSpec.QWEN4).dir(context);
-        if (dir == null || other == null) throw new IOException("Model storage is unavailable.");
-        ModelSpec keep = owner == ModelSpec.QWEN4 ? ModelSpec.QWEN4_ADDED : ModelSpec.QWEN4;
-        Cleanup result = plan(kind, dir, other,
-                kind == Kind.VARIANT ? ModelDownloader.loadManifest(context, owner) : null,
-                kind == Kind.VARIANT ? ModelDownloader.loadManifest(context, keep) : null);
+        if (dir == null || !owner.isQwen4()) throw new IOException("Model storage is unavailable.");
+        Cleanup result = plan(kind, dir,
+                kind == Kind.VARIANT ? ModelDownloader.loadManifest(context, owner) : null);
         if (kind == Kind.PACKED) {
             File internal = EngineSetup.packDir(context, owner);
             File root = context.getNoBackupFilesDir().getCanonicalFile();
             if (!internal.getCanonicalFile().equals(new File(new File(root, "packs"), owner.dirName)))
                 throw new IOException("Check the internal packed weights directory before cleanup.");
-            Set<String> protectedPaths = references(other);
-            protectedPaths.addAll(references(dir));
+            Set<String> protectedPaths = allReferences(dir, true);
             for (String suffix : new String[]{"", ".tmp"})
                 result.add(new File(internal, EngineSetup.PACK_FILE + suffix), protectedPaths);
         }
         return result;
     }
 
-    static Cleanup plan(Kind kind, File dir, File other, ModelDownloader.Manifest remove,
-                        ModelDownloader.Manifest keep) throws IOException {
+    static Cleanup plan(Kind kind, File dir, ModelDownloader.Manifest remove) throws IOException {
         Cleanup result = new Cleanup(kind, dir);
         File base = dir.getParentFile().getCanonicalFile();
         File root = new File(base, STORE_DIR);
-        for (File folder : new File[]{dir, other, root}) {
+        for (File folder : new File[]{dir, root}) {
             File expected = folder == root ? root : new File(base, folder.getName());
             if (!folder.getCanonicalFile().equals(expected) || (folder.exists() && !folder.isDirectory()))
                 throw new IOException("Check the model storage folders before cleanup.");
         }
-        Set<String> protectedPaths = references(other);
-        if (kind != Kind.VARIANT) protectedPaths.addAll(references(dir));
+        Set<String> protectedPaths = allReferences(dir, kind != Kind.VARIANT);
         if (kind == Kind.ORPHAN) {
             File[] files = root.listFiles();
             if (files == null && root.exists()) throw new IOException("Cannot inspect the shared store.");
@@ -401,19 +407,18 @@ final class ModelStore {
             result.add(new File(dir, "experts_q2.bin"), protectedPaths);
             result.add(new File(dir, "experts_q2.bin.tmp"), protectedPaths);
         } else {
-            Set<String> retained = identities(keep);
             // An older installed revision and an unfinished update can coexist.
             // Protect any row the selected manifest cannot identify as its own.
             Set<String> eligible = identities(remove);
             for (String name : new String[]{MAP_FILE, PENDING}) {
                 for (Mapping m : readRows(new File(dir, name)).values()) {
                     String id = m.sha256 + ":" + m.size;
-                    if (!eligible.contains(id) || retained.contains(id))
+                    if (!eligible.contains(id))
                         protectedPaths.add(m.file.getCanonicalPath());
                 }
             }
             for (ModelDownloader.ManifestFile f : remove.files) {
-                if (!isCheckpointShard(f.path) || retained.contains(identity(f))) continue;
+                if (!isCheckpointShard(f.path)) continue;
                 File target = target(dir, f);
                 if (!managedTarget(dir, f, target)) continue;
                 if (protectedPaths.contains(target.getCanonicalPath())) continue;
@@ -495,7 +500,7 @@ final class ModelStore {
                 if (seen.add(key)) bytes += f.length();
             }
         }
-        for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
+        for (ModelSpec spec : ModelSpec.QWEN_VARIANTS) {
             File dir = spec.dir(context);
             if (dir == null) continue;
             try {
@@ -550,7 +555,9 @@ final class ModelStore {
     }
 
     private static boolean isQwenDir(File dir) {
-        return dir != null && ("model".equals(dir.getName()) || "model-listed".equals(dir.getName()));
+        if (dir != null) for (ModelSpec spec : ModelSpec.QWEN_VARIANTS)
+            if (spec.dirName.equals(dir.getName())) return true;
+        return false;
     }
 
     private static long treeBytes(File root) {

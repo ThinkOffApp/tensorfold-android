@@ -166,12 +166,12 @@ public final class StorageCleanupActivity extends Activity {
             busyLp.topMargin = dp(16);
             content.addView(busy, busyLp);
         } else {
-            for (ModelSpec spec : new ModelSpec[]{ModelSpec.QWEN4, ModelSpec.QWEN4_ADDED}) {
+            for (ModelSpec spec : ModelSpec.QWEN_VARIANTS) {
                 addCleanup(ModelStore.Kind.PACKED, spec, "Clear packed experts · " + spec.label,
                         "Packed experts can be rebuilt from the installed weights.", "Clear");
-                if (spec != keep && keep.isQwen4() && ModelList.addedManifest(this) != null)
+                if (spec != keep && spec.bytesOnPhone(this) > 0 && (spec != ModelSpec.QWEN4_ADDED || ModelList.addedManifest(this) != null))
                     addCleanup(ModelStore.Kind.VARIANT, spec, "Remove unused " + spec.label + " weights",
-                            "Files used by " + keep.label + " stay installed. Download the unique weights again to use this model.", "Remove");
+                            "Files used by other models and pending downloads stay installed. Download the unique weights again to use this model.", "Remove");
             }
             addCleanup(ModelStore.Kind.ORPHAN, ModelSpec.QWEN4, "Remove unused stored shards",
                     "These files have no installed or pending mapping.", "Review");

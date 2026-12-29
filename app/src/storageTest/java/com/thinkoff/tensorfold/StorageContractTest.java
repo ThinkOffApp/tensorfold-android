@@ -91,7 +91,7 @@ public class StorageContractTest {
     }
 
     private ModelStore.Cleanup orphans() throws IOException {
-        return ModelStore.plan(ModelStore.Kind.ORPHAN, stock, added, null, null);
+        return ModelStore.plan(ModelStore.Kind.ORPHAN, stock, null);
     }
 
     @Test public void onlyUnreferencedObjects() throws Exception {
@@ -99,13 +99,13 @@ public class StorageContractTest {
     }
 
     @Test public void removeStock() throws Exception {
-        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, stock, added, a, b), object(first), 103);
+        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, stock, a), object(first), 103);
         assertFalse(ModelStore.readMap(stock).containsKey(first.path));
         assertEquals(object(shared), ModelStore.readMap(added).get("model-7.safetensors").file);
     }
 
     @Test public void removeAdded() throws Exception {
-        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, added, stock, b, a), object(second), 107);
+        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, added, b), object(second), 107);
         assertTrue(ModelStore.references(added).contains(object(pending).getCanonicalPath()));
     }
 
@@ -141,6 +141,6 @@ public class StorageContractTest {
         var rows = ModelStore.readMap(added);
         rows.put("model-11.safetensors", new ModelStore.Mapping(shard(11,31).sha256,31,part));
         ModelStore.writeMap(added, rows);
-        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, stock, added, a, b), object(first), 103);
+        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, stock, a), object(first), 103);
     }
 }
