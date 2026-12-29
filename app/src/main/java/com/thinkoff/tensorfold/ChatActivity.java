@@ -10382,7 +10382,8 @@ public final class ChatActivity extends Activity implements FaceStage {
             boolean cacheChanged = cacheMb != prev.getInt("expert_cache_mb", 0);
             boolean memorySaverChanged = memorySaverBox.isChecked()
                     != prev.getBoolean("expert_cache_memory_saver", false);
-            options.coder = coderBox.isChecked();
+            // A disabled switch retains the Qwen4 preference on other models.
+            // Save limits and effort under the mode loaded by the dialog.
             android.content.SharedPreferences.Editor prefsEdit = options.save(getPreferences(0).edit())
                     .putBoolean(CalloTurn.PREF, calloBox.isChecked())
                     .putBoolean(CalloTurn.REASON, reasonBox.isChecked())
@@ -10390,7 +10391,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     .putString("system_text", system.getText().toString())
                     .putBoolean("fast_mode_q2", fastMode)
                     .putBoolean("coder_mode", coderBox.isChecked())
-                    .putString("reasoning." + ModelSpec.current(this).id + (coderBox.isChecked() ? ".coder" : ".chat"),
+                    .putString("reasoning." + ModelSpec.current(this).id + (options.coder ? ".coder" : ".chat"),
                             pendingEffort[0])
                     .putInt(EngineSetup.DENSE_CONTEXT_PREF, selectedDenseContext[0])
                     .putInt("expert_cache_mb", cacheMb)
@@ -10461,7 +10462,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (welcomeSpec != null) welcomeSpec.setText(welcomeSpecText());
             // A new cache size keeps the chat: the engine reloads with it on the next turn.
             if ((cacheChanged || memorySaverChanged || coderChanged || denseContextChanged
-                    || previousContext != ChatOptions.read(getPreferences(0), coderBox.isChecked()).context) && !chatChanged)
+                    || previousContext != options.context) && !chatChanged)
                 applyEngineEnv(fastMode);
             if (chatChanged) {
                 endAutoCheck();   // while it runs, clearChat would keep the old chat with its old instructions and tools
