@@ -30,6 +30,30 @@ final class SystemText {
         return saved;
     }
 
+    /** Personal answers and model-list prose belong to Chat. Coder uses the operator's template. */
+    static String compose(String body, boolean coder, String personal, String instructions) {
+        if (coder) return body;
+        String text = body;
+        if (personal != null && !personal.isEmpty()) text = join(text, personal);
+        return instructions.isEmpty() ? text : join(text, instructions);
+    }
+
+    private static String join(String first, String second) {
+        return first.isEmpty() ? second : first + " " + second;
+    }
+
+    /**
+     * Older chats saved the assembled system message. Only remove the exact generated prefix
+     * for the current template and model. Preserve custom text, tool instructions and approvals.
+     */
+    static String resumeCoder(String saved, String body, String personal, String instructions) {
+        if (instructions.isEmpty()) return saved;
+        String old = compose(body, false, personal, instructions);
+        if (saved.equals(old)) return body;
+        if (!saved.startsWith(old + "\n")) return saved;
+        return body + saved.substring(old.length());
+    }
+
     static String defaultInstruction(String model, String device, boolean coder) {
         if (coder) {
             return "You are " + model + ", a coding assistant. Complete the requested work; use available tools when useful. "

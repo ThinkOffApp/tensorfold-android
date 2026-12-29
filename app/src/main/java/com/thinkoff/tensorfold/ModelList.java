@@ -316,7 +316,7 @@ final class ModelList {
         return chosen.get(ModelSpec.QWEN4_ADDED.id);
     }
 
-    /** What the list says at the start of every chat with its model, or "". */
+    /** Optional model-list text for Chat. Coder uses its own template. */
     static String instructions(Context c, ModelSpec spec) {
         if (spec != ModelSpec.QWEN4_ADDED) return "";
         ModelDownloader.Manifest m = addedManifest(c);

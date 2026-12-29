@@ -3482,7 +3482,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             String words = ModelList.instructions(this, ModelSpec.QWEN4_ADDED);
             result.setTextColor(LAVENDER);
             result.setText(m == null ? "" : m.name + " is in Models.\nFrom huggingface.co/" + m.repo
-                    + (words.isEmpty() ? "" : "\n\nWhat the list tells this model at the start of every chat:\n" + words));
+                    + (words.isEmpty() ? "" : "\n\nModel-list instructions for Chat only. Coder ignores these instructions:\n" + words));
             TextView badge = (TextView) row.getChildAt(1);
             badge.setText(ModelList.addedAddress(this) == null ? "None" : "Added");
         };
@@ -5900,14 +5900,10 @@ public final class ChatActivity extends Activity implements FaceStage {
                 String system = htmlCanvas && sketchWhat == null
                         ? CANVAS_SYSTEM
                         : activePrompt().body;
-                // The first-run answers (name, what to help with): this chat only. Connected apps and Server mode
-                // send their own messages and never get this line.
+                boolean coder = coderMode();
                 boolean defaultPrompt = !canvasMode && system.equals(defaultSystemInstruction(ModelSpec.current(this).label).trim());
-                String personal = PersonalStartSheet.systemLine(this);
-                if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
-                // What the user's own model list tells its model, shown where the list is added.
-                String own = htmlCanvas ? "" : ModelList.instructions(this, ModelSpec.current(this));
-                if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
+                String own = htmlCanvas || coder ? "" : ModelList.instructions(this, ModelSpec.current(this));
+                system = SystemText.compose(system, coder, coder ? null : PersonalStartSheet.systemLine(this), own);
                 plainFirstTurn = defaultPrompt && own.isEmpty();
                 if (tools && !canvasMode) ensureMcpSuiteForChat();
                 enabledMcp = tools && !canvasMode ? McpSettings.selected : null;
@@ -6063,11 +6059,10 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     /** The system message of a chat without Canvas, with the tools: what a service turn sends in a Canvas chat. */
     private String toolsSystem() {
-        String system = activePrompt().body;
-        String personal = PersonalStartSheet.systemLine(this);
-        if (personal != null) system = system.isEmpty() ? personal : system + " " + personal;
-        String own = ModelList.instructions(this, ModelSpec.current(this));
-        if (!own.isEmpty()) system = system.isEmpty() ? own : system + " " + own;
+        boolean coder = coderMode();
+        String system = SystemText.compose(activePrompt().body, coder,
+                coder ? null : PersonalStartSheet.systemLine(this),
+                coder ? "" : ModelList.instructions(this, ModelSpec.current(this)));
         if (!getPreferences(0).getBoolean(AgentTools.PREF, true)) return activePrompt().finish(system, promptRisk(false, null));
         ensureMcpSuiteForChat();
         return activePrompt().finish(withToolInstructions(system), promptRisk(true, enabledMcp));
@@ -6168,6 +6163,21 @@ public final class ChatActivity extends Activity implements FaceStage {
         // go as one short line each: with them in its memory the model wrote pages again (a tester's Fold8 chat, 21 Dec
         // 2026: the page rules and four HTML replies, so Gmail, calendar and Slack all came back as HTML).
         JSONObject sys = withNotes.optJSONObject(0);
+        if (coderMode() && sys != null && "system".equals(sys.optString("role"))
+                && ModelSpec.current(this) == ModelSpec.QWEN4_ADDED) {
+            String original = sys.optString("content");
+            String adjusted = SystemText.resumeCoder(original, activePrompt().body,
+                    PersonalStartSheet.systemLine(this), ModelList.instructions(this, ModelSpec.current(this)));
+            if (!original.equals(adjusted)) {
+                try {
+                    sys = new JSONObject(sys.toString()).put("content", adjusted);
+                    withNotes = new JSONArray().put(sys);
+                    for (int i = 1; i < history.length(); i++) withNotes.put(history.opt(i));
+                } catch (JSONException invalid) {
+                    throw new IllegalStateException("Invalid saved system message", invalid);
+                }
+            }
+        }
         // Also a chat begun in words with Canvas turned on later (a reviewer's harness): its pages and their page
         // instructions come out too, and its own system message stays.
         boolean pageRulesFirst = sys != null && sys.optString("content").startsWith(CANVAS_SYSTEM);
