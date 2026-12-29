@@ -151,9 +151,13 @@ final class ConnectTools {
             else values(prompt);
             sent = ChatContext.fit(withSystemPrompt(messages, "\n", prompt.toString()), budget);
         } else {
-            sent = ChatContext.fit(withSystemPrompt(messages, "\n\n", buildToolInstructions(false)), budget);
-            if (exceedsBudget(sent, budget))
+            if (functions.size() <= 16) {
+                sent = ChatContext.fit(withSystemPrompt(messages, "\n\n", buildToolInstructions(false)), budget);
+                if (exceedsBudget(sent, budget))
+                    sent = ChatContext.fit(withSystemPrompt(messages, "\n\n", buildToolInstructions(true)), budget);
+            } else {
                 sent = ChatContext.fit(withSystemPrompt(messages, "\n\n", buildToolInstructions(true)), budget);
+            }
         }
         if (exceedsBudget(sent, budget)) throw new IllegalArgumentException(
                 "System prompt, tools and latest turn exceed the prompt budget. Send fewer tools or shorter results.");

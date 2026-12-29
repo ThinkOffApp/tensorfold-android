@@ -527,6 +527,12 @@ public final class ConnectToolsTest {
                 .getJSONObject(0).getString("content");
         check(sys14Compact.contains("t_13(arg:string)"), "14 tools switch to compact when budget is tight");
 
+        // 48 tools always use compact format even with a large 12K budget (avoids 3.2x prompt bloat).
+        JSONArray prep48Large = tools48.prepare(new JSONArray().put(message("user").put("content", "Go.")), 11712);
+        String sys48Large = prep48Large.getJSONObject(0).getString("content");
+        check(ChatContext.estimate(prep48Large.getJSONObject(0)) <= 2500, "48 tools stay compact at 12K budget");
+        check(sys48Large.contains("tool_0(z:integer*, a:string)"), "48 tools use compact signature at 12K budget");
+
         // Required wording matches single-call behavior.
         ConnectTools reqTool = new ConnectTools(new JSONObject("""
                 {"tool_choice":"required","tools":[{"type":"function","function":{"name":"ping","parameters":{"type":"object","properties":{}}}}]}"""));
