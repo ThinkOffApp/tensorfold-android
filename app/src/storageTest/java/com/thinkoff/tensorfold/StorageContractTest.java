@@ -94,6 +94,18 @@ public class StorageContractTest {
         return ModelStore.plan(ModelStore.Kind.ORPHAN, stock, null);
     }
 
+    @Test public void additionalVariantsProtectInstalledAndPendingObjects() throws Exception {
+        File base = tmp.newFolder(ModelSpec.QWEN4_V35.dirName);
+        File sc = tmp.newFolder(ModelSpec.QWEN4_SC117.dirName);
+        ModelStore.writeMapFromManifest(base, manifest(first));
+        ModelStore.reserveDownload(sc, manifest(orphan));
+        assertEquals(0, orphans().bytes);
+        assertEquals(0, ModelStore.plan(ModelStore.Kind.VARIANT, stock, a).bytes);
+        assertEquals(0, ModelStore.plan(ModelStore.Kind.VARIANT, base, manifest(first)).bytes);
+        assertEquals(object(first), ModelStore.resolveNamedFile(base, first.path));
+        survivors();
+    }
+
     @Test public void inventoryRequiresMatchingMapAndCompleteFiles() throws Exception {
         assertTrue(ModelStore.inventory(stock, a).complete);
         assertTrue(ModelStore.inventory(added, b).complete);

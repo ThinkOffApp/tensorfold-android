@@ -106,7 +106,7 @@ final class ModelPicker {
             ModelDownloader.Manifest manifest = ModelDownloader.loadManifest(a, m);
             total = manifest.totalBytes;
             ModelStore.Inventory files = ModelStore.inventory(m.dir(a), manifest);
-            here = files.complete;
+            here = files.complete && (!m.isQwen4() || DraftHeadBuilder.present(m.dir(a)));
             state = here ? (current ? "In use" : "On this phone") : files.present > 0
                     ? ModelStorage.gb(files.present) + " · incomplete" : "Download";
         } catch (Exception unavailable) {

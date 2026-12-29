@@ -209,6 +209,17 @@ final class ModelList {
         return null;
     }
 
+    /** Match only the two pinned repository URLs. Never treat a repository page as a JSON list. */
+    static ModelSpec pinnedAddress(String typed) {
+        String address = typed.trim();
+        if (address.endsWith("/")) address = address.substring(0, address.length() - 1);
+        if (address.equalsIgnoreCase("https://huggingface.co/BrianReborn/Qwen4-35B-A3B-UD-v3.5-NVFP4"))
+            return ModelSpec.QWEN4_V35;
+        if (address.equalsIgnoreCase("https://huggingface.co/BrianReborn/Qwen4-35B-A3B-SC117-abliterated-v3.5-NVFP4"))
+            return ModelSpec.QWEN4_SC117;
+        return null;
+    }
+
     /** What the user typed as a list address: "https://" is added when missing, anything but https is refused. */
     static String checkAddress(String typed) throws IOException {
         String text = typed == null ? "" : typed.trim();
@@ -496,6 +507,7 @@ final class ModelList {
 
     private static ModelDownloader.Manifest decide(Context c, ModelSpec spec, String listedJson) throws Exception {
         ModelDownloader.Manifest bundled = spec.manifestAsset == null ? null : ModelDownloader.bundledManifest(c, spec);
+        if (spec.pinnedV35()) return bundled;
         File keptFile = keptFile(c, spec);
         ModelDownloader.Manifest kept = parseOrNull(read(keptFile));
         ModelDownloader.Manifest listed = parseOrNull(listedJson);
@@ -565,7 +577,7 @@ final class ModelList {
         write(new File(folder(c), "models.json"), body);
         Map<String, String> listed = usable(entries, appVersion(c), families(c));
         for (ModelSpec spec : ModelSpec.all()) {
-            if (spec == ModelSpec.QWEN4_ADDED) continue;
+            if (spec == ModelSpec.QWEN4_ADDED || spec.pinnedV35()) continue;
             // Same lock order as ModelDownloader.get, which reads the manifest while holding its own lock.
             synchronized (ModelDownloader.class) {
                 if (apply(c, spec, listed.get(spec.id))) changed.add(spec);

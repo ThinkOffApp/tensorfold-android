@@ -85,8 +85,9 @@ final class PhoneLab {
    throw new IOException("Draft head needs preparation");
  }
  private void selectInstalledQwen4()throws IOException{
-  ModelSpec stock=ModelSpec.QWEN4,listed=ModelSpec.QWEN4_ADDED;
-  ModelSpec[] order=ModelSpec.current(a)==listed?new ModelSpec[]{listed,stock}:new ModelSpec[]{stock,listed};
+  java.util.List<ModelSpec> order=new java.util.ArrayList<>(ModelSpec.QWEN_VARIANTS);
+  ModelSpec selected=ModelSpec.current(a);
+  if(order.remove(selected))order.add(0,selected);
   StringBuilder errors=new StringBuilder();
   for(ModelSpec spec:order){
    if(stop)return;

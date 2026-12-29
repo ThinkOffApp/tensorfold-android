@@ -2964,7 +2964,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private boolean promptRisk(boolean tools, McpSettings.Selected suite) {
-        return ModelSpec.current(this) == ModelSpec.QWEN4_ADDED || tools && (
+        return ModelSpec.current(this) == ModelSpec.QWEN4_ADDED || ModelSpec.current(this) == ModelSpec.QWEN4_SC117 || tools && (
                 (suite != null && !suite.bindings.isEmpty()) || PhoneControl.enabled(this)
                 || WebSearch.key(this) != null || GmailTools.usable(this) || CalendarTools.usable(this)
                 || DriveTools.usable(this) || OutlookTools.usable(this) || SlackConnection.usable(this));
@@ -3498,19 +3498,26 @@ public final class ChatActivity extends Activity implements FaceStage {
         final java.util.List<ModelSpec> removable = modelsHere();
         ModelPicker.show(this, ModelSpec.offered(this), current, !removable.isEmpty(), new ModelPicker.Listener() {
             @Override public void chosen(ModelSpec m) {
-                // Nothing is lost by switching: the chat is kept under Chats and the other model stays on the phone.
-                // The new model starts a chat of its own: answers are shown under the name of the model in use.
-                saveChat();
-                clearChat();
-                ModelSpec.select(ChatActivity.this, m);
-                EngineBridge.reset();
-                recreate();
+                switchToModel(m);
             }
 
             @Override public void delete() {
                 confirmDeleteModel(removable);
             }
         });
+    }
+
+    private void switchToModel(ModelSpec model) {
+        if (model == ModelSpec.current(this)) return;
+        if (busy || roomWriting() || EngineBridge.busy()) {
+            Toast.makeText(this, "Wait for the current answer to finish first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        saveChat();
+        clearChat();
+        ModelSpec.select(this, model);
+        EngineBridge.reset();
+        recreate();
     }
 
     /** The models on this phone that can be deleted: paused downloads too, but none that is downloading now. */
@@ -3544,7 +3551,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(6), dp(22), 0);
         TextView info = new TextView(this);
-        info.setText("Paste the address of a model list to get one more model beside the app's own. Whoever runs the list "
+        info.setText("Paste a BrianReborn v3.5 NVFP4 repository URL to switch models, or enter a model list. Whoever runs the list "
                 + "chooses the model, so use one you trust. Files come from huggingface.co, and each one is checked against the list.");
         info.setTextSize(13.5f);
         info.setTextColor(TEXT_MUTED);
@@ -3591,6 +3598,17 @@ public final class ChatActivity extends Activity implements FaceStage {
         final android.widget.Button use = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         use.setOnClickListener(v -> {
             final String typed = field.getText().toString();
+            ModelSpec pinned = ModelList.pinnedAddress(typed);
+            if (pinned != null) {
+                new AlertDialog.Builder(this).setTitle("Switch to " + pinned.label + "?")
+                        .setMessage("This starts a new chat and leaves your model list and files intact. Save any other pending settings first. Download is a separate step.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Switch", (d, w) -> {
+                            dialog.dismiss();
+                            switchToModel(pinned);
+                        }).show();
+                return;
+            }
             use.setEnabled(false);
             result.setTextColor(LAVENDER);
             result.setText("Checking the list…");
