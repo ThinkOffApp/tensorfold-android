@@ -126,16 +126,13 @@ final class PromptTemplates {
                 .setNegativeButton("Cancel", null).setNeutralButton("Save", null)
                 .setPositiveButton("Use once", (d, i) -> start.accept(value.get())).show();
         externalEdit.setOnClickListener(v -> {
-            String draftTitle = title.getText().toString();
-            String draftOperator = operator.getText().toString();
-            boolean draftOmit = omit.isChecked();
-            boolean draftChatDefault = chat.isChecked();
-            boolean draftCoderDefault = coder.isChecked();
-            String draftBody = body.getText().toString();
-            dialog.dismiss();
-            PromptEditor.open(a, draftBody, edited -> edit(a, p, name,
-                    new PromptTemplates(edited, draftOperator, draftOmit), start, draftTitle,
-                    draftChatDefault, draftCoderDefault, compose));
+            // Keep the form and unsaved choices intact if the editor cannot open or is cancelled.
+            PromptEditor.open(a, body.getText().toString(), edited -> {
+                PromptTemplates imported = new PromptTemplates(edited, operator.getText().toString(), omit.isChecked());
+                if (dialog.isShowing()) body.setText(compose.apply(imported));
+                else edit(a, p, name, imported, start, title.getText().toString(),
+                        chat.isChecked(), coder.isChecked(), compose);
+            });
         });
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             String key = title.getText().toString().trim();

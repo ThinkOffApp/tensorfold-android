@@ -34,6 +34,11 @@ final class PromptEditor {
 
     private PromptEditor() {}
 
+    /** A recreated activity restores the persisted draft instead of using a stale dialog callback. */
+    static void detach(Activity activity) {
+        if (pending != null && pending.owner == activity) pending = null;
+    }
+
     static String defaultLabel(Activity a) {
         if ("termux".equals(a.getPreferences(0).getString(PREF_MODE, "android")))
             return "Termux CLI: " + a.getPreferences(0).getString(PREF_CLI, "nano");
@@ -197,7 +202,7 @@ final class PromptEditor {
                 Toast.makeText(a, "No Android text editor is installed. Choose a default editor after installing one.", Toast.LENGTH_LONG).show();
                 return;
             }
-            pending = new Pending(uri, null, hash(text), edit, result);
+            pending = new Pending(a, uri, null, hash(text), edit, result);
             persist(a, pending);
             a.startActivityForResult(edit, REQUEST_EDIT);
         } catch (Exception e) {
@@ -226,7 +231,7 @@ final class PromptEditor {
             Toast.makeText(a, "Could not prepare the Termux prompt draft: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
-        pending = new Pending(null, name, null, null, result);
+        pending = new Pending(a, null, name, null, null, result);
         persist(a, pending);
         Toast.makeText(a, "Edit the prompt in NewTermux, then save and exit the editor.", Toast.LENGTH_LONG).show();
         new Thread(() -> {
@@ -253,11 +258,15 @@ final class PromptEditor {
             a.runOnUiThread(() -> {
                 Pending p = pending;
                 if (p == null || !name.equals(p.name)) return;
+                if (failure != null) {
+                    Toast.makeText(p.owner, "Termux editor failed: " + failure, Toast.LENGTH_LONG).show();
+                    onResume(p.owner, p.result);
+                    return;
+                }
                 pending = null;
-                clearPersisted(a);
-                NewTermuxSetup.deletePromptDraft(a, name);
-                if (failure == null) p.result.accept(PromptDocument.userText(body));
-                else Toast.makeText(a, "Termux editor failed: " + failure, Toast.LENGTH_LONG).show();
+                clearPersisted(p.owner);
+                NewTermuxSetup.deletePromptDraft(p.owner, name);
+                p.result.accept(PromptDocument.userText(body));
             });
         }, "prompt-termux-editor").start();
     }
@@ -267,21 +276,19 @@ final class PromptEditor {
         Pending p = pending;
         if (p == null) p = restore(a, recoveredDraft);
         if (p != null && p.uri == null) return true;
-        pending = null;
-        clearPersisted(a);
         if (p == null) return true;
+        pending = p;
         try {
             File file = ShareProvider.promptFile(a, p.uri);
             String body = new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            pending = null;
+            clearPersisted(a);
             a.revokeUriPermission(p.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             ShareProvider.deletePromptDraft(a, p.uri);
             if (code == Activity.RESULT_OK || !hash(body).equals(p.initialHash))
                 p.result.accept(PromptDocument.userText(body));
             else Toast.makeText(a, "Prompt editor closed without applying changes", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
-            a.revokeUriPermission(p.uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            ShareProvider.deletePromptDraft(a, p.uri);
             Toast.makeText(a, "Could not read the saved prompt: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
         return true;
@@ -371,7 +378,7 @@ final class PromptEditor {
             return null;
         }
         Intent intent = uri == null ? null : androidIntent(a, uri);
-        return new Pending(uri, name, p.getString(PENDING_HASH, ""), intent, recoveredDraft);
+        return new Pending(a, uri, name, p.getString(PENDING_HASH, ""), intent, recoveredDraft);
     }
 
     private static Intent androidIntent(Activity a, Uri uri) {
@@ -405,7 +412,9 @@ final class PromptEditor {
         final Intent intent;
         final Consumer<String> result;
         boolean reminderShown;
-        Pending(Uri uri, String name, String initialHash, Intent intent, Consumer<String> result) {
+        final Activity owner;
+        Pending(Activity activity, Uri uri, String name, String initialHash, Intent intent, Consumer<String> result) {
+            this.owner = activity;
             this.uri = uri; this.name = name;
             this.initialHash = initialHash; this.intent = intent; this.result = result;
         }

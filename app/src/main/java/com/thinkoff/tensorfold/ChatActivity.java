@@ -10563,6 +10563,7 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     @Override
     public void onDestroy() {
+        PromptEditor.detach(this);
         if (followThrob != null) {
             followThrob.cancel();
             followThrob = null;
