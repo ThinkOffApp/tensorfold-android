@@ -196,7 +196,7 @@ public final class CodingProjectTest {
         String root = ws.cwd();
         assertEquals(root, ok("get_info", new JSONObject()).getString("workspace_root"));
         JSONObject probe = ok("exec_shell_command", new JSONObject().put("command",
-                "for name in python git clang make cmake node cargo rg termux-chroot; do "
+                "for name in python git clang make cmake node cargo rg termux-chroot java javac gradle sdkmanager aapt2 adb curl termux-download; do "
                 + "if command -v \"$name\" >/dev/null; then echo \"$name=yes\"; else echo \"$name=no\"; fi; done\n"
                 + "for dir in .local/bin bin .cargo/bin; do case :$PATH: in "
                 + "*:$HOME/$dir:*) echo \"$dir=on\";; *) echo \"$dir=off\";; esac; done\n"

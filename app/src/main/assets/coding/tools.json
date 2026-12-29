@@ -1,5 +1,5 @@
 [
-  {"name":"get_info","description":"Show model and token limits, workspace root, working directory, shell, build commands on PATH before any wrapper, and capabilities.","eager":true,
+  {"name":"get_info","description":"Show model and token limits, workspace root, working directory, shell, available and missing commands and detected Android platforms before any wrapper, and capabilities.","eager":true,
    "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}},
   {"name":"set_working_directory","description":"Change this chat's working directory within the project.","eager":true,
    "parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}},

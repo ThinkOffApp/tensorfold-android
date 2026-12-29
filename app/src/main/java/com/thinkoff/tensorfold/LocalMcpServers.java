@@ -466,7 +466,7 @@ final class LocalMcpServers {
     private static JSONObject run(String script, int timeoutMs) throws Exception {
         JSONObject payload = new JSONObject();
         payload.put("command", "bash");
-        payload.put("args", new JSONArray().put("-lc").put(script));
+        payload.put("args", new JSONArray().put("--noprofile").put("--norc").put("-c").put(script));
         payload.put("background", true);
         payload.put("capture", true);
         payload.put("timeout_ms", timeoutMs);
@@ -525,7 +525,7 @@ final class LocalMcpServers {
         return "export PREFIX=/data/data/com.termux/files/usr\n"
             + "export HOME=/data/data/com.termux/files/home\n"
             + "export TMPDIR=\"$PREFIX/tmp\"\n"
-            + "export PATH=\"$PREFIX/bin\"\n";
+            + "export PATH=\"$PREFIX/bin:/system/bin\"\n";
     }
 
     /** Loopback MCP already answering (401 is fine: server wants a token). */
