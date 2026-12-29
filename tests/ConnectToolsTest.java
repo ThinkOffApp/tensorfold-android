@@ -642,6 +642,51 @@ public final class ConnectToolsTest {
         for (ConnectTools step : new ConnectTools[]{choosing, choosing.only("find-2")})
             check(!step.shouldStopEarly(outer) && !step.shouldStopEarly(inner + "\n", true), "never in select mode");
 
+        // Qwen4 format variants (PR 2b): JSON wrapper/alias keys, </func> closer, <parameter><name>...</name><value>...</value></parameter>
+        ConnectTools vTools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"gather","description":"Gather blocks",
+                   "parameters":{"type":"object","properties":{"block":{"type":"string"},"count":{"type":"integer"}}}}},
+                  {"type":"function","function":{"name":"build_perimeter_wall","description":"Build wall",
+                   "parameters":{"type":"object","properties":{"ring":{"type":"string"},"height":{"type":"integer"}}}}},
+                  {"type":"function","function":{"name":"inspect_block","description":"Inspect block",
+                   "parameters":{"type":"object","properties":{"x":{"type":"integer"},"parameter":{"type":"string"}}}}}
+                ]}"""));
+        JSONObject jFn = vTools.parse("<tool_call>\n{\"function\":\"build_perimeter_wall\",\"parameters\":{\"ring\":\"compound\",\"height\":2},\"id\":\"call_1\"}", false);
+        check(jFn != null && "build_perimeter_wall".equals(jFn.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name")),
+                "json function+parameters+id");
+        JSONObject jTool = vTools.parse("{\"tool\":\"gather\",\"params\":{\"block\":\"oak_log\",\"count\":4}}", false);
+        check(jTool != null && new JSONObject(jTool.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("count") == 4,
+                "json tool+params");
+        JSONObject jNestedTool = vTools.parse("{\"tool_calls\":[{\"tool\":{\"name\":\"gather\",\"arguments\":{\"block\":\"oak_log\",\"count\":4}}}]}", false);
+        check(jNestedTool != null && "gather".equals(jNestedTool.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name")),
+                "json tool_calls nested tool");
+        JSONObject jNestedFn = vTools.parse("{\"tool_calls\":[{\"type\":\"function\",\"function\":{\"name\":\"gather\",\"arguments\":{\"block\":\"oak_log\",\"count\":4}}}]}", false);
+        check(jNestedFn != null && "gather".equals(jNestedFn.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name")),
+                "json tool_calls nested function");
+        JSONObject jWrap = vTools.parse("<tool_call>{\"tool_call\":{\"name\":\"gather\",\"arguments\":{\"block\":\"dirt\",\"count\":2}}}</tool_call>", false);
+        check(jWrap != null && "gather".equals(jWrap.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name")),
+                "json tool_call wrapper");
+        JSONObject fAlt = vTools.parse("<tool_call>\n<gather>\n<parameter=block>\ndirt\n</parameter>\n<parameter=count>\n22\n</parameter>\n</func>", false);
+        check(fAlt != null && new JSONObject(fAlt.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("count") == 22,
+                "truncated </func> closer");
+        JSONObject unwrappedTag = vTools.parse("<tool_call>\n<function=inspect_block>\n<parameter>\n<name>\nx\n</name>\n<value>\n249\n</value>\n</parameter>\n</function>\n</tool_call>", false);
+        check(unwrappedTag != null && new JSONObject(unwrappedTag.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("x") == 249,
+                "unwrap <parameter><name>x</name><value>249</value></parameter>");
+        JSONObject unwrappedAttr = vTools.parse("<tool_call>\n<function=inspect_block>\n<parameter=parameter>\n<name>\nx\n</name>\n<value>\n249\n</value>\n</parameter>\n</function>\n</tool_call>", false);
+        check(unwrappedAttr != null && new JSONObject(unwrappedAttr.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("x") == 249,
+                "unwrap <parameter=parameter><name>x</name><value>249</value></parameter>");
+        // Negative cases
+        check(vTools.parse("{\"tool_calls\":[{\"name\":\"gather\",\"arguments\":{\"count\":1}},{\"name\":\"gather\",\"arguments\":{\"count\":2}}]}", false) == null,
+                "reject multi-item tool_calls array");
+        check(vTools.parse("{\"name\":\"gather\",\"arguments\":{\"count\":1},\"extra\":true}", false) == null,
+                "reject unknown extra top-level JSON key");
+        check(vTools.parse("<tool_call>{\"block\":\"dirt\",\"count\":8}</tool_call>", false) == null,
+                "reject nameless JSON");
+        JSONObject literalParam = vTools.parse("<tool_call>\n<function=inspect_block>\n<parameter>plain text</parameter>\n</function>\n</tool_call>", false);
+        check(literalParam != null && "plain text".equals(new JSONObject(literalParam.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getString("parameter")),
+                "preserve literal <parameter>plain text</parameter>");
+
         System.out.println("ConnectToolsTest ok");
     }
 }
