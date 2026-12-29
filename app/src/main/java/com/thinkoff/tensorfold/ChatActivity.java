@@ -400,8 +400,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (getPreferences(0).contains(GPU_CHECK_CUT)) getPreferences(0).edit().remove(GPU_CHECK_CUT).apply();
     }
 
-    /** A GPU check was cut off by the end of the process: true when the engine crashed it. */
-    private boolean gpuCrashed(String marker) {
+    private void reportInterruptedStart(String marker) {
         int reason = 0, status = 0, pid = StartCrash.pid(marker);
         if (android.os.Build.VERSION.SDK_INT >= 30 && pid > 0) {
             try {
@@ -415,6 +414,18 @@ public final class ChatActivity extends Activity implements FaceStage {
                 android.util.Log.w("TensorFold", "No reason for the last end of the app: " + e.getMessage());
             }
         }
+        // Updating the APK or deliberately stopping the app (including instrumentation
+        // startup) interrupts validation without providing any evidence about the GPU.
+        if (reason == android.app.ApplicationExitInfo.REASON_USER_REQUESTED
+                || reason == android.app.ApplicationExitInfo.REASON_PACKAGE_UPDATED) {
+            getPreferences(0).edit().remove(GPU_CHECK_CUT).apply();
+            android.util.Log.i("TensorFold", "Engine start interrupted, exit reason " + reason);
+            return;
+        }
+        showInterruptedStart(marker, reason, status);
+    }
+
+    private boolean gpuCrashed(int reason, int status) {
         String key = gpuCheckKey();
         boolean crashed = StartCrash.gpu(reason, status, key.equals(getPreferences(0).getString(GPU_CHECK_CUT, null)));
         android.content.SharedPreferences.Editor e = getPreferences(0).edit();
@@ -437,10 +448,14 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         f.delete();
         android.util.Log.w("TensorFold", "App closed during engine start on " + socName() + " (" + GpuInfo.describe() + "): " + text);
+        reportInterruptedStart(text);
+    }
+
+    private void showInterruptedStart(String text, int reason, int status) {
         // Only the self-check marks the GPU: a first load on a phone that passed can also end when Android closes the
         // app for memory while it is in the background, which says nothing about the GPU.
         // The check loads the model too, so it is marked only when the app crashed in it.
-        boolean inCheck = text.contains("Stage: GPU self-check") && gpuCrashed(text);
+        boolean inCheck = text.contains("Stage: GPU self-check") && gpuCrashed(reason, status);
         final String details = text;
         new AlertDialog.Builder(this)
                 .setTitle(inCheck ? "The model crashed on this phone" : "The app closed while loading the model")
