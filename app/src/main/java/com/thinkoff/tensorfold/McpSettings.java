@@ -776,7 +776,7 @@ final class McpSettings {
    out.append("\nFor provider changes, search for `*_tool_provider`. Each change needs separate operator approval. Send it alone.\n");
   if(search || list)out.append("\nDiscovery returns tool details when they fit. A large result may contain only `names`; then search again using the exact full name you need. When a result includes a tool's `input_schema`, call that tool with every required argument. Do not repeat broad searches or search unrelated descriptions. Put independent calls in separate `<tool_call>` blocks, and keep discovery separate from actions. Change the working directory alone. Wait for results before dependent calls or reporting success.\n");
   out
-      .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. An unqualified name (`bare_name`) works only when globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
+      .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. The unqualified discovery names are reserved for LocalFrontier. Other unqualified names (`bare_name`) work only when globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
       .append("\n### MCP servers\n| Namespace prefix | Name | Description | Tool count |\n|---|---|---|---:|\n");
   List<ProviderInfo> providers=s.providers.isEmpty()?providersFromBindings(s):s.providers;
   for(ProviderInfo p:providers){
@@ -796,10 +796,18 @@ final class McpSettings {
  }
 
  static String shortToolName(Selected s,Binding binding){
-  if(s==null||binding==null||!s.namesComplete)return "?";
+  if(s==null||binding==null)return "?";
+  if(reservedDiscoveryName(binding.operation.getName()) && discoveryBinding(s,binding.operation.getName())==binding)
+   return binding.operation.getName();
+  if(reservedDiscoveryName(binding.operation.getName()) && discoveryBinding(s,binding.operation.getName())!=null)return "—";
+  if(!s.namesComplete)return "?";
   int matches=0;
   for(Binding b:s.bindings)if(binding.operation.getName().equals(b.operation.getName()))matches++;
   return matches==1?binding.operation.getName():"—";
+ }
+
+ static boolean reservedDiscoveryName(String name){
+  return "list_tool_providers".equals(name)||"list_tools".equals(name)||"search_tools".equals(name);
  }
 
  static List<ProviderInfo> providersFromBindings(Selected s){
@@ -851,6 +859,10 @@ final class McpSettings {
 
  static Binding resolveBinding(Selected s,String toolName){
   if(s==null||toolName==null||toolName.isEmpty())return null;
+  if(reservedDiscoveryName(toolName)){
+   Binding discovery=discoveryBinding(s,toolName);
+   if(discovery!=null)return discovery;
+  }
   if (("list_servers".equals(toolName) || "localfrontier__list_servers".equals(toolName))
       && discoveryBinding(s,"list_tool_providers")!=null)
    toolName="localfrontier__list_tool_providers";

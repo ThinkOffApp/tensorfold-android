@@ -75,10 +75,9 @@ final class McpSuiteBridge {
     }
 
     private static JSONObject toolJson(McpSettings.Selected s, McpSettings.Binding b, boolean examples) throws Exception {
-        int uses = 0;
-        for (McpSettings.Binding x : s.bindings) if (x.operation.getName().equals(b.operation.getName())) uses++;
+        String shortName = McpSettings.shortToolName(s, b);
         JSONObject tool = new JSONObject().put("full_name", b.callName)
-                .put("bare_name", s.namesComplete && uses == 1 ? b.operation.getName() : JSONObject.NULL)
+                .put("bare_name", shortName.equals(b.operation.getName()) ? shortName : JSONObject.NULL)
                 .put("provider_name", b.projectName)
                 .put("namespace_prefix", b.serverName + "__")
                 .put("description", b.operation.getDescription())

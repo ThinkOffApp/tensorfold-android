@@ -1,6 +1,7 @@
 package com.thinkoff.tensorfold;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -100,6 +101,24 @@ public class McpSettingsTest {
         other.serverName = "adbmcp"; other.callName = "adbmcp__echo"; s.bindings.add(other);
         Assert.assertNull(McpSettings.resolveBinding(s, "echo"));
         Assert.assertEquals("localfrontier__echo", McpSettings.resolveBinding(s, "localfrontier__echo").callName);
+    }
+
+    @Test public void discoveryAliasesResolveEvenWhenCatalogIsIncompleteOrCollides() throws Exception {
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_tool_providers", "list_tools", "search_tools");
+        McpSettings.Binding other = suite(LocalMcpServers.ADB_URL, "list_tools").bindings.get(0);
+        other.serverName = "adbmcp"; other.callName = "adbmcp__list_tools"; s.bindings.add(other);
+        s.namesComplete = false;
+        for (String name : new String[]{"list_tool_providers", "list_tools", "search_tools"}) {
+            McpSettings.Binding resolved = McpSettings.resolveBinding(s, name);
+            Assert.assertEquals("localfrontier__" + name, resolved.callName);
+            Assert.assertEquals(name, McpSettings.shortToolName(s, resolved));
+            Assert.assertTrue(McpSettings.prompt(s).contains("`localfrontier__" + name + "` | `" + name + "`"));
+        }
+        Assert.assertEquals(other, McpSettings.resolveBinding(s, "adbmcp__list_tools"));
+        Assert.assertEquals("—", McpSettings.shortToolName(s, other));
+        JSONObject result = new JSONObject(McpSuiteBridge.listToolsIn(s, "{}"));
+        Assert.assertEquals("list_tools", result.getJSONArray("tools").getJSONObject(1).getString("bare_name"));
+        Assert.assertTrue(result.getJSONArray("tools").getJSONObject(3).isNull("bare_name"));
     }
 
     @Test public void prompt_suiteHeaderListsServers() {

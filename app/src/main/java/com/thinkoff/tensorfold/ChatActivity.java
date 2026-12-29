@@ -2548,6 +2548,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         bar.addView(actions, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        LinearLayout modelRow = new LinearLayout(this);
+        modelRow.setOrientation(LinearLayout.HORIZONTAL);
+        modelRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         topTitle = title;
         title.setText(ModelSpec.current(this).label + " \u25BE");
@@ -2555,24 +2558,31 @@ public final class ChatActivity extends Activity implements FaceStage {
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(Color.WHITE);
         title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setGravity(Gravity.CENTER);
         title.setMinHeight(dp(28));
         title.setContentDescription("Model: " + ModelSpec.current(this).label + ". Tap to choose another");
         title.setOnClickListener(v -> showModelSwitcher());
-        bar.addView(title, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        modelRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView sub = new TextView(this);
+        android.widget.Button sub = new android.widget.Button(this);
         sub.setText("System prompt");
+        sub.setAllCaps(false);
         sub.setContentDescription("View system prompt");
         sub.setOnClickListener(v -> showPrompt());
         sub.setTextSize(12f);
         sub.setTextColor(TEXT_MUTED);
         sub.setSingleLine(true);
         sub.setGravity(Gravity.CENTER);
-        sub.setMinHeight(dp(36));
-        sub.setPadding(dp(12), dp(4), dp(12), dp(4));
-        bar.addView(sub, new LinearLayout.LayoutParams(
+        sub.setMinHeight(dp(40));
+        sub.setMinimumHeight(dp(40));
+        sub.setMinWidth(0);
+        sub.setMinimumWidth(0);
+        sub.setPadding(dp(10), dp(4), dp(10), dp(4));
+        sub.setBackground(rounded(SURFACE, 14, BORDER, 1));
+        modelRow.addView(sub, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)));
+        bar.addView(modelRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         return bar;
