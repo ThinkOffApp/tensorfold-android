@@ -4,7 +4,7 @@
   "name": "Qwen4 UD v3.5",
   "folder": "Qwen4-35B-A3B-UD-v3.5-NVFP4",
   "repo": "BrianReborn/Qwen4-35B-A3B-UD-v3.5-NVFP4",
-  "revision": "624da9583b5bfa410d59841ad561389a38adff29",
+  "revision": "a5213b7dfb258e7d81ceb6f94719146d346a1b1e",
   "revisionSource": "Pinned checkpoint for issue #32",
   "totalBytes": 46920528310,
   "files": [
@@ -56,7 +56,7 @@
     {
       "path": "model-00006-of-00011.safetensors",
       "size": 5001949828,
-      "sha256": "1fb4d6de4df8a545504306969433336f6f22f04c060049253ad2931e00800ab7"
+      "sha256": "cb43d343caa74918fc39dfa4148c9510bcb168e4eebea34f2f5ddaa87ca35208"
     },
     {
       "path": "model-00007-of-00011.safetensors",

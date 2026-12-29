@@ -26,8 +26,8 @@ Alternatively, paste either repository URL below into **Settings → Model list 
 
 | Selection and repository URL | Revision | Model folder |
 | --- | --- | --- |
-| [SC117 Abliterated v3.5](https://huggingface.co/BrianReborn/Qwen4-35B-A3B-SC117-abliterated-v3.5-NVFP4) | `7e06ecc0e0d78a1ac99af6a06cf70f7d1044c528` | `model-sc117-qwen4-v35-nvfp4` |
-| [UD v3.5 base](https://huggingface.co/BrianReborn/Qwen4-35B-A3B-UD-v3.5-NVFP4) | `624da9583b5bfa410d59841ad561389a38adff29` | `model-qwen4-v35-nvfp4` |
+| [SC117 Abliterated v3.5](https://huggingface.co/BrianReborn/Qwen4-35B-A3B-SC117-abliterated-v3.5-NVFP4) | `48401d94fab0e7721fb0c854fd027b2465858ff0` | `model-sc117-qwen4-v35-nvfp4` |
+| [UD v3.5 base](https://huggingface.co/BrianReborn/Qwen4-35B-A3B-UD-v3.5-NVFP4) | `a5213b7dfb258e7d81ceb6f94719146d346a1b1e` | `model-qwen4-v35-nvfp4` |
 
 Each manifest totals **46.92 GB** before generated files and storage headroom. The v3.5 pair shares seven of eleven shards (27.10 GB). Shards 7–10 differ (19.78 GB). These savings apply between the two new variants. Budget for a full download when moving from an older checkpoint. Use **Clean up storage** to review reclaimable files before deleting anything.
 
