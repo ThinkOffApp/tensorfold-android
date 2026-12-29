@@ -112,7 +112,13 @@ public class McpSettingsTest {
     }
 
     @Test public void promptUsesMarkdownAndExplainsFullAndBareNames() {
-        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_servers", "list_tools", "search_tools");
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_tool_providers", "list_tools", "search_tools");
+        s.bindings.get(0).operation = new Remote.Operation("list_tool_providers", "List registered MCP providers.",
+                "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"Optional provider name or namespace.\"},\"examples\":{\"type\":\"boolean\",\"default\":false}},\"additionalProperties\":false}");
+        s.bindings.get(1).operation = new Remote.Operation("list_tools", "List currently available MCP tools.",
+                "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"examples\":{\"type\":\"boolean\",\"default\":false}},\"additionalProperties\":false}");
+        s.bindings.get(2).operation = new Remote.Operation("search_tools", "Find tools without running them.",
+                "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"examples\":{\"type\":\"boolean\",\"default\":false}},\"additionalProperties\":false}");
         McpSettings.ProviderInfo provider = new McpSettings.ProviderInfo();
         provider.name = "LocalFrontier";
         provider.namespace = "localfrontier";
@@ -122,10 +128,10 @@ public class McpSettingsTest {
         String p = McpSettings.prompt(s);
         Assert.assertTrue(p.contains("### MCP servers\n| Namespace prefix | Name | Description | Tool count |"));
         Assert.assertTrue(p.startsWith("\n### MCP discovery tools\n| Qualified name | Unqualified name | Purpose | Arguments |"));
-        Assert.assertTrue(p.contains("`localfrontier__list_servers` | `list_servers`"));
+        Assert.assertTrue(p.contains("`localfrontier__list_tool_providers` | `list_tool_providers`"));
         Assert.assertTrue(p.contains("`<namespace>__<tool>`"));
         Assert.assertTrue(p.contains("globally unique among available tools"));
-        Assert.assertTrue(p.contains("with just `name`"));
+        Assert.assertTrue(p.contains("search by `name`"));
         Assert.assertTrue(p.contains("provider name or namespace"));
         Assert.assertTrue(p.contains("with every required argument"));
         Assert.assertTrue(p.contains("A large result may contain only `names`; then search again using the exact full name"));
@@ -134,13 +140,24 @@ public class McpSettingsTest {
         Assert.assertFalse(p.contains("One specific search is enough"));
         Assert.assertTrue(p.contains("Avoid broad searches when you already know the tool name"));
         Assert.assertTrue(p.contains("case-insensitive globs"));
-        Assert.assertTrue(p.contains("`*__read_file`"));
-        Assert.assertTrue(p.contains("`zword__*`"));
+        Assert.assertTrue(p.contains("`*__list_devices`"));
+        Assert.assertTrue(p.contains("`adbmcp__*`"));
+        Assert.assertTrue(p.contains("\"examples\":{\"type\":\"boolean\",\"default\":false}"));
+        Assert.assertFalse(p.contains("&#124;"));
+        Assert.assertTrue(p.contains("\"description\":{\"type\":\"string\"}"));
+        Assert.assertTrue(p.contains("`termux__download`"));
+        Assert.assertFalse(p.contains("zword"));
         Assert.assertTrue(p.contains("Thinking is not a tool call"));
         Assert.assertTrue(p.contains("Put independent calls in separate `<tool_call>` blocks"));
         Assert.assertTrue(p.contains("keep discovery separate from actions"));
         Assert.assertTrue(p.contains("You may perform tool re-discovery on demand."));
         Assert.assertFalse(p.contains(".py"));
+    }
+
+    @Test public void promptSchemaEscapesTableSeparatorAsValidJson() throws Exception {
+        String safe = McpSettings.mdTableSchema("{\"name\":\"a|b\"}");
+        Assert.assertEquals("{\"name\":\"a\\u007cb\"}", safe);
+        Assert.assertEquals("a|b", new org.json.JSONObject(safe).getString("name"));
     }
 
     @Test public void noAvailableToolsIsValidAndHasNoMcpPrompt() throws Exception {

@@ -761,20 +761,17 @@ final class McpSettings {
 
  static String promptSuiteHeader(Selected s){
   StringBuilder out=new StringBuilder("\n### MCP discovery tools\n| Qualified name | Unqualified name | Purpose | Arguments |\n|---|---|---|---|\n");
-  String[][] discovery={
-      {discoveryBinding(s,"list_tool_providers") == null ? "list_servers" : "list_tool_providers","Which providers are registered?","`{}` for all, or `{\"name\":\"zword\"}` for a provider name or namespace."},
-      {"list_tools","Which tools does a provider offer?","`{}` for all, or `{\"name\":\"zword\"}` for a provider name or namespace."},
-      {"search_tools","Find a tool by name or purpose.","Use `{\"name\":\"read_file\"}` or `{\"description\":\"*weather*\"}`. Both filters must match if combined."}
-  };
-  for(String[] row:discovery){
-   Binding b=discoveryBinding(s,row[0]);
+  String[] discovery={discoveryBinding(s,"list_tool_providers")==null?"list_servers":"list_tool_providers","list_tools","search_tools"};
+  for(String name:discovery){
+   Binding b=discoveryBinding(s,name);
    if(b==null)continue;
    out.append("| `").append(b.callName).append("` | `").append(shortToolName(s,b)).append("` | ")
-      .append(row[1]).append(" | ").append(row[2]).append(" |\n");
+      .append(md(b.operation.getDescription())).append(" | `")
+      .append(mdTableSchema(b.operation.getSchema())).append("` |\n");
   }
   boolean search = discoveryBinding(s,"search_tools") != null;
   boolean list = discoveryBinding(s,"list_tools") != null;
-  if(search)out.append("\nSearch with just `name` for a known tool or provider. Use `description` for a purpose. Filters are case-insensitive globs over the whole field: `*` matches any text and `?` one character. Examples: exact `zword__read_file`, bare `read_file` when it is unique, provider `zword` (same as `zword__`, `zword__*`, and `zword*`), and suffix `*__read_file`. Avoid broad searches when you already know the tool name, and do not batch unrelated description searches such as fetch, url, and github. Thinking is not a tool call; only a `<tool_call>` block runs. Set `examples` to true for sample arguments.\n");
+  if(search)out.append("\nThe Arguments column is the complete JSON Schema accepted by each discovery tool; fields absent from `required` are optional. For a known tool, search by `name`, for example `termux__download`, `read_file`, or `*__list_devices`. For a provider, use `adbmcp`, `adbmcp__`, `adbmcp__*`, or `adbmcp*`. Use `description` to match a tool's purpose, for example `*download*`. Name and description are case-insensitive globs: `*` matches any text and `?` one character; separate alternatives with `|`. If both filters are supplied, both must match. Set `examples` to true to ask for available sample arguments. Avoid broad searches when you already know the tool name, and do not batch unrelated description searches such as fetch, url, and github. Thinking is not a tool call; only a `<tool_call>` block runs.\n");
   if(search && discoveryBinding(s,"register_tool_provider")!=null)
    out.append("\nFor provider changes, search for `*_tool_provider`. Each change needs separate operator approval. Send it alone.\n");
   if(search || list)out.append("\nDiscovery returns tool details when they fit. A large result may contain only `names`; then search again using the exact full name you need. When a result includes a tool's `input_schema`, call that tool with every required argument. Do not repeat broad searches or search unrelated descriptions. Put independent calls in separate `<tool_call>` blocks, and keep discovery separate from actions. Change the working directory alone. Wait for results before dependent calls or reporting success.\n");
@@ -816,6 +813,9 @@ final class McpSettings {
  }
 
  static String md(String value){return value==null?"":value.replace("|","/").replace("\n"," ").replace("\r"," ");}
+
+ /** Keeps schema text valid JSON and safe inside a Markdown table cell. */
+ static String mdTableSchema(String value){return value==null?"":value.replace("|","\\u007c").replace("\n"," ").replace("\r"," ");}
 
  static String suiteRole(Binding b){
   String url=b==null||b.link==null?"":b.link.getUrl();

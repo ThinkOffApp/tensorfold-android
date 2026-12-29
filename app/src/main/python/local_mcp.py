@@ -38,7 +38,7 @@ _TOOLS = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try zword for one provider."}
+                "name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try adbmcp for one provider."}
             },
             "additionalProperties": False,
         },
@@ -48,7 +48,7 @@ _TOOLS = (
         "description": "List currently available MCP tools. Optional name filters by provider name or namespace prefix using a case-insensitive exact name or glob. Omit name to list tools from all providers.",
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try zword for one provider."}},
+            "properties": {"name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try adbmcp for one provider."}},
             "additionalProperties": False,
         },
     },
@@ -70,7 +70,7 @@ _TOOLS = (
 for tool in _TOOLS[3:]:
     props = tool["inputSchema"]["properties"]
     props["examples"] = {"type": "boolean", "default": False, "description": "Include available example arguments."}
-    props["name"]["description"] += " Separate alternatives with |, as in *termux*|zword|a??."
+    props["name"]["description"] += " Separate alternatives with |, as in *termux*|adbmcp|a??."
 
 
 def provider_tool(action):
