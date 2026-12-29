@@ -28,13 +28,14 @@ final class AgentRpc {
         if(!ok)throw new IllegalArgumentException(reason);
     }
     final ConnectTools client;
+    static final List<String> EFFORTS = Collections.unmodifiableList(Arrays.asList("off","low","high","xhigh"));
     final String effort;
     private ConnectTools discovery;
 
     AgentRpc(JSONObject body)throws Exception{
         client = new ConnectTools(body);
         String requested = body.isNull("reasoning_effort") ? null : body.getString("reasoning_effort");
-        if (requested != null && !Arrays.asList("off","low","high","xhigh").contains(requested))
+        if (requested != null && !EFFORTS.contains(requested))
             throw new IllegalArgumentException("reasoning_effort must be off, low, high or xhigh.");
         effort = requested;
         JSONArray list = client.definitions();
@@ -96,15 +97,19 @@ final class AgentRpc {
         require(messages.length()>0 && pending.isEmpty() && Arrays.asList("user","tool").contains(messages.getJSONObject(messages.length()-1).getString("role")),"End with user text or matched tool results.");
     }
     JSONArray request(int promptBudget, boolean thinking) throws JSONException {
+        return request(promptBudget, thinking ? "high" : "off");
+    }
+    JSONArray request(int promptBudget, String defaultLevel) throws JSONException {
+        String level = effort == null ? defaultLevel : effort;
         if (listName != null && (client.required || ChatContext.tokens(clientTools.toString()) <= ToolDiscovery.resultBudget(promptBudget))) {
             while (tools.length() > 0) tools.remove(tools.length() - 1);
             for (int i = 0; i < clientTools.length(); i++) tools.put(clientTools.getJSONObject(i));
             listName = searchName = null;
         }
         JSONArray sent = client.prepare(messages, promptBudget, tools,
-                effort == null ? thinking : !"off".equals(effort));
-        if ("low".equals(effort) || "xhigh".equals(effort))
-            sent.getJSONObject(0).put("lab_reasoning_effort", effort);
+                !"off".equals(level));
+        if ("low".equals(level) || "xhigh".equals(level))
+            sent.getJSONObject(0).put("lab_reasoning_effort", level);
         return sent;
     }
     int policy(){

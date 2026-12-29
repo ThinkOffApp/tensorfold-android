@@ -34,8 +34,34 @@ final class ConnectServer {
         ModelSpec m = ModelSpec.current(c);
         return m == ModelSpec.QWEN4 ? QWEN4_ID : m.id;
     }
+    /** Read the current selection on every request. Input room depends on the requested output. */
+    static JSONObject modelInfo(Context context) throws org.json.JSONException {
+        int reply = EngineSetup.replyLimit(context, MAX_REPLY_TOKENS);
+        JSONObject info = new JSONObject().put("id", modelId(context))
+                .put("context_length", EngineSetup.contextTokens(context))
+                .put("max_output_tokens", reply)
+                .put("default_prompt_tokens", EngineSetup.promptBudget(context, reply))
+                .put("max_input_tokens", EngineSetup.promptBudget(context, 1));
+        boolean qwen = ModelSpec.current(context).isQwen4();
+        info.put("profile", EngineSetup.coderMode(context) ? "coder" : "chat")
+                .put("default_max_tokens", reply)
+                .put("max_request_bytes", ConnectHttp.MAX_BODY)
+                .put("max_header_bytes", ConnectHttp.MAX_HEAD)
+                .put("supports_tools", qwen).put("supports_parallel_tool_calls", qwen);
+        if (qwen) info.put("reasoning_efforts", new JSONArray(AgentRpc.EFFORTS))
+                .put("default_reasoning_effort", defaultEffort(context))
+                .put("max_discovery_calls", DISCOVERY_LIMIT);
+        return info;
+    }
+
+    private static String defaultEffort(Context context) {
+        String effort = EngineSetup.effort(context).toLowerCase(java.util.Locale.ROOT);
+        return AgentRpc.EFFORTS.contains(effort) ? effort : "high";
+    }
+
     /** A caller may ask for replies up to the engine's limit; the prompt is fitted next to it (EngineSetup). */
     static final int DEFAULT_REPLY_TOKENS = EngineSetup.MAX_REPLY, MAX_REPLY_TOKENS = EngineSetup.MAX_REPLY;
+    private static final int DISCOVERY_LIMIT = 4;
     private static final String TAG = "TFConnect";
 
     private final Context app;
@@ -167,8 +193,14 @@ final class ConnectServer {
         long created = System.currentTimeMillis() / 1000;
         if (req.path.equals("/v1/models")) {
             if (!req.method.equals("GET")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
-            out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + modelId(app)
-                    + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\"}]}"));
+            try {
+                JSONObject model = modelInfo(app).put("object", "model").put("created", created)
+                        .put("owned_by", "localfrontier");
+                out.write(ConnectHttp.response(200, new JSONObject().put("object", "list")
+                        .put("data", new JSONArray().put(model)).toString()));
+            } catch (org.json.JSONException invalid) {
+                throw new IOException(invalid);
+            }
             return;
         }
         if (req.path.equals("/v1/systemone")) {
@@ -280,7 +312,8 @@ final class ConnectServer {
             return;
         }
         boolean qwen=ModelSpec.current(app).isQwen4();
-        boolean thinking=qwen && !"Off".equals(EngineSetup.effort(app));
+        String defaultLevel = qwen ? defaultEffort(app) : "off";
+        boolean thinking = !"off".equals(defaultLevel);
         if (!qwen && rpc.effort != null) {
             out.write(ConnectHttp.error(400,"invalid_request_error","reasoning_effort requires Qwen4."));
             return;
@@ -294,7 +327,7 @@ final class ConnectServer {
         }
         JSONArray sent;
         try {
-            sent = rpc.request(room, thinking);
+            sent = rpc.request(room, defaultLevel);
             if (qwen) sent = ChatContext.withBudget(ChatContext.withThinking(sent, mayThink), room);
         }
         catch(Exception invalid){out.write(ConnectHttp.error(400,"invalid_request_error","No room for tools."));return;}
@@ -355,7 +388,7 @@ final class ConnectServer {
             }else{
                 try(CalloTurn.Agent lease=qwen?new CalloTurn.Agent(app,sent.toString()):null){
                     boolean corrected = false;
-                    int remaining = 4;
+                    int remaining = DISCOVERY_LIMIT;
                     while (true) {
                         text.setLength(0);pieces[0]=0;firstPieceNs[0]=0;
                         thoughtGuard[0] = new ConnectThinkingGuard(ChatOptions.read(EngineSetup.prefs(app)));
@@ -391,7 +424,7 @@ final class ConnectServer {
                             if (corrected) break;
                             corrected = true;
                             rpc.appendCorrection();
-                            sent = ChatContext.withBudget(rpc.request(room, thinking), room);
+                            sent = ChatContext.withBudget(rpc.request(room, defaultLevel), room);
                             continue;
                         }
                         if(!rpc.internalDiscovery(generated))break;
@@ -423,7 +456,7 @@ final class ConnectServer {
                             rpc.messages.put(new JSONObject().put("role","tool")
                                     .put("tool_call_id",call.getString("id")).put("content",result));
                         }
-                        sent = ChatContext.withBudget(rpc.request(room, thinking), room);
+                        sent = ChatContext.withBudget(rpc.request(room, defaultLevel), room);
                     }
                 }
             }

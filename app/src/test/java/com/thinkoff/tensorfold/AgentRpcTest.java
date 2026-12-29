@@ -178,6 +178,14 @@ public class AgentRpcTest {
             assertEquals(mode,mode.equals("agree")?1:-1,t.select("state","pick",new String[]{"x","y","z"}));
         }
     }
+    @Test public void omittedEffortUsesSelectedLevel() throws Exception {
+        for (String level : AgentRpc.EFFORTS) {
+            JSONObject first = new AgentRpc(request()).request(12032, level).getJSONObject(0);
+            assertEquals(!level.equals("off"), first.optBoolean("enable_thinking"));
+            assertEquals(level.equals("low") || level.equals("xhigh") ? level : "",
+                    first.optString("lab_reasoning_effort"));
+        }
+    }
     @Test public void explicitEffortOverridesBothDefaults() throws Exception {
         for (String level : new String[]{"off","low","high","xhigh"}) {
             AgentRpc rpc = new AgentRpc(request().put("reasoning_effort", level));
