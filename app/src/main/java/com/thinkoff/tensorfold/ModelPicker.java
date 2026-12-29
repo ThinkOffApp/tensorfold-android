@@ -47,14 +47,13 @@ final class ModelPicker {
         body.setBackground(sheet);
 
         body.addView(text(a, "Choose a model", 19, Color.WHITE, true));
-        TextView lead = text(a, "They all run on this phone, with no internet after the download. Larger models know more; smaller ones take far less space and memory, but get more facts wrong.", 12.5f, MUTED, false);
+        TextView lead = text(a, "Models run locally after download. Shared files count once in storage. Each card shows the files available to that model.", 12.5f, MUTED, false);
         lead.setPadding(0, dp(a, 4), 0, dp(a, 10));
         body.addView(lead);
-        List<ModelStorage.Item> here = new java.util.ArrayList<>();
-        for (ModelSpec m : ModelSpec.all()) if (m.bytesOnPhone(a) > 0) here.add(new ModelStorage.Item(m.label, m.bytesOnPhone(a)));
-        java.io.File place = current.dir(a);
-        while (place != null && !place.exists()) place = place.getParentFile();
-        TextView storage = text(a, ModelStorage.summary(here, place == null ? -1 : place.getUsableSpace()), 12.5f, LAVENDER, true);
+        long free = ModelStore.storageFree(a);
+        String usage = "Model storage " + ModelStorage.gb(ModelStore.appModelBytes(a))
+                + (free > 0 ? " · " + ModelStorage.gb(free) + " free" : "");
+        TextView storage = text(a, usage, 12.5f, LAVENDER, true);
         storage.setPadding(0, 0, 0, dp(a, 10));
         body.addView(storage);
         for (ModelSpec m : models) body.addView(card(a, m, m == current, v -> {
@@ -100,14 +99,19 @@ final class ModelPicker {
         LinearLayout top = new LinearLayout(a);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(text(a, m.label, 15.5f, Color.WHITE, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        long total = 0, have = m.bytesOnPhone(a);
+        long total = 0;
+        boolean here = false;
+        String state;
         try {
-            total = ModelDownloader.loadManifest(a, m).totalBytes;
-        } catch (Exception ignored) {
+            ModelDownloader.Manifest manifest = ModelDownloader.loadManifest(a, m);
+            total = manifest.totalBytes;
+            ModelStore.Inventory files = ModelStore.inventory(m.dir(a), manifest);
+            here = files.complete;
+            state = here ? (current ? "In use" : "On this phone") : files.present > 0
+                    ? ModelStorage.gb(files.present) + " · incomplete" : "Download";
+        } catch (Exception unavailable) {
+            state = "Check files";
         }
-        boolean here = total > 0 && have >= total;
-        String state = current ? "In use" : here ? "On this phone"
-                : have > 0 ? String.format(Locale.US, "%.1f GB of it here", have / 1e9) : "Download";
         top.addView(text(a, state, 12, current ? Color.WHITE : here ? GREEN : LAVENDER, true));
         c.addView(top);
         if (!m.goodFor.isEmpty()) {

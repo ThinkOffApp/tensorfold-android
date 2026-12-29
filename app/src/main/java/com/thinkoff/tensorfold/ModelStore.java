@@ -480,43 +480,76 @@ final class ModelStore {
         return new android.os.StatFs(base.getAbsolutePath()).getAvailableBytes();
     }
 
+    /** Storage occupied, including partial and generated files. Count each physical path once. */
     static long appModelBytes(Context context) {
         Set<String> seen = new HashSet<>();
-        long bytes = modelStoreBytes(context);
+        long bytes = diskBytes(storageDir(context), seen);
         for (ModelSpec spec : ModelSpec.all()) {
             File dir = spec.dir(context);
             if (dir == null) continue;
-            File[] files = dir.listFiles();
-            if (files == null) continue;
-            for (File f : files) {
-                if (!f.isFile()) continue;
-                if (isCheckpointShard(f.getName()) && usesSharedStore(spec)) {
-                    try {
-                        File mapped = resolveNamedFile(dir, f.getName());
-                        if (!canonical(mapped).equals(canonical(f))) continue;
-                    } catch (IOException ignored) { }
-                }
-                String key = canonical(f);
-                if (seen.add(key)) bytes += f.length();
-            }
-        }
-        for (ModelSpec spec : ModelSpec.QWEN_VARIANTS) {
-            File dir = spec.dir(context);
-            if (dir == null) continue;
+            bytes += diskBytes(dir, seen);
+            if (!spec.isQwen4()) continue;
+            File pack = EngineSetup.packDir(context, spec);
+            for (String suffix : new String[]{"", ".tmp"})
+                bytes += diskBytes(new File(pack, EngineSetup.PACK_FILE + suffix), seen);
             try {
-                for (String suffix : new String[]{"", ".tmp"}) {
-                    File pack = new File(EngineSetup.packDir(context, spec), EngineSetup.PACK_FILE + suffix);
-                    if (pack.isFile() && seen.add(canonical(pack))) bytes += pack.length();
-                }
-                for (Mapping mapped : readMap(dir).values()) {
-                    if (!isWithinStore(context, mapped.file) && mapped.file.isFile()) {
-                        String key = canonical(mapped.file);
-                        if (seen.add(key)) bytes += mapped.file.length();
-                    }
-                }
+                for (Mapping mapped : readMap(dir).values())
+                    if (mapped.file.isFile()) bytes += diskBytes(mapped.file, seen);
             } catch (IOException ignored) { }
         }
         return bytes;
+    }
+
+    static long diskBytes(File file, Set<String> seen) {
+        if (file == null || !file.exists() || java.nio.file.Files.isSymbolicLink(file.toPath())
+                || !seen.add(canonical(file))) return 0;
+        if (file.isFile()) return file.length();
+        File[] children = file.listFiles();
+        long bytes = 0;
+        if (children != null) for (File child : children) bytes += diskBytes(child, seen);
+        return bytes;
+    }
+
+    /** A picker inventory reads metadata only. A full-size partial is still awaiting verification. */
+    static final class Inventory {
+        long present;
+        boolean complete;
+    }
+
+    static Inventory inventory(File dir, ModelDownloader.Manifest manifest) throws IOException {
+        Inventory result = new Inventory();
+        if (dir == null || !dir.isDirectory()) return result;
+        result.complete = !manifest.files.isEmpty();
+        Map<String, Mapping> rows = isQwenDir(dir) ? readMap(dir) : java.util.Collections.emptyMap();
+        for (ModelDownloader.ManifestFile f : manifest.files) {
+            File file = new File(dir, f.path);
+            if (isQwenDir(dir) && isCheckpointShard(f.path)) {
+                Mapping mapped = rows.get(f.path);
+                if (mapped != null) {
+                    if (!mapped.sha256.equalsIgnoreCase(f.sha256) || mapped.size != f.size) {
+                        result.complete = false;
+                        continue;
+                    }
+                    file = mapped.file;
+                } else {
+                    // A shared object alone does not install it in this model's folder.
+                    if (!file.isFile()) file = objectFile(dir, f.sha256, f.size);
+                    if (!file.getParentFile().equals(dir)) result.complete = false;
+                }
+            }
+            if (file.isFile() && file.length() == f.size) result.present += f.size;
+            else {
+                result.complete = false;
+                File part = part(file);
+                if (part.isFile() && part.length() <= f.size) result.present += part.length();
+            }
+        }
+        for (ModelDownloader.ManifestCopy copy : manifest.copies) {
+            File dst = new File(dir, copy.path);
+            if (!dst.isFile() || dst.length() != new File(dir, copy.from).length()) result.complete = false;
+        }
+        result.complete &= ModelDownloader.sourcedConfirmed(dir, manifest);
+        return result;
     }
 
     // A user mapping grants read access. Only the exact managed object or legacy
@@ -529,11 +562,6 @@ final class ModelStore {
         File base = dir.getParentFile().getCanonicalFile();
         return actual.equals(new File(new File(base, STORE_DIR), object.getName()))
                 || actual.equals(new File(new File(base, dir.getName()), legacy.getName()));
-    }
-
-    private static boolean isWithinStore(Context context, File file) {
-        String root = canonical(storeRoot(context)) + File.separator;
-        return canonical(file).startsWith(root);
     }
 
     private static boolean isStoredObject(File file) {

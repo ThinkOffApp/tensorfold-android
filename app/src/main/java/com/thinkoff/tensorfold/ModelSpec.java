@@ -145,14 +145,18 @@ final class ModelSpec {
         return QWEN4;
     }
 
-    /** Bytes of this model's files already in its folder (complete or not), for the menu. */
+    /** Physical files attributable to this installation, separate from logical readiness. */
     long bytesOnPhone(Context c) {
-        File d = dir(c);
-        if (d == null || !d.isDirectory()) return 0;
-        long n = 0;
-        File[] files = d.listFiles();
-        if (files != null) for (File f : files) if (f.isFile()) n += f.length();
-        return n;
+        File folder = dir(c);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        long bytes = ModelStore.diskBytes(folder, seen);
+        if (folder != null && isQwen4()) {
+            try {
+                for (ModelStore.Mapping row : ModelStore.readMap(folder).values())
+                    if (row.file.isFile()) bytes += ModelStore.diskBytes(row.file, seen);
+            } catch (java.io.IOException ignored) { }
+        }
+        return bytes;
     }
 
     static void select(Context c, ModelSpec s) {

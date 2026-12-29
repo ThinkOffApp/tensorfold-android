@@ -3621,14 +3621,14 @@ public final class ChatActivity extends Activity implements FaceStage {
         String[] names = new String[removable.size()];
         for (int i = 0; i < names.length; i++) {
             ModelSpec m = removable.get(i);
-            names[i] = m.label + String.format(java.util.Locale.US, " (%.1f GB)", m.bytesOnPhone(this) / 1e9)
+            names[i] = m.label + (m.isQwen4() ? " · review shared storage" : " (" + ModelStorage.gb(m.bytesOnPhone(this)) + ")")
                     + (m == ModelSpec.current(this) ? ", in use" : "");
         }
         new AlertDialog.Builder(this)
                 .setTitle("Delete which model?")
                 .setItems(names, (d, which) -> {
                     ModelSpec m = removable.get(which);
-                    if (m.isQwen4()) { showModelStorageCleanup(m); return; }
+                    if (m.isQwen4()) { showModelStorageCleanup(ModelSpec.current(this)); return; }
                     new AlertDialog.Builder(this)
                             .setTitle("Delete " + m.label + "?")
                             .setMessage("Its files leave this phone. You can download it again later.")
