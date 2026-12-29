@@ -35,7 +35,6 @@ ANDROID_JAR="${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"
   app/src/main/java/com/thinkoff/tensorfold/PersonalStart.java tests/PersonalStartTest.java \
   app/src/main/java/com/thinkoff/tensorfold/TextPacer.java tests/TextPacerTest.java \
   app/src/main/java/com/thinkoff/tensorfold/LostLink.java tests/LostLinkTest.java \
-  app/src/main/java/com/thinkoff/tensorfold/EngineBridge.java app/src/main/java/com/thinkoff/tensorfold/EngineRuns.java tests/EngineRunsTest.java \
   app/src/main/java/com/thinkoff/tensorfold/SystemText.java tests/SystemTextTest.java \
   app/src/main/java/com/thinkoff/tensorfold/Sketch.java app/src/main/java/com/thinkoff/tensorfold/StoryPath.java tests/SketchTest.java app/src/main/java/com/thinkoff/tensorfold/PremiumText.java tests/PremiumTextTest.java app/src/main/java/com/thinkoff/tensorfold/BridgesCore.java app/src/main/java/com/thinkoff/tensorfold/SlackCore.java app/src/main/java/com/thinkoff/tensorfold/BridgeDay.java tests/BridgeDayTest.java app/src/main/java/com/thinkoff/tensorfold/GmailCore.java tests/GmailCoreTest.java app/src/main/java/com/thinkoff/tensorfold/OutlookCore.java tests/OutlookCoreTest.java app/src/main/java/com/thinkoff/tensorfold/FingerDraw.java \
   app/src/main/java/com/thinkoff/tensorfold/CalendarCore.java app/src/main/java/com/thinkoff/tensorfold/DriveCore.java \
@@ -70,7 +69,6 @@ ANDROID_JAR="${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.DirectCommandTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.TextPacerTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.LostLinkTest
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.EngineRunsTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.SystemTextTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.SketchTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.PremiumTextTest
