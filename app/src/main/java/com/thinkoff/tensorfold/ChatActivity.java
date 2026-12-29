@@ -2814,11 +2814,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setBackgroundColor(0xF208080C);
-        outer.setPadding(dp(12), dp(8), dp(12), dp(10));
+        outer.setPadding(dp(12), dp(3), dp(12), dp(4));
 
         composerBox = new LinearLayout(this);
         composerBox.setOrientation(LinearLayout.HORIZONTAL);
-        composerBox.setGravity(Gravity.BOTTOM);
+        composerBox.setGravity(Gravity.CENTER_VERTICAL);
         composerBox.setBaselineAligned(false);   // it pushed the buttons up, cut off at the top
         composerBox.setBackground(rounded(SURFACE, 22, BORDER, 1));
         composerBox.setPadding(dp(14), dp(4), dp(6), dp(4));
@@ -2859,7 +2859,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             plus.setTextColor(LAVENDER);
             plus.setTextSize(24);
             plus.setOnClickListener(v -> showProjects());
-            composerBox.setPadding(dp(2), dp(4), dp(6), dp(4));
+            composerBox.setPadding(dp(2), 0, dp(6), 0);
             composerBox.addView(plus, new LinearLayout.LayoutParams(dp(48), dp(48)));
         }
         input.setHint(composerHint());
@@ -2869,7 +2869,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         input.setBackground(null);
         input.setMinLines(1);
         input.setMaxLines(5);
-        input.setPadding(0, dp(8), dp(6), dp(8));
+        input.setPadding(0, dp(5), dp(6), dp(5));
+        input.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        input.setMinHeight(dp(42));
         input.setOnFocusChangeListener((v, hasFocus) -> composerBox.setBackground(
                 rounded(SURFACE, 22, hasFocus ? 0x8CFF69B4 : BORDER, 1)));
         input.addTextChangedListener(new TextWatcher() {
