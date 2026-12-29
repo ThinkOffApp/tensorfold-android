@@ -46,6 +46,28 @@ SC117 GGUF execution, pending NVFP4 variants, advanced concurrent inference, the
 
 ### Performance
 
-On the S26+, standard Qwen4 answered 19 × 23 correctly with no tool calls. The first request after switching models at High effort took **98 seconds to first word**. The app estimated 1,833 input tokens and reported 37 generated tokens at 4.0 tokens/s. This single run does not isolate prefill, reasoning or startup costs. [Latency investigation #36](https://github.com/brianreborn/tensorfold-android/issues/36)
+On the S26+, **Qwen4 Abliterated** (`qwen4-listed`, NVFP4) answered 19 × 23 correctly without tools. At High effort, the first request after switching took 98.1 seconds to the first streamed callback and 106.6 seconds to completion. The app estimated 1,833 input tokens and reported 36 generated tokens at 4.1 tokens/s. Standard Qwen4 took 98.0 seconds to its first callback in a separate run. One trial each cannot establish the cause. [Latency investigation #36](https://github.com/brianreborn/tensorfold-android/issues/36)
 
 An earlier S26+ listed-Qwen4 coding lookup processed 1,622 prompt tokens at 70.0 tokens/s and generated 179 tokens at 5.05 tokens/s. These figures describe a warm engine on the earlier build. A matched comparison is still required before claiming a speedup for 0.8.0. [Measurement details](README.md#performance-figures)
+
+## Sample chat announcement
+
+Illustrative copy for the S26+ run. Only the arithmetic exchange came from the live chat. The status messages below are proposed app text.
+
+> **LocalFrontier · Model selected**
+> Qwen4 Abliterated · NVFP4 · High effort. All 11 weight shards are present. Seven are shared with standard Qwen4. The picker currently undercounts shared storage. No download was needed.
+>
+> **LocalFrontier · Ready**
+> GPU check passed. Tap **High** to change reasoning effort or **System prompt** to review this chat’s instructions.
+>
+> **You**
+> Without tools, compute 19 times 23. Reply with the integer alone.
+>
+> **LocalFrontier · 60 seconds elapsed**
+> Waiting for the first output. You can stop this request from the composer.
+>
+> **Qwen4 Abliterated**
+> 437
+>
+> **LocalFrontier · Run details**
+> Completed in 106.6 seconds · First streamed output at 98.1 seconds · No tools used.
