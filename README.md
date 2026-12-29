@@ -266,7 +266,7 @@ export ANDROID_HOME=...          # Android SDK
 export ANDROID_NDK_HOME=...      # NDK 27.2
 export ZIG=...                   # Zig 0.17.0
 git clone -b android-0.8 https://github.com/ThinkOffApp/TensorFold ../TensorFold
-git -C ../TensorFold checkout 8f0698427eac546e8460970a489c0391b0a94628   # the commit in engine-pin.json
+git -C ../TensorFold checkout e7908ac74d9bdcb4ae12d3e23958e5ddadb84677   # the commit in engine-pin.json
 export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
 sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
 # optional, Fast mode on the NPU: needs the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
