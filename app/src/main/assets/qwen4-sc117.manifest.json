@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "family": "qwen4-sc117",
+  "variant": "sc117-abliterated-ud",
+  "tier": "UD-Q4_K_M",
+  "name": "Qwen4 Abliterated UD-GGUF (UD-Q4_K_M)",
+  "folder": "Qwen4-35B-A3B-abliterated-UD-GGUF",
+  "repo": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+  "revision": "bcecd41730a26cb047d276ed1597d60eeeff0214",
+  "revisionSource": "Hugging Face model API for the card tree fetched 28 Dec 2026",
+  "license": {
+    "id": "apache-2.0",
+    "name": "Apache License 2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0"
+  },
+  "attribution": [
+    "Qwen4-35B-A3B is a model by Qwen (huggingface.co/Qwen/Qwen4-35B-A3B).",
+    "This abliterated UD-GGUF release is by SC117, based on unsloth/Qwen4-35B-A3B-GGUF (huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF)."
+  ],
+  "totalBytes": 35184587040,
+  "files": [
+    {
+      "path": "UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf",
+      "size": 23664328800,
+      "sha256": "93808e18f16e4b34ed3a40d016f1eaa4464e520ccc4b247cba1d842d71137f4a"
+    },
+    {
+      "path": "UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00002-of-00002.gguf",
+      "size": 11520258240,
+      "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+    }
+  ],
+  "notes": [
+    "Shard 00001 is the model and shard 00002 is the required PLE table. Both stay together in the tier folder.",
+    "The recommended tier is UD-Q4_K_M. A tier folder or shard URL entered in Settings picks that tier instead.",
+    "These are GGUF files. The phone engine in this build reads the NVFP4 safetensors Qwen4 checkpoint, not GGUF."
+  ]
+}
