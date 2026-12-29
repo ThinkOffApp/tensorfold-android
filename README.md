@@ -13,6 +13,24 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 
 ## What this fork adds
 
+### Switch Qwen4 checkpoints
+
+The two [experimental v3.5 checkpoints](https://github.com/brianreborn/tensorfold-android/issues/32) use NVFP4 safetensors. Both still need a first load and reply on a phone. The app keeps earlier models and custom lists intact.
+
+1. Finish the current request and save any settings. Tap the **model name** above the chat.
+2. Choose **Qwen4 SC117 Abliterated v3.5** for the new SC117 version, or **Qwen4 UD v3.5** for the Unsloth base. Switching starts a new chat. Your previous conversation stays under **Chats**.
+3. Review the storage estimate and tap **Download** or **Resume**. After setup, use **Settings → Check installed model**. Keep the old installation until you have verified the new one.
+4. To return, tap the model name and choose **Qwen4-35B-A3B** for RadixArk or the name from your previous model list. Reopen the matching conversation from **Chats**.
+
+Alternatively, paste either repository URL below into **Settings → Model list address** and confirm **Switch**. The app recognizes these two addresses locally. Other addresses still use the model-list format. Connect clients continue to select **qwen4-chat** or **qwen4-coder** against the weights selected on the phone.
+
+| Selection and repository URL | Revision | Model folder |
+| --- | --- | --- |
+| [SC117 Abliterated v3.5](https://huggingface.co/BrianReborn/Qwen4-35B-A3B-SC117-abliterated-v3.5-NVFP4) | `7e06ecc0e0d78a1ac99af6a06cf70f7d1044c528` | `model-sc117-qwen4-v35-nvfp4` |
+| [UD v3.5 base](https://huggingface.co/BrianReborn/Qwen4-35B-A3B-UD-v3.5-NVFP4) | `624da9583b5bfa410d59841ad561389a38adff29` | `model-qwen4-v35-nvfp4` |
+
+Each manifest totals **46.92 GB** before generated files and storage headroom. The v3.5 pair shares seven of eleven shards (27.10 GB). Shards 7–10 differ (19.78 GB). These savings apply between the two new variants. Budget for a full download when moving from an older checkpoint. Use **Clean up storage** to review reclaimable files before deleting anything.
+
 ### Code with Qwen4
 
 - **Reasoning effort** sits in the status row above the composer. Select Off, Low, High or XHigh for Qwen4 with a single-choice radio list. The app remembers separate choices for each model and mode. [See defaults and small-model support](s26/BETA35.md#reasoning-controls).
@@ -21,7 +39,7 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 - **Prompt templates** let you choose separate defaults for Chat and Coder. The system prompt preview shows the complete assembled message, including the current model/mode and tool discovery text. Edit the composed prompt in the app or an external editor: generated sections have clear markers and are rebuilt when settings change; custom text outside them is kept. The editor settings offer Markor, Simple Text Editor, and Xed-Editor through F-Droid listings, or Vim, Neovim, and Nano through NewTermux after confirmation. [Prompt preview, rebuilding, and editor setup](docs/prompt-templates.md). Long-press **+ New** to browse saved templates.
 - **Raw tool output** shows the full call name, compact JSON arguments and original stored result. Choose **Settings → Chat & coding options → Tool display → Raw**. Expand or collapse calls independently.
 - **Coder mode** defaults to High and uses a shorter default coding prompt. Coder uses your selected template and skips personal onboarding answers and instructions from model lists. Tool descriptions, workspace details and configured approval reminders still apply. Changing modes starts a new chat. A coding request can use up to 12 MCP calls by default, adjustable from 2 to 16.
-- **Thinking controls** live in **Settings → Chat & coding options**. Qwen4’s thinking streams separately from the answer. Choose **Hidden**, **Collapsed initially** (default) or **Expanded initially**. Hiding the trace changes what you see. Qwen4 can still think.
+- **Thinking controls** live in **Settings → Chat & coding options**. Qwen4’s thinking streams separately from the answer. Choose **Hidden**, **Collapsed initially** (default) or **Expanded initially**. Hidden affects display only. Reasoning remains in saved chats, exported archives and retained prompt turns, including tool calls. Select **Off** to request no new thinking. A client that manages its own history must return each assistant message’s `reasoning_content` separately from `content`.
 - **Thinking safety limit** stops long traces at roughly 2K, 4K, 8K (default) or 16K tokens. A separate repetition guard catches loops. With **Continue after a thinking stop** enabled, the app retries without thinking.
 - **Coder input budget** is visible under **Settings → Coder mode** for Qwen4. The 64K default leaves 48,896 tokens for instructions, conversation and tool results after reserving 16,384 for the reply and 256 for formatting. Older 4K and 8K Coder selections revert to 64K. Choose 16K, 32K or 48K to reduce memory use. For long tool results, try 64K context, Auto input and a 4K reply (61,184 input tokens).
 - **Context and reply limits** let you choose a 16K, 32K, 48K or 64K context. Auto gives thinking and the answer a combined quarter of that window, up to 16,384 tokens. Preview the budget or set input and reply limits separately. Older turns drop out of the model input while the saved chat stays intact.
@@ -334,7 +352,7 @@ The lab packaging check requires `libhmx_prefill_skel.so`. To build it yourself,
 ```sh
 # On the configured build host, scripts/setup-android-env.sh supplies defaults.
 # Override ANDROID_HOME, ANDROID_NDK_HOME, NDK_HOST_TAG or ZIG for another layout.
-git clone --branch main https://github.com/brianreborn/TensorFold ../TensorFold
+git clone --branch integration/post-0.8.0 https://github.com/brianreborn/TensorFold ../TensorFold
 git -C ../TensorFold checkout --detach "$(sed -n 's/.*"commit": *"\([0-9a-f]*\)".*/\1/p' engine-pin.json)"
 export TENSORFOLD_ENGINE_DIR="$PWD/../TensorFold"
 # If needed, build the NPU library first with the Hexagon SDK and hexagon-cc:amd64 image.
@@ -405,7 +423,7 @@ After that the app runs fully offline.
 
 The Qwen4 folders remain in place for their config, tokenizer and safetensors index. Checkpoint shards move to
 `Android/data/<applicationId>/files/model-store/sha256/`; a shard with the same SHA-256 and size is stored only once
-and can serve both Qwen4 variants. On upgrade, the app asks before moving shard files from the older `model/` and
+and can serve multiple Qwen4 variants. On upgrade, the app asks before moving shard files from the older `model/` and
 `model-listed/` locations, verifies each move, and keeps the original usable if the user chooses **Later**. The app's
 **Clean up storage** screen shows model storage use and reclaimable files, and Android's per-app **Manage space** entry
 opens that same screen.

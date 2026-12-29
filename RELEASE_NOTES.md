@@ -2,6 +2,10 @@
 
 **Release candidate notes · unpublished** — Android, GitHub lab build. These notes cover the fork since Beta 35 and its integration with LocalFrontier 0.8.0. The [published Beta 35 APK](https://github.com/brianreborn/tensorfold-android/releases/tag/s26-beta35) predates these changes.
 
+## Try the new Qwen4 checkpoints
+
+Choose **Qwen4 SC117 Abliterated v3.5** or **Qwen4 UD v3.5** in the model picker. Each has its own pinned NVFP4 files. Both await phone validation. [Storage requirements and switching instructions](README.md#switch-qwen4-checkpoints)
+
 ## Code in a real project
 
 Open **+ → Working directory** and choose a NewTermux project. Reference a file with `@`, inspect the proposed edits, and let the agent run a check in the same directory. Filename results show parent directories. Directory rules can cover a specific operation and an entire pattern such as `src/**/*.kt`. Shell commands have separate approval rules.
@@ -9,6 +13,9 @@ Open **+ → Working directory** and choose a NewTermux project. Reference a fil
 The project worker now reports available and missing commands, Android platforms and wrapper readiness through `get_info`. It can detect a packaged JDK and an existing SDK. Add trusted directories under **+ → Command environment** or install and edit the optional wrapper. This setup does not install an Android toolchain. [Project setup and command environment](docs/local-dev-mcp.md#command-environment)
 
 ## Control what Qwen4 sees
+
+- Hiding thinking leaves Qwen4 reasoning in history and chat exports. Only retained turns are replayed. Older traces discarded by previous builds cannot be recovered.
+- Coder defaults to a 65,536-token window, 16,384 tokens for generation and 48,896 for input. Settings show usable input next to the mode controls. Older 4K and 8K Coder selections fall back to 64K. Saving settings with a smaller model selected no longer overwrites the Coder budget.
 
 - Open **System prompt** to review the composed instructions. Coder omits Chat personalization and instructions supplied by external model lists.
 - Select **Edit for new chat** to try instructions once or save separate Chat and Coder defaults. Edit outside the generated markers. Rebuild refreshes the generated section for the selected mode and tool catalog.
@@ -27,12 +34,14 @@ For Android downloads, select **Install Termux:API for NewTermux**. The GitHub b
 
 ## Connect an external coding client
 
+**Connect Chat context** follows Chat by default and offers separate windows based on device RAM. Connect Coder follows the Coder budget. The status row shows active API generation. Connect accepts additional Qwen tool formats and rejects conflicting names or arguments.
+
 Connect exposes an OpenAI-compatible API on port 8765. Inspect the model list for available Chat and Coder choices and their budgets. Each request can select its mode. Client-supplied functions execute in the client. LocalFrontier manages its own chat tools separately. Run ownership separates cancellation between clients. Inference is serialized and simultaneous generation is outside this release.
 
 ## Upgrade and recover
 
 - The lab package is `com.thinkoff.tensorfold.lab`. The Play installation has separate data. Back up important conversations before switching installations. [Migration guide](README.md#bring-models-from-upstream)
-- Qwen4 installations can share identical shards by hash and size. Confirm migration before moving existing files. Review cleanup estimates and keep files another installation needs. The picker currently undercounts mapped weights [#35](https://github.com/brianreborn/tensorfold-android/issues/35).
+- Qwen4 installations can share identical shards by hash and size. Confirm migration before moving existing files. Review cleanup estimates and keep files another installation needs. The picker now checks mapped files and separates shared storage from per-model availability. [Device verification is pending](https://github.com/brianreborn/tensorfold-android/issues/35).
 - Export a chat ZIP from **Chat details** and import it as a new conversation. Cached Qwen4 context depends on matching model and engine formats. Keep the original until the imported chat has been checked.
 - A confirmed user stop or APK update during model startup no longer triggers the load-failure dialog. GPU validation and actual crash reporting remain separate.
 
@@ -42,7 +51,7 @@ The S26+ test build passed the scripted Python project repair, including permiss
 
 The native build passed ABI and HMX packaging checks. The Android unit suite passed 200 tests and the host project suite passed seven. The final server-switch change received a separate stop and restart check. External editor round trips, long-context behavior and cached archive replay still need acceptance. [Release tracker](https://github.com/brianreborn/tensorfold-android/issues/6) · [A57 limits](docs/a57-validation.md)
 
-SC117 GGUF execution, pending NVFP4 variants, advanced concurrent inference, thermal feedback and skills are outside this candidate.
+SC117 GGUF execution, advanced concurrent inference, thermal feedback and skills are outside this candidate.
 
 ### Performance
 
@@ -55,7 +64,7 @@ An earlier S26+ listed-Qwen4 coding lookup processed 1,622 prompt tokens at 70.0
 Illustrative copy for the S26+ run. Only the arithmetic exchange came from the live chat. The status messages below are proposed app text.
 
 > **LocalFrontier · Model selected**
-> Qwen4 Abliterated · NVFP4 · High effort. All 11 weight shards are present. Seven are shared with standard Qwen4. The picker currently undercounts shared storage. No download was needed.
+> Qwen4 Abliterated · NVFP4 · High effort. All 11 weight shards are present. Seven are shared with standard Qwen4. No download was needed.
 >
 > **LocalFrontier · Ready**
 > GPU check passed. Tap **High** to change reasoning effort or **System prompt** to review this chat’s instructions.

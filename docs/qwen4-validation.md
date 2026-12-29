@@ -4,11 +4,20 @@
 
 Follow the [parallel device plan](device-test-plan.md) for S26+, A57 and Note9 assignments. The [A57 checks](a57-validation.md) cover the shared app UI, scripted project tools and smaller engines. Keep them separate from S26+ Qwen4 Connect readiness, autonomous tool replay and graded Hermes repairs.
 
+## Current handoff
+
+See the [updated issue order](https://github.com/brianreborn/tensorfold-android/issues/6#issuecomment-8189639825). Android and the engine’s Android release branch move together in [#38](https://github.com/brianreborn/tensorfold-android/issues/38). Check [mapped file ownership](https://github.com/brianreborn/tensorfold-android/issues/35) before switching to [the new NVFP4 variants](../README.md#switch-qwen4-checkpoints).
+
+1. Run the unit and host checks first. Use disposable files for interrupted downloads, active and pending maps, and cleanup. Verify a third or fourth installation protects shared objects.
+2. Verify the saved Coder window survives saving settings on a dense model and switching back. Compare the device preview with Connect model metadata. Repeat the 3,308-token failure with a long tool result. Confirm that a Chat-only server override leaves Coder unchanged.
+3. For [#37](https://github.com/brianreborn/tensorfold-android/issues/37), compare identical assistant and tool histories under all three display settings. Check that every retained trace is present once in the structured message and absent from visible answer text. Verify reload, export, follow-up with effort Off, and whole-turn compaction. Check client-supplied history separately.
+4. Record the selected model ID and revision, time to first output, first answer and any tensor error for each new checkpoint. Return to the old model afterward. Never infer a successful load from the file inventory.
+
 | Sprint | Implementation order | What to establish before moving on |
 | --- | --- | --- |
 | 1 | [#7](https://github.com/brianreborn/tensorfold-android/issues/7) ownership → [#8](https://github.com/brianreborn/tensorfold-android/issues/8) recovery → [#7](https://github.com/brianreborn/tensorfold-android/issues/7) cleanup UI. Start [#9](https://github.com/brianreborn/tensorfold-android/issues/9) measurements and [#10](https://github.com/brianreborn/tensorfold-android/issues/10) fixtures alongside this work. | Exact survivor inventory on disposable data, safe restart, verified grader and six recorded baseline outcomes |
 | 2 | [#14](https://github.com/brianreborn/tensorfold-android/issues/14) startup → [#11](https://github.com/brianreborn/tensorfold-android/issues/11) tool replay → [#13](https://github.com/brianreborn/tensorfold-android/issues/13) token accounting → [#3](https://github.com/brianreborn/tensorfold-android/issues/3) reasoning recovery. Repeat [#11](https://github.com/brianreborn/tensorfold-android/issues/11) and [#13](https://github.com/brianreborn/tensorfold-android/issues/13) with recovery enabled. | A usable endpoint, attributable tool calls, bounded decoding and intact turns under context pressure |
-| 3 | [#12](https://github.com/brianreborn/tensorfold-android/issues/12) sustained repairs → [#15](https://github.com/brianreborn/tensorfold-android/issues/15) performance analysis → [#4](https://github.com/brianreborn/tensorfold-android/issues/4) thermal feedback → [#2](https://github.com/brianreborn/tensorfold-android/issues/2) isolation study → [#16](https://github.com/brianreborn/tensorfold-android/issues/16) archives | Independently graded repairs, evidence for each performance claim, safe runtime behavior and correct continuation |
+| 3 | #12 sustained repairs → #15 performance analysis → serialized ownership checks → #16 archive replay | Graded repairs, matched measurements, isolated clients and verified continuation |
 
 ## Connect startup check
 
@@ -80,8 +89,8 @@ Host tests can proceed in parallel. The sequence above governs live diagnosis an
 
 1. **Sustained sessions (#12).** Keep the tree and conversation across an initial repair, a follow-up requirement and a final test request. Reset between attempts. Repeat on Hermes and the installed chat, reporting each route and variant separately. Regrade the final diff even if an earlier patch passed. Verify the agent's report against the tool ledger. An expired watchdog leaves the repair unverified.
 2. **Performance attribution (#15).** Compare controlled runs once the grader and behavior are stable. Freeze the serial, feedback-off configuration before adding optional runtime behavior. Explicit effort selects the main path in `AgentRpc.policy()`. Test Callo with a separate eligible request and verify which route ran. Recheck any claim affected by later runtime changes.
-3. **Thermal feedback (#4).** Observe thermal state and honor mandatory safety controls from the first sprint. Introduce optional model notices here because they change the prompt. Simulate transitions, oscillation and cancellation. With feedback disabled, verify unchanged input IDs and no unsolicited inference.
-4. **Concurrency feasibility (#2).** Establish isolation and cancellation with serialized A/B/A sessions first. Measure per-session state and shared resources before considering overlap. Keeping serial execution is a valid outcome. This decision determines who may own an export or consume a queued restore.
+3. **Runtime isolation.** Keep existing thermal safety controls active. Verify that queued clients cannot cancel one another or access each other’s state.
+4. **After release.** Keep advanced concurrent inference (#2), opt-in thermal feedback (#4) and skills outside this candidate.
 5. **Archive integrity (#16), last.** Compare deterministic restored continuation against cold replay after process death and chat switches. Prove a real restore hit, then test model, precision, prefix and format mismatches, truncation and interrupted reads. Verify safe fallback and no foreign state on the following request.
 
 ## Coding workload
