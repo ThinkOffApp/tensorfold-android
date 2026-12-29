@@ -20,7 +20,7 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 - **Directory rules** can allow a specific file operation on a pattern such as `src/**/*.kt`. Use **Always allow** or **Always deny** for one tool in the current project chat. For commands, match the complete command with a pattern such as `git diff src/*.java`. Clear the pattern to allow unrestricted execution after a warning. Revoke rules under **+ → Project permissions**.
 - **Prompt templates** let you choose separate defaults for Chat and Coder. Long-press **+ New** to edit instructions for one chat or save a named template. Tap **System prompt** under the model name to inspect the instructions.
 - **Raw tool output** shows the full call name, compact JSON arguments and original stored result. Choose **Settings → Chat & coding options → Tool display → Raw**. Expand or collapse calls independently.
-- **Coder mode** defaults to High and uses a shorter default coding prompt. Your custom instructions take precedence. Changing modes starts a new chat. A coding request can use up to 12 MCP calls by default, adjustable from 2 to 16.
+- **Coder mode** defaults to High and uses a shorter default coding prompt. Coder uses your selected template and skips personal onboarding answers and instructions from model lists. Tool descriptions, workspace details and configured approval reminders still apply. Changing modes starts a new chat. A coding request can use up to 12 MCP calls by default, adjustable from 2 to 16.
 - **Thinking controls** live in **Settings → Chat & coding options**. Qwen4’s thinking streams separately from the answer. Choose **Hidden**, **Collapsed initially** (default) or **Expanded initially**. Hiding the trace changes what you see. Qwen4 can still think.
 - **Thinking safety limit** stops long traces at roughly 2K, 4K, 8K (default) or 16K tokens. A separate repetition guard catches loops. With **Continue after a thinking stop** enabled, the app retries without thinking.
 - **Context and reply limits** let you choose a 16K, 32K, 48K or 64K context. Auto gives thinking and the answer a combined quarter of that window, up to 16,384 tokens. Preview the budget or set input and reply limits separately. Older turns drop out of the model input while the saved chat stays intact.
@@ -91,7 +91,7 @@ The original app overview, device compatibility notes and benchmarks below descr
 
 <p align="center">
   <strong>Three licences:</strong> the app in this repository (UI, voice, build scripts) is <a href="LICENSE">AGPL-3.0</a>.<br>
-  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/android-0.6">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository; its NPU kernels are MIT. <a href="#licences">Details</a>
+  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/android-0.8">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository; its NPU kernels are MIT. <a href="#licences">Details</a>
 </p>
 
 <p align="center">
@@ -101,7 +101,7 @@ The original app overview, device compatibility notes and benchmarks below descr
 ---
 
 > [!NOTE]
-> **Version 0.7.3, Christmas (preview).** Developed and measured on a **Samsung Galaxy Z Fold8** and a **Samsung Galaxy S26 Ultra**.
+> **Version 0.8, Remote (free testing version).** Developed and measured on a **Samsung Galaxy Z Fold8**, a **Samsung Galaxy S26 Ultra** and a **RedMagic 12 Pro**.
 > The app runs the models on the phone's GPU through Vulkan. Before the first reply it asks the model one question with
 > a known answer, and says so if the phone's GPU gets it wrong. Some phones fail that check: Galaxy S26+
 > ([#6](https://github.com/ThinkOffApp/tensorfold-android/issues/6)), OnePlus Ace 2 Pro
@@ -109,7 +109,7 @@ The original app overview, device compatibility notes and benchmarks below descr
 > ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
 > and paste the result into an issue. It contains no chat text.
 
-**Get the base app:** download the upstream `LocalFrontier-0.7.3.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.7.3) or join the Google Play beta at [localfrontier.app](https://localfrontier.app). Those distribution builds do not include every lab feature listed here. To try this fork, [build the `githubDebug` app](#build-from-source); the current [Beta 35 test guide](s26/BETA35.md) covers its setup.
+**Get the base app:** download the upstream `LocalFrontier-0.8.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.8) or join the Google Play beta at [localfrontier.app](https://localfrontier.app). Those distribution builds do not include every lab feature listed here. To try this fork, [build the `githubDebug` app](#build-from-source); the current [Beta 35 test guide](s26/BETA35.md) covers its setup.
 
 ## Models
 
@@ -131,10 +131,20 @@ work with Qwen4 only.
 
 1. **Check the phone:** 12 GB of RAM or more, Vulkan 1.2, and free storage for the model you choose: about 4 GB for the smallest, 49 GB for Qwen4 (tested on a Galaxy Z Fold8 and a
    Galaxy S26 Ultra).
-2. **Install the app** from the Google Play beta, or the APK you built. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
+2. **Install the app** from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.8), the Google Play beta (without voice control), or the APK you built. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
 3. **Choose a model** in the app and download it (Wi-Fi only by default; it resumes after a pause).
 4. **Optional, for Qwen4:** turn on **Fast mode** in Settings. On Snapdragon phones with the newest Hexagon NPU (v81) it reads
    prompts on the NPU; elsewhere it reads them on the GPU.
+
+### New in 0.8
+
+- **Remote: use your phone by voice** (control edition). "Open Instagram", "scroll down", "go back", "show open apps"; open a link or a picture on a page, or say "show more"; "search Chrome for a pizza dough recipe"; brightness, flashlight, do not disturb, timers and alarms; a screenshot in an Instagram story, after you say "do it". Listening stays on in other apps until you stop it, or after ten minutes without a command. **Set up Remote** takes you through each step and tests it.
+- **Call by name:** "call Anna". The app asks before it uses your contacts and the phone.
+- **Connect and Server mode:** apps can let the model use their own functions, requests wait in line, and Server mode checks the GPU by itself.
+- **Speed:** about 16.6 tokens per second with Qwen4 on our RedMagic 12 Pro, the average of four questions in the app. One new method, used on RedMagic, nubia and ZTE phones and in the files from GitHub, makes writing 10% faster there with the same answers.
+- **Easier to read:** headings, points and bold words look right, and Settings are in short pages.
+
+Thanks to **Vernon Stinebaker** (Server mode, the GPU check, the waiting line) and **Jensen Loke** (functions for connected apps).
 
 ### New in 0.7.3
 
@@ -145,7 +155,7 @@ work with Qwen4 only.
 
 ### New in 0.7.2
 
-- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.7.3-control.apk` adds **Control my phone**:
+- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.8-control.apk` adds **Control my phone**:
   say or type "open WhatsApp", "scroll down" or "take a photo", and the app does it in other apps. You turn on its
   accessibility service yourself in Android's settings. When a button's
   words look like sending, calling, paying or deleting, it shows the action and waits for your tap. It goes by the
@@ -457,7 +467,7 @@ Three licences apply to the code that ends up on the phone (the model has its ow
 | Part | Licence | Where it lives |
 | --- | --- | --- |
 | **The app** (UI, voice, build scripts) | **AGPL-3.0-only** | This repository, [`LICENSE`](LICENSE) |
-| **The TensorFold engine** (runs the model) | **Apache License 2.0** | [ThinkOffApp/TensorFold](https://github.com/ThinkOffApp/TensorFold/tree/android-0.6), a fork of [ashhart/TensorFold](https://github.com/ashhart/TensorFold) |
+| **The TensorFold engine** (runs the model) | **Apache License 2.0** | [ThinkOffApp/TensorFold](https://github.com/ThinkOffApp/TensorFold/tree/android-0.8), a fork of [ashhart/TensorFold](https://github.com/ashhart/TensorFold) |
 | **The NPU kernels** (`libhmx_prefill_skel.so`, Fast mode) | MIT, adapted from [llama.cpp](https://github.com/ggml-org/llama.cpp) `ggml-hexagon`, notice kept | In the engine repository, `vulkan_m1/hmx/`. No Qualcomm SDK source is compiled in |
 | **The model** (`Qwen4-35B-A3B-NVFP4`) | Apache License 2.0, by its authors | [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4), downloaded separately, never stored here |
 | **LFM3-1.7B, MiniCPM5-2B, MiniCPM5-15B** | Their authors' licences, shown in the app | Hugging Face, downloaded separately, never stored here |
@@ -483,7 +493,7 @@ Not covered by that licence:
 
 Pull requests, bug reports and suggestions are welcome. Contributions to this repository are accepted under the
 repository's licence, AGPL-3.0-only. Changes to the engine itself belong in the
-[engine repository](https://github.com/ThinkOffApp/TensorFold/tree/android-0.6).
+[engine repository](https://github.com/ThinkOffApp/TensorFold/tree/android-0.8).
 
 ## Performance figures
 

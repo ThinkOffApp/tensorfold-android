@@ -23,6 +23,8 @@ public class GmailCoreTest {
         check(plain.equals("Hi & welcome\n\nLine"), "html to text: " + plain);
         String pre = GmailCore.unescapeHtml("Your trip&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj; it&#8217;s &#x2013; &rsquo;ok&hellip; &amp;co &bogus;");
         check(GmailCore.compact(pre, 100).equals("Your trip it\u2019s \u2013 \u2019ok\u2026 &co &bogus;"), "entities and padding: " + pre);
+        String letters = GmailCore.unescapeHtml("3. M&auml;rz &Auml;rger G&uuml;ltig &Ouml;l &szlig; kes&auml;kuuta &Aring;bo caf&eacute; &Agrave; &yuml; &ETH; &eth; Citro&euml;n &oelig;uvre &Scaron; 2&times;3");
+        check(letters.equals("3. M\u00e4rz \u00c4rger G\u00fcltig \u00d6l \u00df kes\u00e4kuuta \u00c5bo caf\u00e9 \u00c0 \u00ff \u00d0 \u00f0 Citro\u00ebn \u0153uvre \u0160 2\u00d73"), "letters by name: " + letters);
         String head = GmailCore.compact(GmailCore.stripHtml("<!-- hidden --><head><title>T</title></head><b>Flight</b> AY123"), 100);
         check(head.equals("Flight AY123"), "comment, head and title dropped: " + head);
         check(GmailCore.looksLikeHtml("<!DOCTYPE html><html><body>x</body></html>"), "doctype is html");
@@ -53,6 +55,9 @@ public class GmailCoreTest {
         String next = GmailCore.formatNext("flight", found, bodies, now, berlin);
         check(next != null && next.contains("[id=a2]") && next.contains("LF402") && !next.contains("LF731"), "nearest email " + next);
         check(next.contains("today, Sunday 20 December 2026") && next.contains("It names Tuesday 22 December 2026."), "nearest days " + next);
+        String german = GmailCore.formatNext("flight", found, java.util.Arrays.asList(
+                GmailCore.stripHtml("<p>Ihr Flug LF402 geht am 3. M&auml;rz 2027.</p>"), GmailCore.stripHtml("<p>Ihr Flug LF731 geht am 20. April 2027.</p>")), now, berlin);
+        check(german != null && german.contains("[id=a3]") && german.contains("3 March 2027") && german.contains("M\u00e4rz"), "a month written with a letter name " + german);
         check(GmailCore.formatNext("flight", found, java.util.Arrays.asList("", ""), now, berlin) == null, "no day ahead");
         check(GmailCore.headerDate("Mon, 14 Dec 2026 18:40:00 +0100 (CET)") != null, "header date");
         System.out.println("GmailCoreTest: " + n + " checks passed");

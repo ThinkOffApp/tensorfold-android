@@ -221,12 +221,12 @@ final class CanvasStage {
 
     // Android provides no standard gender property. Only use an explicitly labelled local voice.
     static void selectVoice(TextToSpeech tts, Voice normal, boolean lower) {
-        if (normal == null || normal.isNetworkConnectionRequired()) return;
+        if (!SpeechLoop.offline(normal)) return;
         Voice selected = normal;
         java.util.Set<Voice> voices = lower ? tts.getVoices() : null;
         if (voices != null) {
             for (Voice v : voices) {
-                if (v.isNetworkConnectionRequired() || !normal.getLocale().getLanguage().equals(v.getLocale().getLanguage())) continue;
+                if (!SpeechLoop.offline(v) || !normal.getLocale().getLanguage().equals(v.getLocale().getLanguage())) continue;
                 if (v.getName().toLowerCase(Locale.ROOT).matches(".*\\bmale\\b.*")) {
                     selected = v;
                     if (v.getLocale().equals(normal.getLocale())) break;

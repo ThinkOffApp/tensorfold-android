@@ -169,12 +169,12 @@ final class PhonePlan {
         SensitiveAction.Verdict v = SensitiveAction.check(action, n,
                 last == null ? "" : last.pkg, last == null ? "" : last.title, last == null ? "" : last.allText);
         // The Send card in a messaging app shows who and what: typing went without a card, and a contact can be picked
-        // by a near spelling, so this is where both are seen (18 Dec 2026).
+        // by a near spelling, so this is where both are seen (a reviewer, 18 Dec 2026).
         String guard = "";
         if (v.confirm && action.equals("tap") && last != null && SensitiveAction.messagingPackage(last.pkg)) {
             guard = guard(last);
             String who = chat(last), draft = draft(last);
-            // Sending or calling with no readable name: left for the user's own hand (review, 18 Dec 2026).
+            // Sending or calling with no readable name: left for the user's own hand (a review, 18 Dec 2026).
             String reach = SensitiveAction.match(n.text + " " + n.shown + " " + n.desc + " " + n.hint + " " + SensitiveAction.idWords(n.viewId),
                     new String[] {"send", "call", "video call", "voice call", "audio call"});
             if (who.isEmpty() && reach != null) {
@@ -227,7 +227,7 @@ final class PhonePlan {
 
     /**
      * After the OK: null when the chat and the message are what the card showed, else why not. A chat that changed in
-     * between (a new message pushing the list, a wrong tap) is never sent to (18 Dec 2026).
+     * between (a new message pushing the list, a wrong tap) is never sent to (a reviewer, 18 Dec 2026).
      */
     String changedSince(ScreenDump now) {
         if (guard.isEmpty()) return null;

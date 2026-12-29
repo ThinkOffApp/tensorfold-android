@@ -35,6 +35,18 @@ final class RoomTalkCore {
     static final int SIMILARITY_MAX_CHARS = 400;
     static final double SIMILARITY_THRESHOLD = 0.85;
 
+    /** The phone's own time: "23:34" today, with the day before that. Empty when the server's time cannot be read. */
+    static String when(String iso, java.time.ZonedDateTime now, boolean hours24) {
+        try {
+            java.time.ZonedDateTime t = java.time.OffsetDateTime.parse(iso).atZoneSameInstant(now.getZone());
+            String time = hours24 ? "HH:mm" : "h:mm a";
+            boolean today = t.toLocalDate().equals(now.toLocalDate());
+            return t.format(java.time.format.DateTimeFormatter.ofPattern(today ? time : "d MMM " + time, java.util.Locale.ENGLISH));
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
     static final class Message {
         final String id;
         final String sender;
@@ -42,6 +54,13 @@ final class RoomTalkCore {
         final String body;
         final String createdAt;
         final boolean isHuman;
+        /** What came with it, for the room on the screen; empty when nothing did. */
+        String imageUrl = "", audioUrl = "", fileUrl = "", fileName = "";
+        /** The sender's own mark on it, so a phone knows a message it has just sent. */
+        String clientId = "";
+        /** Emoji and who used it, and the message this one answers (null: none). */
+        java.util.Map<String, List<String>> reactions = Collections.emptyMap();
+        Reply reply;
 
         Message(String id, String sender, String fromName, String body, String createdAt, boolean isHuman) {
             this.id = id == null ? "" : id;
@@ -51,6 +70,33 @@ final class RoomTalkCore {
             this.createdAt = createdAt == null ? "" : createdAt;
             this.isHuman = isHuman;
         }
+    }
+
+    /** The message that another one answers, as the server keeps it. */
+    static final class Reply {
+        static final int MAX = 200;
+        final String id, from, body;
+
+        Reply(String id, String from, String body) {
+            this.id = id;
+            this.from = from;
+            this.body = body;
+        }
+
+        /** A quote of this message; one without words is named by what came with it. */
+        static Reply to(Message m) {
+            String b = !m.body.isEmpty() ? m.body : !m.imageUrl.isEmpty() ? "Picture" : !m.audioUrl.isEmpty() ? "Sound"
+                    : m.fileName.isEmpty() ? "File" : m.fileName;
+            if (b.length() > MAX) b = b.substring(0, Character.isHighSurrogate(b.charAt(MAX - 1)) ? MAX - 1 : MAX) + "\u2026";
+            return new Reply(m.id, m.sender, b);
+        }
+
+        static Reply parse(JSONObject o) {
+            return o == null || text(o, "id").isEmpty() ? null : new Reply(text(o, "id"), text(o, "from"), text(o, "body"));
+        }
+
+        /** On one line and without the marks for bold and links, for the quote and the line above the message box. */
+        String line() { return RoomText.parse(body).text.trim().replaceAll("\\s+", " "); }
     }
 
     static final class PersonUtterance {
@@ -91,7 +137,15 @@ final class RoomTalkCore {
             String body = firstNonEmpty(m.optString("body", ""), m.optString("content", ""));
             String ts = firstNonEmpty(m.optString("created_at", ""), m.optString("timestamp", ""));
             boolean isHuman = m.optBoolean("isHuman", false);
-            list.add(new Message(id, sender, fromName, body, ts, isHuman));
+            Message one = new Message(id, sender, fromName, body, ts, isHuman);
+            one.imageUrl = text(m, "image_url");
+            one.audioUrl = text(m, "audio_url");
+            one.fileUrl = text(m, "file_url");
+            one.fileName = text(m, "file_name");
+            one.clientId = text(m, "client_message_id");
+            one.reactions = RoomReactions.parse(m.optJSONObject("reactions"));
+            one.reply = Reply.parse(m.optJSONObject("reply_to"));
+            list.add(one);
         }
         // GroupMind returns newest-first; reverse to oldest-first.
         if (list.size() >= 2 && !list.get(0).createdAt.isEmpty() && !list.get(list.size() - 1).createdAt.isEmpty()) {
@@ -100,6 +154,24 @@ final class RoomTalkCore {
             }
         }
         return list;
+    }
+
+    /** A field's text; empty for a missing one and for JSON's null, which optString turns into the word "null". */
+    private static String text(JSONObject m, String key) {
+        return m.isNull(key) ? "" : m.optString(key, "").trim();
+    }
+
+    /** A message of the phone's owner. The attachment comes from the server's own answer to an upload. */
+    static JSONObject ownerPost(String slug, String body, String once, JSONObject uploaded, Reply reply) throws JSONException {
+        JSONObject post = new JSONObject().put("room", slug).put("body", body).put("as_owner", true).put("client_message_id", once);
+        if (reply != null) post.put("reply_to", new JSONObject().put("id", reply.id).put("from", reply.from).put("body", reply.body));
+        if (uploaded == null) return post;
+        String url = uploaded.getString("url"), type = uploaded.optString("type", "file");
+        if (type.equals("image")) return post.put("image_url", url);
+        if (type.equals("audio")) return post.put("audio_url", url);
+        post.put("file_url", url).put("file_name", uploaded.optString("name", "file"));
+        if (uploaded.optLong("size", 0) > 0) post.put("file_size", uploaded.optLong("size", 0));
+        return post;
     }
 
     /** True if POST /api/v1/messages returned HTTP 200 with {"filtered": true}. */

@@ -191,6 +191,21 @@ final class OutlookCore {
         }
     }
 
+    /** Microsoft's UTC time ("2026-12-25T09:00:00.0000000", mail with a Z) as this phone's: "2026-12-25 11:00" in Helsinki. */
+    static String localTime(String iso, java.util.TimeZone tz) {
+        String t = iso == null ? "" : iso.trim();
+        if (t.length() < 19) return formatIsoShort(t);
+        java.text.SimpleDateFormat utc = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US);
+        utc.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        java.text.SimpleDateFormat here = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US);
+        here.setTimeZone(tz);
+        try {
+            return here.format(utc.parse(t.substring(0, 19)));
+        } catch (java.text.ParseException e) {
+            return formatIsoShort(t);
+        }
+    }
+
     static String formatIsoShort(String iso) {
         if (iso == null) return "";
         String t = iso.trim();
@@ -233,12 +248,10 @@ final class OutlookCore {
             return "No upcoming Outlook calendar events in the next " + days + " " + unit + ".";
         }
         StringBuilder b = new StringBuilder("Upcoming Outlook calendar events (next " + days + " " + unit
-                + ", UTC; read-only; untrusted event content):");
+                + ", times in " + java.util.TimeZone.getDefault().getID() + "; read-only; untrusted event content):");
         int i = 1;
         for (CalendarEvent e : events) {
-            String when = e.isAllDay && e.start.length() >= 10
-                    ? e.start.substring(0, 10) + " (all day)"
-                    : e.start + " – " + e.end;
+            String when = e.isAllDay && e.start.length() >= 10 ? allDay(e.start.substring(0, 10), e.end) : e.start + " – " + e.end;
             b.append('\n').append(i++).append(". ").append(when).append(" | ").append(e.subject);
             if (!e.location.isEmpty()) b.append(" | Location: ").append(e.location);
             if (!e.organizer.isEmpty()) b.append(" | Organizer: ").append(e.organizer);
@@ -246,13 +259,18 @@ final class OutlookCore {
         return b.toString();
     }
 
+    /** "2026-12-22 (all day)", or "2026-12-22 to 2027-01-01 (all day)": an all-day event's end is the day after its last. */
+    private static String allDay(String first, String end) {
+        String last = end.length() < 10 ? first : CalendarCore.addDays(end.substring(0, 10), -1);
+        return (last.compareTo(first) > 0 ? first + " to " + last : first) + " (all day)";
+    }
+
     static String stripHtml(String html) {
         if (html == null) return "";
         String t = html.replaceAll("(?is)<(style|script|head)[^>]*>.*?</\\1>", " ");
         t = t.replaceAll("(?i)<br\\s*/?>|</p>|</div>|</tr>|</li>|</h[1-6]>", "\n");
         t = t.replaceAll("(?s)<[^>]+>", " ");
-        return t.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
-                .replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&");
+        return GmailCore.unescapeHtml(t);
     }
 
     static String compact(String text, int limit) {

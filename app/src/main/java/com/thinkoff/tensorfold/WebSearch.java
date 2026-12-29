@@ -102,7 +102,7 @@ final class WebSearch {
     /**
      * News words: the search keeps to pages from the last day (then any day, if none). Not for prices or weather:
      * the service's date filter drops pages that are updated in place, such as quote and forecast pages (its docs,
-     * checked by codexmb 14 Dec 2026). Live prices come from market_quote instead.
+     * checked by a reviewer 14 Dec 2026). Live prices come from market_quote instead.
      */
     private static final java.util.regex.Pattern FRESH = java.util.regex.Pattern.compile(
             "\\b(news|breaking|headlines?|latest|announced|tonight|this (morning|afternoon|evening))\\b",
@@ -300,26 +300,33 @@ final class WebSearch {
             conn.setRequestProperty("Accept", "application/json");
             if (service(key).equals(BRAVE)) conn.setRequestProperty("X-Subscription-Token", key);
             else conn.setRequestProperty("Authorization", "Bearer " + key);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.getBytes(StandardCharsets.UTF_8));
-            }
-            int status = conn.getResponseCode();
-            InputStream in = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            String text = "";
-            if (in != null) {
-                try (InputStream s = in) {
-                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
-                    byte[] chunk = new byte[8192];
-                    int r;
-                    while ((r = s.read(chunk)) > 0 && buf.size() < 1 << 20) buf.write(chunk, 0, r);
-                    text = buf.toString("UTF-8");
-                }
-            }
-            return new String[]{String.valueOf(status), text};
+            return send(conn, body);
+        } catch (java.net.SocketTimeoutException e) {
+            throw new Failure("the search service did not answer; the user can try again in a moment");
         } catch (IOException e) {
             throw new Failure("the phone could not reach the search service (no connection)");
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    /** Sends the body and reads the answer: {status, text}. Also for the built-in search (BuiltInSearch). */
+    static String[] send(HttpURLConnection conn, String body) throws IOException {
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.getBytes(StandardCharsets.UTF_8));
+        }
+        int status = conn.getResponseCode();
+        InputStream in = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        String text = "";
+        if (in != null) {
+            try (InputStream s = in) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int r;
+                while ((r = s.read(chunk)) > 0 && buf.size() < 1 << 20) buf.write(chunk, 0, r);
+                text = buf.toString("UTF-8");
+            }
+        }
+        return new String[]{String.valueOf(status), text};
     }
 }

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -30,6 +31,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 /**
  * LocalFrontier Rooms on the phone (19 Dec 2026): the small arrow at the top left opens the list of rooms;
@@ -40,7 +42,9 @@ import java.util.List;
 final class RoomsScreen {
     private static final int BG = 0xFF08080C, SURFACE = 0xFF15151E, BORDER = 0x17FFFFFF, LAVENDER = 0xFFE6B8FF,
             MUTED = 0xFF9A9AB0;
-    private static final String OWNER_PREFS = "rooms_owner", OWNER_HANDLE = "handle";
+    /** How to install Rooms on a computer (25 Dec 2026: "it does not say how to install rooms??"). */
+    static final String GUIDE = "https://localfrontier.app/rooms";
+    private static final String OWNER_PREFS = "rooms_owner", OWNER_HANDLE = "handle", PHONE_HANDLE = "phone", REACTS_AS = "reacts_as_", GUESSED = "guessed";
 
     static boolean installed(Context c) {
         RoomTalkStore.Config cfg = RoomTalkStore.load(c);
@@ -48,6 +52,11 @@ final class RoomsScreen {
     }
 
     /** Saves a phone link's server and key, keeping Room talk's own name and switches as they were. */
+    /** Another key can be another person's: what this phone learned about its owner goes. */
+    static void forgetOwner(Context c) {
+        c.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE).edit().clear().apply();
+    }
+
     static void saveLink(Context c, RoomTalkCore.PhoneLink link) {
         RoomTalkStore.Config cfg = RoomTalkStore.load(c);
         String room = link.room != null && !link.room.isEmpty() ? link.room : cfg.roomSlug;
@@ -113,6 +122,11 @@ final class RoomsScreen {
             }
             return keyCode == android.view.KeyEvent.KEYCODE_BACK;
         });
+        // Android 16 also closes a dialog on Back by itself, unless this comes first.
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
+        }
         dialog.setOnDismissListener(d -> epoch++);
         if (dialog.getWindow() != null) {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -126,6 +140,30 @@ final class RoomsScreen {
         RoomsScreen s = new RoomsScreen(activity, opener);
         if (installed(activity)) s.showList(); else s.showInstall(null);
         s.dialog.show();
+    }
+
+    /** "Scan QR code" in Settings: the camera first, then the same question as a tapped link. */
+    static void scan(Activity activity, RoomOpener opener) {
+        scanner(activity, text -> openLink(activity, text, opener));
+    }
+
+    private static void scanner(Activity activity, java.util.function.Consumer<String> found) {
+        QrCamera.open(activity, "On your computer, open Add a phone in LocalFrontier Rooms and point the camera at the code.",
+                "The camera is off for LocalFrontier. Allow it in Android's settings, or paste the phone link in Rooms.",
+                "The phone's camera stopped working. Close other apps that use it, or restart the phone. Or copy the setup code as text under Add a phone, and use Paste in Rooms.",
+                text -> {
+                    if (RoomTalkCore.parsePhoneLink(text) == null) {
+                        return "That is not a Rooms code. Use the one under Add a phone.";
+                    }
+                    found.accept(text);
+                    return null;
+                });
+    }
+
+    private TextView scanPill() {
+        TextView scan = pill("Scan QR code");
+        scan.setOnClickListener(v -> scanner(activity, text -> showConfirm(RoomTalkCore.parsePhoneLink(text))));
+        return scan;
     }
 
     /** From a scanned QR code or a tapped link: shows where it would connect and connects only on Connect. */
@@ -153,7 +191,10 @@ final class RoomsScreen {
         TextView connect = pill("Connect");
         connect.setOnClickListener(v -> {
             saveLink(activity, link);
-            if (link.room != null) openRoomInChat(link.room, link.room); else showList();
+            opener.connected();
+            if (link.room != null && openRoomInChat(link.room, link.room)) return;
+            if (link.room != null) android.widget.Toast.makeText(activity, "This phone is connected.", android.widget.Toast.LENGTH_SHORT).show();
+            showList();
         });
         TextView cancel = pill("Cancel");
         cancel.setOnClickListener(v -> dialog.dismiss());
@@ -166,8 +207,128 @@ final class RoomsScreen {
         body.addView(col);
     }
 
+    private long lastBack;
+
+    /** One press of Back can arrive twice on Android 16, as a key and as a call, so the second is dropped. */
     private void goBack() {
-        dialog.dismiss();
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastBack < 300) return;
+        lastBack = now;
+        if (inFleet) showList(); else dialog.dismiss();
+    }
+
+    private static final long FLEET_EVERY_MS = 20_000;
+    private boolean inFleet;
+    private volatile FleetCore.Past fleetPast;
+
+    /** The Fleet page: which machines and agents report to the install, read again every 20 seconds while it is open. */
+    private void showFleet() {
+        final int my = ++epoch;
+        inFleet = true;
+        title.setText("Fleet");
+        body.removeAllViews();
+        LinearLayout col = new LinearLayout(activity);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(14), dp(4), dp(14), dp(20));
+        col.addView(text("Loading…", 15, MUTED, false));
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(col);
+        body.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        loadFleet(my, col);
+    }
+
+    private void loadFleet(int my, LinearLayout col) {
+        if (my != epoch || activity.isDestroyed()) return;
+        RoomTalkStore.Config cfg = RoomTalkStore.load(activity);
+        String owner = ownerHandle(activity);
+        new Thread(() -> {
+            FleetCore.Fleet read = null;
+            String err = null;
+            try {
+                String base = RoomTalkCore.normalizeBaseUrl(cfg.serverUrl);
+                Map<String, Object> now = FleetCore.fromJson(get(FleetCore.url(base, owner), cfg.agentKey));
+                // The curves change slowly. Without them the page still shows everything else.
+                String curves = FleetCore.historyUrl(base, owner);
+                FleetCore.Past past = FleetCore.Past.keep(fleetPast, curves);
+                if (past == null || !past.fresh(android.os.SystemClock.elapsedRealtime())) {
+                    // Without an answer the old curves stay, and the next round asks again.
+                    try {
+                        past = new FleetCore.Past(curves, android.os.SystemClock.elapsedRealtime(),
+                                FleetCore.historyFromJson(get(curves, cfg.agentKey)));
+                        fleetPast = past;
+                    } catch (Exception ignored) {
+                    }
+                }
+                read = FleetCore.read(now, past == null ? java.util.Collections.emptyMap() : past.series, java.time.Instant.now());
+            } catch (Exception e) { err = describe(e); }
+            final FleetCore.Fleet fleet = read;
+            final String problem = err;
+            main.post(() -> {
+                if (my != epoch || activity.isDestroyed()) return;
+                col.removeAllViews();
+                if (problem != null && problem.startsWith("HTTP")) {
+                    col.addView(text("Your Rooms install answered, but not with its machines: " + problem, 15, 0xFFFF8A80, false));
+                } else if (problem != null) {
+                    col.addView(text("Could not reach your Rooms install at " + cfg.serverUrl + ": " + problem
+                            + "\nThe phone must be on the same Wi-Fi or Tailscale as the computer.", 15, 0xFFFF8A80, false));
+                } else if (fleet.empty()) {
+                    col.addView(text(owner == null
+                            ? "Nothing to show yet. Write one message in a room first, so this phone knows whose machines to show."
+                            : "No machine or agent reports to your Rooms install yet.", 15, MUTED, false));
+                } else {
+                    col.addView(text(fleet.summary(), 15, MUTED, false));
+                    fleetPart(col, "Machines", fleet.machines);
+                    fleetPart(col, "Agents", fleet.agents);
+                }
+                main.postDelayed(() -> fleetAgain(my, col), FLEET_EVERY_MS);
+            });
+        }, "rooms-fleet").start();
+    }
+
+    /** Nothing is asked while the app is in the background. */
+    private void fleetAgain(int my, LinearLayout col) {
+        if (my != epoch || activity.isDestroyed()) return;
+        if (col.getWindowVisibility() == View.VISIBLE) loadFleet(my, col);
+        else main.postDelayed(() -> fleetAgain(my, col), 2000);
+    }
+
+    private void fleetPart(LinearLayout col, String head, List<FleetCore.Item> items) {
+        if (items.isEmpty()) return;
+        TextView h = text(head, 13, MUTED, true);
+        h.setPadding(dp(6), dp(14), dp(6), dp(2));
+        col.addView(h);
+        for (FleetCore.Item i : items) {
+            LinearLayout card = new LinearLayout(activity);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(16), dp(10), dp(16), dp(10));
+            card.setBackground(box(SURFACE));
+            LinearLayout top = new LinearLayout(activity);
+            top.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView name = text(i.icon + "  " + i.name, 17, i.online ? Color.WHITE : MUTED, true);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            top.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView when = text(i.when, 12, MUTED, false);
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            dot.setColor(i.online ? FleetMeter.COLORS[0] : 0xFF555566);
+            dot.setSize(dp(8), dp(8));
+            when.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null);
+            when.setCompoundDrawablePadding(dp(6));
+            top.addView(when);
+            name.setContentDescription(i.name + (i.online ? ", online" : ", offline"));
+            when.setContentDescription((i.online ? "Reported " : "Last seen ") + i.when);
+            card.addView(top);
+            for (String line : i.lines) {
+                TextView t = text(line, 13, MUTED, false);
+                t.setPadding(0, 0, 0, dp(2));
+                card.addView(t);
+            }
+            for (FleetCore.Meter m : i.meters) {
+                card.addView(new FleetMeter(activity, m, MUTED), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            col.addView(card, itemParams());
+        }
     }
 
     private void showInstall(String problem) {
@@ -181,13 +342,27 @@ final class RoomsScreen {
         col.addView(text("LocalFrontier Rooms", 20, Color.WHITE, true));
         col.addView(text("Private chat rooms for you, your phones and your AI agents, running on your own computer. "
                 + "Nothing goes through a cloud service.", 15, MUTED, false));
-        col.addView(text("Install", 16, Color.WHITE, true));
-        col.addView(text("1. On a Mac or Linux computer with Docker, follow the install guide at groupmind.one. "
-                + "The installer prints a setup code.\n"
-                + "2. Open the address it shows, enter the setup code and pick a username and password.\n"
-                + "3. Open Add a phone there and scan its QR code with this phone's camera, or copy the phone link "
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(0, dp(12), 0, dp(4));
+        col.addView(scanPill(), slp);
+        col.addView(text("The code is on your computer: open LocalFrontier Rooms there, then Add a phone.", 14, MUTED, false));
+        col.addView(text("No Rooms on your computer yet?", 16, Color.WHITE, true));
+        col.addView(text("Rooms is a free program for your own Mac or Linux computer. Open this page there; it has the steps, "
+                + "and takes about ten minutes:", 15, MUTED, false));
+        TextView address = text(GUIDE.replace("https://", ""), 17, LAVENDER, true);
+        address.setTextIsSelectable(true);
+        address.setPadding(0, dp(8), 0, dp(8));
+        col.addView(address);
+        TextView share = pill("Send the link to my computer");
+        share.setOnClickListener(v -> activity.startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
+                .setType("text/plain").putExtra(Intent.EXTRA_TEXT, GUIDE), "Send the link")));
+        col.addView(share, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView then = text("When it runs, open Add a phone there and press Scan QR code here. Or copy the phone link "
                 + "(it starts with localfrontier-rooms://) and paste it below.\n"
-                + "The phone and the computer must be on the same Wi-Fi or Tailscale.", 15, MUTED, false));
+                + "The phone and the computer must be on the same Wi-Fi or Tailscale.", 15, MUTED, false);
+        then.setPadding(0, dp(12), 0, 0);
+        col.addView(then);
         EditText field = new EditText(activity);
         field.setHint("localfrontier-rooms://v1?...");
         field.setHintTextColor(0x66FFFFFF);
@@ -217,6 +392,7 @@ final class RoomsScreen {
             RoomTalkCore.PhoneLink link = RoomTalkCore.parsePhoneLink(field.getText().toString());
             if (link == null) { error.setText("Paste the whole phone link from Add a phone."); return; }
             saveLink(activity, link);
+            opener.connected();
             showList();
         });
         row.addView(paste);
@@ -233,6 +409,7 @@ final class RoomsScreen {
 
     private void showList() {
         final int my = ++epoch;
+        inFleet = false;
         title.setText("Rooms");
         body.removeAllViews();
         LinearLayout loading = new LinearLayout(activity);
@@ -284,6 +461,18 @@ final class RoomsScreen {
                         col.addView(item, lp);
                     }
                 }
+                TextView fleetHead = text("Status", 13, MUTED, true);
+                fleetHead.setPadding(dp(6), dp(14), dp(6), dp(2));
+                col.addView(fleetHead);
+                TextView fleet = text("Fleet: machines and agents", 17, Color.WHITE, true);
+                fleet.setPadding(dp(16), dp(14), dp(16), dp(14));
+                fleet.setBackground(box(SURFACE));
+                fleet.setOnClickListener(v -> showFleet());
+                col.addView(fleet, itemParams());
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                slp.setMargins(0, dp(14), 0, 0);
+                col.addView(scanPill(), slp);
                 TextView change = text("Connect another Rooms install", 14, LAVENDER, false);
                 change.setPadding(dp(4), dp(16), dp(4), dp(8));
                 change.setOnClickListener(v -> showInstall(null));
@@ -297,7 +486,12 @@ final class RoomsScreen {
     }
 
     /** Where the room opens: the chat screen (ChatActivity.enterRoom). A null slug is the one-to-one model chat. */
-    interface RoomOpener { void open(String slug, String name); }
+    interface RoomOpener {
+        /** False when the room cannot open now, which the person was told: the Rooms page stays. */
+        boolean open(String slug, String name);
+        /** This phone was just connected to a Rooms install, perhaps another one than before. */
+        default void connected() {}
+    }
 
     /** First in the list: back to the one-to-one chat with the model on this phone (19 Dec 2026). */
     private TextView chatItem() {
@@ -315,9 +509,10 @@ final class RoomsScreen {
         return lp;
     }
 
-    private void openRoomInChat(String slug, String name) {
+    private boolean openRoomInChat(String slug, String name) {
+        if (!opener.open(slug, name)) return false;
         dialog.dismiss();
-        opener.open(slug, name);
+        return true;
     }
 
     /** The room's latest messages, oldest first, read with this phone's key. */
@@ -331,22 +526,60 @@ final class RoomsScreen {
      * as them, not as the phone. Remembers the owner's handle from the reply to tell their own messages apart.
      * Returns the new message id.
      */
-    static String postAsOwner(Context c, String slug, String text) throws Exception {
-        RoomTalkStore.Config cfg = RoomTalkStore.load(c);
-        JSONObject body = new JSONObject().put("room", slug).put("body", text).put("as_owner", true);
-        JSONObject reply = new JSONObject(post(RoomTalkCore.postUrl(cfg.serverUrl), cfg.agentKey, body.toString()));
-        String from = reply.optString("from", "");
+    static String postAsOwner(Context c, RoomTalkStore.Config cfg, String slug, String text, String once, JSONObject uploaded,
+                              RoomTalkCore.Reply reply) throws Exception {
+        return posted(c, cfg, RoomTalkCore.ownerPost(slug, text, once, uploaded, reply), OWNER_HANDLE);
+    }
+
+    /** Posts what the model on this phone wrote as the phone itself: the room shows it under the phone's own name. */
+    static String postAsPhone(Context c, RoomTalkStore.Config cfg, String slug, String text, String once) throws Exception {
+        return posted(c, cfg, new JSONObject().put("room", slug).put("body", text).put("client_message_id", once), PHONE_HANDLE);
+    }
+
+    private static String posted(Context c, RoomTalkStore.Config cfg, JSONObject body, String sender) throws Exception {
+        String answer = post(RoomTalkCore.postUrl(cfg.serverUrl), cfg.agentKey, body.toString());
+        // The server keeps back an agent's message that looks like a key or an error, and says so with a 200.
+        if (RoomTalkCore.isFilteredPost(200, answer)) throw new Exception("the server did not take this message");
+        JSONObject reply = new JSONObject(answer);
+        String from = reply.isNull("from") ? "" : reply.optString("from", "");   // a repeated post answers null
         if (!from.isEmpty() && !from.equals("unknown")) {
             c.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE).edit()
-                    .putString(OWNER_HANDLE + "_" + cfg.serverUrl, from).apply();
+                    .putString(sender + "_" + cfg.serverUrl, from).apply();
         }
         return reply.optString("id", null);
     }
 
     /** The owner's handle on the connected install, once the phone has posted there; null before. */
-    static String ownerHandle(Context c) {
+    static String ownerHandle(Context c) { return handle(c, OWNER_HANDLE); }
+
+    /** The phone's own handle there, once its model has answered in a room; null before. */
+    static String phoneHandle(Context c) { return handle(c, PHONE_HANDLE); }
+
+    /** Every handle this person's reactions may be under on the connected install. */
+    static java.util.Set<String> reactionHandles(Context c) {
+        String server = RoomTalkStore.load(c).serverUrl;
+        android.content.SharedPreferences p = c.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE);
+        java.util.Set<String> all = new java.util.HashSet<>(p.getStringSet(REACTS_AS + server, java.util.Collections.emptySet()));
+        for (String whose : new String[]{OWNER_HANDLE, PHONE_HANDLE}) all.add(p.getString(whose + "_" + server, ""));
+        return all;
+    }
+
+    /** What an older server's answers let this phone take for its own handle, or null; see RoomReactions.answered. */
+    static String guessedHandle(Context c) { return handle(c, GUESSED); }
+
+    static void keepReactionHandles(Context c, RoomTalkStore.Config cfg, java.util.Set<String> handles, String guessed) {
+        c.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE).edit().putStringSet(REACTS_AS + cfg.serverUrl, handles)
+                .putString(GUESSED + "_" + cfg.serverUrl, guessed).apply();
+    }
+
+    /** The server's answer: the message's reactions now, and from a newer server the handle it used. */
+    static JSONObject react(RoomTalkStore.Config cfg, String slug, RoomReactions.Ask ask) throws Exception {
+        return new JSONObject(post(RoomReactions.url(cfg.serverUrl, slug, ask.id), cfg.agentKey, ask.body().toString()));
+    }
+
+    private static String handle(Context c, String whose) {
         RoomTalkStore.Config cfg = RoomTalkStore.load(c);
-        return c.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE).getString(OWNER_HANDLE + "_" + cfg.serverUrl, null);
+        return c.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE).getString(whose + "_" + cfg.serverUrl, null);
     }
 
     static String get(String url, String key) throws Exception {
@@ -371,7 +604,7 @@ final class RoomsScreen {
         return read(c);
     }
 
-    private static String read(HttpURLConnection c) throws Exception {
+    static String read(HttpURLConnection c) throws Exception {
         int code = c.getResponseCode();
         InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -382,6 +615,7 @@ final class RoomsScreen {
         }
         c.disconnect();
         if (code == 401 || code == 403) throw new Exception("this phone's key was refused");
+        if (code == 413) throw new Exception("the file is too large for the server");
         if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
         return out.toString("UTF-8");
     }

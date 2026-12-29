@@ -46,7 +46,7 @@ final class WhatsNew {
         shownThisRun = true;
         try {
             PackageInfo info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
-            String version = info.versionName;
+            String version = info.versionName.replace("-test", "");   // a test-track build, see build.gradle
             JSONObject notes = read(activity);
             if (notes == null) return;
             SharedPreferences prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);

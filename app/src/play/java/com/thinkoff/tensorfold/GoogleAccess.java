@@ -13,6 +13,8 @@ import com.google.android.gms.auth.GoogleAuthUtil;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.common.api.Scope;
 import com.google.android.gms.tasks.Tasks;
 
@@ -214,8 +216,9 @@ final class GoogleAccess {
         }).start();
     }
 
-    /** A current access token for the scope, or null if Google needs the user again (reconnect in Settings). Blocking. */
-    static String token(Context c, String scope, boolean fresh) {
+    /** A current access token for the scope, or null if Google needs the user again (reconnect in Settings). Throws when
+     *  Google could not be reached: the connection is still good then. Blocking. */
+    static String token(Context c, String scope, boolean fresh) throws GoogleHttp.Failure {
         try {
             String old = last.get(scope);
             if (fresh && old != null) GoogleAuthUtil.clearToken(c.getApplicationContext(), old);
@@ -226,8 +229,22 @@ final class GoogleAccess {
             return r.getAccessToken();
         } catch (Exception e) {
             Log.i(TAG, "google: no token: " + e.getClass().getSimpleName());
+            if (noNetwork(e) || c.getSystemService(android.net.ConnectivityManager.class).getActiveNetwork() == null)
+                throw new GoogleHttp.Failure(GoogleText.NETWORK);
             return null;
         }
+    }
+
+    /** No answer from Google (offline, too slow), as against its refusal. */
+    private static boolean noNetwork(Throwable e) {
+        for (; e != null; e = e.getCause()) {
+            if (e instanceof java.io.IOException || e instanceof java.util.concurrent.TimeoutException) return true;
+            if (e instanceof ApiException) {
+                int code = ((ApiException) e).getStatusCode();
+                return code == CommonStatusCodes.NETWORK_ERROR || code == CommonStatusCodes.TIMEOUT;
+            }
+        }
+        return false;
     }
 
     /** Ends the access at Google (all three: one grant) and forgets the connection. done runs on the main thread. */
@@ -236,8 +253,12 @@ final class GoogleAccess {
             Set<String> tokens = new LinkedHashSet<>();
             for (String s : SCOPES) {
                 if (!connected(c, s)) continue;
-                String t = token(c, s, false);
-                if (t != null) tokens.add(t);
+                try {
+                    String t = token(c, s, false);
+                    if (t != null) tokens.add(t);
+                } catch (GoogleHttp.Failure offline) {
+                    // Forgotten on the phone all the same.
+                }
             }
             for (String t : tokens) {
                 GmailMail.revoke(t);

@@ -98,8 +98,8 @@ final class OutlookGraph {
 
     static String profileEmail(String accessToken) throws IOException {
         JSONObject obj = getJson(OutlookCore.GRAPH + "/me?$select=mail,userPrincipalName", accessToken, null);
-        String mail = obj.optString("mail", "").trim();
-        String upn = obj.optString("userPrincipalName", "").trim();
+        String mail = text(obj, "mail", "");
+        String upn = text(obj, "userPrincipalName", "");
         return !mail.isEmpty() ? mail : (!upn.isEmpty() ? upn : "Microsoft account");
     }
 
@@ -127,10 +127,10 @@ final class OutlookGraph {
             if (m == null) continue;
             String id = m.optString("id", "");
             if (id.isEmpty()) continue;
-            String subject = OutlookCore.compact(m.optString("subject", "(no subject)"), 140);
+            String subject = OutlookCore.compact(text(m, "subject", "(no subject)"), 140);
             String from = formatRecipient(m.optJSONObject("from"));
-            String date = OutlookCore.formatIsoShort(m.optString("receivedDateTime", ""));
-            String snippet = OutlookCore.compact(m.optString("bodyPreview", ""), 180);
+            String date = OutlookCore.localTime(text(m, "receivedDateTime", ""), TimeZone.getDefault());
+            String snippet = OutlookCore.compact(text(m, "bodyPreview", ""), 180);
             out.add(new OutlookCore.Summary(id, from, subject, date, snippet));
         }
         return out;
@@ -142,7 +142,7 @@ final class OutlookGraph {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Prefer", "outlook.body-content-type=\"text\"");
         JSONObject m = getJson(url, accessToken, headers);
-        String subject = OutlookCore.compact(m.optString("subject", "(no subject)"), 200);
+        String subject = OutlookCore.compact(text(m, "subject", "(no subject)"), 200);
         String from = formatRecipient(m.optJSONObject("from"));
         StringBuilder to = new StringBuilder();
         JSONArray toArr = m.optJSONArray("toRecipients");
@@ -155,10 +155,10 @@ final class OutlookGraph {
                 }
             }
         }
-        String date = OutlookCore.formatIsoShort(m.optString("receivedDateTime", ""));
+        String date = OutlookCore.localTime(text(m, "receivedDateTime", ""), TimeZone.getDefault());
         JSONObject bodyObj = m.optJSONObject("body");
-        String rawBody = bodyObj == null ? "" : bodyObj.optString("content", "");
-        String ct = bodyObj == null ? "text" : bodyObj.optString("contentType", "text").toLowerCase(Locale.ROOT);
+        String rawBody = bodyObj == null ? "" : text(bodyObj, "content", "");
+        String ct = bodyObj == null ? "text" : text(bodyObj, "contentType", "text").toLowerCase(Locale.ROOT);
         String plain = "html".equals(ct) ? OutlookCore.stripHtml(rawBody) : rawBody;
         String body = OutlookCore.compactMultiline(plain, OutlookCore.MAX_BODY_CHARS);
         return new OutlookCore.Detail(m.optString("id", id), from, to.toString(), subject, date, body);
@@ -182,26 +182,34 @@ final class OutlookGraph {
         for (int i = 0; i < list.length(); i++) {
             JSONObject e = list.optJSONObject(i);
             if (e == null) continue;
-            String subject = OutlookCore.compact(e.optString("subject", "(no title)"), 140);
+            String subject = OutlookCore.compact(text(e, "subject", "(no title)"), 140);
             JSONObject sObj = e.optJSONObject("start");
             JSONObject eObj = e.optJSONObject("end");
             JSONObject lObj = e.optJSONObject("location");
-            String start = OutlookCore.formatIsoShort(sObj == null ? "" : sObj.optString("dateTime", ""));
-            String end = OutlookCore.formatIsoShort(eObj == null ? "" : eObj.optString("dateTime", ""));
-            String loc = OutlookCore.compact(lObj == null ? "" : lObj.optString("displayName", ""), 100);
+            String start = sObj == null ? "" : text(sObj, "dateTime", ""), end = eObj == null ? "" : text(eObj, "dateTime", "");
+            String loc = OutlookCore.compact(lObj == null ? "" : text(lObj, "displayName", ""), 100);
             String org = formatRecipient(e.optJSONObject("organizer"));
             boolean allDay = e.optBoolean("isAllDay", false);
+            // An all-day event is a date, the same in every time zone.
+            start = allDay ? OutlookCore.formatIsoShort(start) : OutlookCore.localTime(start, TimeZone.getDefault());
+            end = allDay ? OutlookCore.formatIsoShort(end) : OutlookCore.localTime(end, TimeZone.getDefault());
             out.add(new OutlookCore.CalendarEvent(subject, start, end, loc, org, allDay));
         }
         return out;
+    }
+
+    /** Android gives a JSON null as the word "null", and a missing subject may come as null or empty. */
+    private static String text(JSONObject o, String key, String fallback) {
+        String t = o.isNull(key) ? "" : o.optString(key, "").trim();
+        return t.isEmpty() ? fallback : t;
     }
 
     private static String formatRecipient(JSONObject obj) {
         if (obj == null) return "";
         JSONObject ea = obj.optJSONObject("emailAddress");
         if (ea == null) return "";
-        String name = ea.optString("name", "").trim();
-        String addr = ea.optString("address", "").trim();
+        String name = text(ea, "name", "");
+        String addr = text(ea, "address", "");
         if (!name.isEmpty() && !addr.isEmpty() && !name.equalsIgnoreCase(addr)) return name + " <" + addr + ">";
         return !addr.isEmpty() ? addr : name;
     }

@@ -109,12 +109,13 @@ final class CalendarCore {
         }
     }
 
-    /** An event id from calendar_events: letters, digits, '_' and '-', at most 128. Null if none. */
+    /** An event id from calendar_events: letters, digits, '_' and '-', at most 1024 as at Google. Null if none or longer:
+     *  a cut id names no event (an invitation from Outlook has about 180). */
     static String eventId(String raw) {
         if (raw == null) return null;
         String t = raw.replaceAll("[^A-Za-z0-9_-]", "");
         if (t.isEmpty()) return null;
-        return t.length() > 128 ? t.substring(0, 128) : t;
+        return t.length() > 1024 ? null : t;
     }
 
     static String addDays(String day, int n) {

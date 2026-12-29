@@ -16,6 +16,23 @@ public class SystemTextTest {
         Assert.assertTrue(coder.length() < chat.length());
     }
 
+    @Test public void operatorTemplateStaysSeparateFromModelAndProfile() {
+        String template = "Work on the selected project.";
+        String personal = "Use my name.";
+        String list = "Unrelated editorial policy.";
+        String chat = SystemText.compose(template, false, personal, list);
+        Assert.assertEquals(template + " " + personal + " " + list, chat);
+        Assert.assertEquals(template, SystemText.compose(template, true, personal, list));
+        Assert.assertEquals("", SystemText.compose("", true, personal, list));
+        Assert.assertEquals(list, SystemText.compose("", false, null, list));
+        String tools = "\n\n### MCP discovery tools\n...\nAsk the operator first.";
+        Assert.assertEquals(template + tools, SystemText.resumeCoder(chat + tools, template, personal, list));
+        Assert.assertEquals(template, SystemText.resumeCoder(chat, template, personal, list));
+        Assert.assertEquals(chat, SystemText.resumeCoder(chat, "A different template", personal, list));
+        Assert.assertEquals(chat + " edited", SystemText.resumeCoder(chat + " edited", template, personal, list));
+        Assert.assertEquals(template + tools, SystemText.resumeCoder(template + tools, template, personal, list));
+    }
+
     @Test public void changingCoderModeSwapsOnlyBuiltInDefaults() {
         List<String> labels = List.of("Qwen4", "Dense model");
         String chat = SystemText.defaultInstruction("Qwen4", "this phone", false);

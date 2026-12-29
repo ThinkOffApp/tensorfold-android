@@ -2,6 +2,7 @@
 # Builds the app's native libraries into app/src/main/jniLibs/arm64-v8a:
 #   libtensorfold_vulkan.so  the TensorFold engine (Vulkan), built by the engine's own vulkan_m1/build_lab.sh
 #   libtensorfold_chat.so    the JNI bridge (app/src/main/cpp/chat_jni.c), linked against it
+#   libhmx_prefill_skel.so   the NPU's kernels for reading long prompts; prebuilt, copied from HMX_SKEL when that is set
 # TENSORFOLD_ENGINE_DIR is a checkout of the engine at the commit in engine-pin.json.
 set -eu
 : "${TENSORFOLD_ENGINE_DIR:?Set TENSORFOLD_ENGINE_DIR to a TensorFold checkout at the commit in engine-pin.json}"
@@ -47,10 +48,12 @@ sh "$TENSORFOLD_ENGINE_DIR/vulkan_m1/build_lab.sh"
 "$ANDROID_STRIP" --strip-debug -o "$JNI/libtensorfold_vulkan.so" "$VK_OUT_DIR/libtensorfold_vulkan.so"
 "$ANDROID_STRIP" --strip-debug -o "$JNI/libtensorfold_chat.so" "$VK_OUT_DIR/libtensorfold_chat.so"
 rm -f "$JNI/libtensorfold_engine.so"
-SKEL_SRC="${HMX_SKEL_SRC:-$TENSORFOLD_ENGINE_DIR/vulkan_m1/hmx/build/libhmx_prefill_skel.so}"
+SKEL_SRC="${HMX_SKEL:-${HMX_SKEL_SRC:-$TENSORFOLD_ENGINE_DIR/vulkan_m1/hmx/build/libhmx_prefill_skel.so}}"
 if [ -f "$SKEL_SRC" ]; then
   cp "$SKEL_SRC" "$JNI/libhmx_prefill_skel.so"
-elif [ ! -f "$JNI/libhmx_prefill_skel.so" ]; then
-  echo "build-native: missing $JNI/libhmx_prefill_skel.so (copy from engine hmx build or official lab APK); HMX prefill stays off on SM8850" >&2
+fi
+if [ ! -f "$JNI/libhmx_prefill_skel.so" ] && [ "${TF_NO_NPU:-0}" != 1 ]; then
+  echo "libhmx_prefill_skel.so is missing in $JNI: set HMX_SKEL to it, or TF_NO_NPU=1 to build without the NPU" >&2
+  exit 1
 fi
 echo "native libraries in $JNI"

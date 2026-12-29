@@ -17,7 +17,8 @@ import java.util.Locale;
 
 /**
  * Runs the model download as a foreground service (type dataSync) so it keeps going with the
- * screen off or the app in the background. Holds a Wi-Fi lock and a partial wake lock while it runs.
+ * screen off or the app in the background. Holds a Wi-Fi lock and a partial wake lock while it runs. Two models can
+ * download at once: the service, its locks and its notification are for all of them and stay until the last has ended.
  * The activity shows progress through {@link #ui}; the service owns the notification.
  */
 public class DownloadService extends Service {
@@ -26,20 +27,39 @@ public class DownloadService extends Service {
     static final String ACTION_PAUSE = "com.thinkoff.tensorfold.download.PAUSE";
     private static final String CHANNEL = "model_download";
     private static final int NOTIFICATION_ID = 41;
+    private static final String TIME_LIMIT = "Android pauses a download after 6 hours. Open LocalFrontier and resume it.";
 
     /** Progress listener of the visible activity, or null. */
-    static volatile ModelDownloader.Listener ui;
+    private static volatile ModelDownloader.Listener ui;
+    /** The model that listener shows: another model's download, still running from before, must not speak for it. */
+    private static volatile String uiModel;
+
+    static void show(ModelSpec model, ModelDownloader.Listener listener) {
+        ui = null;
+        uiModel = model == null ? null : model.id;
+        ui = listener;
+    }
+
+    private static ModelDownloader.Listener listener(ModelSpec model) {
+        ModelDownloader.Listener l = ui;
+        return model.id.equals(uiModel) ? l : null;
+    }
 
     private WifiManager.WifiLock wifiLock;
     private PowerManager.WakeLock wakeLock;
     private NotificationManager nm;
-    private long lastNotifyMs;
+    /** Changed with this service locked: a download may end on its thread just as another one starts. */
+    private final DownloadRuns runs = new DownloadRuns();
+    private int lastStartId;
+    /** Android's time limit ended the downloads, not the person. */
+    private volatile boolean timedOut;
 
     static void start(Context ctx) {
         Intent i = new Intent(ctx, DownloadService.class).setAction(ACTION_START);
         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i); else ctx.startService(i);
     }
 
+    /** The Pause button in the app: the model it shows. The notification's pauses every download. */
     static void pause(Context ctx) {
         try {
             ModelDownloader.get(ctx).pause();
@@ -65,13 +85,17 @@ public class DownloadService extends Service {
     }
 
     @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
+    public synchronized int onStartCommand(Intent intent, int flags, int startId) {
+        lastStartId = startId;
         String action = intent == null ? null : intent.getAction();
         if (ACTION_PAUSE.equals(action)) {
-            pause(this);
+            ModelDownloader.pauseAll();
+            if (runs.none()) stopSelf(startId);
             return START_NOT_STICKY;
         }
-        Notification n = build("Starting download…", 0, true);
+        final ModelSpec model = ModelSpec.current(this);
+        boolean begun = runs.begin(model.id, model.label);
+        Notification n = progress();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         } else {
@@ -79,14 +103,21 @@ public class DownloadService extends Service {
         }
         ModelDownloader dl;
         try {
-            dl = ModelDownloader.get(this);
+            dl = ModelDownloader.get(this, model);
         } catch (Exception e) {
-            finish("Download could not start: " + e.getMessage());
+            finish(model, "Download could not start: " + e.getMessage());
             return START_NOT_STICKY;
         }
-        if (dl.isRunning()) return START_NOT_STICKY;
-        acquireLocks();
+        if (dl.isRunning()) {
+            if (begun) finish(model, null);   // cut off a moment ago and still ending: nothing new has started
+            return START_NOT_STICKY;
+        }
+        timedOut = false;
+        nm.cancel(model.id, NOTIFICATION_ID + 1);
+        awake(model, false);
         dl.start(new ModelDownloader.Listener() {
+            private long lastNotifyMs;
+
             @Override
             public void onProgress(long d, long tot, int idx, int cnt, String file, double mbps, String phase) {
                 long now = System.currentTimeMillis();
@@ -94,61 +125,93 @@ public class DownloadService extends Service {
                     lastNotifyMs = now;
                     int pct = tot > 0 ? (int) ((d * 100L) / tot) : 0;
                     String spd = mbps > 0.05 ? String.format(Locale.US, " · %.1f MB/s", mbps) : "";
-                    nm.notify(NOTIFICATION_ID, build(phase + " · " + pct + "%" + spd, pct, false));
+                    synchronized (DownloadService.this) {
+                        if (runs.progress(model.id, phase + " · " + pct + "%" + spd, pct)) nm.notify(NOTIFICATION_ID, progress());
+                    }
                 }
-                ModelDownloader.Listener l = ui;
+                ModelDownloader.Listener l = listener(model);
                 if (l != null) l.onProgress(d, tot, idx, cnt, file, mbps, phase);
             }
 
             @Override
+            public void onWaiting(boolean waiting) {
+                lastNotifyMs = 0;   // what it waits for shows at once
+                awake(model, waiting);
+            }
+
+            @Override
             public void onComplete() {
-                ModelDownloader.Listener l = ui;
+                ModelDownloader.Listener l = listener(model);
                 if (l != null) l.onComplete();
-                finish("Model ready. Runs fully offline from now on.");
+                finish(model, "Model ready. Runs fully offline from now on.");
             }
 
             @Override
             public void onPaused(long d, long tot) {
-                ModelDownloader.Listener l = ui;
-                if (l != null) l.onPaused(d, tot);
-                finish(null);
+                ModelDownloader.Listener l = listener(model);
+                if (l != null) {
+                    if (timedOut) l.onError(TIME_LIMIT); else l.onPaused(d, tot);
+                }
+                finish(model, null);
             }
 
             @Override
             public void onError(String message) {
-                ModelDownloader.Listener l = ui;
+                ModelDownloader.Listener l = listener(model);
                 if (l != null) l.onError(message);
-                finish("Download stopped: " + message);
+                finish(model, "Download stopped: " + message);
             }
         });
         return START_NOT_STICKY;
     }
 
-    /** Android 15+ limits dataSync services to 6 hours a day; pause cleanly if we hit it. */
+    /**
+     * Android 15+ limits dataSync services to 6 hours a day, until the app is opened again, and closes the app when the
+     * service does not end within seconds. So it ends here, and the downloads after it, as soon as they notice.
+     */
     @Override
-    public void onTimeout(int startId, int fgsType) {
-        pause(this);
+    public synchronized void onTimeout(int startId, int fgsType) {
+        timedOut = true;
+        ModelDownloader.pauseAll();
+        for (String id : runs.ids()) finish(ModelSpec.byId(id), TIME_LIMIT);
     }
 
     @Override
-    public void onDestroy() {
+    public synchronized void onDestroy() {
         releaseLocks();
         super.onDestroy();
     }
 
-    private void finish(String finalText) {
+    /** This model's download has ended. The last one ends the service, unless another start is on its way. */
+    private synchronized void finish(ModelSpec model, String finalText) {
+        if (!runs.end(model.id)) return;
+        if (finalText != null) nm.notify(model.id, NOTIFICATION_ID + 1, build(model.label, finalText, -1, false));
+        if (!runs.none()) {
+            nm.notify(NOTIFICATION_ID, progress());
+            if (!runs.working()) releaseWakeLock();
+            return;
+        }
         releaseLocks();
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true);
-        if (finalText != null) nm.notify(NOTIFICATION_ID + 1, build(finalText, -1, false));
-        stopSelf();
+        stopSelf(lastStartId);
     }
 
-    private Notification build(String text, int pct, boolean indeterminate) {
+    /** Keeps the phone awake while a download is at work, and lets it sleep while all of them wait for the network. */
+    private synchronized void awake(ModelSpec model, boolean waiting) {
+        runs.waiting(model.id, waiting);
+        if (runs.working()) acquireLocks(); else releaseWakeLock();
+    }
+
+    private Notification progress() {
+        return build(runs.title(), runs.text(), Math.max(0, runs.pct()), runs.pct() < 0);
+    }
+
+    private Notification build(String title, String text, int pct, boolean indeterminate) {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         Intent open = new Intent(this, ChatActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         b.setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("LocalFrontier model")
+                .setContentTitle(title)
                 .setContentText(text)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
@@ -188,6 +251,10 @@ public class DownloadService extends Service {
     private void releaseLocks() {
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         wifiLock = null;
+        releaseWakeLock();
+    }
+
+    private void releaseWakeLock() {
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         wakeLock = null;
     }

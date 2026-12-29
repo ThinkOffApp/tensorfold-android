@@ -32,17 +32,16 @@ import org.json.JSONObject;
 /** The Play edition has both the billing entitlement and the callback activity. */
 final class SlackConnection {
     static final boolean OFFERED = BuildConfig.FLAVOR.equals("play");
+    /** This build can really connect to Slack; the Premium screen names Slack only then. */
+    static final boolean SET_UP = OFFERED && !BuildConfig.SLACK_CLIENT_ID.isEmpty();
     private static final String KEY = "lf-slack-v1";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Object lock = new Object();
-    private static Login pending;
     private static volatile SlackCore.Hits hits;
     private static volatile boolean disconnecting;
-    private static final class Login {
-        final String state = SlackCore.random(), verifier = SlackCore.random();
-        final long until = SystemClock.elapsedRealtime() + 600000;
-    }
+    /** The last post left the phone and Slack gave no clear answer, so it may have been carried out. Guarded by lock. */
+    private static boolean mayHaveArrived;
     private static final class Failure extends Exception {
         Failure(String msg) { super(msg); }
     }
@@ -60,20 +59,28 @@ final class SlackConnection {
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
         return g.generateKey();
     }
-    private static void store(Context c, JSONObject s) throws Exception {
+    private static void store(Context c, JSONObject s) throws Exception { store(c,"grant",s.toString()); }
+    private static void store(Context c, String name, String text) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,key());
-        byte[] encrypted = cipher.doFinal(s.toString().getBytes(StandardCharsets.UTF_8));
+        byte[] encrypted = cipher.doFinal(text.getBytes(StandardCharsets.UTF_8));
         String value = Base64.getEncoder().encodeToString(cipher.getIV()) + "." + Base64.getEncoder().encodeToString(encrypted);
-        if (!prefs(c).edit().putString("grant",value).commit()) throw new Failure("Slack sign-in could not be saved.");
+        if (!prefs(c).edit().putString(name,value).commit()) throw new Failure("Slack sign-in could not be saved.");
     }
-    private static JSONObject read(Context c) throws Exception {
-        String[] parts = prefs(c).getString("grant","").split("\\.");
+    private static JSONObject read(Context c) throws Exception { return new JSONObject(read(c,"grant")); }
+    private static String read(Context c, String name) throws Exception {
+        String[] parts = prefs(c).getString(name,"").split("\\.");
         if (parts.length != 2) throw new Failure("Reconnect Slack in Settings.");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.getDecoder().decode(parts[0])));
-        return new JSONObject(new String(cipher.doFinal(Base64.getDecoder().decode(parts[1])),StandardCharsets.UTF_8));
+        return new String(cipher.doFinal(Base64.getDecoder().decode(parts[1])),StandardCharsets.UTF_8);
     }
+    /** The sign-in waiting for the browser, or null. Kept encrypted: Android often closes the app behind the browser. */
+    private static SignInWait waiting(Context c) {
+        try { return prefs(c).contains("signin") ? SignInWait.of(read(c,"signin"),System.currentTimeMillis()) : null; }
+        catch (Exception e) { return null; }
+    }
+    private static void forgetSignIn(Context c) { prefs(c).edit().remove("signin").apply(); }
     private static void show(Context c, String text) {
         main.post(() -> Toast.makeText(c.getApplicationContext(),text,Toast.LENGTH_LONG).show());
     }
@@ -81,7 +88,7 @@ final class SlackConnection {
         boolean on = connected(a), paid = BridgeAccess.open(a);
         AlertDialog.Builder b = new AlertDialog.Builder(a,android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Slack")
-                .setMessage((on ? "Connected. " : "") + "Find Slack messages in a private chat with Premium and Phone tools. Slack receives your search query. The model runs on this phone. Slack controls access to private channels and direct messages. To post, ask e.g. \u201cTell #team I'm offline on the flight\u201d: the message shows first and goes to Slack, as you, only when you tap Send. It can never edit or delete messages. Answers may remain in chat history. Start a new chat after changing the connection.");
+                .setMessage((BridgeAccess.line(a).isEmpty() ? "" : BridgeAccess.line(a) + "\n\n") + (on ? "Connected. " : "") + "Find Slack messages in a private chat, with Phone tools on. Slack receives your search query. The model runs on this phone. Slack controls access to private channels and direct messages. To post, ask e.g. \u201cTell #team I'm offline on the flight\u201d: the message shows first and goes to Slack, as you, only when you tap Send. It can never edit or delete messages. Answers may remain in chat history. Start a new chat after changing the connection.");
         if (on) b.setNegativeButton("Disconnect", (d,w) -> disconnect(a.getApplicationContext()));
         else b.setNegativeButton("Cancel",null);
         if (!paid) b.setPositiveButton("See Premium",(d,w) -> Premium.show(a));
@@ -93,23 +100,23 @@ final class SlackConnection {
     private static void connect(Activity a) {
         if (!OFFERED || disconnecting || !BridgeAccess.open(a)) return;
         if (BuildConfig.SLACK_CLIENT_ID.isEmpty()) { show(a,"Slack is awaiting workspace setup in this build."); return; }
-        Login login = new Login();
-        pending = login;
-        main.postDelayed(() -> { if (pending == login) pending = null; },600000);
+        SignInWait login = new SignInWait(SlackCore.random(),SlackCore.random(),BuildConfig.SLACK_CLIENT_ID,System.currentTimeMillis()+SignInWait.KEPT_MS);
         try {
+            store(a,"signin",login.line());
             String url = SlackCore.authorize(BuildConfig.SLACK_CLIENT_ID,login.state,login.verifier);
             a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
         } catch (Exception e) {
-            pending = null;
+            forgetSignIn(a);
             show(a,"Could not open Slack sign-in.");
         }
     }
 
     static void callback(Context c, String url) {
-        Login login = pending;
-        if (login == null || SystemClock.elapsedRealtime() >= login.until || !BridgeAccess.open(c)) {
-            android.util.Log.i("TensorFold", "Slack sign-in: reply ignored (" + (login == null ? "no sign-in waiting"
-                    : !BridgeAccess.open(c) ? "no Premium" : "too late") + ")");
+        SignInWait login = waiting(c);
+        if (login == null || !BridgeAccess.open(c)) {
+            android.util.Log.i("TensorFold", "Slack sign-in: reply ignored (" + (login == null ? "no sign-in waiting, or too late"
+                    : "no Premium") + ")");
+            if (login == null && !connected(c)) show(c,SignInWait.INTERRUPTED);
             return;
         }
         String code;
@@ -122,7 +129,7 @@ final class SlackConnection {
                     : "Slack sign-in was cancelled or could not be verified.");
             return;
         }
-        pending = null;
+        forgetSignIn(c);
         worker.execute(() -> {
             synchronized (lock) {
                 try {
@@ -130,6 +137,7 @@ final class SlackConnection {
                     exchange(c,BuildConfig.SLACK_CLIENT_ID,false,SlackCore.form("code",code,
                             "code_verifier",login.verifier,"redirect_uri",SlackCore.REDIRECT));
                     clearSearch();
+                    BridgeAccess.connected(c);
                     android.util.Log.i("TensorFold", "Slack sign-in: connected");
                     show(c,"Slack connected. Start a new chat to use it.");
                 } catch (Exception e) {
@@ -142,6 +150,7 @@ final class SlackConnection {
     }
 
     private static JSONObject post(String method, String token, String body, boolean json) throws Exception {
+        mayHaveArrived = false;
         HttpsURLConnection http = (HttpsURLConnection)new URL("https://slack.com/api/"+method).openConnection();
         try {
             http.setInstanceFollowRedirects(false);
@@ -152,9 +161,15 @@ final class SlackConnection {
             http.setDoOutput(true);
             if (token != null) http.setRequestProperty("Authorization","Bearer " + token);
             http.setRequestProperty("Content-Type",json ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded");
-            try (OutputStream out = http.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
+            try (OutputStream out = http.getOutputStream()) {
+                mayHaveArrived = true;   // connected: from here on a lost answer does not mean a lost message
+                out.write(body.getBytes(StandardCharsets.UTF_8));
+            }
             int status = http.getResponseCode();
-            if (status == 429) throw new Failure("Slack is rate limiting searches. Try again later.");
+            if (status == 429) {
+                mayHaveArrived = false;
+                throw new Failure("Slack is rate limiting searches. Try again later.");
+            }
             if (status != 200) throw new Failure("Slack could not be reached. Try again.");
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (InputStream in = http.getInputStream()) {
@@ -166,6 +181,7 @@ final class SlackConnection {
                 }
             }
             JSONObject reply = new JSONObject(bytes.toString("UTF-8"));
+            mayHaveArrived = !reply.has("ok");
             if (!reply.optBoolean("ok")) {
                 switch (reply.optString("error")) {
                     case "invalid_auth": case "token_revoked": case "token_expired":
@@ -199,7 +215,7 @@ final class SlackConnection {
         return exchange(c,s.getString("client"),true,SlackCore.form("grant_type","refresh_token","refresh_token",s.getString("refresh")));
     }
     private static void disconnect(Context c) {
-        pending = null;
+        forgetSignIn(c);
         disconnecting = true;
         clearSearch();
         worker.execute(() -> {
@@ -224,21 +240,24 @@ final class SlackConnection {
     }
 
     /** Sends one message as the user. Only the Send button of ChatActivity's card calls this, never the model. Returns
-     *  null when sent, else the reason. Runs on the caller's thread: not the UI thread. */
+     *  null when sent, else the line to show. Runs on the caller's thread: not the UI thread. */
     static String send(Context c, String channel, String text) {
         synchronized (lock) {
-            if (!usable(c)) return "Slack needs a private chat, Premium and a connection.";
+            if (!usable(c)) return SlackCore.sendProblem(false, "Slack needs a private chat and a connection in Settings, with the free day or Premium.");
+            boolean sending = false;   // a failed token refresh comes before the message
             try {
-                post("chat.postMessage", current(c), SlackCore.sendBody(channel, text).toString(), true);
+                String token = current(c);
+                sending = true;
+                post("chat.postMessage", token, SlackCore.sendBody(channel, text).toString(), true);
                 android.util.Log.i("TensorFold", "Slack send: sent");
                 return null;
             } catch (Failure e) {
-                android.util.Log.i("TensorFold", "Slack send: refused by Slack");
-                return e.getMessage();
+                android.util.Log.i("TensorFold", "Slack send: " + (sending && mayHaveArrived ? "no clear answer" : "refused by Slack"));
+                return SlackCore.sendProblem(sending && mayHaveArrived, e.getMessage());
             }
             catch (Exception e) {
                 android.util.Log.i("TensorFold", "Slack send: failed (" + e.getClass().getSimpleName() + ")");
-                return "Slack could not be reached. Try again.";
+                return SlackCore.sendProblem(sending && mayHaveArrived, "Slack could not be reached. Try again.");
             }
         }
     }
@@ -247,7 +266,7 @@ final class SlackConnection {
         synchronized (lock) {
             if (!usable(c)) {
                 android.util.Log.i("TensorFold", "Slack " + call.name + ": not usable (connected " + connected(c) + ")");
-                return AgentTools.Result.refused("Slack requires a private chat, Premium and a connection.");
+                return AgentTools.Result.refused("Slack needs a private chat and a connection in Settings, with the free day or Premium.");
             }
             try {
                 if ("slack_read".equals(call.name)) {

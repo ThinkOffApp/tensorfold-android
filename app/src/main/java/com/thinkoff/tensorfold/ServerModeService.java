@@ -24,6 +24,9 @@ public final class ServerModeService extends Service {
     private static final String TAG = "TFConnect", CHANNEL = "server_mode";
     private static final int NOTIFICATION = 8765;
 
+    /** Why the last start failed, or null: not started yet, listening or stopped. */
+    static volatile String problem;
+
     private ConnectServer server;
     private boolean foreground;
     private PowerManager.WakeLock wake;
@@ -31,9 +34,20 @@ public final class ServerModeService extends Service {
     private final BroadcastReceiver power = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            holdLocks(charging());
+            holdLocks(problem == null && charging());
             notifyStatus();
         }
+    };
+
+    // The address in the notification follows the phone from one Wi-Fi to the next.
+    private final android.net.ConnectivityManager.NetworkCallback network = new android.net.ConnectivityManager.NetworkCallback() {
+        @Override public void onLost(android.net.Network n) { later(); }
+        @Override public void onLinkPropertiesChanged(android.net.Network n, android.net.LinkProperties p) { later(); }
+        private void later() { new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            if (!foreground) return;
+            if (problem != null) startServing();   // the port may be free by now
+            else notifyStatus();
+        }); }
     };
 
     @Override
@@ -44,11 +58,14 @@ public final class ServerModeService extends Service {
     }
 
     private void listen(boolean network) {
+        String failed = null;
         try {
             server.start(network);
         } catch (Exception e) {
             Log.w(TAG, "could not start the API: " + e.getMessage());
+            failed = ConnectHttp.startProblem(e, ConnectServer.PORT);
         }
+        problem = network ? failed : null;
     }
 
     @Override
@@ -75,20 +92,28 @@ public final class ServerModeService extends Service {
             IntentFilter f = new IntentFilter(Intent.ACTION_POWER_CONNECTED);
             f.addAction(Intent.ACTION_POWER_DISCONNECTED);
             registerReceiver(power, f);
+            try {
+                getSystemService(android.net.ConnectivityManager.class).registerNetworkCallback(
+                        new android.net.NetworkRequest.Builder().build(), network);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "no network watch: " + e.getMessage());
+            }
         }
         ServerMode.key(this);
         listen(true);
-        holdLocks(charging());
+        holdLocks(problem == null && charging());
         notifyStatus();
     }
 
     private void stopServing() {
         if (foreground) {
             try { unregisterReceiver(power); } catch (Exception ignored) { }
+            try { getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(network); } catch (RuntimeException ignored) { }
             stopForeground(true);
             foreground = false;
         }
         holdLocks(false);
+        problem = null;
         if (server.running()) listen(false);
     }
 
@@ -128,7 +153,8 @@ public final class ServerModeService extends Service {
             nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Server mode", NotificationManager.IMPORTANCE_LOW));
         }
         String url = ServerMode.baseUrl(this);
-        String text = (url == null ? "Waiting for Wi-Fi" : url) + " · " + ConnectServer.served + " answered"
+        String failed = problem;
+        String text = failed != null ? failed + ". Open LocalFrontier to try again." : (url == null ? "Waiting for Wi-Fi" : url) + " · " + ConnectServer.served + " answered"
                 + (ConnectServer.lastTokensPerSecond > 0
                     ? String.format(Locale.ROOT, " · last about %.1f tokens/s", ConnectServer.lastTokensPerSecond) : "")
                 + (charging() ? "" : " · on battery: the phone may sleep");
@@ -136,7 +162,7 @@ public final class ServerModeService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         return b.setSmallIcon(android.R.drawable.stat_sys_upload)
-                .setContentTitle("LocalFrontier server mode is on")
+                .setContentTitle(failed != null ? "LocalFrontier server mode is not working" : "LocalFrontier server mode is on")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open)

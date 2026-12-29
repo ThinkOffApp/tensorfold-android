@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Scan QR code (LocalFrontier Rooms): asked for the first time it is pressed. No phone is left out for its camera. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
     <uses-permission android:name="android.permission.READ_CALENDAR"/>
     <uses-permission android:name="android.permission.WRITE_CALENDAR"/>
@@ -36,16 +40,19 @@
     </queries>
     <application
         android:label="LocalFrontier Beta"
+        android:icon="@mipmap/ic_launcher"
+        android:hasFragileUserData="true"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:manageSpaceActivity=".StorageCleanupActivity"
         android:usesCleartextTraffic="true"
         android:allowBackup="false">
         <uses-native-library android:name="libcdsprpc.so" android:required="false"/>
+        <!-- ChatActivity handles these changes itself: a restart would end the answer that is being written. -->
         <activity
             android:name=".ChatActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|touchscreen|uiMode|colorMode|fontScale|density|fontWeightAdjustment|locale|layoutDirection"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

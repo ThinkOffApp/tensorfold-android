@@ -25,7 +25,7 @@ final class GoogleDrive {
         GoogleAccess.connect(a, DriveCore.SCOPE, DriveCore.TITLE, DriveApi::email, done);
     }
 
-    static String token(Context c, boolean fresh) {
+    static String token(Context c, boolean fresh) throws GoogleHttp.Failure {
         return GoogleAccess.token(c, DriveCore.SCOPE, fresh);
     }
 

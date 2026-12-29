@@ -32,9 +32,7 @@ final class Outlook {
     private static final String KEY_ALIAS = "app.localfrontier.outlook.aes";
     private static final Handler main = new Handler(Looper.getMainLooper());
 
-    private static String pendingVerifier;
-    private static String pendingState;
-    private static String pendingClientId;
+    // The sign-in waiting for the browser is kept encrypted as "signin" (SignInWait); these only while the process lives.
     private static Consumer<String> pendingDone;
     private static long pendingEpoch;
 
@@ -87,20 +85,24 @@ final class Outlook {
             done.accept("Enter a valid Microsoft App (Client) ID.");
             return;
         }
-        pendingVerifier = verifier;
-        pendingState = state;
-        pendingClientId = cid;
+        String kept = encrypt(new SignInWait(state, verifier, cid, System.currentTimeMillis() + SignInWait.KEPT_MS).line());
+        if (kept == null) {
+            done.accept("Microsoft sign-in failed. Please try again.");
+            return;
+        }
+        prefs(a).edit().putString("signin", kept).apply();
         pendingDone = done;
         pendingEpoch = currentEpoch();   // noted before the browser opens, so a Disconnect while signing in also wins
         try {
             a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (Exception e) {
-            clearPending();
+            clearPending(a);
             done.accept("Could not open browser for Microsoft sign-in.");
         }
     }
 
-    /** Handles the `localfrontier://outlook?code=...&state=...` redirect in ChatActivity.onNewIntent. */
+    /** Handles the `localfrontier://outlook?code=...&state=...` redirect in ChatActivity.onNewIntent, and in onCreate when
+     *  Android had closed the app behind the browser. */
     static boolean handleIntent(Context c, Intent intent) {
         if (intent == null) return false;
         Uri uri = intent.getData();
@@ -109,15 +111,20 @@ final class Outlook {
                 || !OutlookCore.REDIRECT_HOST.equalsIgnoreCase(uri.getHost())) {
             return false;
         }
-        Consumer<String> done = pendingDone;
-        String verifier = pendingVerifier;
-        String state = pendingState;
-        String cid = pendingClientId;
-        final long startEpoch = pendingEpoch;
-        clearPending();
-        if (done == null) return true;
+        intent.setData(null);   // used once: a rebuilt screen gets the same intent again
+        SignInWait wait = SignInWait.of(readSecret(c, "signin"), System.currentTimeMillis());
+        // A new process has lost Settings' own answer line: a short message says it instead.
+        Consumer<String> done = pendingDone != null ? pendingDone : err -> android.widget.Toast.makeText(c.getApplicationContext(),
+                err == null ? "Outlook connected" + (email(c).isEmpty() ? "" : ": " + email(c)) : err, android.widget.Toast.LENGTH_LONG).show();
+        final long startEpoch = pendingDone != null ? pendingEpoch : currentEpoch();
+        clearPending(c);
+        if (wait == null) {
+            if (!connected(c)) done.accept(SignInWait.INTERRUPTED);
+            return true;
+        }
+        final String verifier = wait.verifier, cid = wait.client;
 
-        OutlookCore.CallbackResult cb = OutlookCore.parseCallbackQuery(uri.getEncodedQuery(), state);
+        OutlookCore.CallbackResult cb = OutlookCore.parseCallbackQuery(uri.getEncodedQuery(), wait.state);
         if (!cb.ok()) {
             done.accept(cb.error);
             return true;
@@ -141,10 +148,8 @@ final class Outlook {
         return true;
     }
 
-    private static void clearPending() {
-        pendingVerifier = null;
-        pendingState = null;
-        pendingClientId = null;
+    private static void clearPending(Context c) {
+        prefs(c).edit().remove("signin").apply();
         pendingDone = null;
     }
 
@@ -157,8 +162,9 @@ final class Outlook {
         return CONNECTION.save(startEpoch, () -> saveTokens(c, tok, email, cid));
     }
 
-    /** Returns a valid access token (refreshing if expired), or null if user must reconnect. Blocking. */
-    static String token(Context c, boolean forceRefresh) {
+    /** Returns a valid access token (refreshing if expired), or null if user must reconnect. Throws when
+     *  Microsoft could not be reached: the connection is still good then. Blocking. */
+    static String token(Context c, boolean forceRefresh) throws java.io.IOException {
         long startEpoch = currentEpoch();
         long now = System.currentTimeMillis();
         long exp = prefs(c).getLong("expires_at", 0L);
@@ -175,9 +181,12 @@ final class Outlook {
                 return null;
             }
             return tok.accessToken;
-        } catch (Exception e) {
-            Log.i(TAG, "outlook: refresh failed: " + e.getClass().getSimpleName());
+        } catch (OutlookGraph.Unauthorized e) {
+            Log.i(TAG, "outlook: refresh refused");
             return null;
+        } catch (java.io.IOException e) {
+            Log.i(TAG, "outlook: refresh failed: " + e.getClass().getSimpleName());
+            throw e;
         }
     }
 

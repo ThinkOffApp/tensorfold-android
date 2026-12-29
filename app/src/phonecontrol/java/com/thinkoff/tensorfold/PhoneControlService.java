@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class PhoneControlService extends AccessibilityService {
     static volatile PhoneControlService live;
+    static volatile Runnable onSetupConnected;
     final PeerConsentGate peerConsentGate = new PeerConsentGate();
 
     private static final int MAX_NODES = 600, MAX_DEPTH = 40;
@@ -51,7 +52,6 @@ public final class PhoneControlService extends AccessibilityService {
     private View statusView, cardView;
     private TextView statusText;
     private volatile CountDownLatch confirmLatch;
-    private final AtomicBoolean confirmAnswer = new AtomicBoolean(false);
 
     @Override
     protected void onServiceConnected() {
@@ -60,6 +60,10 @@ public final class PhoneControlService extends AccessibilityService {
         voice = new ControlVoice(this);
         live = this;
         StoryCopy.resume(this);
+        PhoneControl.androidSwitchOn(this);
+        voice.resume();
+        Runnable cb = onSetupConnected;
+        if (cb != null) main.post(cb);
     }
 
     @Override
@@ -81,11 +85,14 @@ public final class PhoneControlService extends AccessibilityService {
     }
 
     private void gone() {
+        // Unbound for an update or a restart is not switched off: only the list of Android's switches tells.
+        String on = android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (on == null || !on.contains(getPackageName() + "/")) PhoneControl.androidSwitchOff(this);
         Runnable peerStop = PhoneControl.peerCaptureStop;
         if (peerStop != null) peerStop.run();
         if (live == this) live = null;
         if (voice != null) voice.close();
-        answerConfirm(false);
+        refuseConfirm();
         main.post(() -> {
             removeView(statusView);
             removeView(cardView);
@@ -164,6 +171,13 @@ public final class PhoneControlService extends AccessibilityService {
      */
     void forgetScreen() {
         if (android.os.Build.VERSION.SDK_INT >= 33) clearCache();
+    }
+
+    /** The whole screen's width and height as it is held now, bars included, like the nodes' bounds. */
+    int[] screenSize() {
+        DisplayMetrics dm = new DisplayMetrics();
+        getSystemService(android.hardware.display.DisplayManager.class).getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(dm);
+        return new int[]{dm.widthPixels, dm.heightPixels};
     }
 
     /** The package of the app in front, or "". */
@@ -357,7 +371,7 @@ public final class PhoneControlService extends AccessibilityService {
 
     /**
      * The plan's node pressed with a touch on its centre, not an accessibility click: a camera's shutter took the click
-     * as done and saved no photo (Fold8, 19 Dec 2026).
+     * as done and saved no photo (a tester, Fold8, 19 Dec 2026).
      */
     String touch(PhonePlan p) {
         if (!peerConsentGate.beginAction()) return "Phone control is paused for a local screenshot approval.";
@@ -559,6 +573,26 @@ public final class PhoneControlService extends AccessibilityService {
         return null;
     }
 
+    /** Real scroll gesture used by RemoteSetupActivity to verify Accessibility gestures live. */
+    boolean performScrollGestureForSetup(float x, float startY, float endY) {
+        return gesture(x, startY, x, endY, 320);
+    }
+
+    /** Real GLOBAL_ACTION_HOME followed by auto-return to RemoteSetupActivity so the user sees Home worked. */
+    boolean goHomeAndReturnForSetup(android.content.ComponentName returnTo) {
+        boolean ok = performGlobalAction(GLOBAL_ACTION_HOME);
+        if (ok && returnTo != null) {
+            main.postDelayed(() -> {
+                try {
+                    startActivity(new Intent().setComponent(returnTo)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+                } catch (RuntimeException ignored) {
+                }
+            }, 1200);
+        }
+        return ok;
+    }
+
     private boolean gesture(float x1, float y1, float x2, float y2, long ms) {
         Path path = new Path();
         path.moveTo(x1, y1);
@@ -568,7 +602,8 @@ public final class PhoneControlService extends AccessibilityService {
         return runGesture(g, ms);
     }
 
-    private boolean runGesture(GestureDescription g, long ms) {
+    /** One touch at a time: two sent at the same moment crashed inside Android's own shared touch list (Fold, 28 Dec 2026). */
+    private synchronized boolean runGesture(GestureDescription g, long ms) {
         CountDownLatch done = new CountDownLatch(1);
         AtomicBoolean ok = new AtomicBoolean(false);
         boolean sent = dispatchGesture(g, new GestureResultCallback() {
@@ -649,11 +684,27 @@ public final class PhoneControlService extends AccessibilityService {
                         startActivity(new Intent(android.provider.AlarmClock.ACTION_DISMISS_TIMER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                         return null;
                     }
+                    if (p[1].equals("show")) {
+                        startActivity(new Intent(android.provider.AlarmClock.ACTION_SHOW_TIMERS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return null;
+                    }
                     startActivity(new Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
                             .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, Integer.parseInt(p[1]))
                             .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     return null;
                 case "alarm":
+                    if (p[1].equals("show")) {
+                        startActivity(new Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return null;
+                    }
+                    if (p[1].equals("stop")) {
+                        startActivity(new Intent(android.provider.AlarmClock.ACTION_DISMISS_ALARM).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return null;
+                    }
+                    if (p[1].equals("snooze")) {
+                        startActivity(new Intent(android.provider.AlarmClock.ACTION_SNOOZE_ALARM).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return null;
+                    }
                     startActivity(new Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
                             .putExtra(android.provider.AlarmClock.EXTRA_HOUR, Integer.parseInt(p[1].substring(0, 2)))
                             .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, Integer.parseInt(p[1].substring(3)))
@@ -713,8 +764,14 @@ public final class PhoneControlService extends AccessibilityService {
                         sleep(450);
                         return performGlobalAction(GLOBAL_ACTION_RECENTS) ? null : "Android refused that";
                     }
+                    if (p[1].equals("nothing"))
+                        return performGlobalAction(android.os.Build.VERSION.SDK_INT >= 31 ? GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE : GLOBAL_ACTION_BACK) ? null : "Android refused that";
                     return performGlobalAction(p[1].equals("notifications") ? GLOBAL_ACTION_NOTIFICATIONS
                             : p[1].equals("recents") ? GLOBAL_ACTION_RECENTS : GLOBAL_ACTION_QUICK_SETTINGS) ? null : "Android refused that";
+                case "edit":
+                    return editAction(p[1]);
+                case "browser":
+                    return browserAction(p[1]);
                 default:
                     return performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT) ? null : "Android refused the screenshot";
             }
@@ -745,7 +802,9 @@ public final class PhoneControlService extends AccessibilityService {
             if (bar == null) return "I can't find the brightness slider in Quick Settings";
             AccessibilityNodeInfo.RangeInfo r = bar.getRangeInfo();
             float lo = r.getMin(), hi = r.getMax(), now = r.getCurrent(), step = (hi - lo) / 5f;
-            float to = how.equals("max") ? hi : how.equals("min") ? lo : how.equals("up") ? Math.min(hi, now + step) : Math.max(lo, now - step);
+            float to = how.equals("max") ? hi : how.equals("min") ? lo
+                    : how.matches("\\d+") ? lo + (hi - lo) * (Math.max(0, Math.min(100, Integer.parseInt(how))) / 100f)
+                    : how.equals("up") ? Math.min(hi, now + step) : Math.max(lo, now - step);
             Bundle b = new Bundle();
             b.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, to);
             boolean ok = bar.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId(), b);
@@ -815,6 +874,177 @@ public final class PhoneControlService extends AccessibilityService {
         return "Next alarm: " + (today ? "today" : tomorrow ? "tomorrow" : days < 7 ? day : java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(at)) + " " + time;
     }
 
+    /** Select all, copy, paste, or on-screen undo via Accessibility (never on password fields). */
+    private String editAction(String how) {
+        AccessibilityNodeInfo root = activeRoot();
+        if (root == null) return "No app window to edit";
+        if ("undo".equals(how)) {
+            ScreenDump d = readAll();
+            List<Integer> hits = DirectCommand.find(d, "Undo");
+            if (hits.size() == 1) {
+                ScreenNode n = d.node(hits.get(0));
+                if (n != null && n.ref instanceof AccessibilityNodeInfo) {
+                    return click((AccessibilityNodeInfo) n.ref, false);
+                }
+            }
+            return "No Undo button on this screen (Android Accessibility has no system Undo key)";
+        }
+        AccessibilityNodeInfo target = findEditableNode(root);
+        if (target == null) return "No active text field on this screen";
+        if (target.isPassword()) return "Refused: password field";
+        if ("select_all".equals(how)) {
+            CharSequence txt = target.getText();
+            int len = txt == null ? 0 : txt.length();
+            Bundle args = new Bundle();
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0);
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len);
+            return target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args) ? null : "Could not select text";
+        }
+        if ("deselect".equals(how)) {
+            CharSequence txt = target.getText();
+            int len = txt == null ? 0 : txt.length();
+            Bundle args = new Bundle();
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, len);
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len);
+            return target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args) ? null : "Could not clear selection";
+        }
+        if ("copy".equals(how)) {
+            return target.performAction(AccessibilityNodeInfo.ACTION_COPY) ? null : "Could not copy";
+        }
+        if ("cut".equals(how)) {
+            return target.performAction(AccessibilityNodeInfo.ACTION_CUT) ? null : "Could not cut";
+        }
+        if ("paste".equals(how)) {
+            return target.performAction(AccessibilityNodeInfo.ACTION_PASTE) ? null : "Could not paste";
+        }
+        if ("clear".equals(how)) {
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "");
+            return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) ? null : "Could not clear text";
+        }
+        if ("delete_word".equals(how)) {
+            String cur = target.getText() == null ? "" : target.getText().toString();
+            String next = cur.replaceFirst("\\s*\\S+\\s*$", "");
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next);
+            return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) ? null : "Could not delete word";
+        }
+        return "Unknown edit action";
+    }
+
+    private static AccessibilityNodeInfo findEditableNode(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (focused != null && focused.isEditable() && focused.isEnabled()) return focused;
+        List<AccessibilityNodeInfo> all = new java.util.ArrayList<>();
+        collectEditable(root, 0, all);
+        return all.size() == 1 ? all.get(0) : null;
+    }
+
+    private static void collectEditable(AccessibilityNodeInfo n, int depth, List<AccessibilityNodeInfo> out) {
+        if (n == null || depth > 25 || out.size() > 2) return;
+        if (n.isVisibleToUser() && n.isEditable() && n.isEnabled()) out.add(n);
+        for (int i = 0; i < n.getChildCount(); i++) collectEditable(n.getChild(i), depth + 1, out);
+    }
+
+    /** Browser reload and tab switching (Chrome toolbar swipe) via Accessibility. */
+    private String browserAction(String how) {
+        ScreenDump d = readAll();
+        if ("reload".equals(how)) {
+            if (d != null) {
+                for (String label : new String[]{"Refresh", "Reload"}) {
+                    List<Integer> hits = DirectCommand.find(d, label);
+                    if (hits.size() == 1) {
+                        ScreenNode n = d.node(hits.get(0));
+                        if (n != null && n.ref instanceof AccessibilityNodeInfo) {
+                            return click((AccessibilityNodeInfo) n.ref, false);
+                        }
+                    }
+                }
+            }
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            float cx = dm.widthPixels / 2f;
+            return gesture(cx, dm.heightPixels * 0.28f, cx, dm.heightPixels * 0.68f, 320) ? null : "Could not reload page";
+        }
+        if ("new_tab".equals(how)) {
+            if (d != null) {
+                List<Integer> hits = DirectCommand.find(d, "New tab");
+                if (hits.size() == 1) {
+                    ScreenNode n = d.node(hits.get(0));
+                    if (n != null && n.ref instanceof AccessibilityNodeInfo) {
+                        return click((AccessibilityNodeInfo) n.ref, false);
+                    }
+                }
+            }
+            return "No New tab button on this screen";
+        }
+        if ("close_tab".equals(how)) {
+            if (d != null) {
+                List<Integer> hits = DirectCommand.find(d, "Close tab");
+                if (hits.size() == 1) {
+                    ScreenNode n = d.node(hits.get(0));
+                    if (n != null && n.ref instanceof AccessibilityNodeInfo) {
+                        return click((AccessibilityNodeInfo) n.ref, false);
+                    }
+                }
+            }
+            return "No Close tab button on this screen";
+        }
+        // Next / previous tab: horizontal swipe across Chrome's top URL bar / toolbar.
+        AccessibilityNodeInfo root = activeRoot();
+        Rect bar = root == null ? null : findUrlBarBounds(root, 0);
+        if (bar == null || bar.width() < 120) return "No browser address bar on screen to switch tabs";
+        float y = (bar.top + bar.bottom) / 2f;
+        float left = bar.left + bar.width() * 0.2f;
+        float right = bar.right - bar.width() * 0.2f;
+        boolean ok = "next_tab".equals(how) ? gesture(right, y, left, y, 240) : gesture(left, y, right, y, 240);
+        return ok ? null : "Could not switch tab";
+    }
+
+    private static Rect findUrlBarBounds(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 20) return null;
+        String id = n.getViewIdResourceName();
+        if (id != null && n.isVisibleToUser()) {
+            String low = id.toLowerCase(Locale.ROOT);
+            if (low.endsWith(":id/url_bar") || low.endsWith(":id/location_bar") || low.endsWith(":id/toolbar")) {
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                if (r.width() > 120 && r.height() > 20) return r;
+            }
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            Rect r = findUrlBarBounds(n.getChild(i), depth + 1);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    /** Do not disturb through Android itself, when the user gave "Do Not Disturb access". True only when it is now as asked. */
+    boolean dnd(boolean on) {
+        android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+        if (nm == null || !nm.isNotificationPolicyAccessGranted() || !peerConsentGate.beginAction()) return false;
+        try {
+            int all = android.app.NotificationManager.INTERRUPTION_FILTER_ALL;
+            nm.setInterruptionFilter(on ? android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY : all);
+            for (int i = 0; i < 8; i++) {
+                sleep(100);
+                if ((nm.getCurrentInterruptionFilter() != all) == on) return true;
+            }
+            return false;
+        } catch (RuntimeException e) {
+            return false;
+        } finally { peerConsentGate.endAction(); }
+    }
+
+    /** Android's list where the user lets an app switch Do not disturb. */
+    void askDndAccess() {
+        if (!peerConsentGate.beginAction()) return;
+        try {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            android.util.Log.i("LF-CTL", "no Do Not Disturb access page");
+        } finally { peerConsentGate.endAction(); }
+    }
+
     /** The Settings page with the switch for Wi-Fi, Bluetooth, Dark mode, Power saving, Do not disturb, Airplane mode or Location. Null when it opened. */
     String openSwitchPage(String kind) {
         if (!peerConsentGate.beginAction()) return "Phone control is paused for a local screenshot approval.";
@@ -843,6 +1073,20 @@ public final class PhoneControlService extends AccessibilityService {
                 .setPackage(d.pkg).resolveActivity(getPackageManager()) != null;
     }
 
+    static final String GOOGLE = "com.google.android.googlequicksearchbox";
+
+    /** The results for these words in the Google app. Null when it took them. */
+    String googleSearch(String words) {
+        if (!peerConsentGate.beginAction()) return "Phone control is paused for a local screenshot approval.";
+        try {
+            startActivity(new Intent(Intent.ACTION_WEB_SEARCH).setPackage(GOOGLE)
+                    .putExtra(android.app.SearchManager.QUERY, words).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return null;
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            return "the Google app didn't take the search";
+        } finally { peerConsentGate.endAction(); }
+    }
+
     /** A web address in the browser; in the app in front when {@code inFront} and that app takes web addresses. */
     String openUrl(String url, boolean inFront) {
         if (!peerConsentGate.beginAction()) return "Phone control is paused for a local screenshot approval.";
@@ -855,7 +1099,7 @@ public final class PhoneControlService extends AccessibilityService {
             if (there.getPackage() != null && !getPackageName().equals(there.getPackage())
                     && there.resolveActivity(getPackageManager()) != null) {
                 // Named as the browser's own: Chrome then keeps it in its tab, and Back goes to the page before. Sent as
-                // ours, Back closed the tab and returned to our chat, which ended listening (Fold8, 18 Dec 2026).
+                // ours, Back closed the tab and returned to our chat, which ended listening (a tester, Fold8, 18 Dec 2026).
                 i = there.putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, there.getPackage());
             }
         }
@@ -1022,10 +1266,31 @@ public final class PhoneControlService extends AccessibilityService {
      * card cannot be shown: nothing is done unless the user said yes.
      */
     boolean confirm(String question, PhoneLoop loop) {
+        return confirm(question, loop, false);
+    }
+
+    /** The card that can be answered by voice, and its own yes. Only the story card so far (hands in the dough, a tester, 28 Dec 2026). */
+    private volatile AtomicBoolean spokenYes;
+
+    /** "do it" or "don't" said while such a card shows. True when it was an answer to it. */
+    boolean answerCard(String line, java.util.List<String> also) {
+        AtomicBoolean yes = spokenYes;
+        CountDownLatch latch = confirmLatch;
+        if (yes == null || latch == null || latch.getCount() == 0) return false;
+        int a = DirectCommand.answer(line, also);
+        if (a == 0) return false;
+        android.util.Log.i("LF-CTL", "card answered by voice: " + (a > 0 ? "yes" : "no"));
+        if (a > 0) yes.set(true);
+        latch.countDown();
+        return true;
+    }
+
+    boolean confirm(String question, PhoneLoop loop, boolean byVoice) {
         if (peerConsentGate.held()) return false;
         CountDownLatch latch = new CountDownLatch(1);
-        confirmAnswer.set(false);
+        AtomicBoolean yes = new AtomicBoolean(false);   // this card's own answer: two cards can wait at once
         confirmLatch = latch;
+        spokenYes = null;
         AtomicBoolean shown = new AtomicBoolean(false);
         main.post(() -> {
             if (wm == null || peerConsentGate.held()) {
@@ -1042,17 +1307,18 @@ public final class PhoneControlService extends AccessibilityService {
             head.setTextSize(13);
             card.addView(head);
             TextView q = new TextView(this);
-            q.setText(question);
+            q.setText(byVoice ? question + "\n\nSay \"do it\" or \"don't\"" : question);
             q.setTextColor(Color.WHITE);
             q.setTextSize(17);
             q.setPadding(0, dp(6), 0, dp(14));
             card.addView(q);
             LinearLayout buttons = new LinearLayout(this);
             buttons.setGravity(Gravity.END);
-            buttons.addView(button("Don't", 0xFF3A3550, v -> answerConfirm(false)));
+            // Each card answers only its own question: a late tap on an old card must not say yes to the next one.
+            buttons.addView(button("Don't", 0xFF3A3550, v -> latch.countDown()));
             View gap = new View(this);
             buttons.addView(gap, new LinearLayout.LayoutParams(dp(12), 1));
-            buttons.addView(button("Do it", 0xFF7B1FA2, v -> answerConfirm(true)));
+            buttons.addView(button("Do it", 0xFF7B1FA2, v -> { if (latch.getCount() > 0) yes.set(true); latch.countDown(); }));
             card.addView(buttons);
             LinearLayout wrap = new LinearLayout(this);
             wrap.setPadding(dp(16), 0, dp(16), dp(48));
@@ -1062,6 +1328,7 @@ public final class PhoneControlService extends AccessibilityService {
             try {
                 wm.addView(cardView, overlayParams(Gravity.BOTTOM, true));
                 shown.set(true);
+                if (byVoice && confirmLatch == latch) spokenYes = yes;
             } catch (RuntimeException e) {
                 cardView = null;
                 latch.countDown();
@@ -1071,26 +1338,27 @@ public final class PhoneControlService extends AccessibilityService {
         try {
             while (!latch.await(200, TimeUnit.MILLISECONDS)) {
                 if (loop.stopped() || System.currentTimeMillis() > until) {
-                    answerConfirm(false);
+                    latch.countDown();
                     break;
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            answerConfirm(false);
+            latch.countDown();
         }
         main.post(() -> {
+            if (confirmLatch != latch) return;   // a newer card is on the screen
             removeView(cardView);
             cardView = null;
         });
-        return shown.get() && confirmAnswer.get() && !loop.stopped();
+        if (spokenYes == yes) spokenYes = null;
+        return shown.get() && yes.get() && !loop.stopped();
     }
 
-    void answerConfirm(boolean yes) {
+    /** Stop, or the screen is gone: the waiting card counts as No. */
+    void refuseConfirm() {
         CountDownLatch l = confirmLatch;
-        if (l == null) return;
-        if (l.getCount() > 0) confirmAnswer.set(yes);
-        l.countDown();
+        if (l != null) l.countDown();
     }
 
     /** At the end of a run in another app: the answer, with Open chat and Close; it goes away by itself. */
@@ -1189,6 +1457,13 @@ public final class PhoneControlService extends AccessibilityService {
                 wm.updateViewLayout(micView, at);
             }
         });
+    }
+
+    /** Off the screen for a moment and back, so that the listening bubble is not in a screenshot. */
+    void micShown(boolean on, long afterMs) {
+        main.postDelayed(() -> {
+            if (micView != null) micView.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+        }, afterMs);
     }
 
     void hideMic() {

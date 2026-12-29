@@ -67,15 +67,28 @@ final class ChatStore {
         return "Chat";
     }
 
+    /** drawingOnly: Canvas is open for a drawing, not because the user turned it on. */
+    static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, boolean drawingOnly,
+                     String canvasHtml) {
+        save(dir, id, history, bubbles, canvas, canvasHtml, null, 0, 0, "", "", null, drawingOnly);
+    }
+
     static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml,
             JSONArray requestContext, int requestBudget, int replyLimit, String requestModel, String requestModelId) {
         save(dir, id, history, bubbles, canvas, canvasHtml, requestContext, requestBudget,
-                replyLimit, requestModel, requestModelId, null);
+                replyLimit, requestModel, requestModelId, null, false);
     }
 
     static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml,
             JSONArray requestContext, int requestBudget, int replyLimit, String requestModel, String requestModelId,
             CodingWorkspace workspace) {
+        save(dir, id, history, bubbles, canvas, canvasHtml, requestContext, requestBudget,
+                replyLimit, requestModel, requestModelId, workspace, false);
+    }
+
+    static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml,
+            JSONArray requestContext, int requestBudget, int replyLimit, String requestModel, String requestModelId,
+            CodingWorkspace workspace, boolean drawingOnly) {
         if (!validId(id)) return;
         try {
             File f = new File(chatsDir(dir), id + ".json");
@@ -89,6 +102,7 @@ final class ChatStore {
                     .put("history", history)
                     .put("bubbles", bubbles)
                     .put("canvas", canvas)
+                    .put("canvasDrawing", canvas && drawingOnly)
                     .put("request_context", requestContext == null ? new JSONArray() : requestContext)
                     .put("request_budget", requestBudget)
                     .put("reply_limit", replyLimit)
@@ -107,6 +121,26 @@ final class ChatStore {
         } catch (IOException | JSONException | NumberFormatException e) {
             android.util.Log.w("TensorFold", "Chat could not be saved: " + e);
         }
+    }
+
+    /**
+     * Whether a saved chat's Canvas was open for a drawing only. A chat saved before 24 Dec 2026 does not say: there it
+     * is so when something was drawn, no page was made and the chat did not begin with the page rules.
+     */
+    static boolean drawingOnly(JSONObject saved, String pageRules) {
+        if (!saved.optBoolean("canvas")) return false;
+        if (saved.has("canvasDrawing")) return saved.optBoolean("canvasDrawing");
+        JSONArray history = saved.optJSONArray("history"), bubbles = saved.optJSONArray("bubbles");
+        JSONObject first = history == null ? null : history.optJSONObject(0);
+        if (first != null && first.optString("content").startsWith(pageRules)) return false;
+        boolean drew = false;
+        for (int i = 0; bubbles != null && i < bubbles.length(); i++) {
+            JSONObject b = bubbles.optJSONObject(i);
+            if (b == null) continue;
+            if (b.has("page") && !b.has("sketch")) return false;
+            drew |= b.has("sketch");
+        }
+        return drew;
     }
 
     /** The chat with this ID, or null when there is none or it cannot be read. */
