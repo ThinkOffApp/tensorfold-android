@@ -6,6 +6,26 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 
 public final class EngineSetupTest {
+    @Test public void switchingBackRestoresDraftLimitsWithoutChangingSharedOptions() {
+        ChatOptions active = new ChatOptions(), other = new ChatOptions();
+        active.coder = true;
+        active.context = 32768;
+        active.input = 16384;
+        active.reply = 4096;
+        active.calls = 7;
+        active.swapLimits(other);
+        assertEquals(false, active.coder);
+        assertEquals(4096, active.context);
+        active.reply = 768;
+        active.swapLimits(other);
+        assertEquals(true, active.coder);
+        assertEquals(32768, active.context);
+        assertEquals(16384, active.input);
+        assertEquals(4096, active.reply);
+        assertEquals(7, active.calls);
+        assertEquals(768, other.reply);
+    }
+
     @Test public void coderAutoBudgetsFitLongToolTurns() {
         ChatOptions coder = new ChatOptions();
         coder.coder = true;

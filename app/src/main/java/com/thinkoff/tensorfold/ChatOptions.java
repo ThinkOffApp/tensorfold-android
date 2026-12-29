@@ -121,6 +121,19 @@ final class ChatOptions {
         return fallback;
     }
 
+    void swapLimits(ChatOptions other) {
+        boolean mode = coder;
+        int window = context, cap = input, output = reply;
+        coder = other.coder;
+        context = other.context;
+        input = other.input;
+        reply = other.reply;
+        other.coder = mode;
+        other.context = window;
+        other.input = cap;
+        other.reply = output;
+    }
+
     int replyLimit() {
         if (!coder) {
             int desired = reply == 0 ? CHAT_REPLY : reply;

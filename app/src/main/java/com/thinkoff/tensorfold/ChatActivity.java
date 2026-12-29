@@ -9300,7 +9300,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 options.expandTools, true).setOnCheckedChangeListener((v, checked) -> options.expandTools = checked);
         String[] effortLabels = efforts();
         int effortIndex = Math.max(0, java.util.Arrays.asList(effortLabels).indexOf(pendingEffort[0]));
-        optionRow(panel, "Effort", "Default follows the model. Qwen4 starts at High. Off turns thinking off.",
+        TextView effortValue = optionRow(panel, "Effort", "Default follows the model. Qwen4 starts at High. Off turns thinking off.",
                 effortLabels, effortIndex, i -> pendingEffort[0] = effortLabels[i]);
         optionRow(panel, "Thinking trace", "Show, collapse, or hide Qwen4's separate reasoning trace.",
                 new String[]{"Hidden", "Collapsed initially", "Expanded initially"},
@@ -9319,17 +9319,18 @@ public final class ChatActivity extends Activity implements FaceStage {
                 ChatOptions.CALLS, options.calls, false, n -> options.calls = n);
 
         if (!ModelSpec.current(this).isQwen4()) panel.addView(limits);
+        // Keep the inactive mode's draft while the user compares the two.
+        ChatOptions other = ChatOptions.read(getPreferences(0), !options.coder);
+        String[] otherEffort = {EngineSetup.effort(this, !options.coder)};
         coder.setOnCheckedChangeListener((v, checked) -> {
-            ChatOptions next = ChatOptions.read(getPreferences(0), checked);
-            options.coder = next.coder;
-            options.context = next.context;
-            options.input = next.input;
-            options.reply = next.reply;
+            if (checked == options.coder) return;
+            options.swapLimits(other);
+            String previous = pendingEffort[0];
+            pendingEffort[0] = java.util.Arrays.asList(effortLabels).contains(otherEffort[0])
+                    ? otherEffort[0] : EngineSetup.defaultEffort(this);
+            otherEffort[0] = previous;
+            effortValue.setText(pendingEffort[0]);
             fillLimitRows(limits, options);
-            String effortFallback = EngineSetup.defaultEffort(ChatActivity.this);
-            pendingEffort[0] = getPreferences(0).getString(
-                    "reasoning." + ModelSpec.current(ChatActivity.this).id + (checked ? ".coder" : ".chat"),
-                    effortFallback);
             updateNotice.run();
         });
     }
@@ -9369,7 +9370,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         optionRow(panel, title, description, labels, selected, i -> change.accept(values[i]));
     }
 
-    private void optionRow(LinearLayout panel, String title, String description, String[] labels,
+    private TextView optionRow(LinearLayout panel, String title, String description, String[] labels,
             int initial, java.util.function.IntConsumer change) {
         LinearLayout row = addSettingsActionRow(panel, title, description, labels[initial], Color.WHITE, true);
         TextView value = (TextView) row.getChildAt(1);
@@ -9380,6 +9381,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     value.setText(labels[i]);
                     picker.dismiss();
                 }).setNegativeButton("Cancel", null).show());
+        return value;
     }
 
     private LinearLayout addSettingsActionRow(LinearLayout card, String title, String subtitle, String badge, int titleColor, boolean withDivider) {
