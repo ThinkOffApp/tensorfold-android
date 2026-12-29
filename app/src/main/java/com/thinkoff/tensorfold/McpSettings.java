@@ -760,7 +760,7 @@ final class McpSettings {
  static String promptOpenMcp(Selected s){return prompt(s);}
 
  static String promptSuiteHeader(Selected s){
-  StringBuilder out=new StringBuilder("\n### MCP discovery tools\n| Qualified name | Unqualified name | Purpose | Arguments |\n|---|---|---|---|\n");
+  StringBuilder out=new StringBuilder("\n### Tool registry discovery\n| Qualified name | Unqualified name | Purpose | Arguments |\n|---|---|---|---|\n");
   String[] discovery={discoveryBinding(s,"list_tool_providers")==null?"list_servers":"list_tool_providers","list_tools","search_tools"};
   for(String name:discovery){
    Binding b=discoveryBinding(s,name);
@@ -776,8 +776,8 @@ final class McpSettings {
    out.append("\nFor provider changes, search for `*_tool_provider`. Each change needs separate operator approval. Send it alone.\n");
   if(search || list)out.append("\nDiscovery returns tool details when they fit. A large result may contain only `names`; then search again using the exact full name you need. When a result includes a tool's `input_schema`, call that tool with every required argument. Do not repeat broad searches or search unrelated descriptions. Put independent calls in separate `<tool_call>` blocks, and keep discovery separate from actions. Change the working directory alone. Wait for results before dependent calls or reporting success.\n");
   out
-      .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. The unqualified discovery names are reserved for LocalFrontier. Other unqualified names (`bare_name`) work only when globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
-      .append("\n### MCP servers\n| Namespace prefix | Name | Description | Tool count |\n|---|---|---|---:|\n");
+      .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. Use an unqualified name (`bare_name`) when shown; ordinary tool names must be globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
+      .append("\n### Tool provider registry\n| Namespace prefix | Name | Description | Tool count |\n|---|---|---|---:|\n");
   List<ProviderInfo> providers=s.providers.isEmpty()?providersFromBindings(s):s.providers;
   for(ProviderInfo p:providers){
    out.append("| `").append(md(p.namespace)).append("__` | `").append(md(p.name)).append("` | ")
@@ -834,7 +834,7 @@ final class McpSettings {
   if(McpConfig.isNewTermux(url))
    return "Runs one command in NewTermux after the user enables its permissions.";
   if(McpConfig.isInProcess(url))
-   return "Provides on-device app status and discovers registered MCP servers and tools.";
+   return "Provides on-device app status and discovers the tool provider registry and tool registry.";
   if(isLocalMcpServer(url,LocalMcpServers.SOCKET_URL))
    return "Opens TCP connections on this phone, including connections that stay open.";
   if(isLocalMcpServer(url,LocalMcpServers.ADB_URL))

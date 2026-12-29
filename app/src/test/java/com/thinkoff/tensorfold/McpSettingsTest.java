@@ -127,7 +127,7 @@ public class McpSettingsTest {
         String p = McpSettings.prompt(s);
         Assert.assertTrue(p.contains("Namespace prefix"));
         Assert.assertFalse(p.contains("list_tools"));
-        Assert.assertTrue(p.contains("MCP servers"));
+        Assert.assertTrue(p.contains("Tool provider registry"));
     }
 
     @Test public void promptUsesMarkdownAndExplainsFullAndBareNames() {
@@ -145,8 +145,8 @@ public class McpSettingsTest {
         provider.toolCount = 6;
         s.providers.add(provider);
         String p = McpSettings.prompt(s);
-        Assert.assertTrue(p.contains("### MCP servers\n| Namespace prefix | Name | Description | Tool count |"));
-        Assert.assertTrue(p.startsWith("\n### MCP discovery tools\n| Qualified name | Unqualified name | Purpose | Arguments |"));
+        Assert.assertTrue(p.contains("### Tool provider registry\n| Namespace prefix | Name | Description | Tool count |"));
+        Assert.assertTrue(p.startsWith("\n### Tool registry discovery\n| Qualified name | Unqualified name | Purpose | Arguments |"));
         Assert.assertTrue(p.contains("`localfrontier__list_tool_providers` | `list_tool_providers`"));
         Assert.assertTrue(p.contains("`<namespace>__<tool>`"));
         Assert.assertTrue(p.contains("globally unique among available tools"));

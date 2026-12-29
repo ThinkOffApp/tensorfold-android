@@ -5354,7 +5354,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         JSONObject system = history.optJSONObject(0);
         if (system == null) return;
         String prompt = system.optString("content");
-        if (!prompt.contains("MCP servers and tools:") && !prompt.contains("### MCP servers")) return;
+        if (!prompt.contains("MCP servers and tools:") && !prompt.contains("### MCP servers")
+                && !prompt.contains("### Tool provider registry")) return;
         ensureMcpSuiteForChat();
         McpSettings.Selected selected = McpSettings.selected;
         if (selected == null || selected.bindings.isEmpty()) return;
