@@ -3,6 +3,7 @@ package com.thinkoff.tensorfold;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -55,16 +56,47 @@ final class PromptTemplates {
                 }).setNegativeButton("Cancel", null).show();
     }
 
+    static void editCurrent(Activity a, String fallback, Consumer<PromptTemplates> start) {
+        SharedPreferences p = a.getPreferences(0);
+        String name = p.getString(a.getPreferences(0).getBoolean("coder_mode", false) ? CODER : CHAT, "");
+        edit(a, p, name, read(p, name, fallback), start);
+    }
+
+    static void editDraft(Activity a, String body, Consumer<PromptTemplates> start) {
+        SharedPreferences p = a.getPreferences(0);
+        String name = p.getString(p.getBoolean("coder_mode", false) ? CODER : CHAT, "");
+        PromptTemplates saved = read(p, name, body);
+        PromptTemplates draft = new PromptTemplates(body, saved.operator, saved.omit);
+        edit(a, p, name, draft, start,
+                name, !name.isEmpty() && name.equals(p.getString(CHAT, "")),
+                !name.isEmpty() && name.equals(p.getString(CODER, "")));
+    }
+
     private static void edit(Activity a, SharedPreferences p, String name, PromptTemplates t,
                              Consumer<PromptTemplates> start) {
+        edit(a, p, name, t, start, name, !name.isEmpty() && name.equals(p.getString(CHAT, "")),
+                !name.isEmpty() && name.equals(p.getString(CODER, "")));
+    }
+
+    private static void edit(Activity a, SharedPreferences p, String name, PromptTemplates t,
+                             Consumer<PromptTemplates> start, String titleValue,
+                             boolean chatDefault, boolean coderDefault) {
         ScrollView scroll = new ScrollView(a);
         LinearLayout form = new LinearLayout(a);
         form.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(20 * a.getResources().getDisplayMetrics().density);
         form.setPadding(pad, 0, pad, pad);
         scroll.addView(form);
-        EditText title = field(a, form, "Template name for saving", name, true);
+        EditText title = field(a, form, "Template name for saving", titleValue, true);
         EditText body = field(a, form, "System instructions", t.body, false);
+        Button defaultEditor = new Button(a);
+        defaultEditor.setText("Default editor: " + PromptEditor.defaultLabel(a));
+        defaultEditor.setOnClickListener(v -> PromptEditor.chooseDefault(a,
+                () -> defaultEditor.setText("Default editor: " + PromptEditor.defaultLabel(a))));
+        form.addView(defaultEditor);
+        Button externalEdit = new Button(a);
+        externalEdit.setText("Open prompt in editor");
+        form.addView(externalEdit);
         EditText operator = field(a, form, "Operator name (optional)", t.operator, true);
         CheckBox omit = check(a, form, "Omit the network and security reminder", t.omit);
         TextView info = new TextView(a);
@@ -72,13 +104,25 @@ final class PromptTemplates {
                 + "Omitting this instruction leaves tool approvals and Android permissions unchanged. "
                 + "Use once leaves saved templates and defaults unchanged.");
         form.addView(info);
-        CheckBox chat = check(a, form, "Default for Chat", !name.isEmpty() && name.equals(p.getString(CHAT, "")));
-        CheckBox coder = check(a, form, "Default for Coder", !name.isEmpty() && name.equals(p.getString(CODER, "")));
+        CheckBox chat = check(a, form, "Default for Chat", chatDefault);
+        CheckBox coder = check(a, form, "Default for Coder", coderDefault);
         java.util.function.Supplier<PromptTemplates> value = () -> new PromptTemplates(
                 body.getText().toString(), operator.getText().toString(), omit.isChecked());
         AlertDialog dialog = new AlertDialog.Builder(a).setTitle("System instructions").setView(scroll)
                 .setNegativeButton("Cancel", null).setNeutralButton("Save", null)
                 .setPositiveButton("Use once", (d, i) -> start.accept(value.get())).show();
+        externalEdit.setOnClickListener(v -> {
+            String draftTitle = title.getText().toString();
+            String draftOperator = operator.getText().toString();
+            boolean draftOmit = omit.isChecked();
+            boolean draftChatDefault = chat.isChecked();
+            boolean draftCoderDefault = coder.isChecked();
+            String draftBody = body.getText().toString();
+            dialog.dismiss();
+            PromptEditor.open(a, draftBody, edited -> edit(a, p, name,
+                    new PromptTemplates(edited, draftOperator, draftOmit), start, draftTitle,
+                    draftChatDefault, draftCoderDefault));
+        });
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             String key = title.getText().toString().trim();
             if (key.isEmpty()) { title.setError("Name this template"); return; }

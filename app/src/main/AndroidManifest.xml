@@ -23,6 +23,10 @@
         <intent>
             <action android:name="com.termux.RUN_COMMAND"/>
         </intent>
+        <intent>
+            <action android:name="android.intent.action.EDIT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
         <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <intent><action android:name="android.intent.action.SET_TIMER"/></intent>

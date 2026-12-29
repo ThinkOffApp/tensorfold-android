@@ -2963,6 +2963,22 @@ public final class ChatActivity extends Activity implements FaceStage {
         });
     }
 
+    private void editPromptForNewChat() {
+        if (busy) return;
+        PromptTemplates.editCurrent(this, systemInstruction(), this::usePromptForNewChat);
+    }
+
+    private void editRecoveredPrompt(String body) {
+        PromptTemplates.editDraft(this, body, this::usePromptForNewChat);
+    }
+
+    private void usePromptForNewChat(PromptTemplates template) {
+        if (busy) return;
+        startNewChat();
+        oneShot = template;
+        Toast.makeText(this, "Custom instructions for this chat", Toast.LENGTH_SHORT).show();
+    }
+
     private void changeProject(CodingWorkspace next) {
         if (busy) return;
         projects.clear();
@@ -3051,8 +3067,10 @@ public final class ChatActivity extends Activity implements FaceStage {
                 .setTitle(fresh ? "Instructions before setup" : "Chat system prompt")
                 .setView(scrollableDialogText(text))
                 .setPositiveButton("Close", null)
-                .setNeutralButton("New from template", (d, i) -> choosePrompt())
+                .setNegativeButton("Edit for new chat", (d, i) -> editPromptForNewChat())
+                .setNeutralButton("Browse templates", (d, i) -> choosePrompt())
                 .show();
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setEnabled(!busy);
         dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setEnabled(!busy);
     }
 
@@ -10391,6 +10409,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (PromptEditor.onActivityResult(this, requestCode, resultCode, this::editRecoveredPrompt)) return;
         if (requestCode == REQUEST_EXPORT_CHAT) {
             String id = pendingArchiveExportId;
             pendingArchiveExportId = null;
@@ -10429,6 +10448,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     @Override
     public void onResume() {
         super.onResume();
+        PromptEditor.onResume(this, this::editRecoveredPrompt);
         setGoogleBadges();   // a connection made in the browser while Settings was open
         refreshPhoneControlRow();
         if (canvasWebView != null) canvasWebView.onResume();
