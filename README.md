@@ -1,6 +1,6 @@
 # LocalFrontier Emmanuel Edition
 
-**Beta 35 · 0.7.3-beta35 · Android · Galaxy S26+**
+**0.8.0 development branch · Android · Galaxy S26+** · [Draft release notes](RELEASE_NOTES.md) · Published build: 0.7.3-beta35
 
 Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone. Give Qwen4 access to NewTermux to edit files and run tests, or connect a coding client that supplies its own tools. You can inspect each tool call, follow Qwen4’s thinking and move a saved chat to another installation.
 
