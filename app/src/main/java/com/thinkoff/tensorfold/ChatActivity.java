@@ -1262,6 +1262,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (b != null) restoreScreen(b);
         showUnfinishedDriverTest();
         showEngineStartCrash();
+        ConnectServer.onServingChanged = () -> onUi(this::updateConnectServingStatus);
+        updateConnectServingStatus();
         simulatorGame(getIntent());
         // Android hands the link this task began with to every later start from the recent apps: it was answered then.
         boolean fresh = b == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
@@ -3588,6 +3590,17 @@ public final class ChatActivity extends Activity implements FaceStage {
         float f = intent.getFloatExtra("tf_sim_game_fraction", -1f);
         if (f >= 0) game.progress(Math.round(f * 1_000_000), 1_000_000);
         if (intent.getBooleanExtra("tf_sim_game_ready", false)) game.ready();
+    }
+
+    private static final String CONNECT_SERVING_STATUS = "Answering a local API request…";
+
+    private void updateConnectServingStatus() {
+        if (destroyed || busy || roomSlug != null) return;
+        if (ConnectServer.serving) {
+            setStatus(CONNECT_SERVING_STATUS, MAGENTA, true);
+        } else if (CONNECT_SERVING_STATUS.contentEquals(statusText.getText())) {
+            setStatus("Ready", DOT_READY, false);
+        }
     }
 
     private void setStatus(String text, int dotColor, boolean spinning) {
@@ -8056,6 +8069,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (canvasWebView != null) canvasWebView.onResume();
         ChannelUpdates.onResume(this);
         ServerMode.resume(this);
+        ConnectServer.onServingChanged = () -> onUi(this::updateConnectServingStatus);
+        updateConnectServingStatus();
         // Premium (Play builds; a no-op elsewhere): the product and this account's subscription, from Play.
         inFront = true;
         Premium.onChange(premiumWatch);
@@ -8099,6 +8114,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     @Override
     public void onDestroy() {
         destroyed = true;
+        ConnectServer.onServingChanged = null;
         if (EngineBridge.RUNS.chatTurn == inTurn) EngineBridge.RUNS.chatTurn = null;
         Premium.drop(premiumWatch);
         slackNext.clear();

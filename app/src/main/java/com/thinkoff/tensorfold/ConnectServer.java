@@ -49,8 +49,18 @@ final class ConnectServer {
     /** Answers given and the speed of the last one, for Server mode's notification. */
     static volatile int served;
     static volatile double lastTokensPerSecond;
+    static volatile boolean serving;
     /** Called after each answer (Server mode updates its notification). */
     volatile Runnable onServed;
+    /** Called whenever Connect starts or finishes an engine turn (ChatActivity status bar). */
+    static volatile Runnable onServingChanged;
+
+    private static void setServing(boolean active) {
+        if (serving == active) return;
+        serving = active;
+        Runnable r = onServingChanged;
+        if (r != null) r.run();
+    }
 
     // Service lifecycle calls are serialized on the main thread. Both services share one port.
     private static ConnectServer instance;
@@ -324,6 +334,7 @@ final class ConnectServer {
                             if (refused[0] != null) return null;
                             answering[0] = modelId(app);
                             EngineSetup.apply(app, EngineSetup.fastModeOn(app), limit);
+                            setServing(true);
                             if (heartbeat != null) heartbeat.start();
                             return EngineSetup.modelPath(app);
                         }, delta -> {
@@ -357,7 +368,10 @@ final class ConnectServer {
                                     return;
                                 }
                             }
-                        }, heartbeat == null ? null : heartbeat::finish, waitPoll);
+                        }, () -> {
+                            setServing(false);
+                            if (heartbeat != null) heartbeat.finish();
+                        }, waitPoll);
                 } finally {
                     if (heartbeat != null) awaitWriter(heartbeat);
                 }
