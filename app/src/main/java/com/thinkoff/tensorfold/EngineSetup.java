@@ -529,8 +529,9 @@ final class EngineSetup {
             // The NPU looks for its kernel library in the app's own native library folder first.
             Os.setenv("ADSP_LIBRARY_PATH", c.getApplicationInfo().nativeLibraryDir
                     + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
-        } catch (Exception ignored) {
-            // A switch that cannot be set leaves the engine's default.
+        } catch (Exception failure) {
+            // A switch that cannot be set leaves the engine's default. Keep the cause visible when diagnosing a run.
+            android.util.Log.e("TensorFold", "Could not apply native engine settings; engine defaults may be active", failure);
         }
     }
 

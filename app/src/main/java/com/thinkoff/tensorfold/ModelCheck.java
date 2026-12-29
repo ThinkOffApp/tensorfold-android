@@ -24,12 +24,18 @@ final class ModelCheck {
         final String path;
         final State state;
         final long expectedSize, actualSize;
+        final String detail;
 
         FileResult(String path, State state, long expectedSize, long actualSize) {
+            this(path, state, expectedSize, actualSize, null);
+        }
+
+        FileResult(String path, State state, long expectedSize, long actualSize, String detail) {
             this.path = path;
             this.state = state;
             this.expectedSize = expectedSize;
             this.actualSize = actualSize;
+            this.detail = detail;
         }
     }
 
@@ -91,6 +97,7 @@ final class ModelCheck {
                     case DAMAGED: sb.append("\nDamaged: ").append(f.path); break;
                     default: break;
                 }
+                if (f.detail != null) sb.append("\nResolution error: ").append(f.path).append(" — ").append(f.detail);
             }
             return sb.toString();
         }
@@ -107,12 +114,25 @@ final class ModelCheck {
         for (ModelDownloader.ManifestFile m : manifest) {
             File f;
             try { f = ModelStore.resolveFile(dir, m); }
-            catch (Exception e) { out.add(new FileResult(m.path, State.MISSING, m.size, 0)); continue; }
+            catch (Exception failure) {
+                out.add(new FileResult(m.path, State.MISSING, m.size, 0, failureDetail(failure)));
+                continue;
+            }
             if (!f.isFile()) out.add(new FileResult(m.path, State.MISSING, m.size, 0));
             else if (f.length() != m.size) out.add(new FileResult(m.path, State.WRONG_SIZE, m.size, f.length()));
             else out.add(new FileResult(m.path, State.NOT_CHECKED, m.size, m.size));
         }
         return new Report(out, false, false, 0);
+    }
+
+    private static String failureDetail(Throwable failure) {
+        StringBuilder detail = new StringBuilder();
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (detail.length() > 0) detail.append(" <- ");
+            detail.append(current.getClass().getSimpleName());
+            if (current.getMessage() != null && !current.getMessage().isEmpty()) detail.append(": ").append(current.getMessage());
+        }
+        return detail.toString();
     }
 
     /** Sizes first; when all match, every file's SHA-256. stop ends it between 1 MB pieces. */

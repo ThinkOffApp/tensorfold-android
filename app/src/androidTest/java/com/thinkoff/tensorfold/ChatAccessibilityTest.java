@@ -59,8 +59,19 @@ public final class ChatAccessibilityTest {
         // Fresh installs may show the optional first-run sheet; dismiss it through its accessible Skip action.
         for (int i = 0; i < 4; i++) {
             UiObject2 skip = device.wait(Until.findObject(By.text("Skip")), 1_000);
-            if (skip == null) break;
-            skip.click();
+            if (skip != null) {
+                skip.click();
+                continue;
+            }
+            // Release notes may be shown on an older install. Dismiss them for this run without
+            // selecting the persistent "Don't show again" action.
+            UiObject2 notes = device.wait(Until.findObject(By.text("DON'T SHOW AGAIN")), 500);
+            UiObject2 ok = device.findObject(By.text("OK"));
+            if (notes != null && ok != null) {
+                ok.click();
+                continue;
+            }
+            break;
         }
         boolean ready = device.wait(Until.hasObject(By.descStartsWith("Model:")), 30_000);
         assertScreen(ready, "Chat did not expose its model selector");
@@ -217,6 +228,8 @@ public final class ChatAccessibilityTest {
     }
 
     @Test public void longChatResumesFollowAtEndOrOnTap() {
+        assumeTrue("Requires an existing long chat transcript",
+                device.findObjects(By.descStartsWith("Assistant message from ")).size() >= 2);
         UiObject2 chat = device.wait(Until.findObject(By.clazz("android.widget.ScrollView").scrollable(true)), 5000);
         assumeTrue("Requires a chat longer than the screen", chat != null);
         android.graphics.Rect bounds = chat.getVisibleBounds();
@@ -234,12 +247,13 @@ public final class ChatAccessibilityTest {
         }
     }
 
-    @Test public void promptAndReasoningMenusOpenWithoutChangingTheChat() {
+    @Test public void promptAndReasoningMenusOpenWithoutChangingTheChat() throws Exception {
         UiObject2 prompt = device.findObject(By.desc("View system prompt"));
         assertNotNull(prompt);
-        android.graphics.Rect bounds = prompt.getVisibleBounds();
-        device.click(bounds.left + 4, bounds.centerY());
-        assertTrue(device.wait(Until.hasObject(By.text(java.util.regex.Pattern.compile("(?i)new from template"))), 5000));
+        prompt.click();
+        UiObject2 templates = device.wait(Until.findObject(By.text("Browse templates")), 5_000);
+        assertNotNull("System prompt dialog did not expose its template action\n" + snapshot().describe(), templates);
+        assertTrue("Template action must be tappable", templates.isClickable());
         UiObject2 content = device.findObject(By.res("android", "message"));
         assertNotNull(content);
         assertFalse(content.getText().trim().isEmpty());
@@ -271,6 +285,8 @@ public final class ChatAccessibilityTest {
         assertTrue("Every model card must expose its selected/download state\n" + picker.describe(),
                 picker.withDescriptionPrefix("LFM3-1.7B,").size() == 1
                         && picker.withDescriptionPrefix("MiniCPM5-2B,").size() == 1);
+        UiScrollable pickerScroll = new UiScrollable(new UiSelector().scrollable(true));
+        pickerScroll.scrollIntoView(new UiSelector().text("Close"));
         UiObject2 close = device.findObject(By.text("Close"));
         assertNotNull("Model picker needs an accessible close action\n" + picker.describe(), close);
         close.click();
@@ -283,20 +299,23 @@ public final class ChatAccessibilityTest {
         UiObject2 settingsItem = device.wait(Until.findObject(By.text("Settings")), 5_000);
         assertNotNull("Chat menu did not offer Settings\n" + snapshot().describe(), settingsItem);
         settingsItem.click();
-        assertScreen(device.wait(Until.hasObject(By.text("MCP servers")), 10_000), "Settings sheet did not open");
-        UiScrollable settingsScroll = new UiScrollable(new UiSelector().scrollable(true));
-        settingsScroll.scrollIntoView(new UiSelector().description("MCP servers"));
+        UiObject2 phoneTools = device.wait(Until.findObject(By.text("Phone tools")), 5_000);
+        assertNotNull("Settings did not expose its Phone tools page\n" + snapshot().describe(), phoneTools);
+        phoneTools.click();
+        assertScreen(device.wait(Until.hasObject(By.text("MCP servers")), 10_000), "Phone tools settings page did not open");
         UiObject2 manage = device.wait(Until.findObject(By.desc("MCP servers")), 5_000);
         assertNotNull("MCP servers row has no accessible action\n" + snapshot().describe(), manage);
-        settingsScroll.scrollIntoView(new UiSelector().description("MCP servers"));
-        instrumentation.runOnMainSync(() -> ((ChatActivity) resumed()).openMcpServersFromSettingsSheet());
+        manage.click();
         assertScreen(device.wait(Until.hasObject(By.textStartsWith("Baseline providers")), 10_000),
                 "MCP server dialog did not open");
         UiObject2 close = device.wait(Until.findObject(By.res("android", "button2")), 5000);
         assertNotNull("MCP server dialog has no accessible close action\n" + snapshot().describe(), close);
         close.click();
+        UiObject2 back = device.wait(Until.findObject(By.text("‹ Back")), 5_000);
+        assertNotNull("Closing MCP servers should return to Phone tools settings\n" + snapshot().describe(), back);
+        back.click();
         UiObject2 cancel = device.wait(Until.findObject(By.text("Cancel")), 5000);
-        assertNotNull("Expected Settings after closing MCP servers", cancel);
+        assertNotNull("Expected Settings after closing MCP servers\n" + snapshot().describe(), cancel);
         cancel.click();
         assertTrue(device.wait(Until.hasObject(By.descStartsWith("Model:")), 5000));
     }
@@ -307,6 +326,12 @@ public final class ChatAccessibilityTest {
         String prompt = args.getString("prompt", "Reply with exactly the word orange.");
         String expected = args.getString("expected", "orange");
         long timeoutSeconds = timeoutSeconds();
+        UiObject2 newChat = findAccessible(By.desc("New chat"));
+        newChat.click();
+        UiObject2 canvas = device.findObject(By.desc("Canvas on"));
+        if (canvas != null) canvas.click();
+        assertTrue("New chat did not leave Canvas mode", device.wait(Until.hasObject(By.desc("Canvas")), 5_000));
+        selectInstalledModel(model);
         requireReadyModel(model);
         int previousReplies = device.findObjects(By.descStartsWith("Assistant message from ")).size();
 
@@ -345,6 +370,7 @@ public final class ChatAccessibilityTest {
                         && !candidateText.contains("Retrying without thinking")) {
                     finishedText = candidateText;
                     if (candidateText.toLowerCase(Locale.ROOT).contains(expected.toLowerCase(Locale.ROOT))) break;
+                    if (candidateText.startsWith("IllegalStateException:") || candidateText.contains("Backtrace:")) break;
                 }
             }
             Thread.sleep(1_000);
@@ -375,6 +401,58 @@ public final class ChatAccessibilityTest {
         String model = args.getString("model", "");
         assumeTrue("Pass -e model <installed-model-label> to check small-model readiness", !model.isEmpty());
         requireReadyModel(model);
+    }
+
+    @Test public void gpuDriverTestRunsAndExposesEachSettingResult() throws Exception {
+        String model = args.getString("model", "");
+        if (!model.isEmpty()) {
+            selectInstalledModel(model);
+            requireReadyModel(model);
+        }
+        findAccessible(By.desc("Chat menu")).click();
+        findAccessible(By.text("Settings")).click();
+        findAccessible(By.text("Help and about")).click();
+        findAccessible(By.text("Run GPU driver test")).click();
+
+        long deadline = android.os.SystemClock.elapsedRealtime() + timeoutSeconds() * 1000;
+        AccessibilitySnapshot report = null;
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            AccessibilitySnapshot current = snapshot();
+            String text = current.describe();
+            if (text.contains("1/7 Fast (app default)") && text.contains("7/7 Exact, all four off")) {
+                report = current;
+                break;
+            }
+            Thread.sleep(500);
+        }
+        assertNotNull("The GPU driver test did not expose all seven settings through accessibility\n"
+                + snapshot().describe(), report);
+        String details = report.describe();
+        assertFalse("Native failure was reduced to a generic code without its detail\n" + details,
+                details.contains("native engine supplied no detail"));
+
+        UiObject2 close = device.wait(Until.findObject(By.text("Close")), 5_000);
+        if (close != null) close.click();
+        UiObject2 cancel = device.wait(Until.findObject(By.text("Cancel")), 5_000);
+        if (cancel != null) cancel.click();
+    }
+
+    private UiObject2 findAccessible(BySelector selector) throws Exception {
+        UiObject2 object = device.wait(Until.findObject(selector), 8_000);
+        assertNotNull("Expected accessibility node " + selector + "\n" + snapshot().describe(), object);
+        return object;
+    }
+
+    private void selectInstalledModel(String model) throws Exception {
+        UiObject2 selector = findAccessible(By.descStartsWith("Model:"));
+        selector.click();
+        UiObject2 card = findAccessible(By.descStartsWith(model + ","));
+        String state = card.getContentDescription();
+        assertTrue("Refusing to start a download while selecting a test model: " + state,
+                state.endsWith(", On this phone") || state.endsWith(", In use"));
+        card.click();
+        assertNotNull("The model switch did not return to chat\n" + snapshot().describe(),
+                device.wait(Until.findObject(By.descStartsWith("Model: " + model)), 30_000));
     }
 
     private long timeoutSeconds() {

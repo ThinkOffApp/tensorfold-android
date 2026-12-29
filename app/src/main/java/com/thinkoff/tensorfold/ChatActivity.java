@@ -525,6 +525,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     final StringBuilder out = new StringBuilder();
                     final long[] t0 = {0};
                     String error = null;
+                    Throwable failure = null;
                     try {
                         // The switches are set and put back while the test has the engine: a Connect caller that waits
                         // gets it next, and not all of them are in EngineSetup.
@@ -553,11 +554,15 @@ public final class ChatActivity extends Activity implements FaceStage {
                                     if (saved[k] == null) Os.unsetenv(key);
                                     else Os.setenv(key, saved[k], true);
                                 }
-                            } catch (Exception ignored) {
+                            } catch (Exception restoreFailure) {
+                                throw new IllegalStateException("Could not restore the engine switches after " + label,
+                                        restoreFailure);
                             }
                         });
-                    } catch (RuntimeException e) {
-                        error = e.getMessage();
+                    } catch (RuntimeException | LinkageError e) {
+                        failure = e;
+                        error = e.toString();
+                        android.util.Log.e("TensorFold", "Driver test " + label + " failed", e);
                     }
                     if (t0[0] == 0) {
                         if (error == null) break;   // Stop while the step waited for another caller's answer
@@ -569,6 +574,11 @@ public final class ChatActivity extends Activity implements FaceStage {
                     if (answer.length() > 80) answer = answer.substring(0, 80) + "…";
                     report.append(label).append(": ").append(verdict).append(" (").append(secs).append(" s) ")
                             .append(answer).append("\n");
+                    if (failure != null) {
+                        java.io.StringWriter trace = new java.io.StringWriter();
+                        failure.printStackTrace(new java.io.PrintWriter(trace));
+                        report.append(trace).append("\n");
+                    }
                     android.util.Log.i("TensorFold", "Driver test " + label + ": " + verdict + " " + answer);
                     saveDriverReport(report.toString());
                 }
@@ -691,7 +701,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 });
             } catch (Exception e) {
                 report = null;
-                failed = e.toString();
+                failed = failureSummary(e, true);
             }
             final ModelCheck.Report r = report;
             final String err = failed;
@@ -3130,15 +3140,35 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (project != null && !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true)
                 && !text.contains(project.instructions()))
             text += "\n\nNext request" + project.instructions();
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        TextView templates = new TextView(this);
+        templates.setText("Browse templates");
+        templates.setContentDescription("Browse templates");
+        templates.setTextColor(LAVENDER);
+        templates.setTextSize(14f);
+        templates.setGravity(Gravity.CENTER_VERTICAL);
+        templates.setPadding(dp(20), dp(12), dp(20), dp(12));
+        templates.setClickable(true);
+        templates.setFocusable(true);
+        content.addView(templates, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        content.addView(scrollableDialogText(text));
+
+        final android.app.AlertDialog[] promptDialog = new android.app.AlertDialog[1];
+        templates.setEnabled(!busy);
+        templates.setOnClickListener(v -> {
+            if (promptDialog[0] != null) promptDialog[0].dismiss();
+            choosePrompt();
+        });
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle(fresh ? "Complete system prompt · " + PromptDocument.targetLabel(this) : "Chat system prompt")
-                .setView(scrollableDialogText(text))
+                .setView(content)
                 .setPositiveButton("Close", null)
                 .setNegativeButton("Edit for new chat", (d, i) -> editPromptForNewChat())
-                .setNeutralButton("Browse templates", (d, i) -> choosePrompt())
                 .show();
+        promptDialog[0] = dialog;
         dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setEnabled(!busy);
-        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setEnabled(!busy);
     }
 
     private void startNewChat() {
@@ -6673,8 +6703,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 onUi(() -> {
                     if(signal.is_set())return;
                     settleText();
-                    String detail = e.getMessage();
-                    String shown = detail == null ? e.toString() : detail;
+                    String shown = failureSummary(e, answer.length() == 0);
                     reply.body.setTextColor(DOT_ERROR);
                     reply.body.setTypeface(null, Typeface.NORMAL);
                     reply.body.setText(shown);
@@ -7256,6 +7285,26 @@ public final class ChatActivity extends Activity implements FaceStage {
                 });
             }
         });
+    }
+
+    /** Keep UI errors compact while retaining every wrapped cause and suppressed cleanup failure. */
+    private static String failureSummary(Throwable failure, boolean includeBacktrace) {
+        StringBuilder summary = new StringBuilder();
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (summary.length() > 0) summary.append("\nCaused by: ");
+            summary.append(current.getClass().getSimpleName());
+            if (current.getMessage() != null && !current.getMessage().isEmpty())
+                summary.append(": ").append(current.getMessage());
+            for (Throwable suppressed : current.getSuppressed())
+                summary.append("\nSuppressed: ").append(suppressed.getClass().getSimpleName())
+                        .append(suppressed.getMessage() == null ? "" : ": " + suppressed.getMessage());
+        }
+        if (includeBacktrace) {
+            java.io.StringWriter trace = new java.io.StringWriter();
+            failure.printStackTrace(new java.io.PrintWriter(trace));
+            summary.append("\n\nBacktrace:\n").append(trace);
+        }
+        return summary.toString();
     }
 
     /**
