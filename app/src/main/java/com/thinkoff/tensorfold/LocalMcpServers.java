@@ -108,7 +108,7 @@ final class LocalMcpServers {
 
         TextView note = new TextView(activity);
         note.setText("Port allocation: Connect/OpenAI API 8765; MCP servers 8766 mcp-socket, 8767 adbmcp, 8768 termux-mcp, 8769 zword.\n\n"
-            + "These start off. Install writes the upstream packages into NewTermux. "
+            + "Switches show managed processes. Install writes the upstream packages into NewTermux. "
             + "mcp-socket is cinit/mcp-socket, started with private-network access so local addresses work. "
             + "adbmcp is @yhuangsh/adbmcp, started with Node because the npm launcher expects /usr/bin/env. "
             + "termux-mcp is termuxgpt/termux-mcp 0.15.0, AGPL, started as termux-native-mcp with its token required. "
@@ -123,7 +123,7 @@ final class LocalMcpServers {
             syncing[0] = true;
             String blocked = NewTermuxBridge.blockedReason(activity);
             status.setText(blocked == null
-                ? "NewTermux commands are allowed. Servers stay off until you start them."
+                ? "NewTermux commands are allowed."
                 : blocked);
             syncing[0] = false;
         };
@@ -202,6 +202,43 @@ final class LocalMcpServers {
             .create();
         McpSettings.attachOverlay(dialog, settingsOverlay);
         dialog.show();
+        if (NewTermuxBridge.blockedReason(activity) == null)
+            readProcesses(activity, dialog, status, syncing, socket, adb, termux, zword);
+    }
+
+    /** Check the actual NewTermux processes without registering providers or starting a server. */
+    private static void readProcesses(Activity activity, AlertDialog dialog, TextView status,
+                                      boolean[] syncing, Switch... toggles) {
+        String[] names = {"mcp-socket", "adbmcp", "termux-mcp", "zword"};
+        for (Switch toggle : toggles) toggle.setEnabled(false);
+        status.setText("Checking local servers…");
+        new Thread(() -> {
+            boolean[] running = new boolean[names.length];
+            String message = "Switches show running NewTermux processes.";
+            try {
+                StringBuilder script = new StringBuilder(env()).append(PROCESS_CHECK);
+                for (String name : names)
+                    script.append("if managed ").append(name).append("; then echo ").append(name).append("; fi\n");
+                JSONObject result = run(script.toString(), START_TIMEOUT_MS);
+                if (result.optInt("exitCode", -1) != 0)
+                    throw new IllegalStateException(shortResult(result, "Process check failed"));
+                java.util.List<String> lines = java.util.Arrays.asList(result.optString("stdout").split("\\R"));
+                for (int i = 0; i < names.length; i++) running[i] = lines.contains(names[i]);
+            } catch (Exception e) {
+                message = "Could not check local servers: " + e.getMessage();
+            }
+            String summary = message;
+            activity.runOnUiThread(() -> {
+                if (!dialog.isShowing()) return;
+                syncing[0] = true;
+                for (int i = 0; i < toggles.length; i++) {
+                    toggles[i].setChecked(running[i]);
+                    toggles[i].setEnabled(true);
+                }
+                syncing[0] = false;
+                status.setText(summary);
+            });
+        }, "local-mcp-status").start();
     }
 
     static void ensureApiCommands() throws Exception {
@@ -342,13 +379,39 @@ final class LocalMcpServers {
             + "code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8765/health 2>/dev/null); echo connect_api_http_$code\n";
     }
 
+    // A saved PID alone is unsafe after a service exits or the phone restarts.
+    private static final String PROCESS_CHECK =
+            "managed() {\n"
+            + "  pidfile=\"$HOME/LocalFrontier-mcp/$1.pid\"\n"
+            + "  [ -f \"$pidfile\" ] || return 1\n"
+            + "  pid=$(cat \"$pidfile\") || return 1\n"
+            + "  [[ $pid =~ ^[1-9][0-9]+$ ]] || return 1\n"
+            + "  [ -r /proc/$pid/cmdline ] || return 1\n"
+            + "  local -a argv=()\n"
+            + "  mapfile -d '' -n 2 -t argv < /proc/$pid/cmdline || return 1\n"
+            + "  case $1 in\n"
+            + "    mcp-socket) [[ ${argv[1]} == \"$PREFIX/bin/mcp-socket\" ]] ;;\n"
+            + "    termux-mcp) [[ ${argv[1]} == \"$PREFIX/bin/termux-native-mcp\" ]] ;;\n"
+            + "    adbmcp) [[ ${argv[1]} == \"" + ADBMCP_JS + "\" ]] ;;\n"
+            + "    zword) [[ ${argv[0]##*/} == zword-mcp && ${argv[1]} == --listen ]] ;;\n"
+            + "    *) return 1 ;;\n"
+            + "  esac\n"
+            + "}\n";
+
     static String stopScript(String name) {
         if (!"mcp-socket".equals(name) && !"adbmcp".equals(name) && !"termux-mcp".equals(name) && !"zword".equals(name)) {
             throw new IllegalArgumentException("unknown local MCP server");
         }
-        return env()
-            + "pidfile=\"$HOME/LocalFrontier-mcp/" + name + ".pid\"\n"
-            + "if [ -f \"$pidfile\" ]; then kill \"$(cat \"$pidfile\")\" 2>/dev/null || true; rm -f \"$pidfile\"; fi\n";
+        return env() + PROCESS_CHECK
+            + "managed " + name + " || { echo 'Cannot confirm server process identity'; exit 1; }\n"
+            + "kill \"$pid\" || exit 1\n"
+            + "for i in {1..50}; do\n"
+            + "  if ! kill -0 \"$pid\" 2>/dev/null; then\n"
+            + "    if [ \"$(cat \"$pidfile\")\" = \"$pid\" ]; then rm -f \"$pidfile\"; fi\n"
+            + "    exit 0\n"
+            + "  fi\n"
+            + "  sleep 0.2\n"
+            + "done\necho 'Process did not exit'; exit 1\n";
     }
 
     static String parseToken(String stdout) {
@@ -419,7 +482,7 @@ final class LocalMcpServers {
                     message = e.getMessage() == null ? "Local MCP server failed" : e.getMessage();
                     activity.runOnUiThread(() -> {
                         syncing[0] = true;
-                        toggle.setChecked(false);
+                        toggle.setChecked(!on);
                         syncing[0] = false;
                     });
                 }
@@ -454,7 +517,9 @@ final class LocalMcpServers {
 
     private static String stop(Activity activity, String name) throws Exception {
         requireCommands(activity);
-        run(stopScript(name), START_TIMEOUT_MS);
+        JSONObject stopped = run(stopScript(name), START_TIMEOUT_MS);
+        if (stopped.optInt("exitCode", -1) != 0)
+            throw new IllegalStateException(shortResult(stopped, name + " did not stop"));
         return name + " stopped.";
     }
 
