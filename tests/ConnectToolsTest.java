@@ -648,6 +648,143 @@ public final class ConnectToolsTest {
         for (ConnectTools step : new ConnectTools[]{choosing, choosing.only("find-2")})
             check(!step.shouldStopEarly(outer) && !step.shouldStopEarly(inner + "\n", true), "never in select mode");
 
+        // Qwen4 format variants (PR 2b): JSON wrapper/alias keys, </func> closer, <parameter><name>...</name><value>...</value></parameter>
+        ConnectTools vTools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"gather","description":"Gather blocks",
+                   "parameters":{"type":"object","properties":{"block":{"type":"string"},"count":{"type":"integer"}}}}},
+                  {"type":"function","function":{"name":"build_perimeter_wall","description":"Build wall",
+                   "parameters":{"type":"object","properties":{"ring":{"type":"string"},"height":{"type":"integer"}}}}},
+                  {"type":"function","function":{"name":"inspect_block","description":"Inspect block",
+                   "parameters":{"type":"object","properties":{"x":{"type":"integer"},"parameter":{"type":"string"}}}}}
+                ]}"""));
+        JSONObject jFn = vTools.parse("<tool_call>\n{\"function\":\"build_perimeter_wall\",\"parameters\":{\"ring\":\"compound\",\"height\":2},\"id\":\"call_1\"}", false);
+        check(jFn != null && "build_perimeter_wall".equals(jFn.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name")),
+                "json function+parameters+id");
+        JSONObject jTool = vTools.parse("{\"tool\":\"gather\",\"params\":{\"block\":\"oak_log\",\"count\":4}}", false);
+        check(jTool != null && new JSONObject(jTool.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("count") == 4,
+                "json tool+params");
+        JSONObject jNestedTool = vTools.parse("{\"tool_calls\":[{\"tool\":{\"name\":\"gather\",\"arguments\":{\"block\":\"oak_log\",\"count\":4}}}]}", false);
+        check(jNestedTool != null && "gather".equals(jNestedTool.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name")),
+                "json tool_calls nested tool");
+        JSONObject jNestedFn = vTools.parse("{\"tool_calls\":[{\"type\":\"function\",\"function\":{\"name\":\"gather\",\"arguments\":{\"block\":\"oak_log\",\"count\":4}}}]}", false);
+        check(jNestedFn != null && "gather".equals(jNestedFn.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name")),
+                "json tool_calls nested function");
+        JSONObject jWrap = vTools.parse("<tool_call>{\"tool_call\":{\"name\":\"gather\",\"arguments\":{\"block\":\"dirt\",\"count\":2}}}</tool_call>", false);
+        check(jWrap != null && "gather".equals(jWrap.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name")),
+                "json tool_call wrapper");
+        JSONObject fAlt = vTools.parse("<tool_call>\n<gather>\n<parameter=block>\ndirt\n</parameter>\n<parameter=count>\n22\n</parameter>\n</func>", false);
+        check(fAlt != null && new JSONObject(fAlt.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("count") == 22,
+                "truncated </func> closer");
+        JSONObject unwrappedTag = vTools.parse("<tool_call>\n<function=inspect_block>\n<parameter>\n<name>\nx\n</name>\n<value>\n249\n</value>\n</parameter>\n</function>\n</tool_call>", false);
+        check(unwrappedTag != null && new JSONObject(unwrappedTag.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("x") == 249,
+                "unwrap <parameter><name>x</name><value>249</value></parameter>");
+        JSONObject unwrappedAttr = vTools.parse("<tool_call>\n<function=inspect_block>\n<parameter=parameter>\n<name>\nx\n</name>\n<value>\n249\n</value>\n</parameter>\n</function>\n</tool_call>", false);
+        check(unwrappedAttr != null && new JSONObject(unwrappedAttr.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("x") == 249,
+                "unwrap <parameter=parameter><name>x</name><value>249</value></parameter>");
+        // Negative cases
+        check(vTools.parse("{\"tool_calls\":[{\"name\":\"gather\",\"arguments\":{\"count\":1}},{\"name\":\"gather\",\"arguments\":{\"count\":2}}]}", false) == null,
+                "reject multi-item tool_calls array");
+        check(vTools.parse("{\"name\":\"gather\",\"arguments\":{\"count\":1},\"extra\":true}", false) == null,
+                "reject unknown extra top-level JSON key");
+        check(vTools.parse("{\"name\":\"gather\",\"tool\":\"inspect_block\",\"arguments\":{\"block\":\"dirt\"}}", false) == null,
+                "reject contradictory JSON name keys");
+        check(vTools.parse("{\"name\":\"gather\",\"arguments\":{\"block\":\"dirt\"},\"parameters\":{\"block\":\"stone\"}}", false) == null,
+                "reject multiple JSON argument keys (arguments + parameters)");
+        check(vTools.parse("{\"name\":\"gather\",\"arguments\":{\"block\":\"dirt\"},\"params\":{\"block\":\"stone\"}}", false) == null,
+                "reject multiple JSON argument keys (arguments + params)");
+        check(vTools.parse("<tool_call>{\"block\":\"dirt\",\"count\":8}</tool_call>", false) == null,
+                "reject nameless JSON");
+        JSONObject literalParam = vTools.parse("<tool_call>\n<function=inspect_block>\n<parameter>plain text</parameter>\n</function>\n</tool_call>", false);
+        check(literalParam != null && "plain text".equals(new JSONObject(literalParam.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getString("parameter")),
+                "preserve literal <parameter>plain text</parameter>");
+
+        // Missing '<' and '>' on function=NAME inside <tool_call>...</tool_call>
+        ConnectTools bareTools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"inventory","description":"List inventory","parameters":{"type":"object","properties":{}}}},
+                  {"type":"function","function":{"name":"find-2","description":"Find a file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
+                ]}"""));
+        JSONObject bareInv = bareTools.parse("I'll help you check your inventory.\n\n<tool_call>\nfunction=inventory\n</tool_call>", false);
+        check(bareInv != null
+                && "inventory".equals(bareInv.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(bareInv.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "bare function=inventory inside <tool_call>");
+        JSONObject bareFind = bareTools.parse("<tool_call>\nfunction=find-2\n<parameter=path>\na b\n</parameter>\n</tool_call>", false);
+        check(bareFind != null
+                && "find-2".equals(bareFind.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{\"path\":\"a b\"}".equals(bareFind.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "bare function=find-2 with parameter inside <tool_call>");
+        check(bareTools.parse("function=inventory", false) == null,
+                "reject bare function=inventory without <tool_call>");
+        check(bareTools.parse("Let me open the example:\n<tool_call>\nfunction=inventory\n</tool_call>", false) == null,
+                "reject bare function=inventory after LEAD example phrase");
+
+        // Additional v16 Qwen4 formats: <function=name<\n{}\n</tool>, [name], and name\n{json} inside <tool_call>
+        ConnectTools v16Tools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"inventory","description":"List inventory","parameters":{"type":"object","properties":{}}}},
+                  {"type":"function","function":{"name":"post_chat","description":"Post chat","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}}
+                ]}"""));
+        JSONObject typoJson = v16Tools.parse("<tool_call>\n<function=inventory<\n{}\n</tool>", false);
+        check(typoJson != null
+                && "inventory".equals(typoJson.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(typoJson.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "<function=inventory< {} </tool>");
+        JSONObject bracketInv = v16Tools.parse("<tool_call>\n[inventory]\n</tool_call>", false);
+        check(bracketInv != null
+                && "inventory".equals(bracketInv.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(bracketInv.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "[inventory] inside <tool_call>");
+        JSONObject namedJson = v16Tools.parse("<tool_call>\npost_chat\n{\"text\": \"CLAIM: perimeter_wall\"}", false);
+        check(namedJson != null
+                && "post_chat".equals(namedJson.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "CLAIM: perimeter_wall".equals(new JSONObject(namedJson.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getString("text")),
+                "post_chat {json} inside <tool_call>");
+        // Negative cases for v16 formats
+        check(v16Tools.parse("[inventory]", false) == null, "reject [inventory] without <tool_call>");
+        check(v16Tools.parse("post_chat\n{\"text\": \"hi\"}", false) == null, "reject post_chat {json} without <tool_call>");
+        check(v16Tools.parse("<tool_call>\npost_chat\n{\"text\": \"hi\"}\nExtra prose after.", false) == null,
+                "reject trailing prose after named JSON call");
+        check(v16Tools.parse("Let me open the example:\n<tool_call>\n[inventory]\n</tool_call>", false) == null,
+                "reject [inventory] after LEAD example phrase");
+
+        // v17 Qwen4 quirks: trailing '<' after </tool>, stray '<' line before <parameter=...>, trailing '?' after </function>
+        ConnectTools v17Tools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"smelt","description":"Smelt items",
+                   "parameters":{"type":"object","properties":{"count":{"type":"integer"},"input":{"type":"string"},"fuel":{"type":"string"}},"required":["count","input","fuel"]}}},
+                  {"type":"function","function":{"name":"wake","description":"Wake up",
+                   "parameters":{"type":"object","properties":{"timeout_ms":{"type":"integer"}},"required":["timeout_ms"]}}},
+                  {"type":"function","function":{"name":"stop_action","description":"Stop current action",
+                   "parameters":{"type":"object","properties":{}}}}
+                ]}"""));
+        String smeltClosed = "<tool_call>\n<function=smelt>\n<parameter=count>\n3\n</parameter>\n<parameter=input>\nporkchop\n</parameter>\n<parameter=fuel>\ncoal\n</parameter>\n</tool>";
+        check(v17Tools.shouldStopEarly(smeltClosed), "stop early at </tool> before trailing '<'");
+        JSONObject smelt = v17Tools.parse(smeltClosed, false);
+        check(smelt != null
+                && "smelt".equals(smelt.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && new JSONObject(smelt.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("count") == 3,
+                "smelt closed by </tool>");
+        check(v17Tools.parse(smeltClosed + "\n<", false) == null, "reject </tool> followed by trailing '<'");
+        JSONObject wake = v17Tools.parse("<tool_call>\n<function=wake>\n<\n<parameter=timeout_ms>\n5000\n</parameter>\n</function>", false);
+        check(wake != null
+                && "wake".equals(wake.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && new JSONObject(wake.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("timeout_ms") == 5000,
+                "wake stray '<' line before <parameter=timeout_ms>");
+        JSONObject stopAction = v17Tools.parse("<tool_call>\n<function=stop_action>\n</function>\n?", false);
+        check(stopAction != null
+                && "stop_action".equals(stopAction.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(stopAction.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "stop_action trailing '?' after </function>");
+        // Adversarial negative cases for v17 quirks
+        check(v17Tools.parse("<tool_call>\n<function=stop_action>\n</function>\na", false) == null,
+                "reject trailing prose letter after </function>");
+        check(v17Tools.parse("<tool_call>\n<function=stop_action>\n?", false) == null,
+                "reject unclosed call with trailing '?'");
+        check(v17Tools.parse("<tool_call>\n<function=wake>\n<\nnot_a_param\n</function>", false) == null,
+                "reject stray '<' not followed by <parameter/<param");
+
         System.out.println("ConnectToolsTest ok");
     }
 }
