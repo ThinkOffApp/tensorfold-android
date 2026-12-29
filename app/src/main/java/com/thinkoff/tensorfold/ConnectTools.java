@@ -763,6 +763,10 @@ final class ConnectTools {
     /** "<tool_call>", also doubled or written as the function's name around the real one. */
     private static final Pattern OPEN = Pattern.compile("\\s*(?:<tool_call>|<?function=(tool_call|function)>)");
     private static final Pattern FUNCTION = Pattern.compile("<?function=(" + NAME + ")>");
+    /** "<function_inventory>\n</function_inventory>": underscore instead of '='. */
+    private static final Pattern FUNCTION_UNDERSCORE = Pattern.compile("<function_(" + NAME + ")>");
+    /** "<function>inventory</function>": zero-arg tool name inside <function>...</function>. */
+    private static final Pattern FUNCTION_TAG_BODY = Pattern.compile("<function>\\s*(" + NAME + ")\\s*</function>");
     /** "<tool_call>\nfunction=inventory\n</tool_call>" or "<tool_call>\n<function=inventory<\n{}\n</tool>" inside <tool_call>. */
     private static final Pattern FUNCTION_BARE = Pattern.compile("<?function=(" + NAME + ")<?(?![a-zA-Z0-9_-])\\s*(?=\\{|</tool(?:_call)?>|</func(?:tion)?>|<parameter=|$)");
     /** "I will call it.\n</tool_call>\n<tool_call>\n<function=...": a closing tag before the call (Qwen4 on the S24, 27 Dec 2026). */
@@ -820,6 +824,14 @@ final class ConnectTools {
             if (c == '<') {
                 if (text.startsWith("<tool_call>", i) || text.startsWith("<function=", i)
                         || closers && (text.startsWith("</tool_call>", i) || text.startsWith("</function>", i))) return i;
+                if (text.startsWith("<function_", i)) {
+                    Matcher mu = FUNCTION_UNDERSCORE.matcher(text).region(i, text.length());
+                    if (mu.lookingAt() && functions.containsKey(mu.group(1))) return i;
+                }
+                if (text.startsWith("<function>", i)) {
+                    Matcher mt = FUNCTION_TAG_BODY.matcher(text).region(i, text.length());
+                    if (mt.lookingAt() && functions.containsKey(mt.group(1))) return i;
+                }
                 if (truncated && text.length() - i < "<tool_call>".length()) {
                     String tail = text.substring(i);
                     if ("<tool_call>".startsWith(tail) || "<function=".startsWith(tail)) return i;
@@ -1120,6 +1132,7 @@ final class ConnectTools {
         JSONObject args = new JSONObject();
         String name, rest;
         if ((m = FUNCTION.matcher(body)).lookingAt()
+                || (m = FUNCTION_UNDERSCORE.matcher(body)).lookingAt()
                 || opened && ((m = EQUALS.matcher(body)).lookingAt() || (m = FUNCTION_BARE.matcher(body)).lookingAt())) {
             name = m.group(1);
             String afterFn = body.substring(m.end());
@@ -1142,6 +1155,9 @@ final class ConnectTools {
                 rest = parameters(bareNamedParam ? TAG_PARAM : PARAM, name, afterFn, args, checked);
                 tags = true;
             }
+        } else if ((m = FUNCTION_TAG_BODY.matcher(body)).lookingAt()) {
+            name = m.group(1);
+            rest = body.substring(m.end());
         } else if ((m = TAG.matcher(body)).lookingAt()) {
             name = m.group(1);
             rest = body.substring(m.end());
@@ -1365,8 +1381,9 @@ final class ConnectTools {
      * again with nothing in it. Words, a parameter or another function's name may be a different call.
      */
     private static JSONObject unwrapJsonCall(JSONObject raw) {
-        if (raw.has("tool_calls")) {
-            JSONArray list = raw.optJSONArray("tool_calls");
+        String listKey = raw.has("tool_calls") ? "tool_calls" : (raw.has("toolCalls") ? "toolCalls" : null);
+        if (listKey != null) {
+            JSONArray list = raw.optJSONArray(listKey);
             if (list == null || list.length() != 1) return null;
             JSONObject item = list.optJSONObject(0);
             if (item == null || raw.length() != 1) return null;
@@ -1435,7 +1452,7 @@ final class ConnectTools {
         while (m.region(pos, rest.length()).lookingAt()) {
             String tag = m.group(2), opened = m.group(3);
             // Any other closing tag shows that the call stood in something (<pre>), or that a value was longer.
-            if (tag != null && !tag.equals(name) && (!OWN.contains(tag)
+            if (tag != null && !tag.equals(name) && !tag.equals("function_" + name) && (!OWN.contains(tag)
                     || m.group(1).isEmpty() && functions.containsKey(tag))) return false;
             if (opened != null && !opened.equals(name)
                     && (!opened.matches("tool_call|function") || functions.containsKey(opened))) return false;
