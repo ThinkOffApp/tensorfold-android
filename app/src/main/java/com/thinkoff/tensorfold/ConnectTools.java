@@ -759,6 +759,8 @@ final class ConnectTools {
     /** "<tool_call>", also doubled or written as the function's name around the real one. */
     private static final Pattern OPEN = Pattern.compile("\\s*(?:<tool_call>|<?function=(tool_call|function)>)");
     private static final Pattern FUNCTION = Pattern.compile("<?function=(" + NAME + ")>");
+    /** "<tool_call>\nfunction=inventory\n</tool_call>": missing '<' and '>' inside an opened <tool_call>. */
+    private static final Pattern FUNCTION_BARE = Pattern.compile("function=(" + NAME + ")(?![a-zA-Z0-9_-])\\s*(?=</tool(?:_call)?>|<parameter=|$)");
     /** "I will call it.\n</tool_call>\n<tool_call>\n<function=...": a closing tag before the call (Qwen4 on the S24, 27 Dec 2026). */
     private static final Pattern STRAY = Pattern.compile("</tool_call>\\s*(?=<tool_call>|<function=)");
     /** "<tool_call> =find <parameter=...": "function" left out. */
@@ -1074,7 +1076,7 @@ final class ConnectTools {
         String line = prefix.substring(prefix.lastIndexOf('\n') + 1);
         if (HEADING.matcher(line).matches()) return true;
         boolean marked = MARKUP.matcher(body).lookingAt();
-        if (marked && body.contains("</function>")) return false;
+        if (marked && (body.contains("</function>") || body.contains("</func>"))) return false;
         // Without <tool_call>, a tag or an indented block after words may be part of the explanation.
         return !marked && (body.startsWith("<") || !afterSentence(reply, start)) || LEAD.matcher(line).find()
                 || reply.substring(reply.lastIndexOf('\n', start) + 1, start).matches("(?: {4}|\\t)\\s*");
@@ -1108,7 +1110,8 @@ final class ConnectTools {
         body = body.trim();
         JSONObject args = new JSONObject();
         String name, rest;
-        if ((m = FUNCTION.matcher(body)).lookingAt() || opened && (m = EQUALS.matcher(body)).lookingAt()) {
+        if ((m = FUNCTION.matcher(body)).lookingAt()
+                || opened && ((m = EQUALS.matcher(body)).lookingAt() || (m = FUNCTION_BARE.matcher(body)).lookingAt())) {
             name = m.group(1);
             String afterFn = body.substring(m.end());
             boolean bareNamedParam = !PARAM.matcher(afterFn).lookingAt()

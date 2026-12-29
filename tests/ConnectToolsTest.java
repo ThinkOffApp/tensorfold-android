@@ -687,6 +687,27 @@ public final class ConnectToolsTest {
         check(literalParam != null && "plain text".equals(new JSONObject(literalParam.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getString("parameter")),
                 "preserve literal <parameter>plain text</parameter>");
 
+        // Missing '<' and '>' on function=NAME inside <tool_call>...</tool_call>
+        ConnectTools bareTools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"inventory","description":"List inventory","parameters":{"type":"object","properties":{}}}},
+                  {"type":"function","function":{"name":"find-2","description":"Find a file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
+                ]}"""));
+        JSONObject bareInv = bareTools.parse("I'll help you check your inventory.\n\n<tool_call>\nfunction=inventory\n</tool_call>", false);
+        check(bareInv != null
+                && "inventory".equals(bareInv.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(bareInv.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "bare function=inventory inside <tool_call>");
+        JSONObject bareFind = bareTools.parse("<tool_call>\nfunction=find-2\n<parameter=path>\na b\n</parameter>\n</tool_call>", false);
+        check(bareFind != null
+                && "find-2".equals(bareFind.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{\"path\":\"a b\"}".equals(bareFind.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "bare function=find-2 with parameter inside <tool_call>");
+        check(bareTools.parse("function=inventory", false) == null,
+                "reject bare function=inventory without <tool_call>");
+        check(bareTools.parse("Let me open the example:\n<tool_call>\nfunction=inventory\n</tool_call>", false) == null,
+                "reject bare function=inventory after LEAD example phrase");
+
         System.out.println("ConnectToolsTest ok");
     }
 }
