@@ -95,7 +95,7 @@ final class LocalMcpServers {
         Button installTermuxApi = new Button(activity);
         installTermuxApi.setText("Install Termux:API for NewTermux");
         installTermuxApi.setOnClickListener(v -> TermuxApiInstaller.start(activity));
-        box.addView(installTermuxApi);
+        if ("github".equals(BuildConfig.FLAVOR)) box.addView(installTermuxApi);
 
         Switch socket = serverSwitch(activity, "mcp-socket on 127.0.0.1:" + SOCKET_PORT);
         Switch adb = serverSwitch(activity, "adbmcp on 127.0.0.1:" + ADB_PORT);
@@ -112,7 +112,7 @@ final class LocalMcpServers {
             + "mcp-socket is cinit/mcp-socket, started with private-network access so local addresses work. "
             + "adbmcp is @yhuangsh/adbmcp, started with Node because the npm launcher expects /usr/bin/env. "
             + "termux-mcp is termuxgpt/termux-mcp 0.15.0, AGPL, started as termux-native-mcp with its token required. "
-            + "NewTermux uses the compatible com.termux package and command interface. Install adds the termux-api command package. Tap Install Termux:API for NewTermux to download and checksum the matching GitHub debug-signed companion, then confirm Android's installer. "
+            + "NewTermux uses the compatible com.termux package and command interface. Install adds the termux-api command package. Android downloads require the matching Termux:API companion. "
             + "zword is brianreborn/zword, built in NewTermux and served on loopback with a token. "
             + "Its import root is Documents/LocalFrontier when NewTermux storage can see that folder. "
             + "adbmcp can start only after NewTermux adb lists a device.");
