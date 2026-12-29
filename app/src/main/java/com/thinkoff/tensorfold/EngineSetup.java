@@ -206,8 +206,46 @@ final class EngineSetup {
     // Since then the engine takes any limit up to the session (vk_android_chat.zig) and stops when the session is full.
     // 3072: Qwen4's Tetris in Exact mode was cut at 2048 inside its last touch handler (RedMagic, 22 Dec 2026).
     static final int MAX_CTX = 4096, REPLY_ROOM = 2048, MAX_REPLY = 3072;
+    static final String PREF_CONNECT_MAX_CTX = "connect_max_ctx";
     /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
     private static final int PROMPT_CAP = 1792;
+
+    static int[] allowedConnectContexts(long totalMb, boolean isQwen4) {
+        if (!isQwen4 || totalMb < 10_000) return new int[]{4096};
+        if (totalMb < 14_000) return new int[]{4096, 8192};
+        return new int[]{4096, 8192, 12288, 16384};
+    }
+
+    static int defaultConnectMaxCtx(long totalMb, boolean isQwen4) {
+        return MAX_CTX;
+    }
+
+    private static long totalRamMb(Context c) {
+        android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+        return mem.totalMem >> 20;
+    }
+
+    static int[] allowedConnectContexts(Context c) {
+        return allowedConnectContexts(totalRamMb(c), ModelSpec.current(c).isQwen4());
+    }
+
+    static String formatContextLabel(int ctx) {
+        return (ctx / 1024) + "K";
+    }
+
+    static int connectMaxCtx(Context c) {
+        boolean qwen4 = ModelSpec.current(c).isQwen4();
+        long totalMb = totalRamMb(c);
+        int[] allowed = allowedConnectContexts(totalMb, qwen4);
+        int saved = prefs(c).getInt(PREF_CONNECT_MAX_CTX, 0);
+        for (int v : allowed) if (v == saved) return v;
+        return defaultConnectMaxCtx(totalMb, qwen4);
+    }
+
+    static void setConnectMaxCtx(Context c, int ctx) {
+        prefs(c).edit().putInt(PREF_CONNECT_MAX_CTX, ctx).apply();
+    }
 
     /** Prompt tokens that fit next to a reply of this length (at most REPLY_ROOM counted); 64 spare for the template. */
     static int promptBudget(int replyTokens) {
@@ -284,6 +322,10 @@ final class EngineSetup {
     }
 
     static synchronized void apply(Context c, boolean fastMode, int maxTokens) {
+        apply(c, fastMode, maxTokens, MAX_CTX);
+    }
+
+    static synchronized void apply(Context c, boolean fastMode, int maxTokens, int maxCtx) {
         android.content.Context app = c.getApplicationContext();
         if (app instanceof android.app.Application) FrontMemory.install((android.app.Application) app, true);
         boolean givesBack = givesBack(FrontMemory.works(), ModelSpec.current(c).isQwen4(), fastMode);
@@ -294,7 +336,7 @@ final class EngineSetup {
         // Null: unset, which leaves the engine's default.
         Map<String, String> env = new LinkedHashMap<>();
         try {
-            env.put("TF_VK_MAX_CTX", String.valueOf(MAX_CTX));
+            env.put("TF_VK_MAX_CTX", String.valueOf(maxCtx));
             env.put("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens));
             env.put("TF_VK_EXP_Q2", fastMode ? "1" : "0");
             env.put("TF_VK_HMX_PREFILL", npu ? "1" : "0");
@@ -340,8 +382,12 @@ final class EngineSetup {
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
             // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android
             // closed the app in the middle of a talk (16 Dec 2026, LOW_MEMORY).
-            if (cacheMb == 0) cacheMb = automaticCacheMb(c, givesBack);
-            else cacheMb = typedCacheMb(android.os.Build.MANUFACTURER, cacheMb, givesBack);
+            if (cacheMb == 0) {
+                int ctxReserveMb = maxCtx > MAX_CTX ? 110 * ((maxCtx - MAX_CTX) / 4096) : 0;
+                cacheMb = Math.max(512, automaticCacheMb(c, givesBack) - ctxReserveMb);
+            } else {
+                cacheMb = typedCacheMb(android.os.Build.MANUFACTURER, cacheMb, givesBack);
+            }
             if (cacheMb >= 256) env.put("TF_VK_CACHE_MB", String.valueOf(cacheMb));
             else env.put("TF_VK_CACHE_MB", null);
             // The cache in four parts, so three can be given back. Only there: other phones keep the shaders they were tested with.

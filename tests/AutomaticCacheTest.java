@@ -52,6 +52,19 @@ public final class AutomaticCacheTest {
         start(true, "samsung", 1133 - EngineSetup.SAVED_STARTS_MB, false, true);
         start(false, "samsung", 927, false, true);
         start(false, "samsung", 5000, true, true);
-        System.out.println("AutomaticCacheTest: 31 checks passed");
+        // RAM-tiered Connect context window options.
+        if (!java.util.Arrays.equals(EngineSetup.allowedConnectContexts(8000, true), new int[]{4096}))
+            throw new AssertionError("8 GB Qwen4 allowed contexts");
+        if (!java.util.Arrays.equals(EngineSetup.allowedConnectContexts(12000, true), new int[]{4096, 8192}))
+            throw new AssertionError("12 GB Qwen4 allowed contexts");
+        if (!java.util.Arrays.equals(EngineSetup.allowedConnectContexts(16000, true), new int[]{4096, 8192, 12288, 16384}))
+            throw new AssertionError("16 GB Qwen4 allowed contexts");
+        if (!java.util.Arrays.equals(EngineSetup.allowedConnectContexts(16000, false), new int[]{4096}))
+            throw new AssertionError("non-Qwen4 allowed contexts");
+        if (EngineSetup.defaultConnectMaxCtx(8000, true) != 4096) throw new AssertionError("8 GB default");
+        if (EngineSetup.defaultConnectMaxCtx(12000, true) != 4096) throw new AssertionError("12 GB default");
+        if (EngineSetup.defaultConnectMaxCtx(16000, true) != 4096) throw new AssertionError("16 GB default");
+        if (EngineSetup.defaultConnectMaxCtx(16000, false) != 4096) throw new AssertionError("non-Qwen4 default");
+        System.out.println("AutomaticCacheTest: 39 checks passed");
     }
 }

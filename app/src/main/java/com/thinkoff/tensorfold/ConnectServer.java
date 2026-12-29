@@ -182,7 +182,7 @@ final class ConnectServer {
             if (!req.method.equals("GET")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
             // Without functions a prompt is cut to less than the context leaves: Qwen4 reads a digit as a whole token, and the
             // engine refuses what is over its limit. promptBudget is the same for every reply Connect allows.
-            int maxCtx = EngineSetup.MAX_CTX, maxPrompt = EngineSetup.promptBudget(MAX_REPLY_TOKENS);
+            int maxCtx = EngineSetup.connectMaxCtx(app), maxPrompt = EngineSetup.promptBudget(MAX_REPLY_TOKENS);
             out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + modelId(app)
                     + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\""
                     + ",\"context_length\":" + maxCtx + ",\"max_model_len\":" + maxCtx
@@ -225,7 +225,7 @@ final class ConnectServer {
     private void chat(ConnectHttp.Request req, Socket client, OutputStream out, String pkg, String remoteHost, long created) throws IOException {
         JSONArray messages = new JSONArray();
         JSONArray sent;
-        int maxTokens, budget;
+        int maxTokens, budget, maxCtx;
         boolean stream;
         ConnectTools tools;
         try {
@@ -268,7 +268,8 @@ final class ConnectServer {
             stream = body.optBoolean("stream", false);
             // The short-chat cap would discard much of the room needed for function schemas.
             // For tool requests reserve the requested reply and the usual 64 template tokens.
-            budget = tools.enabled() ? EngineSetup.MAX_CTX - maxTokens - 64 : EngineSetup.promptBudget(maxTokens);
+            maxCtx = EngineSetup.connectMaxCtx(app);
+            budget = tools.enabled() ? maxCtx - maxTokens - 64 : EngineSetup.promptBudget(maxTokens);
             sent = tools.prepare(messages, budget);
         } catch (Exception e) {
             out.write(ConnectHttp.error(400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage()));
@@ -333,7 +334,7 @@ final class ConnectServer {
                             refused[0] = refusal(req.bearer(), remoteHost);
                             if (refused[0] != null) return null;
                             answering[0] = modelId(app);
-                            EngineSetup.apply(app, EngineSetup.fastModeOn(app), limit);
+                            EngineSetup.apply(app, EngineSetup.fastModeOn(app), limit, maxCtx);
                             setServing(true);
                             if (heartbeat != null) heartbeat.start();
                             return EngineSetup.modelPath(app);
