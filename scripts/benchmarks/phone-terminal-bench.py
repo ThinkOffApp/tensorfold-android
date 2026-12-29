@@ -23,6 +23,7 @@ def main():
     p.add_argument('--host', default='miryam')
     p.add_argument('--dataset', default='terminal-bench@2.0')
     p.add_argument('--task', required=True, help='Exact task name within the dataset')
+    p.add_argument('--remote-task-path', help='Absolute path to a prepared task on the Harbor host')
     p.add_argument('--agent', choices=['oracle', 'terminus-2'], default='terminus-2')
     p.add_argument('--model', default='openai/qwen4-coder')
     p.add_argument('--key-file', help='File containing the phone API key; required for model runs')
@@ -33,6 +34,8 @@ def main():
     args = p.parse_args()
     if args.agent != 'oracle' and not args.key_file:
         p.error('--key-file is required for a model run')
+    if args.remote_task_path and not args.remote_task_path.startswith('/'):
+        p.error('--remote-task-path must be an absolute path')
     if any(not 1 <= port <= 65535 for port in (args.local_port, args.remote_port)):
         p.error('ports must be between 1 and 65535')
     if args.agent != 'oracle':
@@ -57,6 +60,9 @@ def main():
     tunnel = None
     try:
         ssh(args.host, f'umask 077; mkdir -p {run_dir}')
+        metadata = {'dataset': args.dataset, 'task': args.task, 'remote_task_path': args.remote_task_path,
+                    'agent': args.agent, 'model': args.model if key is not None else None}
+        ssh(args.host, f'cat > {run_dir}/run-metadata.json', input=json.dumps(metadata, indent=2).encode())
         if key is not None:
             remote_key = run_dir+'/api-key'
             ssh(args.host, f'umask 077; cat > {remote_key}', input=key.encode())
@@ -66,23 +72,25 @@ def main():
             time.sleep(2)
             if tunnel.poll() is not None:
                 raise RuntimeError('SSH tunnel failed: '+tunnel.stderr.read().decode(errors='replace').strip())
-        cmd = [args.dataset, args.task, args.agent, args.model, str(args.remote_port)]
+        cmd = [args.dataset, args.task, args.agent, args.model, str(args.remote_port), args.remote_task_path or '']
         a = ' '.join(shlex.quote(x) for x in cmd)
         script = f'''set -u
 run_dir={run_dir}
 harbor={harbor}
-dataset=$1; task=$2; agent=$3; model=$4; port=$5
+dataset=$1; task=$2; agent=$3; model=$4; port=$5; task_path=$6
+if [ -n "$task_path" ]; then set -- -p "$task_path"; else set -- -d "$dataset" -i "$task"; fi
 if [ "$agent" = terminus-2 ]; then
   export OPENAI_API_KEY="$(cat "$run_dir/api-key")"
-  "$harbor" run -d "$dataset" -i "$task" -a "$agent" -m "$model" --ak "api_base=http://127.0.0.1:$port/v1" -e podman -n 1 --jobs-dir "$run_dir/jobs" > "$run_dir/harbor.log" 2>&1
+  "$harbor" run "$@" -a "$agent" -m "$model" --ak "api_base=http://127.0.0.1:$port/v1" -e podman -n 1 --jobs-dir "$run_dir/jobs" > "$run_dir/harbor.log" 2>&1
 else
-  "$harbor" run -d "$dataset" -i "$task" -a oracle -e podman -n 1 --jobs-dir "$run_dir/jobs" > "$run_dir/harbor.log" 2>&1
+  "$harbor" run "$@" -a oracle -e podman -n 1 --jobs-dir "$run_dir/jobs" > "$run_dir/harbor.log" 2>&1
 fi
 rc=$?
 printf '%s\\n' "$rc" > "$run_dir/exit"
 exit "$rc"
 '''
-        print(f'Running {args.dataset} / {args.task} with {args.agent}; evidence: {args.host}:{args.remote_root}/{run_id}', flush=True)
+        source = f' (prepared task: {args.remote_task_path})' if args.remote_task_path else ''
+        print(f'Running {args.dataset} / {args.task}{source} with {args.agent}; evidence: {args.host}:{args.remote_root}/{run_id}', flush=True)
         proc = subprocess.run(['ssh','-o','BatchMode=yes',args.host, 'sh -s -- '+a], input=script.encode())
         print(f'Harbor exit: {proc.returncode}; inspect {args.host}:{args.remote_root}/{run_id}/jobs and harbor.log', flush=True)
         return proc.returncode
