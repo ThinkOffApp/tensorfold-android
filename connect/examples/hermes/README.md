@@ -5,7 +5,7 @@ Use [config.yaml](config.yaml) to try a Qwen4 model through an ADB forward. The 
 ## Try a separate profile
 
 1. Select Qwen4 in LocalFrontier. Enable Server mode on a trusted network and wait for GPU validation to finish. Copy the server key from the app.
-2. Install Hermes and ADB on your computer. Run `adb devices -l` and choose the phone’s serial. Set `model.default` in the example to `qwen4-listed` for the listed model or `qwen4` for the stock model.
+2. Install Hermes and ADB on your computer. Run `adb devices -l` and choose the phone’s serial. Enable Coder for `qwen4-coder`, or set `model.default` to `qwen4-chat`. Both use the weights selected on the phone. Each request uses its own profile without changing the phone’s chat.
 3. From the repository root, run this in Bash. Replace `SERIAL` and enter the phone’s key at the prompt. The subshell keeps the profile and environment separate from your usual session.
 
 ```bash
@@ -22,13 +22,17 @@ Use [config.yaml](config.yaml) to try a Qwen4 model through an ADB forward. The 
   printf '\n'
   export OPENAI_API_KEY
   printf 'Test profile saved in %s\n' "$HERMES_HOME"
-  hermes
+  hermes --reasoning high
 )
 ```
 
 The URL in the environment must match the URL in the file. Use only the phone’s key. Keep the profile private because it can contain conversation history. The forward closes when the subshell exits. If the local port is occupied, change 18765 in the file and the commands together.
 
 Start with a short text question. Then try two independent file reads in one response. Hermes should supply a result for each call before asking the model to continue. Disabling Hermes tool search keeps small test catalogs directly available. It does not limit permissions.
+
+## Limits
+
+Connect publishes the selected profiles at `GET /v1/models`. Hermes can detect `context_length` from each model entry. Leave the manual context override unset. Start a fresh session after changing the phone’s limits. The maximum output and maximum input cannot both be used at once. `default_prompt_tokens` accounts for the default output reservation and the safety margin. `get_info` reports the local project profile under `model`.
 
 ## What was verified
 

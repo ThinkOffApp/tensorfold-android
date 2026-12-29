@@ -19,7 +19,7 @@ def run(task, effort, port, deadline, iterations, tokens, max_total, output):
     req = urllib.request.Request(base + "/models", headers={"Authorization": "Bearer " + key})
     with urllib.request.urlopen(req, timeout=15) as response:
         model = json.load(response)["data"][0]["id"]
-    if model not in ("qwen4", "qwen4-listed"):
+    if model not in ("qwen4-coder", "qwen4-chat", "qwen4-35b-a3b", "qwen4", "qwen4-listed"):
         raise RuntimeError("Select Qwen4")
     start = time.monotonic()
     spec, broken, _ = TASKS[task]

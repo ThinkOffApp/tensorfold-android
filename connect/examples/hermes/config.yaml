@@ -1,10 +1,13 @@
 # Match the selected model ID returned by GET /v1/models.
 model:
   provider: custom
-  default: qwen4-listed
+  default: qwen4-coder
   base_url: http://127.0.0.1:18765/v1
 
 # Keep the tools for a small test project directly available to Hermes.
 tools:
   tool_search:
     enabled: "off"
+
+agent:
+  reasoning_effort: high

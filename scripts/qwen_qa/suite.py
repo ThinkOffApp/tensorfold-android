@@ -79,7 +79,7 @@ def main():
     try:
         with request("/models") as response:
             model = json.load(response)["data"][0]["id"]
-        if model not in ("qwen4","qwen4-listed"):
+        if model not in ("qwen4-coder", "qwen4-chat", "qwen4-35b-a3b", "qwen4","qwen4-listed"):
             raise RuntimeError("Select Qwen4")
         runs = [(t,e) for t in ([args.task] if args.task else TASKS)
                 for e in ([args.effort] if args.effort else ("high","xhigh"))]

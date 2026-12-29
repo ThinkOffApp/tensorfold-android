@@ -173,8 +173,12 @@ final class EngineSetup {
     }
 
     static String effort(Context c) {
+        return effort(c, coderMode(c));
+    }
+
+    static String effort(Context c, boolean coder) {
         String fallback = defaultEffort(c);
-        String key = "reasoning." + ModelSpec.current(c).id + (coderMode(c) ? ".coder" : ".chat");
+        String key = "reasoning." + ModelSpec.current(c).id + (coder ? ".coder" : ".chat");
         String value = prefs(c).getString(key, fallback);
         if ("Off".equals(value) || "Low".equals(value) || "High".equals(value) || "XHigh".equals(value)
                 || "On".equals(value)) return value;
@@ -261,6 +265,10 @@ final class EngineSetup {
     }
 
     static void apply(Context c, boolean fastMode, int maxTokens) {
+        apply(c, fastMode, maxTokens, null);
+    }
+
+    static void apply(Context c, boolean fastMode, int maxTokens, ChatOptions profile) {
         // The NPU library is built for Hexagon v81 (Snapdragon 8 Elite Gen 5, SM8850), the only chip it was run on
         // (S26 Ultra, Fold8). Other Snapdragons read the prompt on the GPU. A Fold7 (SM8750, Hexagon v79) crashed
         // on its first message with 0.4.4 (report on X, 13 Dec 2026; cause not measured).
@@ -268,13 +276,13 @@ final class EngineSetup {
         try {
             EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
             Os.setenv("TF_LF_BETA", MODE_VALUES[mode(c)], true);
-            Os.setenv("TF_VK_MAX_CTX", String.valueOf(contextTokens(c)), true);
+            Os.setenv("TF_VK_MAX_CTX", String.valueOf(profile == null ? contextTokens(c) : profile.context), true);
             ModelSpec current = ModelSpec.current(c);
             if (current.usesDenseContext())
                 Os.setenv("TF_VK_DENSE_MAX_CTX", String.valueOf(denseContextTokens(c)), true);
             else
                 Os.unsetenv("TF_VK_DENSE_MAX_CTX");
-            Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(replyLimit(c, maxTokens)), true);
+            Os.setenv("TF_VK_CHAT_MAX_TOKENS", String.valueOf(profile == null ? replyLimit(c, maxTokens) : Math.min(maxTokens, profile.replyLimit())), true);
             Os.setenv("TF_VK_EXP_Q2", fastMode ? "1" : "0", true);
             Os.setenv("TF_VK_HMX_PREFILL", npu ? "1" : "0", true);
             // 512-token chunks (the engine's cap). S26 Ultra bench, engine 9e9809a24, 551-token prompt, three

@@ -31,31 +31,46 @@ final class ConnectServer {
 
     /** The model that answers, by the name other apps see. */
     static String modelId(Context c) {
-        ModelSpec m = ModelSpec.current(c);
-        return m == ModelSpec.QWEN4 ? QWEN4_ID : m.id;
+        return ModelSpec.current(c).isQwen4() ? profileId(EngineSetup.coderMode(c)) : ModelSpec.current(c).id;
     }
-    /** Read the current selection on every request. Input room depends on the requested output. */
+
+    static String profileId(boolean coder) { return coder ? "qwen4-coder" : "qwen4-chat"; }
+
+    static boolean selectCoder(String id, boolean enabled) {
+        if (id.equals(profileId(false))) return false;
+        if (id.equals(profileId(true)) && !enabled)
+            throw new IllegalArgumentException("Enable Coder in LocalFrontier to use qwen4-coder.");
+        if (id.isEmpty() || id.equals(profileId(true)) || id.equals(QWEN4_ID)
+                || id.equals("qwen4") || id.equals("qwen4-listed")) return enabled;
+        throw new IllegalArgumentException("Unknown model. Select a model from /v1/models.");
+    }
+
     static JSONObject modelInfo(Context context) throws org.json.JSONException {
-        int reply = EngineSetup.replyLimit(context, MAX_REPLY_TOKENS);
-        JSONObject info = new JSONObject().put("id", modelId(context))
-                .put("context_length", EngineSetup.contextTokens(context))
-                .put("max_output_tokens", reply)
-                .put("default_prompt_tokens", EngineSetup.promptBudget(context, reply))
-                .put("max_input_tokens", EngineSetup.promptBudget(context, 1));
+        return modelInfo(context, EngineSetup.coderMode(context));
+    }
+
+    private static JSONObject modelInfo(Context context, boolean coder) throws org.json.JSONException {
         boolean qwen = ModelSpec.current(context).isQwen4();
-        info.put("profile", EngineSetup.coderMode(context) ? "coder" : "chat")
+        ChatOptions options = ChatOptions.read(EngineSetup.prefs(context), coder);
+        int reply = qwen ? options.replyLimit() : EngineSetup.replyLimit(context, MAX_REPLY_TOKENS);
+        JSONObject info = new JSONObject().put("id", qwen ? profileId(coder) : modelId(context))
+                .put("context_length", qwen ? options.context : EngineSetup.contextTokens(context))
+                .put("max_output_tokens", reply)
+                .put("default_prompt_tokens", qwen ? options.promptBudget(reply) : EngineSetup.promptBudget(context, reply))
+                .put("max_input_tokens", qwen ? options.promptBudget(1) : EngineSetup.promptBudget(context, 1))
+                .put("profile", coder ? "coder" : "chat")
                 .put("default_max_tokens", reply)
                 .put("max_request_bytes", ConnectHttp.MAX_BODY)
                 .put("max_header_bytes", ConnectHttp.MAX_HEAD)
                 .put("supports_tools", qwen).put("supports_parallel_tool_calls", qwen);
         if (qwen) info.put("reasoning_efforts", new JSONArray(AgentRpc.EFFORTS))
-                .put("default_reasoning_effort", defaultEffort(context))
+                .put("default_reasoning_effort", defaultEffort(context, coder))
                 .put("max_discovery_calls", DISCOVERY_LIMIT);
         return info;
     }
 
-    private static String defaultEffort(Context context) {
-        String effort = EngineSetup.effort(context).toLowerCase(java.util.Locale.ROOT);
+    private static String defaultEffort(Context context, boolean coder) {
+        String effort = EngineSetup.effort(context, coder).toLowerCase(java.util.Locale.ROOT);
         return AgentRpc.EFFORTS.contains(effort) ? effort : "high";
     }
 
@@ -194,10 +209,14 @@ final class ConnectServer {
         if (req.path.equals("/v1/models")) {
             if (!req.method.equals("GET")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
             try {
-                JSONObject model = modelInfo(app).put("object", "model").put("created", created)
-                        .put("owned_by", "localfrontier");
+                JSONArray models = new JSONArray();
+                if (EngineSetup.coderMode(app)) models.put(modelInfo(app, true));
+                models.put(modelInfo(app, false));
+                for (int i = 0; i < models.length(); i++)
+                    models.getJSONObject(i).put("object", "model").put("created", created)
+                            .put("owned_by", "localfrontier");
                 out.write(ConnectHttp.response(200, new JSONObject().put("object", "list")
-                        .put("data", new JSONArray().put(model)).toString()));
+                        .put("data", models).toString()));
             } catch (org.json.JSONException invalid) {
                 throw new IOException(invalid);
             }
@@ -281,13 +300,21 @@ final class ConnectServer {
 
     private void chat(ConnectHttp.Request req, OutputStream out, String pkg, long created) throws IOException {
         AgentRpc rpc;
+        final boolean qwen = ModelSpec.current(app).isQwen4();
+        final ChatOptions options;
+        final String responseModel;
         int maxTokens;
         boolean stream;
         try {
             JSONObject body = new JSONObject(req.bodyText());
+            boolean coder = qwen && selectCoder(body.optString("model", ""), EngineSetup.coderMode(app));
+            if (!qwen && (profileId(true).equals(body.optString("model")) || profileId(false).equals(body.optString("model"))))
+                throw new IllegalArgumentException("Select Qwen4 in LocalFrontier first.");
+            options = ChatOptions.read(EngineSetup.prefs(app), coder);
+            responseModel = qwen ? profileId(coder) : modelId(app);
             rpc=new AgentRpc(body);
             int asked = body.has("max_completion_tokens") ? body.getInt("max_completion_tokens") : body.optInt("max_tokens", DEFAULT_REPLY_TOKENS);
-            maxTokens = EngineSetup.replyLimit(app, Math.max(1, Math.min(asked, MAX_REPLY_TOKENS)));
+            maxTokens = qwen ? Math.max(1, Math.min(asked, options.replyLimit())) : EngineSetup.replyLimit(app, asked);
             stream = body.optBoolean("stream", false);
         } catch (Exception e) {
             out.write(ConnectHttp.error(400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage()));
@@ -311,8 +338,7 @@ final class ConnectServer {
                     EngineSetup.gpuGateMessage(app)));
             return;
         }
-        boolean qwen=ModelSpec.current(app).isQwen4();
-        String defaultLevel = qwen ? defaultEffort(app) : "off";
+        String defaultLevel = qwen ? defaultEffort(app, options.coder) : "off";
         boolean thinking = !"off".equals(defaultLevel);
         if (!qwen && rpc.effort != null) {
             out.write(ConnectHttp.error(400,"invalid_request_error","reasoning_effort requires Qwen4."));
@@ -320,7 +346,7 @@ final class ConnectServer {
         }
         boolean mayThink=qwen && (rpc.effort == null ? thinking : !"off".equals(rpc.effort));
         boolean buffered=rpc.tools.length()>0 || mayThink;
-        int room=EngineSetup.promptBudget(app,maxTokens);
+        int room = qwen ? options.promptBudget(maxTokens) : EngineSetup.promptBudget(app,maxTokens);
         if((buffered || rpc.history) && !qwen){
             out.write(ConnectHttp.error(400,"invalid_request_error","Function tools require Qwen4 and a tool list that fits the context."));
             return;
@@ -337,7 +363,7 @@ final class ConnectServer {
         int[] totalPieces = {0};
         int[] remainingTokens = {maxTokens};
         boolean[] retriedWithoutThinking = {false};
-        ConnectThinkingGuard[] thoughtGuard = {new ConnectThinkingGuard(ChatOptions.read(EngineSetup.prefs(app)))};
+        ConnectThinkingGuard[] thoughtGuard = {new ConnectThinkingGuard(options)};
         long[] firstPieceNs = {0};
         AtomicBoolean gone = new AtomicBoolean(false);
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
@@ -364,7 +390,7 @@ final class ConnectServer {
                 if (piece == null) return;
                 try {
                     events.start();
-                    out.write(ConnectHttp.event(chunk(id, created, piece, null)));
+                    out.write(ConnectHttp.event(chunk(responseModel, id, created, piece, null)));
                     out.flush();
                 } catch (IOException e) {
                     gone.set(true);   // the caller closed the connection: stop answering
@@ -376,7 +402,7 @@ final class ConnectServer {
         try {
             int policy=qwen && mayThink ? CalloTurn.MAIN
                     : qwen && EngineSetup.prefs(app).getBoolean(CalloTurn.PREF,true) ? rpc.policy() : CalloTurn.MAIN;
-            Runnable setup=()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),remainingTokens[0]);
+            Runnable setup=()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),remainingTokens[0], qwen ? options : null);
             if(policy!=CalloTurn.MAIN){
                 CalloTurn t=new CalloTurn(app,replyTokens,(input,capture)->{
                     if(!generate(model, input, setup, capture, buffered ? events : null, gone))throw new IllegalStateException("busy");
@@ -391,7 +417,7 @@ final class ConnectServer {
                     int remaining = DISCOVERY_LIMIT;
                     while (true) {
                         text.setLength(0);pieces[0]=0;firstPieceNs[0]=0;
-                        thoughtGuard[0] = new ConnectThinkingGuard(ChatOptions.read(EngineSetup.prefs(app)));
+                        thoughtGuard[0] = new ConnectThinkingGuard(options);
                         ran = generate(model, sent.toString(), setup, sink, buffered ? events : null, gone);
                         if (!ran || gone.get()) break;
                         remainingTokens[0] -= pieces[0];
@@ -499,11 +525,11 @@ final class ConnectServer {
         if (stream) {
             events.start();
             String delta = buffered ? message : reply.delta(text.toString(), true);
-            if (delta != null) out.write(ConnectHttp.event(chunk(id, created, delta, null)));
-            out.write(ConnectHttp.event(chunk(id, created, null, finish)));
+            if (delta != null) out.write(ConnectHttp.event(chunk(responseModel, id, created, delta, null)));
+            out.write(ConnectHttp.event(chunk(responseModel, id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {
-            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + modelId(app)
+            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + responseModel
                     + "\",\"choices\":[{\"index\":0,\"message\":" + message
                     + ",\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + totalPieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
@@ -520,8 +546,8 @@ final class ConnectServer {
         return "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
     }
 
-    private String chunk(String id, long created, String delta, String finish) {
-        return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + modelId(app)
+    private String chunk(String responseModel, String id, long created, String delta, String finish) {
+        return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + responseModel
                 + "\",\"choices\":[{\"index\":0,\"delta\":" + (delta == null ? "{}" : delta)
                 + ",\"finish_reason\":" + (finish == null ? "null" : "\"" + finish + "\"") + "}]}";
     }

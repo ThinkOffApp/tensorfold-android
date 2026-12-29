@@ -178,6 +178,15 @@ public class AgentRpcTest {
             assertEquals(mode,mode.equals("agree")?1:-1,t.select("state","pick",new String[]{"x","y","z"}));
         }
     }
+    @Test public void profileSelectionIsScopedToOneRequest() {
+        assertTrue(ConnectServer.selectCoder("qwen4-coder", true));
+        assertFalse(ConnectServer.selectCoder("qwen4-chat", true));
+        assertTrue(ConnectServer.selectCoder("qwen4-listed", true));
+        assertFalse(ConnectServer.selectCoder("qwen4-35b-a3b", false));
+        assertThrows(IllegalArgumentException.class, () -> ConnectServer.selectCoder("qwen4-coder", false));
+        assertThrows(IllegalArgumentException.class, () -> ConnectServer.selectCoder("unknown", true));
+    }
+
     @Test public void omittedEffortUsesSelectedLevel() throws Exception {
         for (String level : AgentRpc.EFFORTS) {
             JSONObject first = new AgentRpc(request()).request(12032, level).getJSONObject(0);
