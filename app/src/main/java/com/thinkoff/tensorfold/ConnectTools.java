@@ -759,14 +759,16 @@ final class ConnectTools {
     /** "<tool_call>", also doubled or written as the function's name around the real one. */
     private static final Pattern OPEN = Pattern.compile("\\s*(?:<tool_call>|<?function=(tool_call|function)>)");
     private static final Pattern FUNCTION = Pattern.compile("<?function=(" + NAME + ")>");
-    /** "<tool_call>\nfunction=inventory\n</tool_call>": missing '<' and '>' inside an opened <tool_call>. */
-    private static final Pattern FUNCTION_BARE = Pattern.compile("function=(" + NAME + ")(?![a-zA-Z0-9_-])\\s*(?=</tool(?:_call)?>|<parameter=|$)");
+    /** "<tool_call>\nfunction=inventory\n</tool_call>" or "<tool_call>\n<function=inventory<\n{}\n</tool>" inside <tool_call>. */
+    private static final Pattern FUNCTION_BARE = Pattern.compile("<?function=(" + NAME + ")<?(?![a-zA-Z0-9_-])\\s*(?=\\{|</tool(?:_call)?>|</func(?:tion)?>|<parameter=|$)");
     /** "I will call it.\n</tool_call>\n<tool_call>\n<function=...": a closing tag before the call (Qwen4 on the S24, 27 Dec 2026). */
     private static final Pattern STRAY = Pattern.compile("</tool_call>\\s*(?=<tool_call>|<function=)");
     /** "<tool_call> =find <parameter=...": "function" left out. */
     private static final Pattern EQUALS = Pattern.compile("=\\s*(" + NAME + ")(?![a-zA-Z0-9_-])\\s*>?");
-    /** "<tool_call> find: report.pdf </tool_call>" */
-    private static final Pattern PLAIN = Pattern.compile("(" + NAME + ")\\s*(?::([^<]*))?</tool(?:_call)?>");
+    /** "<tool_call> find: report.pdf </tool_call>" or "<tool_call>\n[inventory]\n</tool_call>" */
+    private static final Pattern PLAIN = Pattern.compile("(?:\\[(" + NAME + ")\\]\\s*|(" + NAME + ")\\s*(?::([^<]*))?)</tool(?:_call)?>");
+    /** "<tool_call>\npost_chat\n{\"text\": \"...\"}" (closing </tool_call> may be stripped as a special token). */
+    private static final Pattern NAMED_JSON = Pattern.compile("(" + NAME + ")\\s*(?=\\{)");
     private static final Pattern TAG = Pattern.compile("<(" + NAME + ")>");
     private static final Pattern PARAM = Pattern.compile(
             "\\s*<parameter=(" + NAME + ")>(.*?)</parameter>", Pattern.DOTALL);
@@ -1114,10 +1116,23 @@ final class ConnectTools {
                 || opened && ((m = EQUALS.matcher(body)).lookingAt() || (m = FUNCTION_BARE.matcher(body)).lookingAt())) {
             name = m.group(1);
             String afterFn = body.substring(m.end());
-            boolean bareNamedParam = !PARAM.matcher(afterFn).lookingAt()
-                    && (afterFn.trim().startsWith("<parameter>") || afterFn.trim().startsWith("<param>"));
-            rest = parameters(bareNamedParam ? TAG_PARAM : PARAM, name, afterFn, args, checked);
-            tags = true;
+            String afterTrim = afterFn.trim();
+            if (afterTrim.startsWith("{")) {
+                int brace = afterFn.indexOf('{');
+                int end = objectEnd(afterFn, brace);
+                if (end < 0) return null;
+                JSONObject given = new JSONObject(afterFn.substring(brace, end));
+                for (Iterator<String> keys = given.keys(); keys.hasNext();) {
+                    String key = keys.next();
+                    if (checked && !argument(name, key, given.get(key), args)) return null;
+                }
+                rest = afterFn.substring(end);
+            } else {
+                boolean bareNamedParam = !PARAM.matcher(afterFn).lookingAt()
+                        && (afterTrim.startsWith("<parameter>") || afterTrim.startsWith("<param>"));
+                rest = parameters(bareNamedParam ? TAG_PARAM : PARAM, name, afterFn, args, checked);
+                tags = true;
+            }
         } else if ((m = TAG.matcher(body)).lookingAt()) {
             name = m.group(1);
             rest = body.substring(m.end());
@@ -1164,10 +1179,21 @@ final class ConnectTools {
                 String key = keys.next();
                 if (checked && !argument(name, key, given.get(key), args)) return null;
             }
-        } else if (opened && (m = PLAIN.matcher(body)).lookingAt()) {
+        } else if (opened && (m = NAMED_JSON.matcher(body)).lookingAt()) {
             name = m.group(1);
+            int brace = m.end();
+            int end = objectEnd(body, brace);
+            if (end < 0) return null;
+            JSONObject given = new JSONObject(body.substring(brace, end));
+            for (Iterator<String> keys = given.keys(); keys.hasNext();) {
+                String key = keys.next();
+                if (checked && !argument(name, key, given.get(key), args)) return null;
+            }
+            rest = body.substring(end);
+        } else if (opened && (m = PLAIN.matcher(body)).lookingAt()) {
+            name = m.group(1) != null ? m.group(1) : m.group(2);
             rest = body.substring(m.end());
-            String value = m.group(2) == null ? "" : m.group(2).trim();
+            String value = m.group(3) == null ? "" : m.group(3).trim();
             if (checked && !value.isEmpty() && !argument(name, onlyParameter(name, value), value, args)) return null;
         } else {
             return null;

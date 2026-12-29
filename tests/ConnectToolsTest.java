@@ -708,6 +708,35 @@ public final class ConnectToolsTest {
         check(bareTools.parse("Let me open the example:\n<tool_call>\nfunction=inventory\n</tool_call>", false) == null,
                 "reject bare function=inventory after LEAD example phrase");
 
+        // Additional v16 Qwen4 formats: <function=name<\n{}\n</tool>, [name], and name\n{json} inside <tool_call>
+        ConnectTools v16Tools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"inventory","description":"List inventory","parameters":{"type":"object","properties":{}}}},
+                  {"type":"function","function":{"name":"post_chat","description":"Post chat","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}}
+                ]}"""));
+        JSONObject typoJson = v16Tools.parse("<tool_call>\n<function=inventory<\n{}\n</tool>", false);
+        check(typoJson != null
+                && "inventory".equals(typoJson.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(typoJson.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "<function=inventory< {} </tool>");
+        JSONObject bracketInv = v16Tools.parse("<tool_call>\n[inventory]\n</tool_call>", false);
+        check(bracketInv != null
+                && "inventory".equals(bracketInv.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(bracketInv.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "[inventory] inside <tool_call>");
+        JSONObject namedJson = v16Tools.parse("<tool_call>\npost_chat\n{\"text\": \"CLAIM: perimeter_wall\"}", false);
+        check(namedJson != null
+                && "post_chat".equals(namedJson.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "CLAIM: perimeter_wall".equals(new JSONObject(namedJson.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getString("text")),
+                "post_chat {json} inside <tool_call>");
+        // Negative cases for v16 formats
+        check(v16Tools.parse("[inventory]", false) == null, "reject [inventory] without <tool_call>");
+        check(v16Tools.parse("post_chat\n{\"text\": \"hi\"}", false) == null, "reject post_chat {json} without <tool_call>");
+        check(v16Tools.parse("<tool_call>\npost_chat\n{\"text\": \"hi\"}\nExtra prose after.", false) == null,
+                "reject trailing prose after named JSON call");
+        check(v16Tools.parse("Let me open the example:\n<tool_call>\n[inventory]\n</tool_call>", false) == null,
+                "reject [inventory] after LEAD example phrase");
+
         System.out.println("ConnectToolsTest ok");
     }
 }
