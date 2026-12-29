@@ -2955,21 +2955,51 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void choosePrompt() {
         if (busy) return;
-        PromptTemplates.choose(this, systemInstruction(), t -> {
-            if (busy) return;
-            startNewChat();
-            oneShot = t;
-            Toast.makeText(this, "Custom instructions for this chat", Toast.LENGTH_SHORT).show();
-        });
+        withPromptCatalog(() -> PromptTemplates.choose(this, systemInstruction(), this::promptDocument, t -> {
+                if (busy) return;
+                startNewChat();
+                oneShot = t;
+                Toast.makeText(this, "Custom instructions for this chat", Toast.LENGTH_SHORT).show();
+            }));
     }
 
     private void editPromptForNewChat() {
         if (busy) return;
-        PromptTemplates.editCurrent(this, systemInstruction(), this::usePromptForNewChat);
+        withPromptCatalog(() -> PromptTemplates.editCurrent(this, systemInstruction(), this::promptDocument,
+                this::usePromptForNewChat));
     }
 
     private void editRecoveredPrompt(String body) {
-        PromptTemplates.editDraft(this, body, this::usePromptForNewChat);
+        withPromptCatalog(() -> PromptTemplates.editDraft(this, body, this::promptDocument,
+                this::usePromptForNewChat));
+    }
+
+    /** Load the runtime discovery catalog away from the UI thread before showing an assembled prompt. */
+    private void withPromptCatalog(Runnable ready) {
+        boolean needsCatalog = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true)
+                && "github".equals(BuildConfig.FLAVOR) && McpSettings.selected == null;
+        if (!needsCatalog) { ready.run(); return; }
+        android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
+        progress.setMessage("Loading tool discovery instructions…");
+        progress.setCancelable(false);
+        progress.show();
+        new Thread(() -> {
+            ensureMcpSuiteForChat();
+            onUi(() -> {
+                if (progress.isShowing()) progress.dismiss();
+                if (!destroyed) ready.run();
+            });
+        }, "prompt-discovery-preview").start();
+    }
+
+    /** Full prompt text for the current model and mode; generated runtime text is bracketed in editor files. */
+    private String promptDocument(PromptTemplates template) {
+        boolean coder = coderMode();
+        boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
+        McpSettings.Selected suite = tools ? McpSettings.selected : null;
+        String effective = composeSystemPrompt(template, template.body, tools, suite, false);
+        return PromptDocument.forEditor(template.body, effective, ModelSpec.current(this).label,
+                coder ? "Coder" : "Chat");
     }
 
     private void usePromptForNewChat(PromptTemplates template) {
@@ -3055,16 +3085,36 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void showPrompt() {
         JSONObject first = (lastRequestContext.length() > 0 ? lastRequestContext : history).optJSONObject(0);
+        boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
+        if (first == null && tools && "github".equals(BuildConfig.FLAVOR) && McpSettings.selected == null) {
+            withPromptCatalog(this::showPromptLoaded);
+            return;
+        }
+        showPromptLoaded();
+    }
+
+    private void showPromptLoaded() {
+        JSONObject first = (lastRequestContext.length() > 0 ? lastRequestContext : history).optJSONObject(0);
         boolean fresh = first == null;
-        String text = fresh ? activePrompt().finish(activePrompt().body,
-                promptRisk(getPreferences(0).getBoolean(AgentTools.PREF, true), McpSettings.selected))
-                : "system".equals(first.optString("role")) ? messageContent(first) : "No system message";
+        boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
+        showPromptDialog(first, fresh, tools);
+    }
+
+    private void showPromptDialog(JSONObject first, boolean fresh, boolean tools) {
+        String text;
+        if (fresh) {
+            PromptTemplates template = activePrompt();
+            String initial = canvasMode ? CANVAS_SYSTEM : template.body;
+            text = composeSystemPrompt(template, initial, tools, tools ? McpSettings.selected : null, canvasMode);
+        } else {
+            text = "system".equals(first.optString("role")) ? messageContent(first) : "No system message";
+        }
         if (text == null || text.trim().isEmpty()) text = "(No system text recorded for this chat.)";
         if (project != null && !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true)
                 && !text.contains(project.instructions()))
             text += "\n\nNext request" + project.instructions();
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle(fresh ? "Instructions before setup" : "Chat system prompt")
+                .setTitle(fresh ? "Complete system prompt · " + PromptDocument.targetLabel(this) : "Chat system prompt")
                 .setView(scrollableDialogText(text))
                 .setPositiveButton("Close", null)
                 .setNegativeButton("Edit for new chat", (d, i) -> editPromptForNewChat())
@@ -5915,21 +5965,20 @@ public final class ChatActivity extends Activity implements FaceStage {
         chainCalls.clear();
         try {
             if (history.length() == 0) {
+                PromptTemplates template = activePrompt();
                 String system = htmlCanvas && sketchWhat == null
                         ? CANVAS_SYSTEM
-                        : activePrompt().body;
+                        : template.body;
                 boolean coder = coderMode();
                 boolean defaultPrompt = !canvasMode && system.equals(defaultSystemInstruction(ModelSpec.current(this).label).trim());
                 String own = htmlCanvas || coder ? "" : ModelList.instructions(this, ModelSpec.current(this));
-                system = SystemText.compose(system, coder, coder ? null : PersonalStartSheet.systemLine(this), own);
                 plainFirstTurn = defaultPrompt && own.isEmpty();
                 if (tools && !canvasMode) ensureMcpSuiteForChat();
                 enabledMcp = tools && !canvasMode ? McpSettings.selected : null;
                 mcpHistory = history;
-                if (tools) system = withToolInstructions(system);
-                if (!htmlCanvas && promptRisk(tools, enabledMcp)) {
-                    PromptTemplates template = activePrompt();
-                    system = template.finish(system, true);
+                boolean risky = !htmlCanvas && promptRisk(tools, enabledMcp);
+                system = composeSystemPrompt(template, system, tools, enabledMcp, htmlCanvas);
+                if (risky) {
                     plainFirstTurn = false;
                     Toast.makeText(this, template.omit ? "Security reminder omitted by template"
                             : "Operator approval reminder added. Tap System prompt to review.", Toast.LENGTH_LONG).show();
@@ -6077,24 +6126,37 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     /** The system message of a chat without Canvas, with the tools: what a service turn sends in a Canvas chat. */
     private String toolsSystem() {
-        boolean coder = coderMode();
-        String system = SystemText.compose(activePrompt().body, coder,
-                coder ? null : PersonalStartSheet.systemLine(this),
-                coder ? "" : ModelList.instructions(this, ModelSpec.current(this)));
-        if (!getPreferences(0).getBoolean(AgentTools.PREF, true)) return activePrompt().finish(system, promptRisk(false, null));
-        ensureMcpSuiteForChat();
-        return activePrompt().finish(withToolInstructions(system), promptRisk(true, enabledMcp));
+        PromptTemplates template = activePrompt();
+        boolean tools = getPreferences(0).getBoolean(AgentTools.PREF, true);
+        if (tools) ensureMcpSuiteForChat();
+        return composeSystemPrompt(template, template.body, tools, tools ? enabledMcp : null, false);
     }
 
     private String withToolInstructions(String system) {
-        boolean mcpSuite = enabledMcp != null && enabledMcp == McpSettings.selected && !enabledMcp.bindings.isEmpty();
+        return withToolInstructions(system, enabledMcp);
+    }
+
+    private String withToolInstructions(String system, McpSettings.Selected suite) {
+        boolean mcpSuite = suite != null && suite == McpSettings.selected && !suite.bindings.isEmpty();
         String block = (system.isEmpty() ? "" : system + "\n");
         if (mcpSuite) {
-            try { block += McpSettings.prompt(ManagedProviders.attach(this, chatId, enabledMcp)); }
-            catch (Exception unavailable) { block += McpSettings.prompt(enabledMcp); }
+            try { block += McpSettings.prompt(ManagedProviders.attach(this, chatId, suite)); }
+            catch (Exception unavailable) { block += McpSettings.prompt(suite); }
         }
         block += agentToolsBlock(mcpSuite);
         return block;
+    }
+
+    /** One assembly path for the live request, the read-only preview, and the editable template document. */
+    private String composeSystemPrompt(PromptTemplates template, String base, boolean tools,
+                                       McpSettings.Selected suite, boolean canvasPrompt) {
+        boolean coder = coderMode();
+        String system = SystemText.compose(base, coder,
+                coder ? null : PersonalStartSheet.systemLine(this),
+                canvasPrompt || coder ? "" : ModelList.instructions(this, ModelSpec.current(this)));
+        if (tools) system = withToolInstructions(system, suite);
+        if (!canvasPrompt && promptRisk(tools, suite)) system = template.finish(system, true);
+        return system;
     }
 
     /** Load all MCP server tools for new chats (default allow; user blocks in Settings). */

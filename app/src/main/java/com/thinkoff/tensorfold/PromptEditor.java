@@ -256,7 +256,7 @@ final class PromptEditor {
                 pending = null;
                 clearPersisted(a);
                 NewTermuxSetup.deletePromptDraft(a, name);
-                if (failure == null) p.result.accept(body);
+                if (failure == null) p.result.accept(PromptDocument.userText(body));
                 else Toast.makeText(a, "Termux editor failed: " + failure, Toast.LENGTH_LONG).show();
             });
         }, "prompt-termux-editor").start();
@@ -275,7 +275,8 @@ final class PromptEditor {
             String body = new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
             a.revokeUriPermission(p.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             ShareProvider.deletePromptDraft(a, p.uri);
-            if (code == Activity.RESULT_OK || !hash(body).equals(p.initialHash)) p.result.accept(body);
+            if (code == Activity.RESULT_OK || !hash(body).equals(p.initialHash))
+                p.result.accept(PromptDocument.userText(body));
             else Toast.makeText(a, "Prompt editor closed without applying changes", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             a.revokeUriPermission(p.uri,
@@ -330,7 +331,7 @@ final class PromptEditor {
                         }
                         pending = null;
                         clearPersisted(a);
-                        currentPending.result.accept(body);
+                        currentPending.result.accept(PromptDocument.userText(body));
                     } catch (Exception e) {
                         Toast.makeText(a, "Could not import the saved prompt: " + e.getMessage(), Toast.LENGTH_LONG).show();
                     }

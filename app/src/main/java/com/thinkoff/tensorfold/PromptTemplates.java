@@ -12,6 +12,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** A locally saved template is copied into a new conversation. Existing chats keep their system text. */
 final class PromptTemplates {
@@ -43,7 +44,8 @@ final class PromptTemplates {
                 p.getString("prompt.operator." + name, ""), p.getBoolean("prompt.omit." + name, false));
     }
 
-    static void choose(Activity a, String fallback, Consumer<PromptTemplates> start) {
+    static void choose(Activity a, String fallback, Function<PromptTemplates, String> compose,
+                       Consumer<PromptTemplates> start) {
         SharedPreferences p = a.getPreferences(0);
         ArrayList<String> names = new ArrayList<>();
         for (String key : p.getAll().keySet()) if (key.startsWith(PREFIX)) names.add(key.substring(PREFIX.length()));
@@ -52,35 +54,38 @@ final class PromptTemplates {
         new AlertDialog.Builder(a).setTitle("New chat template")
                 .setItems(names.toArray(new String[0]), (d, i) -> {
                     String name = i == 0 ? "" : names.get(i);
-                    edit(a, p, name, read(p, name, fallback), start);
+                    edit(a, p, name, read(p, name, fallback), start, compose);
                 }).setNegativeButton("Cancel", null).show();
     }
 
-    static void editCurrent(Activity a, String fallback, Consumer<PromptTemplates> start) {
+    static void editCurrent(Activity a, String fallback, Function<PromptTemplates, String> compose,
+                            Consumer<PromptTemplates> start) {
         SharedPreferences p = a.getPreferences(0);
         String name = p.getString(a.getPreferences(0).getBoolean("coder_mode", false) ? CODER : CHAT, "");
-        edit(a, p, name, read(p, name, fallback), start);
+        edit(a, p, name, read(p, name, fallback), start, compose);
     }
 
-    static void editDraft(Activity a, String body, Consumer<PromptTemplates> start) {
+    static void editDraft(Activity a, String body, Function<PromptTemplates, String> compose,
+                          Consumer<PromptTemplates> start) {
         SharedPreferences p = a.getPreferences(0);
         String name = p.getString(p.getBoolean("coder_mode", false) ? CODER : CHAT, "");
         PromptTemplates saved = read(p, name, body);
         PromptTemplates draft = new PromptTemplates(body, saved.operator, saved.omit);
         edit(a, p, name, draft, start,
                 name, !name.isEmpty() && name.equals(p.getString(CHAT, "")),
-                !name.isEmpty() && name.equals(p.getString(CODER, "")));
+                !name.isEmpty() && name.equals(p.getString(CODER, "")), compose);
     }
 
     private static void edit(Activity a, SharedPreferences p, String name, PromptTemplates t,
-                             Consumer<PromptTemplates> start) {
+                             Consumer<PromptTemplates> start, Function<PromptTemplates, String> compose) {
         edit(a, p, name, t, start, name, !name.isEmpty() && name.equals(p.getString(CHAT, "")),
-                !name.isEmpty() && name.equals(p.getString(CODER, "")));
+                !name.isEmpty() && name.equals(p.getString(CODER, "")), compose);
     }
 
     private static void edit(Activity a, SharedPreferences p, String name, PromptTemplates t,
                              Consumer<PromptTemplates> start, String titleValue,
-                             boolean chatDefault, boolean coderDefault) {
+                             boolean chatDefault, boolean coderDefault,
+                             Function<PromptTemplates, String> compose) {
         ScrollView scroll = new ScrollView(a);
         LinearLayout form = new LinearLayout(a);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -88,7 +93,12 @@ final class PromptTemplates {
         form.setPadding(pad, 0, pad, pad);
         scroll.addView(form);
         EditText title = field(a, form, "Template name for saving", titleValue, true);
-        EditText body = field(a, form, "System instructions", t.body, false);
+        EditText body = field(a, form, "Complete system prompt; edit outside the generated block", compose.apply(t), false);
+        body.setMinLines(10);
+        body.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        Button rebuild = new Button(a);
+        rebuild.setText("Rebuild generated block · " + PromptDocument.targetLabel(a));
+        form.addView(rebuild);
         Button defaultEditor = new Button(a);
         defaultEditor.setText("Default editor: " + PromptEditor.defaultLabel(a));
         defaultEditor.setOnClickListener(v -> PromptEditor.chooseDefault(a,
@@ -99,16 +109,20 @@ final class PromptTemplates {
         form.addView(externalEdit);
         EditText operator = field(a, form, "Operator name (optional)", t.operator, true);
         CheckBox omit = check(a, form, "Omit the network and security reminder", t.omit);
+        rebuild.setOnClickListener(v -> body.setText(compose.apply(new PromptTemplates(
+                PromptDocument.userText(body.getText().toString()), operator.getText().toString(), omit.isChecked()))));
         TextView info = new TextView(a);
-        info.setText("Listed models and chats with external tools ask the operator before risky actions. "
-                + "Omitting this instruction leaves tool approvals and Android permissions unchanged. "
+        info.setText("The generated section is the current model and Chat/Coder addendum, including tool discovery text. "
+                + "It is rebuilt when the model, mode, or tool catalog changes. Edit or add your own text outside its BEGIN/END comments. "
+                + "The generated section is replaced when you use or save this template. "
+                + "Omitting the security reminder leaves tool approvals and Android permissions unchanged. "
                 + "Use once leaves saved templates and defaults unchanged.");
         form.addView(info);
         CheckBox chat = check(a, form, "Default for Chat", chatDefault);
         CheckBox coder = check(a, form, "Default for Coder", coderDefault);
         java.util.function.Supplier<PromptTemplates> value = () -> new PromptTemplates(
-                body.getText().toString(), operator.getText().toString(), omit.isChecked());
-        AlertDialog dialog = new AlertDialog.Builder(a).setTitle("System instructions").setView(scroll)
+                PromptDocument.userText(body.getText().toString()), operator.getText().toString(), omit.isChecked());
+        AlertDialog dialog = new AlertDialog.Builder(a).setTitle("System prompt template").setView(scroll)
                 .setNegativeButton("Cancel", null).setNeutralButton("Save", null)
                 .setPositiveButton("Use once", (d, i) -> start.accept(value.get())).show();
         externalEdit.setOnClickListener(v -> {
@@ -121,7 +135,7 @@ final class PromptTemplates {
             dialog.dismiss();
             PromptEditor.open(a, draftBody, edited -> edit(a, p, name,
                     new PromptTemplates(edited, draftOperator, draftOmit), start, draftTitle,
-                    draftChatDefault, draftCoderDefault));
+                    draftChatDefault, draftCoderDefault, compose));
         });
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             String key = title.getText().toString().trim();
