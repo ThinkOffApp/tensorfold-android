@@ -35,11 +35,12 @@ In **Settings → Chat & coding options**, change **Tool display** from **Format
 
 ## In app
 
-1. Open **Settings → MCP servers → Local MCP servers and setup**. If needed, choose **Get NewTermux APK**, follow the installation prompts and open NewTermux once.
+1. Open **Settings → Phone tools → MCP servers → Local MCP servers and setup**. If needed, choose **Get NewTermux APK**, follow the installation prompts and open NewTermux once.
 2. Choose **Configure NewTermux permissions**. Turn on **Allow this app to run NewTermux commands** and grant the Android permission when prompted.
 3. Turn on **Allow external apps in NewTermux**. In the folder picker, open **☰ → Termux** and select the NewTermux home folder containing `.termux`. This lets the app set `allow-external-apps` in `~/.termux/termux.properties`.
 4. Return to **Local MCP servers**. Install the packages you need and switch on each service. For adbmcp, first confirm that `adb devices` **inside NewTermux** lists the intended device.
-5. In **MCP servers**, check **Baseline providers** for registration. Start a chat and call `list_servers`, then `list_tools` with `{"name":"termux"}` to check the available Termux tools.
+5. For Android downloads, choose **Install Termux:API for NewTermux** and [confirm the companion installation](../docs/local-dev-mcp.md#android-downloads-in-newtermux). Skip this step for ordinary shell commands.
+6. In **MCP servers**, check **Baseline providers** for registration. Start a chat and call `list_tool_providers`, then `list_tools` with `{"name":"termux"}` to check the available Termux tools.
 
 ## Host checks
 

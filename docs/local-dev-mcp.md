@@ -16,7 +16,7 @@ These example counts came from device probes with mcp-socket `2199886`, adbmcp `
 
 ### Find a tool
 
-The initial prompt lists the discovery functions and registered providers. Full argument definitions load on demand.
+The initial prompt lists the discovery functions and registered providers. Its **Arguments** column contains each discovery function's complete JSON Schema. Other MCP tools return their complete `input_schema` when discovered.
 
 | Qualified name | Unqualified name | Example arguments | Result |
 |---|---|---|---|
@@ -31,6 +31,27 @@ For `search_tools`, `name` optionally matches a tool's unqualified name, qualifi
 Discovery supports the `*` and `?` subset of [POSIX fnmatch](https://pubs.opengroup.org/onlinepubs/9799919799/functions/fnmatch.html). Brackets and backslashes are literal. LocalFrontier adds case-insensitive matching and `|` for alternatives. The filter `*termux*|zword|a??` matches names containing termux, exactly zword, or a followed by two characters. File globs have separate rules.
 
 All three discovery calls accept optional `examples` (boolean, default `false`). Set it to `true` for sample arguments where available. `list_servers` remains an alias for `list_tool_providers`. For tool listings, each row then includes an array of example argument objects, empty when unavailable. Provider listings include a top-level example filter.
+
+The discovery schemas include every accepted field and reject undeclared fields. `name` and `description` are optional strings. `examples` is an optional boolean that defaults to `false`. Only `search_tools` accepts `description`; provider and tool listing accept `name` and `examples`. The system prompt prints the live JSON Schema, including the field descriptions and `additionalProperties: false`, so its argument documentation follows the registered tool definitions.
+
+### Android downloads in NewTermux
+
+Use `termux__download` to queue a download with Android. For a file the agent must read or compile in a particular directory, use `curl -fL` through an approved shell command and choose a writable NewTermux path. Shell downloads work without the companion.
+
+1. Open **Settings → Phone tools → MCP servers → Local MCP servers and setup**. Complete NewTermux setup and install the local servers if needed.
+2. Tap **Install Termux:API for NewTermux**. If Android opens **Install unknown apps**, allow LocalFrontier, go back and tap the button again.
+3. LocalFrontier checks for `termux-download` and installs the `termux-api` package if missing. It downloads the [official v0.54.1 GitHub APK](https://github.com/termux/termux-api/releases/tag/v0.54.1) and checks its pinned SHA-256. Existing users can run this step without reinstalling the servers.
+4. Confirm **Termux:API → Install → Done** in Android. Enable **termux-mcp** in LocalFrontier.
+
+[NewTermux](https://github.com/The412Banner/NewTermux#installation) uses `com.termux`. The [companion must use the same signing key](https://github.com/termux/termux-api). This installer targets the GitHub builds. If Android reports a signature conflict, check the source of both apps before changing either installation.
+
+Call `search_tools` with `{"name":"termux__download"}`. Only `url` is required. The optional strings `title` and `description` describe the notification. Neither specifies a destination.
+
+```json
+{"url":"https://raw.githubusercontent.com/brianreborn/tensorfold-android/main/README.md","title":"LocalFrontier README"}
+```
+
+**Download started** means the request was queued. Check Android’s completion status separately. For a coding task, verify that the agent can open the saved file before relying on it.
 
 ### Manage tool providers
 
