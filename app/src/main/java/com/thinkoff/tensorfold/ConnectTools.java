@@ -194,9 +194,13 @@ final class ConnectTools {
             else values(prompt);
             sent = ChatContext.fit(withSystemPrompt(messages, "\n", prompt.toString()), budget);
         } else {
-            sent = ChatContext.fit(withSystemPrompt(messages, "\n\n", buildToolInstructions(false)), budget);
-            if (exceedsBudget(sent, budget))
+            if (functions.size() <= 16) {
+                sent = ChatContext.fit(withSystemPrompt(messages, "\n\n", buildToolInstructions(false)), budget);
+                if (exceedsBudget(sent, budget))
+                    sent = ChatContext.fit(withSystemPrompt(messages, "\n\n", buildToolInstructions(true)), budget);
+            } else {
                 sent = ChatContext.fit(withSystemPrompt(messages, "\n\n", buildToolInstructions(true)), budget);
+            }
         }
         if (exceedsBudget(sent, budget)) throw new IllegalArgumentException(
                 "System prompt, tools and latest turn exceed the prompt budget. Send fewer tools or shorter results.");
@@ -802,12 +806,16 @@ final class ConnectTools {
     /** "<tool_call>", also doubled or written as the function's name around the real one. */
     private static final Pattern OPEN = Pattern.compile("\\s*(?:<tool_call>|<?function=(tool_call|function)>)");
     private static final Pattern FUNCTION = Pattern.compile("<?function=(" + NAME + ")>");
+    /** "<tool_call>\nfunction=inventory\n</tool_call>" or "<tool_call>\n<function=inventory<\n{}\n</tool>" inside <tool_call>. */
+    private static final Pattern FUNCTION_BARE = Pattern.compile("<?function=(" + NAME + ")<?(?![a-zA-Z0-9_-])\\s*(?=\\{|</tool(?:_call)?>|</func(?:tion)?>|<parameter=|$)");
     /** "I will call it.\n</tool_call>\n<tool_call>\n<function=...": a closing tag before the call (Qwen4 on the S24, 27 Dec 2026). */
     private static final Pattern STRAY = Pattern.compile("</tool_call>\\s*(?=<tool_call>|<function=)");
     /** "<tool_call> =find <parameter=...": "function" left out. */
     private static final Pattern EQUALS = Pattern.compile("=\\s*(" + NAME + ")(?![a-zA-Z0-9_-])\\s*>?");
-    /** "<tool_call> find: report.pdf </tool_call>" */
-    private static final Pattern PLAIN = Pattern.compile("(" + NAME + ")\\s*(?::([^<]*))?</tool(?:_call)?>");
+    /** "<tool_call> find: report.pdf </tool_call>" or "<tool_call>\n[inventory]\n</tool_call>" */
+    private static final Pattern PLAIN = Pattern.compile("(?:\\[(" + NAME + ")\\]\\s*|(" + NAME + ")\\s*(?::([^<]*))?)</tool(?:_call)?>");
+    /** "<tool_call>\npost_chat\n{\"text\": \"...\"}" (closing </tool_call> may be stripped as a special token). */
+    private static final Pattern NAMED_JSON = Pattern.compile("(" + NAME + ")\\s*(?=\\{)");
     private static final Pattern TAG = Pattern.compile("<(" + NAME + ")>");
     private static final Pattern PARAM = Pattern.compile(
             "\\s*<parameter=(" + NAME + ")>(.*?)</parameter>", Pattern.DOTALL);
@@ -826,7 +834,9 @@ final class ConnectTools {
             "(?i)\\b(?:examples?|format|syntax|usage|for instance|e\\.g|like this|such as|looks? like)\\b");
     /** A closing tag of the call itself, not one parameter's. */
     private static final Pattern CLOSED = Pattern.compile("</(?!parameter>)");
-    private static final List<String> OWN = Arrays.asList("tool_call", "tool", "function", "parameter");
+    private static final List<String> OWN = Arrays.asList("tool_call", "tool", "function", "func", "parameter");
+    private static final Set<String> JSON_META_KEYS = Set.of(
+            "name", "function_name", "function", "tool", "tool_name", "tool_call", "type", "id");
     /** One piece of markup that may be left over after a complete call. */
     private static final Pattern LEFT = Pattern.compile("\\s*(?:<(/?)(" + NAME + ")>|<?function=(" + NAME + ")?>)");
 
@@ -875,10 +885,46 @@ final class ConnectTools {
      */
     private boolean jsonStart(String text, boolean truncated) {
         if (!required && !select && text.trim().startsWith("`")) return false;
+        int brace = text.indexOf('{');
+        if (brace >= 0 && text.substring(0, brace).matches("\\s*(?:```(?:json)?\\s*)?")) {
+            int end = objectEnd(text, brace);
+            if (end >= 0) {
+                try {
+                    JSONObject raw = new JSONObject(text.substring(brace, end));
+                    JSONObject unwrapped = unwrapJsonCall(raw);
+                    String name = unwrapped == null ? null : singleJsonName(unwrapped, "name", "function_name", "function", "tool", "tool_name", "tool_call");
+                    int argKeys = unwrapped == null ? 0 : countJsonArgKeys(unwrapped);
+                    Object rawArgs = unwrapped == null ? null : (unwrapped.has("arguments") ? unwrapped.opt("arguments")
+                            : (unwrapped.has("parameters") ? unwrapped.opt("parameters") : unwrapped.opt("params")));
+                    boolean validArgs = argKeys <= 1 && rawArgs instanceof JSONObject;
+                    if (!validArgs && argKeys <= 1 && rawArgs instanceof String) {
+                        JSONTokener t = new JSONTokener((String) rawArgs);
+                        Object pa = t.nextValue();
+                        validArgs = pa instanceof JSONObject && t.nextClean() == 0;
+                    }
+                    boolean onlyAllowed = unwrapped != null;
+                    if (onlyAllowed) {
+                        for (Iterator<String> keys = unwrapped.keys(); keys.hasNext();) {
+                            String k = keys.next();
+                            if (!JSON_META_KEYS.contains(k) && !"arguments".equals(k)
+                                    && !"parameters".equals(k) && !"params".equals(k)) {
+                                onlyAllowed = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (name != null && functions.containsKey(name) && validArgs && onlyAllowed) {
+                        if (!text.trim().startsWith("`")) return true;
+                        String after = text.substring(end).replaceFirst("^\\s*```", "").trim();
+                        return leftover(after, name) || markupStart(after, truncated, true) == 0;
+                    }
+                } catch (JSONException ignored) {}
+            }
+        }
         Matcher m = JSON.matcher(text);
         boolean call = m.lookingAt() && jsonCall(m);
-        if (!call && !(truncated && m.hitEnd() && text.indexOf('{') >= 0)) return false;
-        int end = objectEnd(text, text.indexOf('{'));
+        if (!call && !(truncated && m.hitEnd() && brace >= 0)) return false;
+        int end = objectEnd(text, brace);
         if (end < 0 || !text.trim().startsWith("`")) return true;
         String after = text.substring(end).replaceFirst("^\\s*```", "").trim();
         return leftover(after, m.group(1)) || markupStart(after, truncated, true) == 0;
@@ -1030,6 +1076,8 @@ final class ConnectTools {
                 // Only the newest closing tag: the ones before it were looked at when they came. This runs for every token.
                 int close = reply.lastIndexOf("</tool_call>"), closed = close + "</tool_call>".length();
                 if (close > i && isOwnLine(reply, close) && lineEnd(reply, closed) && parse(reply.substring(0, closed), false) != null) return true;
+                int tClose = reply.lastIndexOf("</tool>"), tClosed = tClose + "</tool>".length();
+                if (tClose > i && isOwnLine(reply, tClose) && lineEnd(reply, tClosed) && parse(reply.substring(0, tClosed), false) != null) return true;
                 String text = reply.replaceFirst("\\s+\\z", "");
                 return hidden && text.endsWith("</function>") && isOwnLine(text, text.length() - "</function>".length())
                         && parse(text, false) != null;
@@ -1183,7 +1231,7 @@ final class ConnectTools {
         String line = prefix.substring(prefix.lastIndexOf('\n') + 1);
         if (HEADING.matcher(line).matches()) return true;
         boolean marked = MARKUP.matcher(body).lookingAt();
-        if (marked && body.contains("</function>")) return false;
+        if (marked && (body.contains("</function>") || body.contains("</func>"))) return false;
         // Without <tool_call>, a tag or an indented block after words may be part of the explanation.
         return !marked && (body.startsWith("<") || !afterSentence(reply, start)) || LEAD.matcher(line).find()
                 || reply.substring(reply.lastIndexOf('\n', start) + 1, start).matches("(?: {4}|\\t)\\s*");
@@ -1217,10 +1265,29 @@ final class ConnectTools {
         body = body.trim();
         JSONObject args = new JSONObject();
         String name, rest;
-        if ((m = FUNCTION.matcher(body)).lookingAt() || opened && (m = EQUALS.matcher(body)).lookingAt()) {
+        if ((m = FUNCTION.matcher(body)).lookingAt()
+                || opened && ((m = EQUALS.matcher(body)).lookingAt() || (m = FUNCTION_BARE.matcher(body)).lookingAt())) {
             name = m.group(1);
-            rest = parameters(PARAM, name, body.substring(m.end()), args, checked);
-            tags = true;
+            String afterFn = body.substring(m.end());
+            String afterTrim = afterFn.trim();
+            if (afterTrim.startsWith("{")) {
+                int brace = afterFn.indexOf('{');
+                int end = objectEnd(afterFn, brace);
+                if (end < 0) return null;
+                JSONObject given = new JSONObject(afterFn.substring(brace, end));
+                for (Iterator<String> keys = given.keys(); keys.hasNext();) {
+                    String key = keys.next();
+                    if (checked && !argument(name, key, given.get(key), args)) return null;
+                }
+                rest = afterFn.substring(end);
+            } else {
+                afterFn = afterFn.replaceFirst("^\\s*<\\s*\\r?\\n(?=\\s*<param(?:eter)?[=>])", "");
+                afterTrim = afterFn.trim();
+                boolean bareNamedParam = !PARAM.matcher(afterFn).lookingAt()
+                        && (afterTrim.startsWith("<parameter>") || afterTrim.startsWith("<param>"));
+                rest = parameters(bareNamedParam ? TAG_PARAM : PARAM, name, afterFn, args, checked);
+                tags = true;
+            }
         } else if ((m = TAG.matcher(body)).lookingAt()) {
             name = m.group(1);
             rest = body.substring(m.end());
@@ -1230,19 +1297,60 @@ final class ConnectTools {
             int end = objectEnd(body, m.end() - 1);
             if (end < 0) return null;
             JSONObject json = new JSONObject(body.substring(m.end() - 1, end));
-            JSONObject given = json.optJSONObject(json.has("arguments") ? "arguments" : "parameters");
-            if (json.length() != 2 || given == null || !(json.opt("name") instanceof String)) return null;
-            name = json.getString("name");
+            JSONObject callObj = unwrapJsonCall(json);
+            if (callObj == null) return null;
+            name = singleJsonName(callObj, "name", "function_name", "function", "tool", "tool_name", "tool_call");
+            if (name == null) return null;
+            int argKeys = countJsonArgKeys(callObj);
+            if (argKeys > 1) return null;
+            boolean hasArgs = argKeys == 1;
+            if (!hasArgs) {
+                for (Iterator<String> keys = callObj.keys(); keys.hasNext();) {
+                    if (!JSON_META_KEYS.contains(keys.next())) return null;
+                }
+            } else {
+                for (Iterator<String> keys = callObj.keys(); keys.hasNext();) {
+                    String k = keys.next();
+                    if (!JSON_META_KEYS.contains(k) && !"arguments".equals(k)
+                            && !"parameters".equals(k) && !"params".equals(k)) return null;
+                }
+            }
+            Object rawArgs = callObj.has("arguments") ? callObj.opt("arguments")
+                    : (callObj.has("parameters") ? callObj.opt("parameters") : callObj.opt("params"));
+            JSONObject given;
+            if (rawArgs instanceof JSONObject) {
+                given = (JSONObject) rawArgs;
+            } else if (rawArgs instanceof String) {
+                JSONTokener t = new JSONTokener((String) rawArgs);
+                Object parsedArgs = t.nextValue();
+                if (!(parsedArgs instanceof JSONObject) || t.nextClean() != 0) return null;
+                given = (JSONObject) parsedArgs;
+            } else if (rawArgs == null || rawArgs == JSONObject.NULL) {
+                given = new JSONObject();
+            } else {
+                return null;
+            }
             rest = body.substring(end);
             if (m.group(1) != null) rest = rest.replaceFirst("^\\s*```", "");
             for (Iterator<String> keys = given.keys(); keys.hasNext();) {
                 String key = keys.next();
                 if (checked && !argument(name, key, given.get(key), args)) return null;
             }
-        } else if (opened && (m = PLAIN.matcher(body)).lookingAt()) {
+        } else if (opened && (m = NAMED_JSON.matcher(body)).lookingAt()) {
             name = m.group(1);
+            int brace = m.end();
+            int end = objectEnd(body, brace);
+            if (end < 0) return null;
+            JSONObject given = new JSONObject(body.substring(brace, end));
+            for (Iterator<String> keys = given.keys(); keys.hasNext();) {
+                String key = keys.next();
+                if (checked && !argument(name, key, given.get(key), args)) return null;
+            }
+            rest = body.substring(end);
+        } else if (opened && (m = PLAIN.matcher(body)).lookingAt()) {
+            name = m.group(1) != null ? m.group(1) : m.group(2);
             rest = body.substring(m.end());
-            String value = m.group(2) == null ? "" : m.group(2).trim();
+            String value = m.group(3) == null ? "" : m.group(3).trim();
             if (checked && !value.isEmpty() && !argument(name, onlyParameter(name, value), value, args)) return null;
         } else {
             return null;
@@ -1273,6 +1381,13 @@ final class ConnectTools {
             String key = param.group(1), value = param.group(2);
             // Only the template's framing newlines are disposable, including CRLF.
             value = value.replaceFirst("^\\r?\\n", "").replaceFirst("\\r?\\n\\z", "");
+            if ("parameter".equals(key) || "param".equals(key)) {
+                String[] unwrapped = unwrapNamedParam(value);
+                if (unwrapped != null) {
+                    key = unwrapped[0];
+                    value = unwrapped[1];
+                }
+            }
             if (MARKUP.matcher(value).find() || value.contains("<parameter=") || value.contains("</function>")
                     || value.contains("</tool_call>") || form == TAG_PARAM
                     && (Pattern.compile("<" + key + "[\\s/>]").matcher(value).find() || value.contains("</" + name + ">"))
@@ -1395,9 +1510,74 @@ final class ConnectTools {
      * After a complete call only broken or repeated markup may follow: its closing tags, and the same call opened
      * again with nothing in it. Words, a parameter or another function's name may be a different call.
      */
+    private static JSONObject unwrapJsonCall(JSONObject raw) {
+        if (raw.has("tool_calls")) {
+            JSONArray list = raw.optJSONArray("tool_calls");
+            if (list == null || list.length() != 1) return null;
+            JSONObject item = list.optJSONObject(0);
+            if (item == null || raw.length() != 1) return null;
+            return unwrapJsonCall(item);
+        }
+        if (raw.opt("tool_call") instanceof JSONObject) {
+            return raw.length() == 1 ? unwrapJsonCall(raw.optJSONObject("tool_call")) : null;
+        }
+        if (raw.opt("function") instanceof JSONObject) {
+            for (Iterator<String> keys = raw.keys(); keys.hasNext();) {
+                String k = keys.next();
+                if (!"function".equals(k) && !"type".equals(k) && !"id".equals(k)) return null;
+            }
+            return raw.optJSONObject("function");
+        }
+        if (raw.opt("tool") instanceof JSONObject) {
+            for (Iterator<String> keys = raw.keys(); keys.hasNext();) {
+                String k = keys.next();
+                if (!"tool".equals(k) && !"type".equals(k) && !"id".equals(k)) return null;
+            }
+            return raw.optJSONObject("tool");
+        }
+        return raw;
+    }
+
+    private static String singleJsonName(JSONObject raw, String... keys) {
+        String found = null;
+        for (String k : keys) {
+            if (!raw.has(k)) continue;
+            Object v = raw.opt(k);
+            if (!(v instanceof String) || ((String) v).isEmpty()) return null;
+            String s = (String) v;
+            if (found != null && !found.equals(s)) return null;
+            found = s;
+        }
+        return found;
+    }
+
+    private static int countJsonArgKeys(JSONObject raw) {
+        return (raw.has("arguments") ? 1 : 0) + (raw.has("parameters") ? 1 : 0) + (raw.has("params") ? 1 : 0);
+    }
+
+    private static String[] unwrapNamedParam(String rawVal) {
+        String s = rawVal.trim();
+        if (!s.startsWith("<name>")) return null;
+        int nameEnd = s.indexOf("</name>", 6);
+        if (nameEnd < 0) return null;
+        String innerName = s.substring(6, nameEnd).trim();
+        if (innerName.isEmpty() || innerName.matches(".*\\s.*")) return null;
+        int i = nameEnd + 7;
+        while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;
+        if (!s.startsWith("<value>", i)) return null;
+        int valStart = i + 7;
+        int valEnd = s.indexOf("</value>", valStart);
+        if (valEnd < 0) return null;
+        int afterVal = valEnd + 8;
+        while (afterVal < s.length() && Character.isWhitespace(s.charAt(afterVal))) afterVal++;
+        if (afterVal != s.length()) return null;
+        return new String[]{innerName, s.substring(valStart, valEnd).replaceFirst("^\\r?\\n", "").replaceFirst("\\r?\\n\\z", "")};
+    }
+
     private boolean leftover(String rest, String name) {
         Matcher m = LEFT.matcher(rest);
         int pos = 0;
+        boolean closed = false;
         while (m.region(pos, rest.length()).lookingAt()) {
             String tag = m.group(2), opened = m.group(3);
             // Any other closing tag shows that the call stood in something (<pre>), or that a value was longer.
@@ -1405,11 +1585,12 @@ final class ConnectTools {
                     || m.group(1).isEmpty() && functions.containsKey(tag))) return false;
             if (opened != null && !opened.equals(name)
                     && (!opened.matches("tool_call|function") || functions.containsKey(opened))) return false;
+            if (tag != null && "/".equals(m.group(1))) closed = true;
             pos = m.end();
         }
         String half = rest.substring(pos).trim();
         if (half.isEmpty()) return true;
-        if (half.length() == 1) return false;
+        if (half.length() == 1) return closed && "?".equals(half);
         for (String tag : OWN) if (("</" + tag + ">").startsWith(half)) return true;
         return ("</" + name + ">").startsWith(half) || "<tool_call>".startsWith(half) || ("<function=" + name + ">").startsWith(half);
     }

@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/brianreborn/TensorFold",
-  "branch": "integration/0.8.0",
-  "commit": "ec6da0caf32f15acc333f3f55995b23440b4886d",
+  "branch": "integration/post-0.8.0",
+  "commit": "d1eac580eb6b7832af15a0d0a42d2f13b765228e",
   "zig_version": "0.17.1",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_lab.sh, debug symbols stripped)",

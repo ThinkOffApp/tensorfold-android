@@ -5,6 +5,7 @@ import android.content.Context;
 /** ConnectServerTest's stand-in: keeps what the engine would have been told. */
 final class EngineSetup {
     static final int MAX_CTX = 4096, REPLY_ROOM = 2048, MAX_REPLY = 768;
+    static ChatOptions connectOptions(Context c, boolean coder) { return ChatOptions.read(prefs(c), coder); }
     static boolean coderMode(Context c) { return false; }
     static String effort(Context c, boolean coder) { return "off"; }
     static String gpuGateMessage(Context c) { return "GPU validation required"; }

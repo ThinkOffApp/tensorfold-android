@@ -121,6 +121,12 @@ final class ChatOptions {
         return fallback;
     }
 
+    void applyServerWindow(int requested, int[] allowed) {
+        if (coder || requested == 0 || valid(allowed, requested, 0) == 0) return;
+        context = requested;
+        if (input == 0 && context > CHAT_CONTEXT) input = context;
+    }
+
     void swapLimits(ChatOptions other) {
         boolean mode = coder;
         int window = context, cap = input, output = reply;

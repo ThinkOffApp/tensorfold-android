@@ -6,6 +6,19 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 
 public final class EngineSetupTest {
+    @Test public void serverWindowRespectsRamAndNeverReplacesCoderLimits() {
+        int[] allowed = EngineSetup.allowedConnectContexts(12000, true);
+        ChatOptions o = new ChatOptions();
+        o.applyServerWindow(16384, allowed);
+        assertEquals(4096, o.context);
+        o.applyServerWindow(8192, allowed);
+        assertEquals(8192 - 768 - 64, o.promptBudget(o.replyLimit()));
+        o.coder = true;
+        o.context = 65536;
+        o.applyServerWindow(4096, allowed);
+        assertEquals(65536, o.context);
+    }
+
     @Test public void switchingBackRestoresDraftLimitsWithoutChangingSharedOptions() {
         ChatOptions active = new ChatOptions(), other = new ChatOptions();
         active.coder = true;

@@ -406,6 +406,33 @@ final class EngineSetup {
         return savingStarts = savedStarts(android.os.Build.MANUFACTURER, mem.availMem >> 20, mem.lowMemory, savingStarts);
     }
 
+    static final String PREF_CONNECT_MAX_CTX = "connect_max_ctx";
+
+    static int[] allowedConnectContexts(long totalMb, boolean isQwen4) {
+        if (!isQwen4 || totalMb < 10_000) return new int[]{4096};
+        if (totalMb < 14_000) return new int[]{4096, 8192};
+        return new int[]{4096, 8192, 12288, 16384};
+    }
+
+    private static long totalRamMb(Context c) {
+        android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+        return mem.totalMem >> 20;
+    }
+
+    static int[] allowedConnectContexts(Context c) {
+        return allowedConnectContexts(totalRamMb(c), ModelSpec.current(c).isQwen4());
+    }
+
+    /** Connect Chat can opt into a RAM-sized window without changing local Chat or Coder. */
+    static ChatOptions connectOptions(Context c, boolean coder) {
+        ChatOptions options = ChatOptions.read(prefs(c), coder);
+        if (coder || !ModelSpec.current(c).isQwen4()) return options;
+        int saved = prefs(c).getInt(PREF_CONNECT_MAX_CTX, 0);
+        if (saved != 0) options.applyServerWindow(saved, allowedConnectContexts(c));
+        return options;
+    }
+
     static void apply(Context c, boolean fastMode, int maxTokens) {
         apply(c, fastMode, maxTokens, null);
     }

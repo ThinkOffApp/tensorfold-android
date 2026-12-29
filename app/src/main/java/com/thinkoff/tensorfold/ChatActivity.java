@@ -4136,6 +4136,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (intent.getBooleanExtra("tf_sim_game_ready", false)) game.ready();
     }
 
+    private final Runnable connectStatus = () -> onUi(() -> {
+        if (!destroyed && statusText != null) applyStatus();
+    });
     private String statusBase = "";
     private int statusColor = DOT_READY;
     private boolean statusSpin;
@@ -4153,11 +4156,13 @@ public final class ChatActivity extends Activity implements FaceStage {
         String shown = toolProgress == null || toolProgress.isEmpty() ? statusBase
                 : toolProgress + " · " + statusBase;
         if (statusColor == DOT_ERROR) shown = ChatDisclosure.errorAttention(shown, true);
+        boolean serving = ConnectServer.serving && !busy && roomSlug == null && statusColor != DOT_ERROR;
+        if (serving) shown = "Answering an API request…";
         statusText.setText(shown);
         statusText.setContentDescription("Generation status: " + shown);
         if (statusColor == DOT_ERROR) statusText.setVisibility(View.VISIBLE);   // an error shows even with the numbers hidden
-        statusDot.setBackground(circle(statusColor, 0, 0));
-        statusSpinner.setVisibility(statusSpin ? View.VISIBLE : View.GONE);
+        statusDot.setBackground(circle(serving ? MAGENTA : statusColor, 0, 0));
+        statusSpinner.setVisibility(serving || statusSpin ? View.VISIBLE : View.GONE);
     }
 
     /** Text only: the send button stops both phones while one of them writes and nothing is typed here. */
@@ -9627,6 +9632,15 @@ public final class ChatActivity extends Activity implements FaceStage {
         int previousContext = options.context;
         final String[] pendingEffort = {selectedEffort()};
         addChatOptions(modelCard, options, coderBox, updateNotice, pendingEffort);
+        int[] serverWindows = EngineSetup.allowedConnectContexts(this);
+        int[] serverWindow = {getPreferences(0).getInt(EngineSetup.PREF_CONNECT_MAX_CTX, 0)};
+        if (serverWindows.length > 1) {
+            int[] choices = new int[serverWindows.length + 1];
+            System.arraycopy(serverWindows, 0, choices, 1, serverWindows.length);
+            numberRow(modelCard, "Connect Chat context", "Auto follows Chat. Explicit windows depend on RAM. Connect Coder always follows Coder.",
+                    choices, serverWindow[0], true, n -> serverWindow[0] = n);
+        }
+
 
         final android.widget.Switch packBox = addSettingsSwitchRow(tuning,
                 "Packed experts",
@@ -10404,6 +10418,8 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (pickedVoiceLang[0] != null) {
                 prefsEdit.putString(VoiceLanguage.PREF, pickedVoiceLang[0]);
             }
+            if (serverWindows.length > 1)
+                prefsEdit.putInt(EngineSetup.PREF_CONNECT_MAX_CTX, serverWindow[0]);
             prefsEdit.apply();
             String activeVoiceLang = VoiceLanguage.effectiveChoice(
                     pickedVoiceLang[0] != null ? pickedVoiceLang[0] : savedVoiceLang, finnishSttSupport);
@@ -10537,6 +10553,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (canvasWebView != null) canvasWebView.onResume();
         ChannelUpdates.onResume(this);
         ServerMode.resume(this);
+        ConnectServer.onServingChanged = connectStatus;
+        connectStatus.run();
         // Premium (Play builds; a no-op elsewhere): the product and this account's subscription, from Play.
         inFront = true;
         Premium.onChange(premiumWatch);
@@ -10591,6 +10609,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         if (projects != null) projects.clear();
         destroyed = true;
+        if (ConnectServer.onServingChanged == connectStatus) ConnectServer.onServingChanged = null;
         dismissToolApprovalCard();
         Thread pendingTool = mcpWorker;
         if (pendingTool != null) pendingTool.interrupt();
