@@ -6,6 +6,7 @@ import org.json.JSONException;
 /** Split cumulative engine output before exposing either channel to a client. */
 final class ConnectReply {
     private int reasoningSent, contentSent;
+    private boolean roleSent;
 
     static JSONObject message(Thoughts.Frame frame, String visible, JSONObject call) throws JSONException {
         JSONObject result = call == null ? new JSONObject().put("role", "assistant").put("content", visible) : call;
@@ -21,7 +22,10 @@ final class ConnectReply {
                 ? "\"content\":" + ConnectHttp.quote(frame.answer.substring(contentSent)) : "";
         reasoningSent = Math.max(reasoningSent, frame.thought.length());
         contentSent = Math.max(contentSent, frame.answer.length());
-        if (reasoning.isEmpty() && content.isEmpty()) return null;
-        return "{" + reasoning + (reasoning.isEmpty() || content.isEmpty() ? "" : ",") + content + "}";
+        boolean empty = reasoning.isEmpty() && content.isEmpty();
+        if (empty && (!finished || roleSent)) return null;
+        String role = roleSent ? "" : "\"role\":\"assistant\"" + (empty ? "" : ",");
+        roleSent = true;
+        return "{" + role + reasoning + (reasoning.isEmpty() || content.isEmpty() ? "" : ",") + content + "}";
     }
 }
