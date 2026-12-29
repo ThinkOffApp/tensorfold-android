@@ -1019,6 +1019,8 @@ final class ConnectTools {
                 // Only the newest closing tag: the ones before it were looked at when they came. This runs for every token.
                 int close = reply.lastIndexOf("</tool_call>"), closed = close + "</tool_call>".length();
                 if (close > i && isOwnLine(reply, close) && lineEnd(reply, closed) && parse(reply.substring(0, closed), false) != null) return true;
+                int tClose = reply.lastIndexOf("</tool>"), tClosed = tClose + "</tool>".length();
+                if (tClose > i && isOwnLine(reply, tClose) && lineEnd(reply, tClosed) && parse(reply.substring(0, tClosed), false) != null) return true;
                 String text = reply.replaceFirst("\\s+\\z", "");
                 return hidden && text.endsWith("</function>") && isOwnLine(text, text.length() - "</function>".length())
                         && parse(text, false) != null;
@@ -1128,6 +1130,8 @@ final class ConnectTools {
                 }
                 rest = afterFn.substring(end);
             } else {
+                afterFn = afterFn.replaceFirst("^\\s*<\\s*\\r?\\n(?=\\s*<param(?:eter)?[=>])", "");
+                afterTrim = afterFn.trim();
                 boolean bareNamedParam = !PARAM.matcher(afterFn).lookingAt()
                         && (afterTrim.startsWith("<parameter>") || afterTrim.startsWith("<param>"));
                 rest = parameters(bareNamedParam ? TAG_PARAM : PARAM, name, afterFn, args, checked);
@@ -1411,6 +1415,7 @@ final class ConnectTools {
     private boolean leftover(String rest, String name) {
         Matcher m = LEFT.matcher(rest);
         int pos = 0;
+        boolean closed = false;
         while (m.region(pos, rest.length()).lookingAt()) {
             String tag = m.group(2), opened = m.group(3);
             // Any other closing tag shows that the call stood in something (<pre>), or that a value was longer.
@@ -1418,11 +1423,12 @@ final class ConnectTools {
                     || m.group(1).isEmpty() && functions.containsKey(tag))) return false;
             if (opened != null && !opened.equals(name)
                     && (!opened.matches("tool_call|function") || functions.containsKey(opened))) return false;
+            if (tag != null && "/".equals(m.group(1))) closed = true;
             pos = m.end();
         }
         String half = rest.substring(pos).trim();
         if (half.isEmpty()) return true;
-        if (half.length() == 1) return false;
+        if (half.length() == 1) return closed && "?".equals(half);
         for (String tag : OWN) if (("</" + tag + ">").startsWith(half)) return true;
         return ("</" + name + ">").startsWith(half) || "<tool_call>".startsWith(half) || ("<function=" + name + ">").startsWith(half);
     }

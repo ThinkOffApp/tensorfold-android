@@ -737,6 +737,42 @@ public final class ConnectToolsTest {
         check(v16Tools.parse("Let me open the example:\n<tool_call>\n[inventory]\n</tool_call>", false) == null,
                 "reject [inventory] after LEAD example phrase");
 
+        // v17 Qwen4 quirks: trailing '<' after </tool>, stray '<' line before <parameter=...>, trailing '?' after </function>
+        ConnectTools v17Tools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"smelt","description":"Smelt items",
+                   "parameters":{"type":"object","properties":{"count":{"type":"integer"},"input":{"type":"string"},"fuel":{"type":"string"}},"required":["count","input","fuel"]}}},
+                  {"type":"function","function":{"name":"wake","description":"Wake up",
+                   "parameters":{"type":"object","properties":{"timeout_ms":{"type":"integer"}},"required":["timeout_ms"]}}},
+                  {"type":"function","function":{"name":"stop_action","description":"Stop current action",
+                   "parameters":{"type":"object","properties":{}}}}
+                ]}"""));
+        String smeltClosed = "<tool_call>\n<function=smelt>\n<parameter=count>\n3\n</parameter>\n<parameter=input>\nporkchop\n</parameter>\n<parameter=fuel>\ncoal\n</parameter>\n</tool>";
+        check(v17Tools.shouldStopEarly(smeltClosed), "stop early at </tool> before trailing '<'");
+        JSONObject smelt = v17Tools.parse(smeltClosed, false);
+        check(smelt != null
+                && "smelt".equals(smelt.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && new JSONObject(smelt.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("count") == 3,
+                "smelt closed by </tool>");
+        check(v17Tools.parse(smeltClosed + "\n<", false) == null, "reject </tool> followed by trailing '<'");
+        JSONObject wake = v17Tools.parse("<tool_call>\n<function=wake>\n<\n<parameter=timeout_ms>\n5000\n</parameter>\n</function>", false);
+        check(wake != null
+                && "wake".equals(wake.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && new JSONObject(wake.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("timeout_ms") == 5000,
+                "wake stray '<' line before <parameter=timeout_ms>");
+        JSONObject stopAction = v17Tools.parse("<tool_call>\n<function=stop_action>\n</function>\n?", false);
+        check(stopAction != null
+                && "stop_action".equals(stopAction.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(stopAction.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "stop_action trailing '?' after </function>");
+        // Adversarial negative cases for v17 quirks
+        check(v17Tools.parse("<tool_call>\n<function=stop_action>\n</function>\na", false) == null,
+                "reject trailing prose letter after </function>");
+        check(v17Tools.parse("<tool_call>\n<function=stop_action>\n?", false) == null,
+                "reject unclosed call with trailing '?'");
+        check(v17Tools.parse("<tool_call>\n<function=wake>\n<\nnot_a_param\n</function>", false) == null,
+                "reject stray '<' not followed by <parameter/<param");
+
         System.out.println("ConnectToolsTest ok");
     }
 }
