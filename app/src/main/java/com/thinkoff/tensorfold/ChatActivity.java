@@ -7303,6 +7303,55 @@ public final class ChatActivity extends Activity implements FaceStage {
         cacheRow.addView(cacheText);
         cacheRow.addView(cacheEdit);
         modelCard.addView(cacheRow);
+
+        final int[] allowedConnectCtx = EngineSetup.allowedConnectContexts(this);
+        final int[] pickedConnectCtx = {EngineSetup.connectMaxCtx(this)};
+        if (allowedConnectCtx.length > 1) {
+            final TextView ctxValue = new TextView(this);
+            ctxValue.setText(EngineSetup.formatContextLabel(pickedConnectCtx[0]) + " ▸");
+            ctxValue.setTextColor(LAVENDER);
+            ctxValue.setTextSize(14f);
+            LinearLayout ctxRow = new LinearLayout(this);
+            ctxRow.setOrientation(LinearLayout.HORIZONTAL);
+            ctxRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            ctxRow.setPadding(dp(16), dp(14), dp(16), dp(14));
+            LinearLayout ctxText = new LinearLayout(this);
+            ctxText.setOrientation(LinearLayout.VERTICAL);
+            ctxText.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            TextView ctxTitle = new TextView(this);
+            ctxTitle.setText("Server context window");
+            ctxTitle.setTextColor(Color.WHITE);
+            ctxTitle.setTextSize(15f);
+            TextView ctxSub = new TextView(this);
+            ctxSub.setText("Connect / Server mode · options sized to device RAM");
+            ctxSub.setTextColor(TEXT_MUTED);
+            ctxSub.setTextSize(12.5f);
+            ctxSub.setPadding(0, dp(2), 0, 0);
+            ctxText.addView(ctxTitle);
+            ctxText.addView(ctxSub);
+            ctxRow.addView(ctxText);
+            ctxRow.addView(ctxValue);
+            ctxRow.setOnClickListener(v -> {
+                String[] labels = new String[allowedConnectCtx.length];
+                int checked = 0;
+                for (int i = 0; i < allowedConnectCtx.length; i++) {
+                    labels[i] = EngineSetup.formatContextLabel(allowedConnectCtx[i])
+                            + " (" + allowedConnectCtx[i] + " tokens)";
+                    if (allowedConnectCtx[i] == pickedConnectCtx[0]) checked = i;
+                }
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("Server context window")
+                        .setSingleChoiceItems(labels, checked, (ctxDialog, which) -> {
+                            pickedConnectCtx[0] = allowedConnectCtx[which];
+                            ctxValue.setText(EngineSetup.formatContextLabel(pickedConnectCtx[0]) + " ▸");
+                            ctxDialog.dismiss();
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            });
+            modelCard.addView(settingsDivider());
+            modelCard.addView(ctxRow);
+        }
         pages.add("Model", modelCard);
 
         // ── PHONE TOOLS, ACCOUNTS AND WEB, COMPUTERS, ROOMS AND GROUP MODE ───
@@ -7952,6 +8001,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                 prefsEdit.putString(VoiceLanguage.PREF, pickedVoiceLang[0]);
             }
             prefsEdit.apply();
+            if (allowedConnectCtx.length > 1) {
+                EngineSetup.setConnectMaxCtx(this, pickedConnectCtx[0]);
+            }
             String activeVoiceLang = VoiceLanguage.effectiveChoice(
                     pickedVoiceLang[0] != null ? pickedVoiceLang[0] : savedVoiceLang, finnishSttSupport);
             voice.languageChoice(activeVoiceLang);
