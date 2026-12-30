@@ -27,7 +27,7 @@ installed_native=$(adb -s "$serial" shell sha256sum "$native_dir/arm64/libtensor
 adb -s "$serial" forward tcp:18765 tcp:8765
 python3 scripts/benchmarks/phone_api.py --key-file "$key" --apk > "$root/phone-status.txt"
 adb -s "$serial" shell run-as com.thinkoff.tensorfold.lab cat shared_prefs/tf.model.xml > "$root/model-settings.xml"
-adb -s "$serial" shell run-as com.thinkoff.tensorfold.lab cat shared_prefs/ChatActivity.xml | python3 -c 'import json,sys,xml.etree.ElementTree as E; root=E.parse(sys.stdin).getroot(); keys=("reasoning.","coder_reply","coder_calls","coder_mode","thinking_limit","coder_input","coder_context","thinking_display"); print(json.dumps({e.attrib["name"]: e.attrib.get("value",e.text) for e in root if e.attrib.get("name","").startswith(keys)},indent=2))' > "$root/coder-settings.json"
+adb -s "$serial" shell run-as com.thinkoff.tensorfold.lab cat shared_prefs/ChatActivity.xml | python3 -c 'import json,sys,xml.etree.ElementTree as E; root=E.parse(sys.stdin).getroot(); keys=("reasoning.","coder_","thinking_","continue_after_thought_loop","repeat_","callo_","qwen4_decode_mode","fast_mode_q2","expert_cache_"); print(json.dumps({e.attrib["name"]: e.attrib.get("value",e.text) for e in root if e.attrib.get("name","").startswith(keys)},indent=2))' > "$root/coder-settings.json"
 git rev-parse HEAD > "$root/harness-commit.txt"
 printf 'apk_sha256 %s\npackaged_native_sha256 %s\nsource_native_sha256 %s\n' "$apk_hash" "$native_hash" "$source_hash" > "$root/build-hashes.txt"
 printf '%s\n' 'Using server defaults: no reasoning_effort or max_tokens override; host timeout 7200 seconds.'
