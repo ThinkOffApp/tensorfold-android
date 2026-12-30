@@ -43,7 +43,7 @@ final class McpSettings {
   String projectName;
   /** Name the model uses in tool calls (unique across the suite). */
   String callName;
-  boolean coding, eager;
+  boolean coding;
  }
 
  static final class ProviderInfo {
@@ -907,7 +907,7 @@ final class McpSettings {
  /** Room left for the system line, tool prose, and at least one user turn after MCP schemas. */
  static final int MCP_MIN_MESSAGE_ROOM=256;
 
- /** Discovery comes first. A chat can opt into core project tools. */
+ /** Start with discovery. Activate action schemas only after a lookup. */
  static final class PromptPlan{
   final JSONArray labTools;
   final int tokenReserve;
@@ -933,7 +933,7 @@ final class McpSettings {
   JSONArray out=new JSONArray();
   int used=0;
   for(Binding b:s.bindings){
-   if(!isDiscoveryTool(b) && !b.eager)continue;
+   if(!isDiscoveryTool(b))continue;
    JSONObject one=toolEntry(b);
    int cost=ChatContext.tokens(one.toString());
    if(used+cost>maxToolTokens)break;

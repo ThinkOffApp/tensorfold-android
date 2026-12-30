@@ -82,6 +82,12 @@ public final class ChatAccessibilityTest {
                 .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).iterator().next();
     }
 
+    @Test public void liveCoderEditsSingleFile() throws Exception {
+        assumeTrue("Pass -e liveEdit true on a configured Qwen4 coder phone",
+                "true".equals(args.getString("liveEdit")));
+        new LiveCoderEdit(instrumentation, device).run();
+    }
+
     @Test public void pendingApprovalStaysVisibleWithFollowPaused() throws Exception {
         BySelector paused = By.descStartsWith("Keep at bottom: off");
         if (!device.hasObject(paused)) device.findObject(By.descStartsWith("Keep at bottom: on")).click();

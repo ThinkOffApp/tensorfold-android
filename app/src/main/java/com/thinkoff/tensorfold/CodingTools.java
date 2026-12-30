@@ -9,8 +9,7 @@ import org.json.JSONObject;
 final class CodingTools {
     private CodingTools() {}
 
-    static McpSettings.Selected attach(Context context, McpSettings.Selected base, JSONArray catalog,
-                                       boolean coder) throws Exception {
+    static McpSettings.Selected attach(Context context, McpSettings.Selected base, JSONArray catalog) throws Exception {
         if (base == null) return null;
         McpSettings.Binding owner = null;
         for (McpSettings.Binding b : base.bindings) {
@@ -39,7 +38,6 @@ final class CodingTools {
             if (McpSettings.resolveBinding(out, b.callName) != null)
                 throw new IllegalStateException("Duplicate project tool " + name);
             b.coding = true;
-            b.eager = coder && tool.getBoolean("eager");
             b.operation = new Remote.Operation(name, tool.getString("description"),
                     tool.getJSONObject("parameters").toString());
             operations.add(b.operation);
@@ -62,6 +60,54 @@ final class CodingTools {
             out.byFile.put(owner.source, copy);
         }
         return out;
+    }
+
+    static String registry(McpSettings.Selected suite) {
+        if (suite == null) return "";
+        StringBuilder rows = new StringBuilder();
+        String[] names = {"list_tool_providers", "list_tools", "search_tools", "register_tool_provider",
+                "update_tool_provider", "enable_tool_provider", "disable_tool_provider", "unregister_tool_provider"};
+        for (String name : names) {
+            McpSettings.Binding b = McpSettings.discoveryBinding(suite, name);
+            if (b == null && name.equals("list_tool_providers"))
+                b = McpSettings.discoveryBinding(suite, "list_servers");
+            if (b == null || !McpConfig.isInProcess(b.link.getUrl())) continue;
+            try {
+                JSONObject schema = new JSONObject(b.operation.getSchema());
+                JSONObject props = schema.optJSONObject("properties");
+                JSONArray required = schema.optJSONArray("required");
+                java.util.Set<String> mandatory = new java.util.HashSet<>();
+                if (required != null) for (int i = 0; i < required.length(); i++) mandatory.add(required.getString(i));
+                java.util.List<String> args = new ArrayList<>();
+                if (props != null) for (java.util.Iterator<String> keys = props.keys(); keys.hasNext();) {
+                    String key = keys.next();
+                    args.add(key + (mandatory.contains(key) ? "" : "?"));
+                }
+                rows.append('|').append(b.operation.getName()).append('|')
+                        .append(String.join(", ", args)).append("|\n");
+            } catch (org.json.JSONException e) {
+                throw new IllegalStateException("Invalid registry schema for " + name, e);
+            }
+        }
+        if (rows.length() == 0) return "";
+        return "\n## Demand-loaded tool registry\n\nDiscover tools and manage providers through the tool registry. "
+                + "Prefix each name with `localfrontier__` when calling these tools:\n\n"
+                + "|Name|Arguments|\n|---|---|\n" + rows
+                + "\n`?` optional. Filters support case-insensitive globs (`*`, `?`, `|`). Provider changes require approval.\n";
+    }
+
+    static String names(McpSettings.Selected suite) {
+        if (suite == null) return "";
+        java.util.List<String> names = new ArrayList<>();
+        for (McpSettings.Binding b : suite.bindings) if (b.coding) names.add(b.operation.getName());
+        if (names.isEmpty()) return "";
+        return "\n\nStandard coding tools (prefix each call with `localfrontier__`):\n"
+                + String.join(", ", names)
+                + (McpSettings.discoveryBinding(suite, "search_tools") == null ? ""
+                    : "\nUse `search_tools` to resolve unfamiliar calling conventions.")
+                + "\nChoose the tool that produces the most accurate and complete result. "
+                + "If several tools do that equally well, prefer the simplest solution. "
+                + "Break ties in favor of standard coding tools.";
     }
 
     static String discover(McpSettings.Selected suite, String name, String args) throws Exception {

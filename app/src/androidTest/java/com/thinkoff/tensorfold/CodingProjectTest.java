@@ -184,7 +184,7 @@ public final class CodingProjectTest {
             cycleSetup(instrumentation, device, context);
         provider = new NewTermuxCoding(context);
         new McpSettings(context).refreshSuiteBlocking();
-        suite = CodingTools.attach(context, McpSettings.selected, provider.catalog(), true);
+        suite = CodingTools.attach(context, McpSettings.selected, provider.catalog());
         assertNotSame(McpSettings.selected, suite);
         String result = CodingTools.discover(suite, "search_tools", "{\"name\":\"localfrontier__edit_file\"}");
         assertEquals(1, new JSONObject(result).getJSONArray("tools").length());

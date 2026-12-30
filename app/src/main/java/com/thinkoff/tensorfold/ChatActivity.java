@@ -3038,8 +3038,18 @@ public final class ChatActivity extends Activity implements FaceStage {
         boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
         McpSettings.Selected suite = tools ? McpSettings.selected : null;
         String effective = composeSystemPrompt(template, template.body, tools, suite, false);
-        return PromptDocument.forEditor(template.body, effective, ModelSpec.current(this).label,
+        return PromptDocument.forEditor(template.body, effective + projectPreview(suite), ModelSpec.current(this).label,
                 coder ? "Coder" : "Chat");
+    }
+
+    private String projectPreview(McpSettings.Selected base) {
+        if (project == null || coding == null || canvasMode || base == null) return "";
+        try {
+            return project.instructions() + (coderMode() ? CodingTools.names(projectSuite(base)) : "");
+        } catch (Exception unavailable) {
+            android.util.Log.w("TensorFold", "Project preview unavailable", unavailable);
+            return project.instructions();
+        }
     }
 
     private void usePromptForNewChat(PromptTemplates template) {
@@ -3062,7 +3072,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private McpSettings.Selected projectSuite(McpSettings.Selected base) throws Exception {
         base = ManagedProviders.attach(this, chatId, base);
         if (project == null || coding == null || canvasMode) return base;
-        return CodingTools.attach(this, base, coding.catalog(), coderMode());
+        return CodingTools.attach(this, base, coding.catalog());
     }
 
     private void showProjects() {
@@ -3089,7 +3099,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     + "\nInput  " + chatPromptBudget(reply) + "\nReply  " + reply
                     + "\nTool calls  " + ChatOptions.read(getPreferences(0), coderMode()).calls
                     + "\nMCP tools  " + (base == null ? 0 : base.bindings.size())
-                    + "\nProject tools  " + (suite == base ? "Off" : coderMode() ? "Core and on demand" : "On demand")
+                    + "\nProject tools  " + (suite == base ? "Off" : coderMode() ? "Names and on-demand schemas" : "On demand")
                     + (project == null ? "" : "\nNewTermux  " + project.root + "\nWorking directory  " + project.cwd());
             projects.show(suite, this::showPrompt, config, this::showVoiceSettings);
         } catch (Exception e) {
@@ -3152,7 +3162,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (text == null || text.trim().isEmpty()) text = "(No system text recorded for this chat.)";
         if (project != null && !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true)
                 && !text.contains(project.instructions()))
-            text += "\n\nNext request" + project.instructions();
+            text += (fresh ? "" : "\n\nNext request") + projectPreview(McpSettings.selected);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         TextView templates = new TextView(this);
@@ -6244,8 +6254,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         boolean mcpSuite = suite != null && suite == McpSettings.selected && !suite.bindings.isEmpty();
         String block = (system.isEmpty() ? "" : system + "\n");
         if (mcpSuite) {
-            try { block += McpSettings.prompt(ManagedProviders.attach(this, chatId, suite)); }
-            catch (Exception unavailable) { block += McpSettings.prompt(suite); }
+            McpSettings.Selected active = suite;
+            try { active = ManagedProviders.attach(this, chatId, suite); }
+            catch (Exception unavailable) { android.util.Log.w("TensorFold", "Provider preview unavailable", unavailable); }
+            if (coderMode() && !canvasMode) return block + CodingTools.registry(active);
+            block += McpSettings.prompt(active);
         }
         block += agentToolsBlock(mcpSuite);
         return block;
@@ -6384,7 +6397,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (mcpTurn) {
             try {
                 turnSuite = projectSuite(enabledMcp);
-                if (project != null && coding != null && turnSuite != enabledMcp) withNotes = project.forRequest(withNotes);
+                if (project != null && coding != null && turnSuite != enabledMcp) withNotes = project.forRequest(withNotes,
+                        coderMode() ? CodingTools.names(turnSuite) : "");
                 // Activate discovered schemas into lab_tools even on Qwen4. Skipping that
                 // (stablePrefix) kept only discovery tools in the template, so the model
                 // re-called search_tools and never reached action tools (#25/#22).

@@ -22,7 +22,7 @@ Connection help stays available after a restart. The last startup failure stays 
 
 ### Find a tool
 
-The initial prompt lists the discovery functions and registered providers. Its **Arguments** column contains each discovery function's complete JSON Schema. Other MCP tools return their complete `input_schema` when discovered.
+Chat lists discovery functions and registered providers with full discovery schemas. Coder uses a compact registry table with argument names and marks optional fields with `?`. Discovery returns the full `input_schema` for each matching tool.
 
 | Qualified name | Unqualified name | Example arguments | Result |
 |---|---|---|---|
@@ -133,7 +133,7 @@ The project uses the registered LocalFrontier provider and the chat's Tools swit
 
 ### Coding API
 
-The three discovery functions stay first. With a project open, Coder mode also advertises the following eight functions as space permits. Other chat profiles discover them on demand. Use the `localfrontier__` prefix when an unqualified name is ambiguous. Connect clients continue to execute their own tools.
+Coder starts with three discovery schemas. With a project open, it lists all available coding tools by short name. Prefix each name with `localfrontier__` when calling it. Use `search_tools` to look up unfamiliar arguments. Connect clients execute their own tools. The table shows examples.
 
 | Tool | Example arguments | Behavior |
 |---|---|---|
@@ -225,3 +225,15 @@ For device tests, use the [accessibility harness](../README.md#device-tests). To
 When a provider fails to load, discovery returns the available tools alongside `"incomplete": true` and an `errors` object keyed by namespace prefix or `catalog`. Check that provider before concluding a tool is missing. Use qualified names while the catalog is incomplete. A successful search with no matches returns an empty `tools` array without this warning.
 
 An MCP execution error appears in the tool result. Transport failures stop the turn and report the exception type. The app omits raw connection exceptions because they can contain credentials. A non-text result without structured data displays an explanation.
+
+### Live Coder edit check
+
+On a configured Qwen4 Coder lab phone with NewTermux and both debug APKs installed, start with an idle chat and empty composer. This opt-in test opens a fresh chat, temporarily selects Low effort and creates a disposable project. Leave the screen unlocked and idle during the test. It approves local discovery and single-file reads and edits once per request.
+
+```sh
+adb shell am instrument -w -r -e liveEdit true \
+  -e class com.thinkoff.tensorfold.ChatAccessibilityTest#liveCoderEditsSingleFile \
+  com.thinkoff.tensorfold.lab.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Follow `adb logcat -s LiveCoderEdit:I` for requests and dispatched names. The test checks that the initial prompt omits the edit schema, that the model calls the project edit tool and that the resulting file matches exactly.

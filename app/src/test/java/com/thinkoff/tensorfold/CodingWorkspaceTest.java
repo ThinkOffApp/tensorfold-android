@@ -36,7 +36,7 @@ public class CodingWorkspaceTest {
         ws.accept("set_working_directory", moved);
         ws.accept("set_working_directory", new JSONObject().put("ok", false).put("cwd", "/project"));
         assertEquals("/project/lib", ws.cwd());
-        JSONArray request = ws.forRequest(history);
+        JSONArray request = ws.forRequest(history, "");
         assertTrue(request.getJSONObject(0).getString("content").contains("/project/lib"));
         assertEquals("Help.", history.getJSONObject(0).getString("content"));
         assertEquals("/project", open().cwd());
@@ -63,11 +63,16 @@ public class CodingWorkspaceTest {
                 new File("src/main/assets/coding/tools.json").toPath()), java.nio.charset.StandardCharsets.UTF_8));
         McpSettings.Selected base = McpSettingsTest.suite(McpConfig.BUILTIN_SPEC,
                 "list_servers", "list_tools", "search_tools", "app_build_info");
-        McpSettings.Selected coder = CodingTools.attach(null, base, catalog, true);
-        McpSettings.Selected chat = CodingTools.attach(null, base, catalog, false);
-        assertEquals(3, McpSettings.labToolsFitted(chat, 16000).length());
+        McpSettings.Selected coder = CodingTools.attach(null, base, catalog);
         JSONArray initial = McpSettings.planLabTools(coder, 16000, new JSONArray()).labTools;
-        assertEquals(11, initial.length());
+        assertEquals(3, initial.length());
+        assertFalse(initial.toString().contains("edit_file"));
+        assertTrue(CodingTools.registry(coder).contains("## Demand-loaded tool registry"));
+        assertEquals("", CodingTools.names(base));
+        String names = CodingTools.names(coder);
+        for (int i=0; i<catalog.length(); i++)
+            assertTrue(names.contains(catalog.getJSONObject(i).getString("name")));
+        assertFalse(names.contains("old_text"));
         assertEquals("localfrontier__list_servers", initial.getJSONObject(0).getJSONObject("function").getString("name"));
         assertNull(McpSettings.resolveBinding(base, "write_file"));
         assertTrue(McpSettings.resolveBinding(coder, "edit_file").coding);
@@ -77,10 +82,14 @@ public class CodingWorkspaceTest {
         McpToolChain.appendResult(chain, "localfrontier__search_tools",
                 new JSONObject().put("name", "apply_patch"), "", response);
         assertEquals(initial.toString(), McpSettings.planLabTools(coder, 16000, chain, true).labTools.toString());
-        assertEquals(12, McpSettings.planLabTools(coder, 16000, chain).labTools.length());
+        assertEquals(4, McpSettings.planLabTools(coder, 16000, chain).labTools.length());
         McpSettings.Binding external = McpSettingsTest.suite("https://example.invalid", "edit_file").bindings.get(0);
         external.callName = "other__edit_file";
         coder.bindings.add(external);
+        assertEquals(names, CodingTools.names(coder));
+        assertTrue(names.contains("`localfrontier__`"));
+        assertFalse(names.contains("localfrontier__edit_file"));
+        assertFalse(CodingTools.registry(coder).contains("|localfrontier__"));
         assertNull(McpSettings.resolveBinding(coder, "edit_file"));
         assertTrue(McpSettings.resolveBinding(coder, "localfrontier__edit_file").coding);
         assertFalse(McpSettings.resolveBinding(coder, "other__edit_file").coding);
