@@ -492,7 +492,9 @@ final class LocalMcpServers {
                     toggle.setEnabled(true);
                     paint.run();
                     status.setText(ok ? text : "Could not change " + label + ": " + text);
-                    Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
+                    if (ok) Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
+                    else new AlertDialog.Builder(activity).setTitle("Could not change " + label)
+                            .setMessage(text).setPositiveButton("Close", null).show();
                 });
             }, "phone-mcp").start();
         });

@@ -3619,7 +3619,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             result.setText(m == null ? "" : m.name + " is in Models.\nFrom huggingface.co/" + m.repo
                     + (words.isEmpty() ? "" : "\n\nModel-list instructions for Chat only. Coder ignores these instructions:\n" + words));
             TextView badge = (TextView) row.getChildAt(1);
-            badge.setText(ModelList.addedAddress(this) == null && sc117 == null ? "None" : "Added");
+            badge.setText(ModelList.addedAddress(this) == null && Qwen4Sc117.savedUrl(this) == null ? "None" : "Added");
         };
         describe.run();
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
