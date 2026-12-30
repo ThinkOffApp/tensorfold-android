@@ -600,7 +600,7 @@ final class ConnectServer {
             // Keep protocol failures actionable for the authenticated caller. Native failures retain the
             // existing stable message because their details are device-specific and often not recoverable.
             ran = false;
-            Log.w(TAG, "engine: " + e.getClass().getSimpleName());
+            Log.w(TAG, "engine: " + e.getClass().getSimpleName(), e);
             failed = toolFailureMessage(e);
         }
         if (turn.unavailable(out)) return;

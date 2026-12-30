@@ -31,6 +31,8 @@ def main():
     p.add_argument('--remote-port', type=int, default=18766, help='Loopback port for the SSH reverse tunnel')
     p.add_argument('--harbor', default='$HOME/qwen-benchmark-venv/bin/harbor', help='Remote Harbor path; $HOME is expanded')
     p.add_argument('--remote-root', default='$HOME/qwen-official-bench/runs', help='Remote evidence directory; $HOME is expanded')
+    p.add_argument('--skip-warmup', action='store_true', help='Skip Miryam Harbor and Podman preflight')
+    p.add_argument('--agent-timeout-multiplier', type=float, default=1.0)
     args = p.parse_args()
     if args.agent != 'oracle' and not args.key_file:
         p.error('--key-file is required for a model run')
@@ -40,9 +42,18 @@ def main():
         p.error('ports must be between 1 and 65535')
     if args.agent != 'oracle':
         key = read_key(args.key_file)
-        phone_request(args.local_port, key)
+        models = phone_request(args.local_port, key).get('data', [])
+        advertised = next((model for model in models if model.get('id') == 'qwen4-coder'), None)
+        if advertised is None:
+            p.error('phone API did not advertise qwen4-coder')
+        model_info = {'max_input_tokens': advertised['max_input_tokens'],
+                      'max_output_tokens': advertised['max_output_tokens'],
+                      'max_tokens': advertised['context_length'],
+                      'input_cost_per_token': 0, 'output_cost_per_token': 0}
+        print('Phone model limits:', model_info, flush=True)
     else:
         key = None
+        model_info = None
     run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
     def expand_remote(value):
         if value.startswith('$HOME/'):
@@ -50,6 +61,15 @@ def main():
         return shlex.quote(value)
     root = expand_remote(args.remote_root)
     harbor = expand_remote(args.harbor)
+    if not args.skip_warmup:
+        print('Warming Miryam Harbor and Podman before the benchmark', flush=True)
+        warmup = f'''set -eu
+harbor={harbor}
+"$harbor" --version
+podman info --format '{{{{.Host.Security.Rootless}}}}'
+podman run --rm --pull=never --network=none docker.io/library/python:3.12-slim python -c 'print("Podman container warm-up passed")'
+'''
+        subprocess.run(['ssh','-o','BatchMode=yes',args.host,'sh -s'], input=warmup.encode(), check=True)
     run_dir = root+'/'+shlex.quote(run_id)
     remote_key = None
     tunnel = None
@@ -68,15 +88,16 @@ def main():
             if tunnel.poll() is not None:
                 raise RuntimeError('SSH tunnel failed: '+tunnel.stderr.read().decode(errors='replace').strip())
         cmd = [args.dataset, args.task, args.agent, args.model, str(args.remote_port), args.remote_task_path or '']
+        model_info_json = json.dumps(model_info, separators=(',', ':')) if model_info else ''
         a = ' '.join(shlex.quote(x) for x in cmd)
         script = f'''set -u
 run_dir={run_dir}
 harbor={harbor}
-dataset=$1; task=$2; agent=$3; model=$4; port=$5; task_path=$6
+dataset=$1; task=$2; agent=$3; model=$4; port=$5; task_path=$6; model_info=$7; timeout_multiplier=$8
 if [ -n "$task_path" ]; then set -- -p "$task_path"; else set -- -d "$dataset" -i "$task"; fi
 if [ "$agent" = terminus-2 ]; then
   export OPENAI_API_KEY="$(cat "$run_dir/api-key")"
-  "$harbor" run "$@" -a "$agent" -m "$model" --ak "api_base=http://127.0.0.1:$port/v1" -e podman -n 1 --jobs-dir "$run_dir/jobs" > "$run_dir/harbor.log" 2>&1
+  "$harbor" run "$@" -a "$agent" -m "$model" --agent-timeout-multiplier "$timeout_multiplier" --ak "api_base=http://127.0.0.1:$port/v1" --ak "model_info=$model_info" -e podman -n 1 --jobs-dir "$run_dir/jobs" > "$run_dir/harbor.log" 2>&1
 else
   "$harbor" run "$@" -a oracle -e podman -n 1 --jobs-dir "$run_dir/jobs" > "$run_dir/harbor.log" 2>&1
 fi
@@ -86,7 +107,7 @@ exit "$rc"
 '''
         source = f' (prepared task: {args.remote_task_path})' if args.remote_task_path else ''
         print(f'Running {args.dataset} / {args.task}{source} with {args.agent}; evidence: {args.host}:{args.remote_root}/{run_id}', flush=True)
-        proc = subprocess.run(['ssh','-o','BatchMode=yes',args.host, 'sh -s -- '+a], input=script.encode())
+        proc = subprocess.run(['ssh','-o','BatchMode=yes',args.host, 'sh -s -- '+a+' '+shlex.quote(model_info_json)+' '+str(args.agent_timeout_multiplier)], input=script.encode())
         print(f'Harbor exit: {proc.returncode}; inspect {args.host}:{args.remote_root}/{run_id}/jobs and harbor.log', flush=True)
         return proc.returncode
     finally:
