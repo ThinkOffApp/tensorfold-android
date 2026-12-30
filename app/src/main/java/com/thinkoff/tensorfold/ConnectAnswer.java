@@ -96,10 +96,10 @@ final class ConnectAnswer {
             a.content = tools.truncatedContent(reply.text);
             return a;
         }
-        a.call = tools.parse(reply.text, stream);
+        a.call = tools.parseCalls(reply.text, stream);
         if (a.call != null) a.finish = "tool_calls";
         else if (tools.required || tools.hasMarkup(reply.text))
-            return a.fail(500, "The model did not produce a valid single function call.");
+            return a.fail(500, "The model did not produce valid function calls.");
         return a;
     }
 

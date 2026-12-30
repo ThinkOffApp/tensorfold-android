@@ -6,6 +6,25 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ConnectToolDeliveryTest {
+    @Test public void templateResponsePreservesMultipleToolCalls() throws Exception {
+        org.json.JSONObject schema = new org.json.JSONObject("{\"type\":\"object\",\"properties\":{}}");
+        org.json.JSONArray definitions = new org.json.JSONArray();
+        for (String name : new String[]{"first", "second"})
+            definitions.put(new org.json.JSONObject().put("type", "function").put("function",
+                    new org.json.JSONObject().put("name", name).put("parameters", schema)));
+        ConnectTools tools = new ConnectTools(new org.json.JSONObject().put("tools", definitions)
+                .put("parallel_tool_calls", true));
+        org.json.JSONArray messages = new org.json.JSONArray().put(new org.json.JSONObject()
+                .put("role", "user").put("content", "Use both tools"));
+        String reply = "<tool_call>\n<function=first>\n</function>\n</tool_call>\n"
+                + "<tool_call>\n<function=second>\n</function>\n</tool_call>";
+        ConnectAnswer result = ConnectAnswer.of(tools, messages, messages, 2048, 100, false,
+                (sent, limit) -> new ConnectAnswer.Reply(reply, 20, false));
+        assertEquals(200, result.status);
+        assertEquals("tool_calls", result.finish);
+        assertEquals(2, result.call.getJSONArray("tool_calls").length());
+    }
+
     @Test public void protocolFailureHasActionableMessage() {
         assertEquals("Tool request failed: missing required field 'path'.",
                 ConnectServer.toolFailureMessage(new IllegalArgumentException("missing required field 'path'.")));

@@ -17,7 +17,7 @@ Use Ctrl-A then 0 for prompts and grades, 1 for Connect and engine logs, 2 for b
 
 ## Phone reasoning and model names
 
-Run `python3 angel-reasoning.py` on Angel with system Python and PyYAML after configuring the phones. This patches the installed Hermes d8778557 main and auxiliary request builders and backs up changed files in the printed directory. Restart Hermes to load changes. Recheck the adapter after Hermes upgrades. The separate Android native library must be rebuilt from source for Qwen low and xhigh to reach Jinja.
+Run `python3 angel-reasoning.py` on Angel with system Python and PyYAML after configuring the phones. This patches the installed Hermes d8778557 main and auxiliary request builders and backs up changed files in the printed directory. Restart Hermes to load changes. Recheck the adapter after Hermes upgrades. The pinned engine passes Qwen low and xhigh to its template. Verify the installed library hash against engine-pin.json before attributing effort behavior to that engine.
 
 | Hermes aliases | Phone model | Sprint defaults |
 |---|---|---|

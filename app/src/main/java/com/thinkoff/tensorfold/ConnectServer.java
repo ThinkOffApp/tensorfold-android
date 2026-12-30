@@ -756,7 +756,7 @@ final class ConnectServer {
                         text.append(full);
                         turn.progress(full);
                         pieces[0]++;
-                        if (tools.enabled() && tools.shouldStopEarly(full, hidden)) {
+                        if (tools.enabled() && !tools.parallel && tools.shouldStopEarly(full, hidden)) {
                             whole[0] = true;
                             EngineBridge.finishOutput();
                         }

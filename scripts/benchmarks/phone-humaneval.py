@@ -47,7 +47,7 @@ def main():
     parser.add_argument("--cases", type=int, nargs="+", default=[0, 1, 10, 57, 132])
     parser.add_argument("--dataset", type=Path, help="Cached HumanEval.jsonl.gz")
     parser.add_argument("--port", type=int, default=18765)
-    parser.add_argument("--effort", choices=["off", "low", "high"], default="off")
+    parser.add_argument("--effort", choices=["off", "low", "high", "xhigh"], default="off")
     args = parser.parse_args()
     if not args.reference and not args.key_file:
         parser.error("supply --key-file or --reference")
