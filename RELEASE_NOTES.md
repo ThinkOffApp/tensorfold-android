@@ -1,3 +1,14 @@
+# LocalFrontier Emmanuel Edition 0.8.1
+
+- Open **Chats → Server mode** while Server mode is enabled to review the last four authenticated chat requests. The read-only viewer shows incoming messages and tool definitions, generation progress, replies, tool calls and errors. It keeps up to 131,072 characters per request and reply in memory, omitting the middle of longer records. Prompts and replies may contain sensitive data. Clear the history in the viewer or turn Server mode off.
+- Coder lists short project tool names and loads schemas on demand. Calls still use the portable `localfrontier__` prefix.
+- Tool approvals stay visible when following the chat is paused. You can review adbmcp startup errors and recovery commands.
+- The phone benchmark scripts add Harbor and Podman preflight checks, explicit reasoning effort, live diagnostics and isolated HumanEval grading. An optional compact Hermes setup tests direct and deferred tool use.
+
+Install **app-github-debug.apk** to update the GitHub lab build. Benchmark tooling is included in the source tree. Extended-timeout diagnostics are excluded from official scores.
+
+---
+
 # LocalFrontier Emmanuel Edition 0.8.0
 
 **Release candidate notes · unpublished** — Android, GitHub lab build. These notes cover the fork since Beta 35 and its integration with LocalFrontier 0.8.0. The [published Beta 35 APK](https://github.com/brianreborn/tensorfold-android/releases/tag/s26-beta35) predates these changes.

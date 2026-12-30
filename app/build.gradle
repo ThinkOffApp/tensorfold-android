@@ -57,9 +57,9 @@ android {
         // A debug build that locks as a public one does (-PTF_PREMIUM_REAL=1), to see the free day end.
         buildConfigField 'boolean', 'PREMIUM_REAL', (project.findProperty('TF_PREMIUM_REAL') == '1').toString()
         targetSdk 36
-        versionCode 81
+        versionCode 82
         // The mark shows in Settings and in Play Console: such a build must never be promoted to production.
-        versionName '0.8.0' + (bridgesFree == '1' ? '-test' : '')
+        versionName '0.8.1' + (bridgesFree == '1' ? '-test' : '')
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk {
             abiFilters 'arm64-v8a'
