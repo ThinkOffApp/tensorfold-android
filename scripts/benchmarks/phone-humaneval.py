@@ -44,7 +44,9 @@ def main():
     parser.add_argument("--host", default="miryam")
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--reference", action="store_true", help="Check the grader with canonical solutions only")
-    parser.add_argument("--cases", type=int, nargs="+", default=[0, 1, 10, 57, 132])
+    parser.add_argument("--cases", type=int, nargs="+", default=None)
+    parser.add_argument("--all", action="store_true", help="Run all dataset tasks")
+    parser.add_argument("--run-dir", type=Path, help="Persistent run directory, resumed if it exists")
     parser.add_argument("--dataset", type=Path, help="Cached HumanEval.jsonl.gz")
     parser.add_argument("--port", type=int, default=18765)
     parser.add_argument("--effort", choices=["off", "low", "high", "xhigh"], default="off")
@@ -55,18 +57,35 @@ def main():
     if hashlib.sha256(raw).hexdigest() != SHA256:
         parser.error("unexpected HumanEval dataset hash")
     tasks = {t["task_id"]: t for t in map(json.loads, gzip.decompress(raw).splitlines())}
+    if args.all and args.cases:
+        parser.error("choose --all or --cases")
+    args.cases = sorted(int(k.split("/")[1]) for k in tasks) if args.all else (args.cases or [0, 1, 10, 57, 132])
     if len(set(args.cases)) != len(args.cases) or any(f"HumanEval/{i}" not in tasks for i in args.cases):
         parser.error("case IDs must be distinct and present in the dataset")
     cases = [tasks[f"HumanEval/{i}"] for i in args.cases]
-    root = Path(tempfile.mkdtemp(prefix="phone-humaneval-"))
+    root = args.run_dir or Path(tempfile.mkdtemp(prefix="phone-humaneval-"))
+    root.mkdir(parents=True, exist_ok=True)
+    metadata = dict(model="reference" if args.reference else "qwen4-coder", effort=args.effort,
+                    cases=args.cases, dataset_sha256=SHA256)
+    manifest = root / "run.json"
+    if manifest.exists() and json.loads(manifest.read_text()) != metadata:
+        parser.error("run directory belongs to a different benchmark")
+    manifest.write_text(json.dumps(metadata, indent=2))
+    prior = {}
+    if (root / "results.jsonl").exists():
+        for line in (root / "results.jsonl").read_text().splitlines():
+            row = json.loads(line)
+            prior[row["task"]] = row
     model = "reference" if args.reference else "qwen4-coder"
     print(root, model, flush=True)
     if not args.reference:
         key = read_key(args.key_file)
-    passed = 0
+    passed = sum(row["status"] == "passed" for row in prior.values())
     for task in cases:
+        if prior.get(task["task_id"], {}).get("status") in ("passed", "failed", "empty"):
+            continue
         case = root / task["task_id"].split("/")[-1]
-        case.mkdir()
+        case.mkdir(exist_ok=True)
         start = time.monotonic()
         row = dict(task=task["task_id"], model=model, status="incomplete")
         try:

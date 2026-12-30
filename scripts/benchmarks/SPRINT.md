@@ -17,7 +17,7 @@ Use Ctrl-A then 0 for prompts and grades, 1 for Connect and engine logs, 2 for b
 
 ## Phone reasoning and model names
 
-Run `python3 angel-reasoning.py` on Angel with system Python and PyYAML after configuring the phones. This patches the installed Hermes d8778557 main and auxiliary request builders and backs up changed files in the printed directory. Restart Hermes to load changes. Recheck the adapter after Hermes upgrades. The pinned engine passes Qwen low and xhigh to its template. Verify the installed library hash against engine-pin.json before attributing effort behavior to that engine.
+Run `python3 angel-reasoning.py` on Angel with system Python and PyYAML after configuring the phones. This patches the installed Hermes d8778557 main and auxiliary request builders and backs up changed files in the printed directory. Restart Hermes to load changes. Recheck the adapter after Hermes upgrades. The pinned engine passes Qwen low and xhigh to its template. Gradle strips the library again during packaging. Verify the source hash against engine-pin.json and the installed hash against the APK entry.
 
 | Hermes aliases | Phone model | Sprint defaults |
 |---|---|---|
@@ -36,3 +36,7 @@ To check one route in the benchmark session, run the following from the reposito
     screen -S localfrontier-benchmark -X screen -t wire sh "$PWD/scripts/benchmarks/wire.sh" lfm3-coder
 
 An optional second argument points to a Terminal-Bench launcher directory. The probe waits for its exit record before using the same phone.
+
+To run the complete HumanEval dataset after the current Terminal-Bench trial, start `s26-full-sprint.sh` in the benchmark Screen session. It verifies the source library against the engine pin and the installed library against the APK, retries case 132 at xhigh, then runs all 164 cases with thinking off. Each run records its configuration and individual results under `~/localfrontier-benchmarks`. Reuse the same `--run-dir` to resume after an infrastructure failure. Pass `S26_SKIP_WAIT=1 S26_SKIP_INSTALL=1` only when the previous trial has ended and the APK is already installed.
+
+Run `minicpm-diagnose.sh` inside the benchmark Screen session to save optional and required tool-call requests and responses under a private temporary directory. Its output may contain model-generated text.
