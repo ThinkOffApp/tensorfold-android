@@ -1,4 +1,4 @@
-# LocalFrontier Emmanuel Edition 0.8.1
+# LocalFrontier Emmanuel Edition 0.8.0 Beta 2
 
 - Open **Chats → Server mode** while Server mode is enabled to review the last four authenticated chat requests. The read-only viewer shows incoming messages and tool definitions, generation progress, replies, tool calls and errors. It keeps up to 131,072 characters per request and reply in memory, omitting the middle of longer records. Prompts and replies may contain sensitive data. Clear the history in the viewer or turn Server mode off.
 - Coder lists short project tool names and loads schemas on demand. Calls still use the portable `localfrontier__` prefix.
