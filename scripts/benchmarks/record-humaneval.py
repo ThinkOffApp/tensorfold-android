@@ -5,6 +5,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
 import time
 
 
@@ -50,6 +51,14 @@ def main():
     failed = ', '.join(r['task'].split('/')[1] for r in rows if r['status'] == 'failed') or 'none'
     empty = ', '.join(r['task'].split('/')[1] for r in rows if r['status'] == 'empty') or 'none'
     finishes = ', '.join(f'{k}: {v}' for k, v in sorted(Counter(str(r.get('finish', 'unknown')) for r in rows).items()))
+    errors = Counter()
+    for row in rows:
+        if row['status'] != 'failed':
+            continue
+        log = args.run_dir / row['task'].split('/')[1] / 'grade.log'
+        match = re.search(r'^TEST_ERROR (\w+)', log.read_text(), re.M) if log.exists() else None
+        errors[match.group(1) if match else 'unavailable'] += 1
+    error_summary = ', '.join(f'{k}: {v}' for k, v in sorted(errors.items())) or 'none'
     ledger = [{'task': r['task'], 'status': r['status'], 'seconds': r.get('seconds'),
                'finish': r.get('finish'), 'usage': r.get('usage')} for r in rows]
     ledger_path = args.output.with_suffix('.json')
@@ -65,7 +74,9 @@ One sample per task, graded against the HumanEval tests: **{counts['passed']}/16
 - Installed packaged native library SHA-256: `{args.engine_sha256}`.
 - Pre-packaging source native library SHA-256: `{args.source_engine_sha256}`. The packaged and source library hashes are recorded separately.
 - Harness: `scripts/benchmarks/phone-humaneval.py`; Python 3.12 isolated rootless Podman grading, with tests from the hashed dataset. A whole-response Python Markdown fence is stripped before grading.
+- Prompt asks for a complete Python program, rather than the original completion-only HumanEval protocol. Sampling parameters were not specified in the request, so this score is not directly comparable to results using different prompting or sampling.
 - Finish reasons: {finishes}.
+- Grader failure categories: {error_summary}. These describe the first observed exception for each failed case, not necessarily its underlying cause.
 - Failed task numbers: {failed}. Empty task numbers: {empty}.
 
 The [sanitized per-case ledger]({ledger_path.name}) contains outcomes, timing, finish reasons and reported token usage; it excludes prompts, generated code and credentials. Ledger SHA-256: `{hashlib.sha256(payload).hexdigest()}`. The harness records only the final terminal outcome per case if an infrastructure failure was resumed.
