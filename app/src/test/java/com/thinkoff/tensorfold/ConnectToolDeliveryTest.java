@@ -6,6 +6,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class ConnectToolDeliveryTest {
+    @Test public void acceptsMiniCpmFunctionAndParameterTags() throws Exception {
+        org.json.JSONObject fn = new org.json.JSONObject("{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}}");
+        ConnectTools tools = new ConnectTools(new org.json.JSONObject().put("tools", new org.json.JSONArray()
+                .put(new org.json.JSONObject().put("type", "function").put("function", fn))));
+        org.json.JSONObject calls = tools.parseCalls("<function name=\"lookup\"><param name=\"city\">Paris</param></function>", false);
+        assertNotNull(calls);
+        org.json.JSONObject call = calls.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function");
+        assertEquals("Paris", new org.json.JSONObject(call.getString("arguments")).getString("city"));
+    }
     @Test public void templateResponsePreservesMultipleToolCalls() throws Exception {
         org.json.JSONObject schema = new org.json.JSONObject("{\"type\":\"object\",\"properties\":{}}");
         org.json.JSONArray definitions = new org.json.JSONArray();

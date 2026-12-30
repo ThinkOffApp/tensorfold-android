@@ -1025,7 +1025,10 @@ final class ConnectTools {
             "\\A\\s*(?:<tool_call>\\s*){2,}(?=<function=)");
 
     static String normalizeOpening(String answer) {
-        return ECHOED_OPEN.matcher(answer).replaceFirst("<tool_call>");
+        String normalized = answer.replaceAll("<function\\s+name=\"(" + NAME + ")\"\\s*>", "<function=$1>")
+                .replaceAll("<param\\s+name=\"(" + NAME + ")\"\\s*>", "<parameter=$1>")
+                .replace("</param>", "</parameter>");
+        return ECHOED_OPEN.matcher(normalized).replaceFirst("<tool_call>");
     }
 
     boolean hasMarkup(String reply) { return markupStart(reply, false, false) >= 0; }
