@@ -3115,7 +3115,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         return raw instanceof JSONArray ? ChatDetails.pretty(raw.toString()) : String.valueOf(raw);
     }
 
-    private ScrollView scrollableDialogText(String text) {
+    private TextView dialogBody(String text) {
         TextView body = new TextView(this);
         body.setId(android.R.id.message);
         body.setText(text);
@@ -3127,7 +3127,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         body.setSingleLine(false);
         body.setHorizontallyScrolling(false);
         body.setEllipsize(null);
-        ScrollView scroll = scrolling(body);
+        return body;
+    }
+
+    private ScrollView scrollableDialogText(String text) {
+        ScrollView scroll = scrolling(dialogBody(text));
         int maxH = Math.min((int) (getResources().getDisplayMetrics().heightPixels * 0.65f), dp(520));
         scroll.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, maxH));
         return scroll;
@@ -7981,11 +7985,61 @@ public final class ChatActivity extends Activity implements FaceStage {
         PhoneControl.finishTurn("");
     }
 
+    private void showServerChat() {
+        TextView text = dialogBody("");
+        TextView request = dialogBody("");
+        request.setId(View.NO_ID);
+        LinearLayout transcript = new LinearLayout(this);
+        transcript.setOrientation(LinearLayout.VERTICAL);
+        transcript.addView(text);
+        transcript.addView(request);
+        ScrollView scroll = scrolling(transcript);
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Server mode · read only")
+                .setView(scroll)
+                .setNeutralButton("Older", null)
+                .setNegativeButton("Clear", (d, w) -> ConnectTranscript.clear())
+                .setPositiveButton("Close", null).show();
+        android.widget.Button older = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        class Viewer implements Runnable {
+            int index;
+            ConnectTranscript current;
+            String shown;
+            public void run() {
+                text.removeCallbacks(this);
+                if (!dialog.isShowing()) return;
+                ConnectTranscript entry = ConnectTranscript.get(index);
+                String reply = entry == null ? "Waiting for a Server mode chat request…" : entry.response;
+                if (entry != current || !reply.equals(shown)) {
+                    String time = entry == null ? "" : java.text.DateFormat.getTimeInstance().format(new java.util.Date(entry.time));
+                    text.setText(entry == null ? reply : time + "  ·  " + reply);
+                    if (entry != current) {
+                        request.setText(entry == null ? "" : "Request\n" + entry.request);
+                        scroll.scrollTo(0, 0);
+                    }
+                    shown = reply;
+                    current = entry;
+                }
+                older.setEnabled(index > 0 || ConnectTranscript.get(1) != null);
+                older.setText(ConnectTranscript.get(index + 1) == null && index > 0 ? "Latest" : "Older");
+                text.postDelayed(this, 1000);
+            }
+        }
+        Viewer viewer = new Viewer();
+        older.setOnClickListener(v -> {
+            viewer.index = ConnectTranscript.get(viewer.index + 1) == null ? 0 : viewer.index + 1;
+            viewer.run();
+        });
+        dialog.setOnDismissListener(d -> text.removeCallbacks(viewer));
+        viewer.run();
+    }
+
     /** The saved chats, newest first: tap one to open it, hold one to delete it. */
     private void showChats() {
         if (busy) return;
         final java.util.List<ChatStore.Summary> chats = ChatStore.list(getFilesDir());
-        if (chats.isEmpty()) {
+        boolean server = ServerMode.on(this);
+        if (!server && chats.isEmpty()) {
             new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle("Chats")
                     .setMessage("No saved chats yet. Import a compatible TensorFold chat archive to continue one.")
@@ -7995,20 +8049,25 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         java.text.DateFormat when = java.text.DateFormat.getDateTimeInstance(
                 java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT);
-        String[] rows = new String[chats.size()];
-        for (int i = 0; i < rows.length; i++) {
+        String[] rows = new String[chats.size() + (server ? 1 : 0)];
+        int offset = server ? 1 : 0;
+        if (server) rows[0] = "Server mode · live requests and replies";
+        for (int i = 0; i < chats.size(); i++) {
             ChatStore.Summary c = chats.get(i);
-            rows[i] = (c.id.equals(chatId) ? "● " : "") + c.title + "\n" + when.format(new java.util.Date(c.updated));
+            rows[i + offset] = (c.id.equals(chatId) ? "● " : "") + c.title + "\n" + when.format(new java.util.Date(c.updated));
         }
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Chats")
-                .setMessage("Tap to open · long-press for details, export or delete")
-                .setItems(rows, (d, which) -> openChat(chats.get(which).id))
+                .setItems(rows, (d, which) -> {
+                    if (which < offset) showServerChat();
+                    else openChat(chats.get(which - offset).id);
+                })
                 .setNeutralButton("Import ZIP", (d, which) -> chooseChatArchive())
                 .setNegativeButton("Close", null)
                 .create();
         dialog.setOnShowListener(d -> dialog.getListView().setOnItemLongClickListener((parent, view, pos, id) -> {
-            ChatStore.Summary c = chats.get(pos);
+            if (pos < offset) return true;
+            ChatStore.Summary c = chats.get(pos - offset);
             new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle(c.title)
                     .setAdapter(new ActionMenu(new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Dialog_Alert),

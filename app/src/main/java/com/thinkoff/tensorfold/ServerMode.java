@@ -77,6 +77,7 @@ final class ServerMode {
 
     static void setOn(Context c, boolean on) {
         prefs(c).edit().putBoolean("on", on).apply();
+        if (!on) ConnectTranscript.clear();
         startService(c, on);
     }
 
@@ -114,6 +115,7 @@ final class ServerMode {
         new SecureRandom().nextBytes(b);
         String k = "lfs_" + Base64.encodeToString(b, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
         prefs(c).edit().putString("key", k).apply();
+        ConnectTranscript.clear();
         return k;
     }
 
