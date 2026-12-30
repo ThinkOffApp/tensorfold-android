@@ -14,3 +14,17 @@ Start one S26+ session on Angel. Screen runs in the foreground detached from its
     screen -x localfrontier-benchmark
 
 Use Ctrl-A then 0 for prompts and grades, 1 for Connect and engine logs, 2 for battery and CPU, 3 for results. Ctrl-A then d detaches. After completion use `screen -S localfrontier-benchmark -X quit` before another run. Keep the printed private directory for requests, answers, grading logs and results. The five selected cases are a smoke sample. Exit zero means grading finished, even if a solution failed.
+
+## Phone reasoning and model names
+
+Run `python3 angel-reasoning.py` on Angel with system Python and PyYAML after configuring the phones. This patches the installed Hermes d8778557 main and auxiliary request builders and backs up changed files in the printed directory. Restart Hermes to load changes. Recheck the adapter after Hermes upgrades. The separate Android native library must be rebuilt from source for Qwen low and xhigh to reach Jinja.
+
+| Hermes aliases | Phone model | Sprint defaults |
+|---|---|---|
+| lfm3-chat, lfm3-coder | [LiquidAI LFM3-1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B/tree/f382538cba9c99c6706a608e91c567c7b530b751) | enable_thinking false |
+| minicpm5-chat, minicpm5-coder | [ThinkOff MiniCPM5-15B-A2.5B NVFP4](https://huggingface.co/ThinkOff/MiniCPM5-15B-A2.5B-NVFP4-experts/tree/957bde59a6bcebacba1c597597d8c6dffd5dc9d1) | enable_thinking false |
+| qwen4-chat, qwen4-coder | [SC117 v3.5 NVFP4](https://huggingface.co/BrianReborn/Qwen4-35B-A3B-SC117-abliterated-v3.5-NVFP4/tree/48401d94fab0e7721fb0c854fd027b2465858ff0) | high for chat, low for coder |
+
+The A57 aliases share each phone's chat profile. Their templates default to thinking on. The sprint opts out to conserve output tokens. Liquid AI cautions that disabling traces may be inconsistent. [OpenBMB](https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B) also documents a boolean switch. [Qwen4](https://huggingface.co/Qwen/Qwen4-35B-A3B) supports off, low, high and xhigh. Hermes none maps to off.
+
+After HumanEval exits, run `sh next-terminal.sh` to add Terminal-Bench and Harbor windows to the existing benchmark session. The prepared sampler uses a threefold agent timeout. Check the verifier result separately from process exit.

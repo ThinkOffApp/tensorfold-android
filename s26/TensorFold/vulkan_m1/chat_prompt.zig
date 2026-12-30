@@ -53,6 +53,12 @@ pub fn renderMode(a: std.mem.Allocator, io: std.Io, dir: []const u8, json: []con
     if (messages.value.array.items.len > 0) {
         const first = messages.value.array.items[0];
         if (first == .object) {
+            if (first.object.get("lab_reasoning_effort")) |level| {
+                if (level != .string) return error.InvalidChatMessages;
+                if (!std.mem.eql(u8, level.string, "low") and !std.mem.eql(u8, level.string, "xhigh"))
+                    return error.InvalidChatMessages;
+                try context.put(temp, "reasoning_effort", level);
+            }
             tools = first.object.get("lab_tools") orelse .null;
             // An explicit per-request false must override the engine's default. OR made a
             // recovery request unable to turn thinking off after a runaway thought.

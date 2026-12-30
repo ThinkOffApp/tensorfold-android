@@ -10,7 +10,7 @@ import org.json.JSONObject;
  */
 final class ConnectAnswer {
     /** Waits for its turn, writes one reply and gives the engine back. Null: it did not get a turn. */
-    interface Engine { Reply write(JSONArray messages, int limit); }
+    interface Engine { Reply write(JSONArray messages, int limit) throws JSONException; }
 
     static final class Reply {
         final String text;

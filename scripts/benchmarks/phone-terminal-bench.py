@@ -33,7 +33,7 @@ def main():
     p.add_argument('--remote-root', default='$HOME/qwen-official-bench/runs', help='Remote evidence directory; $HOME is expanded')
     p.add_argument('--skip-warmup', action='store_true', help='Skip Miryam Harbor and Podman preflight')
     p.add_argument('--agent-timeout-multiplier', type=float, default=1.0)
-    p.add_argument('--reasoning-effort', choices=['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'default'], default='low')
+    p.add_argument('--reasoning-effort', choices=['off', 'low', 'high', 'xhigh', 'default'], default='low')
     args = p.parse_args()
     if args.agent != 'oracle' and not args.key_file:
         p.error('--key-file is required for a model run')
@@ -73,6 +73,7 @@ run_dir={run_dir}
 "$harbor" --version
 start=$(date +%s)
 set +e
+if ! podman compose ls >/dev/null 2>&1; then systemctl --user start podman.socket || exit 1; fi
 timeout 30 podman info > "$run_dir/podman-info.stdout" 2> "$run_dir/podman-info.stderr"
 rc=$?
 set -e
@@ -108,7 +109,7 @@ dataset=$1; task=$2; agent=$3; model=$4; port=$5; task_path=$6; model_info=$7; t
 if [ -n "$task_path" ]; then set -- -p "$task_path"; else set -- -d "$dataset" -i "$task"; fi
 if [ "$agent" = terminus-2 ]; then
   export OPENAI_API_KEY="$(cat "$run_dir/api-key")"
-  if [ "$reasoning_effort" != none ]; then set -- "$@" --ak "reasoning_effort=$reasoning_effort"; fi
+  if [ "$reasoning_effort" != default ]; then set -- "$@" --ak "reasoning_effort=$reasoning_effort"; fi
   "$harbor" run "$@" -a "$agent" -m "$model" --agent-timeout-multiplier "$timeout_multiplier" --ak "api_base=http://127.0.0.1:$port/v1" --ak "model_info=$model_info" -e podman -n 1 --jobs-dir "$run_dir/jobs" > "$run_dir/harbor.log" 2>&1
 else
   "$harbor" run "$@" -a oracle -e podman -n 1 --jobs-dir "$run_dir/jobs" > "$run_dir/harbor.log" 2>&1

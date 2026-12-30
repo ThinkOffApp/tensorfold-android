@@ -30,6 +30,7 @@ final class AgentRpc {
     final ConnectTools client;
     static final List<String> EFFORTS = Collections.unmodifiableList(Arrays.asList("off","low","high","xhigh"));
     final String effort;
+    final Boolean enableThinking;
     private ConnectTools discovery;
 
     AgentRpc(JSONObject body)throws Exception{
@@ -38,6 +39,12 @@ final class AgentRpc {
         if (requested != null && !EFFORTS.contains(requested))
             throw new IllegalArgumentException("reasoning_effort must be off, low, high or xhigh.");
         effort = requested;
+        Object toggle = body.opt("enable_thinking");
+        if (!body.isNull("enable_thinking") && !(toggle instanceof Boolean))
+            throw new IllegalArgumentException("enable_thinking must be boolean.");
+        enableThinking = toggle instanceof Boolean ? (Boolean) toggle : null;
+        if (enableThinking != null && effort != null && enableThinking == "off".equals(effort))
+            throw new IllegalArgumentException("Conflicting thinking settings.");
         JSONArray list = client.definitions();
         for (int i = 0; i < list.length(); i++) {
             JSONObject tool = list.getJSONObject(i), fn = tool.getJSONObject("function");
@@ -100,7 +107,8 @@ final class AgentRpc {
         return request(promptBudget, thinking ? "high" : "off");
     }
     JSONArray request(int promptBudget, String defaultLevel) throws JSONException {
-        String level = effort == null ? defaultLevel : effort;
+        String level = effort != null ? effort : enableThinking == null ? defaultLevel
+                : enableThinking ? "high" : "off";
         if (listName != null && (client.required || ChatContext.tokens(clientTools.toString()) <= ToolDiscovery.resultBudget(promptBudget))) {
             while (tools.length() > 0) tools.remove(tools.length() - 1);
             for (int i = 0; i < clientTools.length(); i++) tools.put(clientTools.getJSONObject(i));
@@ -108,6 +116,7 @@ final class AgentRpc {
         }
         JSONArray sent = client.prepare(messages, promptBudget, tools,
                 !"off".equals(level));
+        sent = ChatContext.withThinking(sent, !"off".equals(level));
         if ("low".equals(level) || "xhigh".equals(level))
             sent.getJSONObject(0).put("lab_reasoning_effort", level);
         return sent;

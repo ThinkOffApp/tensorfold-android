@@ -28,8 +28,15 @@ for name, ip, model, keyfile in [
             sys.exit(f"Select {model} on {ip}")
     var = "LOCALFRONTIER_"+name.upper()+"_KEY"
     secrets = re.sub("^"+var+"=.*\n?", "", secrets, flags=re.M).rstrip()+"\n"+var+"="+key+"\n"
-    aliases[name+"-coder"] = dict(provider="custom", model=model, base_url=url, key_env=var)
-    print(name+"-coder", url, model)
+    for mode in ("chat", "coder"):
+        aliases[name+"-"+mode] = dict(provider="custom", model=model, base_url=url, key_env=var)
+        print(name+"-"+mode, url, model)
+
+s26 = next(p for p in yaml.safe_load(original)["custom_providers"]
+           if p.get("name") == "LocalFrontier S26+")
+for mode in ("chat", "coder"):
+    alias = "qwen4-"+mode
+    aliases[alias] = dict(provider="custom", model=alias, base_url=s26["base_url"], key_env=s26["key_env"])
 
 start, end = "# BEGIN LocalFrontier phones", "# END LocalFrontier phones"
 base = re.sub(re.escape(start)+".*?"+re.escape(end), "", original, flags=re.S).rstrip()

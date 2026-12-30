@@ -41,6 +41,10 @@ final class ConnectServer {
     private static final String QWEN4_ID = "qwen4-35b-a3b";
 
     /** The model that answers, by the name other apps see. */
+    private static boolean binaryThinking(ModelSpec spec) {
+        return spec == ModelSpec.LFM3_1_7B || spec == ModelSpec.MINICPM5_15B;
+    }
+
     static String modelId(Context c) {
         return ModelSpec.current(c).isQwen4() ? profileId(EngineSetup.coderMode(c)) : ModelSpec.current(c).id;
     }
@@ -74,6 +78,8 @@ final class ConnectServer {
                 .put("max_request_bytes", ConnectHttp.MAX_BODY)
                 .put("max_header_bytes", ConnectHttp.MAX_HEAD)
                 .put("supports_tools", true).put("supports_parallel_tool_calls", qwen);
+        if (binaryThinking(ModelSpec.current(context)))
+            info.put("supports_enable_thinking", true).put("default_enable_thinking", false);
         if (qwen) info.put("reasoning_efforts", new JSONArray(AgentRpc.EFFORTS))
                 .put("default_reasoning_effort", defaultEffort(context, coder))
                 .put("max_discovery_calls", DISCOVERY_LIMIT);
@@ -453,14 +459,19 @@ final class ConnectServer {
             chatError(transcript, out, 400, "invalid_request_error", "reasoning_effort requires Qwen4.");
             return;
         }
-        boolean mayThink=qwen && (rpc.effort == null ? thinking : !"off".equals(rpc.effort));
+        if (rpc.enableThinking != null && !qwen && !binaryThinking(ModelSpec.current(app))) {
+            chatError(transcript, out, 400, "invalid_request_error", "Unsupported enable_thinking.");
+            return;
+        }
+        boolean mayThink = rpc.enableThinking != null ? rpc.enableThinking
+                : rpc.effort == null ? thinking : !"off".equals(rpc.effort);
         boolean buffered=rpc.tools.length()>0 || mayThink;
         int room = qwen ? options.promptBudget(maxTokens) : EngineSetup.promptBudget(app,maxTokens);
         ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
         try (RequestTurn turn = new RequestTurn(client, req.bearer(), remoteHost, model, events)) {
             turn.transcript = transcript;
             if (rpc.client.select || (!qwen && (rpc.client.enabled() || rpc.history))) {
-                templateChat(turn, rpc, out, created, maxTokens, room, responseModel, qwen ? options : null);
+                templateChat(turn, rpc, out, created, maxTokens, room, responseModel, qwen ? options : null, mayThink);
                 return;
             }
             nativeChat(turn, rpc, out, created, maxTokens, room, responseModel, options, qwen, mayThink,
@@ -716,7 +727,7 @@ final class ConnectServer {
 
     /** Text instructions for smaller engines and opt-in two-pass function selection. */
     private void templateChat(RequestTurn turn, AgentRpc rpc, OutputStream out, long created, int limit,
-                              int budget, String model, ChatOptions options) throws IOException {
+                              int budget, String model, ChatOptions options, boolean mayThink) throws IOException {
         ConnectTools tools = rpc.client;
         ConnectHttp.StreamReply events = turn.events;
         boolean stream = events != null;
@@ -732,7 +743,10 @@ final class ConnectServer {
                 boolean keep = first[0] && tools.select;
                 first[0] = false;
                 try {
-                    boolean ran = turn.generate(messages.toString(),
+                    JSONArray prepared = ChatContext.withThinking(messages, mayThink);
+                    if ("low".equals(rpc.effort) || "xhigh".equals(rpc.effort))
+                        prepared.getJSONObject(0).put("lab_reasoning_effort", rpc.effort);
+                    boolean ran = turn.generate(prepared.toString(),
                             () -> EngineSetup.apply(app, EngineSetup.fastModeOn(app), tokens, options), delta -> {
                         if (turn.gone.get() || whole[0]) return;
                         String full = SpeechText.streamed(delta);
