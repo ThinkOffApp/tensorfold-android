@@ -47,6 +47,14 @@ public class McpSuiteBridgeTest {
             Assert.assertTrue("search_tools name alias: " + toolPattern,
                     found.getJSONArray("tools").toString().contains("adbmcp__list_devices"));
         }
+        for (String providerPattern : new String[]{"adbmcp", "adbmcp__"}) {
+            JSONObject found = new JSONObject(McpSuiteBridge.searchTools(new android.app.Application(),
+                    new JSONObject().put("name", providerPattern).toString()));
+            Assert.assertEquals("search_tools provider alias: " + providerPattern, 1,
+                    found.getJSONArray("tools").length());
+            Assert.assertEquals("adbmcp__list_devices",
+                    found.getJSONArray("tools").getJSONObject(0).getString("full_name"));
+        }
         String searched = McpSuiteBridge.searchTools(new android.app.Application(),
             "{\"name\":\"*devices\",\"description\":\"d for list*\"}");
         Assert.assertTrue(searched.contains("adbmcp__list_devices"));

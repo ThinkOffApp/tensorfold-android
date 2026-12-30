@@ -389,7 +389,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             f.write((diagnostics() + "Stage: " + stage + "\n" + StartCrash.line(android.os.Process.myPid())).getBytes(StandardCharsets.UTF_8));
             f.getFD().sync();
         } catch (java.io.IOException e) {
-            android.util.Log.w("TensorFold", "Engine start marker not saved: " + e.getMessage());
+            android.util.Log.w("TensorFold", "Engine start marker not saved", e);
         }
     }
 
@@ -411,7 +411,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     status = ends.get(0).getStatus();
                 }
             } catch (RuntimeException e) {
-                android.util.Log.w("TensorFold", "No reason for the last end of the app: " + e.getMessage());
+                android.util.Log.w("TensorFold", "No reason for the last end of the app", e);
             }
         }
         // Updating the APK or deliberately stopping the app (including instrumentation
@@ -817,6 +817,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private String stageText = "", voiceState = "idle", faceState = "idle";
     private TextView canvasEmptyHint;
 
+    private FrameLayout transcriptPane;
     private ScrollView scroll;
     private LinearLayout messages;
     private LinearLayout welcomeContainer;
@@ -1314,7 +1315,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         scrollContent.addView(messages, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        chatPane.addView(scroll, new LinearLayout.LayoutParams(
+        transcriptPane = new FrameLayout(this);
+        transcriptPane.addView(scroll);
+        chatPane.addView(transcriptPane, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         chatPane.addView(buildUpdateBar(), new LinearLayout.LayoutParams(
@@ -3035,8 +3038,18 @@ public final class ChatActivity extends Activity implements FaceStage {
         boolean tools = !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true);
         McpSettings.Selected suite = tools ? McpSettings.selected : null;
         String effective = composeSystemPrompt(template, template.body, tools, suite, false);
-        return PromptDocument.forEditor(template.body, effective, ModelSpec.current(this).label,
+        return PromptDocument.forEditor(template.body, effective + projectPreview(suite), ModelSpec.current(this).label,
                 coder ? "Coder" : "Chat");
+    }
+
+    private String projectPreview(McpSettings.Selected base) {
+        if (project == null || coding == null || canvasMode || base == null) return "";
+        try {
+            return project.instructions() + (coderMode() ? CodingTools.names(projectSuite(base)) : "");
+        } catch (Exception unavailable) {
+            android.util.Log.w("TensorFold", "Project preview unavailable", unavailable);
+            return project.instructions();
+        }
     }
 
     private void usePromptForNewChat(PromptTemplates template) {
@@ -3059,7 +3072,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private McpSettings.Selected projectSuite(McpSettings.Selected base) throws Exception {
         base = ManagedProviders.attach(this, chatId, base);
         if (project == null || coding == null || canvasMode) return base;
-        return CodingTools.attach(this, base, coding.catalog(), coderMode());
+        return CodingTools.attach(this, base, coding.catalog());
     }
 
     private void showProjects() {
@@ -3086,7 +3099,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     + "\nInput  " + chatPromptBudget(reply) + "\nReply  " + reply
                     + "\nTool calls  " + ChatOptions.read(getPreferences(0), coderMode()).calls
                     + "\nMCP tools  " + (base == null ? 0 : base.bindings.size())
-                    + "\nProject tools  " + (suite == base ? "Off" : coderMode() ? "Core and on demand" : "On demand")
+                    + "\nProject tools  " + (suite == base ? "Off" : coderMode() ? "Names and on-demand schemas" : "On demand")
                     + (project == null ? "" : "\nNewTermux  " + project.root + "\nWorking directory  " + project.cwd());
             projects.show(suite, this::showPrompt, config, this::showVoiceSettings);
         } catch (Exception e) {
@@ -3102,7 +3115,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         return raw instanceof JSONArray ? ChatDetails.pretty(raw.toString()) : String.valueOf(raw);
     }
 
-    private ScrollView scrollableDialogText(String text) {
+    private TextView dialogBody(String text) {
         TextView body = new TextView(this);
         body.setId(android.R.id.message);
         body.setText(text);
@@ -3114,7 +3127,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         body.setSingleLine(false);
         body.setHorizontallyScrolling(false);
         body.setEllipsize(null);
-        ScrollView scroll = scrolling(body);
+        return body;
+    }
+
+    private ScrollView scrollableDialogText(String text) {
+        ScrollView scroll = scrolling(dialogBody(text));
         int maxH = Math.min((int) (getResources().getDisplayMetrics().heightPixels * 0.65f), dp(520));
         scroll.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, maxH));
         return scroll;
@@ -3149,7 +3166,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (text == null || text.trim().isEmpty()) text = "(No system text recorded for this chat.)";
         if (project != null && !canvasMode && getPreferences(0).getBoolean(AgentTools.PREF, true)
                 && !text.contains(project.instructions()))
-            text += "\n\nNext request" + project.instructions();
+            text += (fresh ? "" : "\n\nNext request") + projectPreview(McpSettings.selected);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         TextView templates = new TextView(this);
@@ -3619,7 +3636,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             result.setText(m == null ? "" : m.name + " is in Models.\nFrom huggingface.co/" + m.repo
                     + (words.isEmpty() ? "" : "\n\nModel-list instructions for Chat only. Coder ignores these instructions:\n" + words));
             TextView badge = (TextView) row.getChildAt(1);
-            badge.setText(ModelList.addedAddress(this) == null && sc117 == null ? "None" : "Added");
+            badge.setText(ModelList.addedAddress(this) == null && Qwen4Sc117.savedUrl(this) == null ? "None" : "Added");
         };
         describe.run();
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
@@ -3793,7 +3810,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 return "This version updates part of the model (the draft head). Tap Download to check and fetch it.";
             }
         } catch (Exception e) {
-            android.util.Log.w("TensorFold", "Model sizes not checked: " + e);
+            android.util.Log.w("TensorFold", "Model sizes not checked", e);
         }
         // The draft head is Qwen4's (multi-token prediction); other models have none.
         if (ModelSpec.current(this).isQwen4() && !DraftHeadBuilder.present(modelDir)) {
@@ -6241,8 +6258,11 @@ public final class ChatActivity extends Activity implements FaceStage {
         boolean mcpSuite = suite != null && suite == McpSettings.selected && !suite.bindings.isEmpty();
         String block = (system.isEmpty() ? "" : system + "\n");
         if (mcpSuite) {
-            try { block += McpSettings.prompt(ManagedProviders.attach(this, chatId, suite)); }
-            catch (Exception unavailable) { block += McpSettings.prompt(suite); }
+            McpSettings.Selected active = suite;
+            try { active = ManagedProviders.attach(this, chatId, suite); }
+            catch (Exception unavailable) { android.util.Log.w("TensorFold", "Provider preview unavailable", unavailable); }
+            if (coderMode() && !canvasMode) return block + CodingTools.registry(active);
+            block += McpSettings.prompt(active);
         }
         block += agentToolsBlock(mcpSuite);
         return block;
@@ -6381,7 +6401,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (mcpTurn) {
             try {
                 turnSuite = projectSuite(enabledMcp);
-                if (project != null && coding != null && turnSuite != enabledMcp) withNotes = project.forRequest(withNotes);
+                if (project != null && coding != null && turnSuite != enabledMcp) withNotes = project.forRequest(withNotes,
+                        coderMode() ? CodingTools.names(turnSuite) : "");
                 // Activate discovered schemas into lab_tools even on Qwen4. Skipping that
                 // (stablePrefix) kept only discovery tools in the template, so the model
                 // re-called search_tools and never reached action tools (#25/#22).
@@ -7599,7 +7620,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             runApproved.run();
             return;
         }
-        showToolApprovalCard(reply,serverUrl,toolName,callArgs,runApproved,()->end.accept("MCP call denied."));
+        showToolApprovalCard(serverUrl,toolName,callArgs,runApproved,()->end.accept("MCP call denied."),null);
     }
 
     private static final class PendingToolApproval {
@@ -7620,11 +7641,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private PendingToolApproval pendingToolApproval;
     private int toolApprovalSeq;
 
-    private void showToolApprovalCard(AssistantBubble reply,String server,String tool,String args,Runnable allow,Runnable deny){
-        showToolApprovalCard(reply, server, tool, args, allow, deny, null);
-    }
-
-    private void showToolApprovalCard(AssistantBubble reply,String server,String tool,String args,
+    void showToolApprovalCard(String server,String tool,String args,
             Runnable allow,Runnable deny,Runnable checkRules) {
         dismissToolApprovalCard();
         final int token=++toolApprovalSeq;
@@ -7634,19 +7651,15 @@ public final class ChatActivity extends Activity implements FaceStage {
         pendingToolApproval.checkRules = checkRules;
         setStatus("Waiting for tool approval…",MAGENTA,true);
         View box=ToolApproval.card(this,prompt,null,(choice,clickAt)->chooseToolApproval(token,choice,clickAt,false));
-        // The reply bubble wraps its text. A tool call leaves only "…", so a
-        // match-parent approval card would collapse to that width and hide the actions.
-        widenBubble(reply);
-        LinearLayout.LayoutParams boxLp=new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);
-        boxLp.topMargin=dp(8);
-        reply.card.addView(box,boxLp);
-        pendingToolApproval.card=box;
-        if (reply.group == null) scrollToBottom();
-        else box.post(() -> {
-            if (scrollAutoFollow && !userDraggingScroll && box.isAttachedToWindow())
-                box.requestRectangleOnScreen(new android.graphics.Rect(0, 0, box.getWidth(), box.getHeight()));
-        });
+        // Paused follow, grouped calls and history redraws must never hide a pending decision.
+        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        layout.setMargins(dp(8), 0, dp(8), dp(4));
+        box.setElevation(dp(6));
+        box.setOnTouchListener((v, event) -> true); // Block fall-through to transcript links.
+        box.setAccessibilityPaneTitle(prompt.title());
+        transcriptPane.addView(box, layout);
+        pendingToolApproval.card = box;
         if(!hasWindowFocus())showToolApprovalNotificationIfNeeded();
     }
 
@@ -7822,7 +7835,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (epoch != turn || destroyed || workspace != project) return;
             if (stoppedByUser) { end.accept("Cancelled"); return; }
             String environment = CodingWorkspace.SHELL.equals(op.getName()) ? CommandEnvironment.summary(this) : "";
-            showToolApprovalCard(reply, "NewTermux · " + workspace.cwd() + environment, op.getName(), callArgs,
+            showToolApprovalCard("NewTermux · " + workspace.cwd() + environment, op.getName(), callArgs,
                     () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,next,true),
                     () -> end.accept("Project request denied."),
                     () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,next,false));
@@ -7913,7 +7926,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 });
             } catch (Exception e) {
                 String failure = e.getClass().getSimpleName();
-                android.util.Log.w("TensorFold", "MCP " + binding.callName + " failed with " + failure);
+                android.util.Log.w("TensorFold", "MCP " + binding.callName + " failed", e);
                 onUi(() -> end.accept(binding.callName + " failed (" + failure + "). Check the server before retrying."));
             }
             finally{if (mcpWorker == Thread.currentThread()) mcpWorker=null;}
@@ -7972,11 +7985,61 @@ public final class ChatActivity extends Activity implements FaceStage {
         PhoneControl.finishTurn("");
     }
 
+    private void showServerChat() {
+        TextView text = dialogBody("");
+        TextView request = dialogBody("");
+        request.setId(View.NO_ID);
+        LinearLayout transcript = new LinearLayout(this);
+        transcript.setOrientation(LinearLayout.VERTICAL);
+        transcript.addView(text);
+        transcript.addView(request);
+        ScrollView scroll = scrolling(transcript);
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Server mode · read only")
+                .setView(scroll)
+                .setNeutralButton("Older", null)
+                .setNegativeButton("Clear", (d, w) -> ConnectTranscript.clear())
+                .setPositiveButton("Close", null).show();
+        android.widget.Button older = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        class Viewer implements Runnable {
+            int index;
+            ConnectTranscript current;
+            String shown;
+            public void run() {
+                text.removeCallbacks(this);
+                if (!dialog.isShowing()) return;
+                ConnectTranscript entry = ConnectTranscript.get(index);
+                String reply = entry == null ? "Waiting for a Server mode chat request…" : entry.response;
+                if (entry != current || !reply.equals(shown)) {
+                    String time = entry == null ? "" : java.text.DateFormat.getTimeInstance().format(new java.util.Date(entry.time));
+                    text.setText(entry == null ? reply : time + "  ·  " + reply);
+                    if (entry != current) {
+                        request.setText(entry == null ? "" : "Request\n" + entry.request);
+                        scroll.scrollTo(0, 0);
+                    }
+                    shown = reply;
+                    current = entry;
+                }
+                older.setEnabled(index > 0 || ConnectTranscript.get(1) != null);
+                older.setText(ConnectTranscript.get(index + 1) == null && index > 0 ? "Latest" : "Older");
+                text.postDelayed(this, 1000);
+            }
+        }
+        Viewer viewer = new Viewer();
+        older.setOnClickListener(v -> {
+            viewer.index = ConnectTranscript.get(viewer.index + 1) == null ? 0 : viewer.index + 1;
+            viewer.run();
+        });
+        dialog.setOnDismissListener(d -> text.removeCallbacks(viewer));
+        viewer.run();
+    }
+
     /** The saved chats, newest first: tap one to open it, hold one to delete it. */
     private void showChats() {
         if (busy) return;
         final java.util.List<ChatStore.Summary> chats = ChatStore.list(getFilesDir());
-        if (chats.isEmpty()) {
+        boolean server = ServerMode.on(this);
+        if (!server && chats.isEmpty()) {
             new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle("Chats")
                     .setMessage("No saved chats yet. Import a compatible TensorFold chat archive to continue one.")
@@ -7986,20 +8049,25 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         java.text.DateFormat when = java.text.DateFormat.getDateTimeInstance(
                 java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT);
-        String[] rows = new String[chats.size()];
-        for (int i = 0; i < rows.length; i++) {
+        String[] rows = new String[chats.size() + (server ? 1 : 0)];
+        int offset = server ? 1 : 0;
+        if (server) rows[0] = "Server mode · live requests and replies";
+        for (int i = 0; i < chats.size(); i++) {
             ChatStore.Summary c = chats.get(i);
-            rows[i] = (c.id.equals(chatId) ? "● " : "") + c.title + "\n" + when.format(new java.util.Date(c.updated));
+            rows[i + offset] = (c.id.equals(chatId) ? "● " : "") + c.title + "\n" + when.format(new java.util.Date(c.updated));
         }
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Chats")
-                .setMessage("Tap to open · long-press for details, export or delete")
-                .setItems(rows, (d, which) -> openChat(chats.get(which).id))
+                .setItems(rows, (d, which) -> {
+                    if (which < offset) showServerChat();
+                    else openChat(chats.get(which - offset).id);
+                })
                 .setNeutralButton("Import ZIP", (d, which) -> chooseChatArchive())
                 .setNegativeButton("Close", null)
                 .create();
         dialog.setOnShowListener(d -> dialog.getListView().setOnItemLongClickListener((parent, view, pos, id) -> {
-            ChatStore.Summary c = chats.get(pos);
+            if (pos < offset) return true;
+            ChatStore.Summary c = chats.get(pos - offset);
             new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle(c.title)
                     .setAdapter(new ActionMenu(new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Dialog_Alert),

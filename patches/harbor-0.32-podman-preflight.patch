@@ -1,0 +1,25 @@
+--- a/podman.py
++++ b/podman.py
+@@ -61,16 +61,12 @@
+                 "(podman compose) or podman-compose."
+             )
+         try:
+-            subprocess.run(
+-                cls._engine_cmd("info"),
+-                capture_output=True,
+-                timeout=10,
+-                check=True,
+-            )
+-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+-            raise SystemExit(
+-                "Podman is not responding. Please check 'podman info' and try again."
+-            )
++            subprocess.run(cls._engine_cmd("info"), capture_output=True, timeout=60, check=True)
++        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
++            detail = exc.stderr or b""
++            if isinstance(detail, bytes):
++                detail = detail.decode(errors="replace")
++            raise SystemExit(f"Podman info failed ({type(exc).__name__}): {detail.strip() or str(exc)}") from exc
+         cls._check_compose_provider()
+ 
+     @classmethod

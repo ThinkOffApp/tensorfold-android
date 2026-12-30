@@ -43,7 +43,7 @@ final class McpSettings {
   String projectName;
   /** Name the model uses in tool calls (unique across the suite). */
   String callName;
-  boolean coding, eager;
+  boolean coding;
  }
 
  static final class ProviderInfo {
@@ -120,7 +120,10 @@ final class McpSettings {
     ms.persistEntry(e,true);
    }
    ms.refreshSuiteAsync(true);
-  }catch(Exception ex){new McpSettings(a).notice("MCP bootstrap failed: "+ex.getMessage());}
+  }catch(Exception ex){
+   android.util.Log.w("TensorFold", "MCP bootstrap failed", ex);
+   new McpSettings(a).notice("MCP bootstrap failed. Check logcat.");
+  }
  }
 
  void refreshSuiteAsync(boolean bootstrapToast){
@@ -133,8 +136,9 @@ final class McpSettings {
      if(act!=null)act.runOnUiThread(()->notice("MCP bootstrap: "+n+" tools enabled. Start a new chat."));
     }
    }catch(Exception e){
+    android.util.Log.w("TensorFold", "MCP discovery refresh failed", e);
     Activity act=activity();
-    if(act!=null)act.runOnUiThread(()->notice("MCP discovery failed: "+(e.getMessage()!=null?e.getMessage():"see logcat")));
+    if(act!=null)act.runOnUiThread(()->notice("MCP discovery failed. Check logcat."));
    }
   },"mcp-suite").start();
  }
@@ -198,6 +202,7 @@ final class McpSettings {
     }
    }catch(Exception failure){
     // Arbitrary transport exception messages can include URLs and credentials.
+    android.util.Log.w("TensorFold", "MCP provider " + source.replace("__", "") + " discovery failed", failure);
     suite.failed(source, "Could not load tool list (" + failure.getClass().getSimpleName() + ")");
    }
   }
@@ -707,15 +712,25 @@ final class McpSettings {
  void add(){
   Activity act=activity();
   if(act==null)return;
-  LinearLayout l=new LinearLayout(act);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(36,8,36,8);
+  LinearLayout l=new LinearLayout(act);l.setOrientation(LinearLayout.VERTICAL);
+  int pad=Math.round(18*act.getResources().getDisplayMetrics().density);l.setPadding(pad,pad/2,pad,pad/2);
   EditText name=new EditText(act),command=new EditText(act),args=new EditText(act),url=new EditText(act),secret=new EditText(act);
   name.setHint("unique MCP name (letters and digits)");name.setSingleLine();
   command.setHint("command (stdio), e.g. python");command.setSingleLine();
   args.setHint("args, e.g. local_mcp.py");args.setSingleLine();
   url.setHint("url (HTTP), e.g. http://host:port/mcp");url.setSingleLine();
   secret.setHint("Bearer token (optional, token only)");secret.setSingleLine();secret.setInputType(129);secret.setSaveEnabled(false);
-  l.addView(name);l.addView(command);l.addView(args);l.addView(url);l.addView(secret);
-  AlertDialog.Builder add=new AlertDialog.Builder(act).setTitle("Add MCP server").setView(l).setPositiveButton("Save",(d,w)->{
+  addFormHeading(l,act,"Provider name","Use a short unique name for tool labels.");
+  l.addView(name);
+  addFormHeading(l,act,"Connection","Fill in either an in-process command or an HTTP URL.");
+  LinearLayout stdio=formCard(act);addFormHeading(stdio,act,"In-process stdio","Runs from the app when MCP opens this provider.");
+  stdio.addView(command);stdio.addView(args);l.addView(stdio);
+  LinearLayout http=formCard(act);addFormHeading(http,act,"HTTP server","Connects to a server that is already running.");
+  http.addView(url);l.addView(http);
+  addFormHeading(l,act,"Authentication","Optional bearer token. Stored encrypted on this device.");
+  l.addView(secret);
+  ScrollView formScroll=new ScrollView(act);formScroll.setFillViewport(true);formScroll.addView(l);
+  AlertDialog.Builder add=new AlertDialog.Builder(act).setTitle("Add MCP server").setView(formScroll).setPositiveButton("Save",(d,w)->{
    try{
     String serverName=McpConfig.validatedName(name.getText().toString());
     if(nameInUse(serverName,null)){notice("That MCP name is already in use.");return;}
@@ -737,6 +752,24 @@ final class McpSettings {
    }catch(Exception e){notice(e.getMessage()!=null?e.getMessage():"Check command, url, and token");}
   }).setNegativeButton("Cancel",null);
   showBuilt(add);
+ }
+
+ static LinearLayout formCard(Activity activity){
+  LinearLayout card=new LinearLayout(activity);card.setOrientation(LinearLayout.VERTICAL);
+  int pad=Math.round(12*activity.getResources().getDisplayMetrics().density);card.setPadding(pad,pad,pad,pad);
+  android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+  bg.setColor(0xFF24212F);bg.setCornerRadius(pad);bg.setStroke(Math.max(1,pad/12),0xFF454052);card.setBackground(bg);
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+  lp.topMargin=pad/2;card.setLayoutParams(lp);return card;
+ }
+
+ static void addFormHeading(LinearLayout parent,Activity activity,String title,String description){
+  TextView heading=new TextView(activity);heading.setText(title);heading.setTextColor(0xFFFFFFFF);
+  heading.setTextSize(15);heading.setTypeface(null,android.graphics.Typeface.BOLD);
+  LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+  hp.topMargin=Math.round(12*activity.getResources().getDisplayMetrics().density);parent.addView(heading,hp);
+  TextView note=new TextView(activity);note.setText(description);note.setTextColor(0xFFCAC5D5);note.setTextSize(13);
+  parent.addView(note);
  }
  /** In-process stdio {@code python local_mcp.py} or {@code python newtermux_mcp.py}. */
  static boolean localLink(Selected s){
@@ -907,7 +940,7 @@ final class McpSettings {
  /** Room left for the system line, tool prose, and at least one user turn after MCP schemas. */
  static final int MCP_MIN_MESSAGE_ROOM=256;
 
- /** Discovery comes first. A chat can opt into core project tools. */
+ /** Start with discovery. Activate action schemas only after a lookup. */
  static final class PromptPlan{
   final JSONArray labTools;
   final int tokenReserve;
@@ -933,7 +966,7 @@ final class McpSettings {
   JSONArray out=new JSONArray();
   int used=0;
   for(Binding b:s.bindings){
-   if(!isDiscoveryTool(b) && !b.eager)continue;
+   if(!isDiscoveryTool(b))continue;
    JSONObject one=toolEntry(b);
    int cost=ChatContext.tokens(one.toString());
    if(used+cost>maxToolTokens)break;

@@ -4,6 +4,17 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class LocalMcpServersTest {
+    @Test public void adbFailureKeepsBothStreamsAndRedactsTheToken() throws Exception {
+        String token = "ab".repeat(32);
+        String stdout = "adb connect 127.0.0.1:PORT" + "x".repeat(500);
+        String message = LocalMcpServers.adbFailure(new org.json.JSONObject().put("errmsg", "bridge")
+                .put("stdout", stdout).put("stderr", "warning " + token), token);
+        Assert.assertTrue(message.contains(stdout));
+        Assert.assertTrue(message.contains("warning"));
+        Assert.assertTrue(message.contains("bridge"));
+        Assert.assertFalse(message.contains(token));
+    }
+
     @Test public void installPinsUpstreamServers() {
         String script = LocalMcpServers.installScript();
         Assert.assertTrue(script.contains(LocalMcpServers.MCP_SOCKET_COMMIT));
@@ -46,6 +57,36 @@ public class LocalMcpServersTest {
         Assert.assertTrue(zword.contains("--http-token-file"));
         Assert.assertTrue(zword.contains("Documents/LocalFrontier") || zword.contains("storage/documents/LocalFrontier"));
         Assert.assertFalse(zword.contains("0.0.0.0"));
+    }
+
+    @Test public void adbPairingConnectsAndStartsForTheSelectedDevice() {
+        String pair = LocalMcpServers.adbPairScript("37123", "482619", "55555");
+        Assert.assertTrue(pair.contains("adb pair '127.0.0.1:37123' '482619'"));
+        Assert.assertTrue(pair.contains("adb connect '127.0.0.1:55555'"));
+        Assert.assertTrue(pair.contains("$1==\"127.0.0.1:55555\" && $2==\"device\""));
+        String start = LocalMcpServers.startAdbScript("ab".repeat(32), "127.0.0.1:55555");
+        Assert.assertTrue(start.contains("serial='127.0.0.1:55555'"));
+        Assert.assertTrue(start.contains("export ADBMCP_ALLOWED_DEVICES=\"$serial\""));
+    }
+
+    @Test public void adbPairingRejectsInvalidPortsAndCodes() {
+        for (String[] input : new String[][]{
+                {"0", "482619", "55555"}, {"65536", "482619", "55555"},
+                {"37123", "48261;9", "55555"}, {"37123", "482619", "65536"}
+        }) {
+            try {
+                LocalMcpServers.adbPairScript(input[0], input[1], input[2]);
+                Assert.fail("expected invalid pairing details to be rejected");
+            } catch (IllegalArgumentException expected) {
+                // Pairing inputs are embedded only after strict numeric validation.
+            }
+        }
+    }
+
+    @Test public void developerSettingsOpensAdjacentToThePairingForm() {
+        Assert.assertEquals(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT,
+                LocalMcpServers.developerSettingsLaunchFlags());
     }
 
     @Test public void rejectsUnsafeAdbToken() {

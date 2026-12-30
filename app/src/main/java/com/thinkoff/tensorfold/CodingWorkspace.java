@@ -116,12 +116,12 @@ final class CodingWorkspace {
                 + "Only set_working_directory changes the chat directory. Shell cwd is temporary.";
     }
 
-    JSONArray forRequest(JSONArray history) throws JSONException {
+    JSONArray forRequest(JSONArray history, String tools) throws JSONException {
         JSONArray request = new JSONArray();
         JSONObject first = history.optJSONObject(0);
         boolean system = first != null && "system".equals(first.optString("role"));
         JSONObject copy = system ? new JSONObject(first.toString()) : new JSONObject().put("role", "system");
-        request.put(copy.put("content", copy.optString("content") + instructions()));
+        request.put(copy.put("content", copy.optString("content") + instructions() + tools));
         for (int i = system ? 1 : 0; i < history.length(); i++) request.put(history.get(i));
         return request;
     }

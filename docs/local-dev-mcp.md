@@ -14,9 +14,15 @@ Follow the [NewTermux setup guide](../s26/BETA35.md#in-app) to install and start
 
 These example counts came from device probes with mcp-socket `2199886`, adbmcp `0.8.0`, termux-mcp `0.15.0` and zword `30b3688`. The app remembers distinct tool names seen for each provider, including tools later disabled or denied. A question mark means no list has arrived. Zero means the recorded list was empty.
 
+### Recover an adbmcp connection
+
+Open **Settings → Phone tools → MCP servers → Local MCP servers and setup → Pair this phone with adbmcp**. Tap **Open Developer options** to bring Android Developer options up beside LocalFrontier when split-screen is supported. Turn on Wireless debugging and choose **Pair device with pairing code**. Enter its pairing port and six-digit code, plus the separate port shown on the Wireless debugging screen, then tap **Pair and start**. LocalFrontier runs `adb pair`, connects to the phone, verifies that ADB reports it as `device`, starts adbmcp, and registers the provider. Android still requires the user to enable Wireless debugging and approve the pairing code; the code is not saved.
+
+Connection help stays available after a restart. The last startup failure stays in memory until the app process exits. Copy command copies only the connection command.
+
 ### Find a tool
 
-The initial prompt lists the discovery functions and registered providers. Its **Arguments** column contains each discovery function's complete JSON Schema. Other MCP tools return their complete `input_schema` when discovered.
+Chat lists discovery functions and registered providers with full discovery schemas. Coder uses a compact registry table with argument names and marks optional fields with `?`. Discovery returns the full `input_schema` for each matching tool.
 
 | Qualified name | Unqualified name | Example arguments | Result |
 |---|---|---|---|
@@ -112,6 +118,10 @@ The shared `termux__run` service starts with `$PREFIX/bin:/system/bin` and skips
 
 ### Project approvals
 
+Pending tool approvals stay at the bottom of the chat pane even when follow is paused. Choose an action or stop the turn. Connect clients such as Hermes handle their own tools outside Android chat.
+
+With both matching debug APKs installed, run `sh scripts/test-tool-approvals.sh ADB_SERIAL` to check one-time decisions, adbmcp help and command rules. The separate opt-in LiveIssueSmokeTest waits three seconds before choosing **Allow once**. Set `-e approvalMs 5000` for a longer observation window.
+
 The project uses the registered LocalFrontier provider and the chat's Tools switch. Its file operations resolve relative paths against the chat directory. A resolved path outside the project fails. An existing MCP auto-approval never authorizes a project operation.
 
 - **Allow once** covers the displayed request. **Directory rule** allows the same operation under a chosen directory. Both the project and the grant record the directory's filesystem identity. Replacing that directory invalidates the grant.
@@ -123,7 +133,7 @@ The project uses the registered LocalFrontier provider and the chat's Tools swit
 
 ### Coding API
 
-The three discovery functions stay first. With a project open, Coder mode also advertises the following eight functions as space permits. Other chat profiles discover them on demand. Use the `localfrontier__` prefix when an unqualified name is ambiguous. Connect clients continue to execute their own tools.
+Coder starts with three discovery schemas. With a project open, it lists all available coding tools by short name. Prefix each name with `localfrontier__` when calling it. Use `search_tools` to look up unfamiliar arguments. Connect clients execute their own tools. The table shows examples.
 
 | Tool | Example arguments | Behavior |
 |---|---|---|
@@ -215,3 +225,15 @@ For device tests, use the [accessibility harness](../README.md#device-tests). To
 When a provider fails to load, discovery returns the available tools alongside `"incomplete": true` and an `errors` object keyed by namespace prefix or `catalog`. Check that provider before concluding a tool is missing. Use qualified names while the catalog is incomplete. A successful search with no matches returns an empty `tools` array without this warning.
 
 An MCP execution error appears in the tool result. Transport failures stop the turn and report the exception type. The app omits raw connection exceptions because they can contain credentials. A non-text result without structured data displays an explanation.
+
+### Live Coder edit check
+
+On a configured Qwen4 Coder lab phone with NewTermux and both debug APKs installed, start with an idle chat and empty composer. This opt-in test opens a fresh chat, temporarily selects Low effort and creates a disposable project. Leave the screen unlocked and idle during the test. It approves local discovery and single-file reads and edits once per request.
+
+```sh
+adb shell am instrument -w -r -e liveEdit true \
+  -e class com.thinkoff.tensorfold.ChatAccessibilityTest#liveCoderEditsSingleFile \
+  com.thinkoff.tensorfold.lab.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Follow `adb logcat -s LiveCoderEdit:I` for requests and dispatched names. The test checks that the initial prompt omits the edit schema, that the model calls the project edit tool and that the resulting file matches exactly.

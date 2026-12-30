@@ -1,0 +1,37 @@
+tools:
+  tool_search:
+    enabled: "on"
+    listing: "off"
+    defer:
+    - annotate_preview
+    - browser_exec
+    - browser_vault
+    - clarify
+    - close_terminal
+    - computer_use
+    - cronjob_manage
+    - delegate_task
+    - desktop_preview
+    - desktop_project
+    - drive_preview
+    - execute_code
+    - focus_pane
+    - gui_tour
+    - image_generate
+    - manage_catalog
+    - manage_connections
+    - memory
+    - process_manage
+    - read_terminal
+    - read_window_below
+    - session_search
+    - set_theme
+    - show_tip
+    - skill_manage
+    - skill_view
+    - skills_list
+    - text_to_speech
+    - todo_list
+    - vision_analyze
+    - web_extract
+    - web_search
