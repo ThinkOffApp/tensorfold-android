@@ -26,6 +26,15 @@ GRADE = ("timeout 45 podman run --rm -i --pull=never --network=none --read-only 
 CHECK = Path(__file__).with_name("humaneval_check.py").read_text()
 
 
+def request_body(model, prompt, effort, max_tokens):
+    body = dict(model=model, messages=[dict(role="user", content=INSTRUCTION + prompt)])
+    if effort != "default":
+        body["reasoning_effort"] = effort
+    if max_tokens:
+        body["max_tokens"] = max_tokens
+    return body
+
+
 def grade(host, task, source, path):
     payload = json.dumps([source, task["test"], task["entry_point"]])
     proc = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
@@ -49,8 +58,13 @@ def main():
     parser.add_argument("--run-dir", type=Path, help="Persistent run directory, resumed if it exists")
     parser.add_argument("--dataset", type=Path, help="Cached HumanEval.jsonl.gz")
     parser.add_argument("--port", type=int, default=18765)
-    parser.add_argument("--effort", choices=["off", "low", "high", "xhigh"], default="off")
+    parser.add_argument("--effort", choices=["default", "off", "low", "high", "xhigh"], default="off")
+    parser.add_argument("--max-tokens", type=int, default=1536,
+                        help="Reply cap; use 0 to omit the field and use the server default")
+    parser.add_argument("--timeout", type=int, default=600, help="HTTP request timeout in seconds")
     args = parser.parse_args()
+    if args.max_tokens < 0 or args.timeout < 1:
+        parser.error("max-tokens must be nonnegative and timeout must be positive")
     if not args.reference and not args.key_file:
         parser.error("supply --key-file or --reference")
     raw = args.dataset.read_bytes() if args.dataset else urllib.request.urlopen(SOURCE, timeout=30).read()
@@ -67,6 +81,16 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     metadata = dict(model="reference" if args.reference else "qwen4-coder", effort=args.effort,
                     cases=args.cases, dataset_sha256=SHA256)
+    if args.effort == "default" or args.max_tokens != 1536:
+        metadata.update(max_tokens=args.max_tokens or "server_default", timeout_seconds=args.timeout)
+        if not args.reference:
+            model_list = phone_request(args.port, read_key(args.key_file))["data"]
+            profiles = [item for item in model_list if item.get("id") == "qwen4-coder"]
+            if len(profiles) != 1:
+                parser.error("qwen4-coder is unavailable or ambiguous")
+            metadata["advertised_profile"] = profiles[0]
+            if args.effort == "default" and profiles[0].get("default_reasoning_effort") in (None, "off"):
+                parser.error("server default does not advertise enabled reasoning")
     manifest = root / "run.json"
     if manifest.exists() and json.loads(manifest.read_text()) != metadata:
         parser.error("run directory belongs to a different benchmark")
@@ -92,8 +116,7 @@ def main():
             if args.reference:
                 source = task["prompt"] + task["canonical_solution"]
             else:
-                body = dict(model=model, reasoning_effort=args.effort, max_tokens=1536,
-                            messages=[dict(role="user", content=INSTRUCTION + task["prompt"])])
+                body = request_body(model, task["prompt"], args.effort, args.max_tokens)
                 (case / "request.json").write_text(json.dumps(body))
                 print(f"\033[1;36m{task['task_id']} · {model}\033[0m", flush=True)
                 prompt = body["messages"][0]["content"].strip()
@@ -102,11 +125,14 @@ def main():
                                    input=prompt, text=True)
                 else:
                     print(prompt, flush=True)
-                data = phone_request(args.port, key, body)
+                data = phone_request(args.port, key, body, timeout=args.timeout)
                 choice = data["choices"][0]
                 row.update(seconds=round(time.monotonic() - start, 2), usage=data.get("usage"),
                            finish=choice.get("finish_reason"))
                 source = choice["message"].get("content") or ""
+                reasoning = choice["message"].get("reasoning_content") or ""
+                if reasoning:
+                    (case / "reasoning.txt").write_text(reasoning)
                 (case / "answer.txt").write_text(source)
                 block = re.fullmatch(r"\s*```(?:python|py)?\s*\n(.*?)\n```\s*", source, re.S | re.I)
                 if block:

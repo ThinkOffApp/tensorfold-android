@@ -16,13 +16,13 @@ def read_key(path):
     return key
 
 
-def phone_request(port, key, body=None):
+def phone_request(port, key, body=None, timeout=None):
     endpoint = "models" if body is None else "chat/completions"
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}/v1/{endpoint}",
         data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=10 if body is None else 600) as response:
+    with urllib.request.urlopen(request, timeout=timeout if timeout is not None else (10 if body is None else 600)) as response:
         return json.load(response)
 
 

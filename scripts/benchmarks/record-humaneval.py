@@ -51,6 +51,13 @@ def main():
     failed = ', '.join(r['task'].split('/')[1] for r in rows if r['status'] == 'failed') or 'none'
     empty = ', '.join(r['task'].split('/')[1] for r in rows if r['status'] == 'empty') or 'none'
     finishes = ', '.join(f'{k}: {v}' for k, v in sorted(Counter(str(r.get('finish', 'unknown')) for r in rows).items()))
+    profile = manifest.get('advertised_profile', {})
+    effort = manifest['effort']
+    if effort == 'default':
+        effort += ' (advertised: ' + str(profile.get('default_reasoning_effort', 'unknown')) + ')'
+    budget = manifest.get('max_tokens', 1536)
+    if budget == 'server_default':
+        budget = 'server default (advertised: ' + str(profile.get('max_output_tokens', 'unknown')) + ')'
     errors = Counter()
     for row in rows:
         if row['status'] != 'failed':
@@ -67,7 +74,7 @@ def main():
 
 One sample per task, graded against the HumanEval tests: **{counts['passed']}/164 passed ({counts['passed'] / 164 * 100:.2f}%)**; {counts['failed']} failed, {counts['empty']} empty. This is a single-sample result, not a repeated-sampling estimate or a coding-agent benchmark.
 
-- Model alias: `{manifest['model']}`; reasoning effort: `{manifest['effort']}`; maximum output: 1,536 tokens.
+- Model alias: `{manifest['model']}`; reasoning effort: `{effort}`; maximum output: `{budget}` tokens.
 - Device: Galaxy S26+; installed Android GitHub lab build. The exact source commit of the installed APK was not independently recorded.
 - Dataset SHA-256: `{manifest['dataset_sha256']}`.
 - APK SHA-256: `{args.apk_sha256}`.

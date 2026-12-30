@@ -25,3 +25,14 @@ echo "Private results: $root; remote bundle: $remote"
 ssh -o BatchMode=yes "$host" "podman run --rm --pull=never --network=none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=128m --cap-drop=all --security-opt=no-new-privileges --pids-limit=128 --memory=768m --cpus=1 -v '$remote:/work:rw' -w /work '$image' python -c 'from human_eval.evaluation import evaluate_functional_correctness; print(evaluate_functional_correctness(\"/work/samples.jsonl\", k=[1], n_workers=1, timeout=3.0, problem_file=\"/work/problems.jsonl\"))'"
 ssh -o BatchMode=yes "$host" "cat '$remote/samples.jsonl_results.jsonl'" > "$root/samples.jsonl_results.jsonl"
 echo "Official evaluator output saved privately at $root/samples.jsonl_results.jsonl"
+if [[ -n ${HUMANEVAL_STATUS_OUT:-} ]]; then
+    python3 - "$root/samples.jsonl_results.jsonl" "$HUMANEVAL_STATUS_OUT" <<'PY'
+import json, pathlib, sys
+rows = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
+if len(rows) != 164 or len({r['task_id'] for r in rows}) != 164:
+    raise SystemExit('Official result set is incomplete')
+path = pathlib.Path(sys.argv[2])
+path.write_text(''.join(json.dumps({'task': r['task_id'], 'passed': r['passed']}) + '\n' for r in rows))
+print(f'Sanitized official outcomes: {path}')
+PY
+fi
