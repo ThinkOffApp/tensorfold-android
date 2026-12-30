@@ -15,7 +15,8 @@ body = ChatCompletionsTransport().build_kwargs(route.model, [
     dict(role="system",content=PARALLEL_TOOL_CALL_GUIDANCE),
     dict(role="user",content="Use lookup for Paris and Rome. Start with Paris.")],
     tools=[tool],base_url=route.base_url,reasoning_config=resolve_reasoning_config(load_config(), route.model))
-assert body["parallel_tool_calls"] is False and PARALLEL_TOOL_CALL_GUIDANCE not in body["messages"][0]["content"]
+assert PARALLEL_TOOL_CALL_GUIDANCE in body["messages"][0]["content"]
+body["parallel_tool_calls"] = True
 body.update(stream=True,max_tokens=384)
 print(alias,body.get("extra_body"),"parallel",body["parallel_tool_calls"],flush=True)
 client=OpenAI(base_url=route.base_url,api_key=direct_alias_api_key(route),timeout=240,max_retries=0)

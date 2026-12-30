@@ -23,24 +23,13 @@ def localfrontier_request(kwargs, base_url, config):
     cfg = config or nested or {}
     if isinstance(cfg, dict):
         level = "off" if cfg.get("enabled") is False else cfg.get("effort", level)
-    if kwargs.get("tools"):
-        from agent.prompt_builder import PARALLEL_TOOL_CALL_GUIDANCE
-        kwargs["parallel_tool_calls"] = False
-        extra.pop("parallel_tool_calls", None)
+    if binary and alias.endswith("-coder") and kwargs.get("tools"):
         messages = list(kwargs.get("messages", []))
-        for i, msg in enumerate(messages):
-            if msg.get("role") not in ("system", "developer") or not isinstance(msg.get("content"), str):
-                continue
-            content = msg["content"].replace(PARALLEL_TOOL_CALL_GUIDANCE, "")
-            content = content.replace("- Batch independent lookups: when several reads/searches don't depend on each other, issue them together in one turn instead of one at a time.", "")
-            messages[i] = dict(msg, content=content)
-        rule = "Call at most one tool per turn. Wait for its result before calling another."
+        rule = "Inspect relevant code first, preserve user edits, and verify changes. Report failures."
         if messages and messages[0].get("role") in ("system", "developer") and isinstance(messages[0].get("content"), str):
             messages[0] = dict(messages[0], content=messages[0]["content"].rstrip() + chr(10) + rule)
         else:
             messages.insert(0, dict(role="system", content=rule))
-        if binary and alias.endswith("-coder"):
-            messages[0]["content"] += chr(10) + "Inspect relevant code first, preserve user edits, and verify changes. Report failures."
         kwargs["messages"] = messages
     if binary:
         if level:

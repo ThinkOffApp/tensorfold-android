@@ -29,7 +29,7 @@ The A57 aliases share each phone's chat profile. Their templates default to thin
 
 After HumanEval exits, run `sh next-terminal.sh` to add Terminal-Bench and Harbor windows to the existing benchmark session. The prepared sampler uses a threefold agent timeout. Check the verifier result separately from process exit.
 
-The adapter keeps distinct A57 names in Hermes, translates them at the HTTP boundary, and adds a compact coding instruction to Coder tool requests. It removes the standard batching instructions and requests one call per turn on all three phones. This does not serialize independently launched clients.
+The adapter keeps distinct A57 names in Hermes, translates them at the HTTP boundary, and adds a compact coding instruction to Coder tool requests. Hermes can issue multiple tool calls. LocalFrontier queues model generations.
 
 To check one route in the benchmark session, run the following from the repository root. The probe prints channel lengths and tool-call counts without displaying model output.
 
