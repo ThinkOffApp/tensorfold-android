@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import time
@@ -75,6 +76,13 @@ def main():
                 body = dict(model=model, reasoning_effort=args.effort, max_tokens=1536,
                             messages=[dict(role="user", content=INSTRUCTION + task["prompt"])])
                 (case / "request.json").write_text(json.dumps(body))
+                print(f"\033[1;36m{task['task_id']} · {model}\033[0m", flush=True)
+                prompt = body["messages"][0]["content"].strip()
+                if shutil.which("pygmentize"):
+                    subprocess.run(["pygmentize", "-l", "python", "-f", "terminal256", "-O", "style=monokai"],
+                                   input=prompt, text=True)
+                else:
+                    print(prompt, flush=True)
                 data = phone_request(args.port, key, body)
                 choice = data["choices"][0]
                 row.update(seconds=round(time.monotonic() - start, 2), usage=data.get("usage"),

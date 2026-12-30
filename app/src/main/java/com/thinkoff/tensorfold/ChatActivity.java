@@ -389,7 +389,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             f.write((diagnostics() + "Stage: " + stage + "\n" + StartCrash.line(android.os.Process.myPid())).getBytes(StandardCharsets.UTF_8));
             f.getFD().sync();
         } catch (java.io.IOException e) {
-            android.util.Log.w("TensorFold", "Engine start marker not saved: " + e.getMessage());
+            android.util.Log.w("TensorFold", "Engine start marker not saved", e);
         }
     }
 
@@ -411,7 +411,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     status = ends.get(0).getStatus();
                 }
             } catch (RuntimeException e) {
-                android.util.Log.w("TensorFold", "No reason for the last end of the app: " + e.getMessage());
+                android.util.Log.w("TensorFold", "No reason for the last end of the app", e);
             }
         }
         // Updating the APK or deliberately stopping the app (including instrumentation
@@ -3810,7 +3810,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 return "This version updates part of the model (the draft head). Tap Download to check and fetch it.";
             }
         } catch (Exception e) {
-            android.util.Log.w("TensorFold", "Model sizes not checked: " + e);
+            android.util.Log.w("TensorFold", "Model sizes not checked", e);
         }
         // The draft head is Qwen4's (multi-token prediction); other models have none.
         if (ModelSpec.current(this).isQwen4() && !DraftHeadBuilder.present(modelDir)) {
@@ -7926,7 +7926,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 });
             } catch (Exception e) {
                 String failure = e.getClass().getSimpleName();
-                android.util.Log.w("TensorFold", "MCP " + binding.callName + " failed with " + failure);
+                android.util.Log.w("TensorFold", "MCP " + binding.callName + " failed", e);
                 onUi(() -> end.accept(binding.callName + " failed (" + failure + "). Check the server before retrying."));
             }
             finally{if (mcpWorker == Thread.currentThread()) mcpWorker=null;}

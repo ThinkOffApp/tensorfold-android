@@ -548,7 +548,7 @@ final class EngineSetup {
             if (f.length() > 8192) leftOut.add("the whole file: more than 8 KB");
             else tried = TrialSwitches.parse(new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), leftOut);
         } catch (java.io.IOException | SecurityException e) {
-            android.util.Log.w("TensorFold", "engine.env not read: " + e.getClass().getSimpleName());
+            android.util.Log.w("TensorFold", "engine.env not read", e);
         }
         for (Map.Entry<String, String> e : tried.entrySet())
             android.util.Log.i("TensorFold", "trial switch " + e.getKey() + "=" + e.getValue());

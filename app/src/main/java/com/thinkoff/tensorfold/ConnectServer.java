@@ -157,7 +157,7 @@ final class ConnectServer {
                         }
                     }
                 } catch (IOException e) {
-                    if (!s.isClosed()) Log.w(TAG, "accept: " + e.getMessage());
+                    if (!s.isClosed()) Log.w(TAG, "accept failed", e);
                 }
             }
         }, "tf-connect");
@@ -198,7 +198,7 @@ final class ConnectServer {
             handle(req, c, out, remote ? c.getInetAddress().getHostAddress() : null);
             out.flush();
         } catch (IOException | RuntimeException e) {   // one bad call never closes the app
-            Log.w(TAG, "call: " + e);
+            Log.w(TAG, "Connect call failed", e);
         }
     }
 
@@ -760,6 +760,7 @@ final class ConnectServer {
             else out.write(ConnectHttp.error(400, "invalid_request_error", bad.getMessage()));
             return;
         } catch (RuntimeException | LinkageError failure) {
+            Log.w(TAG, "Connect engine operation failed", failure);
             turn.error(toolFailureMessage(failure));
             if (stream) events.fail(toolFailureMessage(failure));
             else out.write(ConnectHttp.error(503, "server_error", toolFailureMessage(failure)));

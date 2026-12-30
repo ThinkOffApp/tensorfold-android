@@ -12,3 +12,4 @@ s26/dist/
 *.log
 .grok/
 .vscode/
+continue-*

@@ -3,6 +3,7 @@ package com.thinkoff.tensorfold;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -16,7 +17,9 @@ import org.json.JSONObject;
 /**
  * Starts the existing local MCP servers inside NewTermux and saves their HTTP urls.
  * The servers themselves are upstream packages. This class only installs, starts,
- * and stops them after the user turns that switch on. Every switch starts off.
+ * and stops them after the user turns that switch on. Catalog availability is
+ * separate from the runtime policy: socket providers may be kept running, while
+ * in-process stdio providers launch only when opened by MCP.
  */
 final class LocalMcpServers {
     static final int SOCKET_PORT = 8766, ADB_PORT = 8767, TERMUX_PORT = 8768, ZWORD_PORT = 8769;
@@ -71,9 +74,10 @@ final class LocalMcpServers {
                 activity.getResources().getDimensionPixelSize(R.dimen.local_mcp_dialog_padding_horizontal),
                 activity.getResources().getDimensionPixelSize(R.dimen.local_mcp_dialog_padding_bottom));
 
-        TextView status = new TextView(activity);
-        box.addView(status);
+        TextView status = cardText(activity, "Checking NewTermux access…", true);
+        box.addView(status, sectionParams(activity, 0));
 
+        addSection(box, activity, "Install providers", "Packages run inside NewTermux. Install them once, then start only the providers you need.");
         Button install = new Button(activity);
         install.setText("Install adb, mcp-socket, adbmcp, and termux-mcp");
         box.addView(install);
@@ -97,30 +101,27 @@ final class LocalMcpServers {
         installTermuxApi.setOnClickListener(v -> TermuxApiInstaller.start(activity));
         if ("github".equals(BuildConfig.FLAVOR)) box.addView(installTermuxApi);
 
-        Switch socket = serverSwitch(activity, "mcp-socket on 127.0.0.1:" + SOCKET_PORT);
-        Switch adb = serverSwitch(activity, "adbmcp on 127.0.0.1:" + ADB_PORT);
-        Switch termux = serverSwitch(activity, "termux-mcp on 127.0.0.1:" + TERMUX_PORT);
-        Switch zword = serverSwitch(activity, "zword on 127.0.0.1:" + ZWORD_PORT);
-        box.addView(socket);
-        box.addView(adb);
+        addSection(box, activity, "Socket providers", "Switch on to start and keep a NewTermux process running. Switch off to stop it. Catalog access is managed separately.");
+        Switch socket = serviceCard(activity, box, "mcp-socket", "127.0.0.1:" + SOCKET_PORT,
+                "TCP connections, including persistent sessions");
+        Switch adb = serviceCard(activity, box, "adbmcp", "127.0.0.1:" + ADB_PORT,
+                "Tools for devices connected through Android Debug Bridge");
+        Button connectAdb = new Button(activity);
+        connectAdb.setText("Pair this phone with adbmcp");
+        connectAdb.setOnClickListener(v -> showAdbPair(activity, settingsOverlay));
+        box.addView(connectAdb);
         Button adbHelp = new Button(activity);
-        adbHelp.setText("adbmcp connection help and last error");
+        adbHelp.setText("Manual adbmcp connection help and last error");
         adbHelp.setOnClickListener(v -> showAdbHelp(activity, settingsOverlay, lastAdbError));
         box.addView(adbHelp);
-        box.addView(termux);
-        box.addView(zword);
+        Switch termux = serviceCard(activity, box, "termux-mcp", "127.0.0.1:" + TERMUX_PORT,
+                "Phone features exposed by Termux:API");
+        Switch zword = serviceCard(activity, box, "zword", "127.0.0.1:" + ZWORD_PORT,
+                "Documents and binaries in the LocalFrontier import folder");
 
-        TextView note = new TextView(activity);
-        note.setText("Port allocation: Connect/OpenAI API 8765; MCP servers 8766 mcp-socket, 8767 adbmcp, 8768 termux-mcp, 8769 zword.\n\n"
-            + "Switches show managed processes. Install writes the upstream packages into NewTermux. "
-            + "mcp-socket is cinit/mcp-socket, started with private-network access so local addresses work. "
-            + "adbmcp is @yhuangsh/adbmcp, started with Node because the npm launcher expects /usr/bin/env. "
-            + "termux-mcp is termuxgpt/termux-mcp 0.15.0, AGPL, started as termux-native-mcp with its token required. "
-            + "NewTermux uses the compatible com.termux package and command interface. Install adds the termux-api command package. Android downloads require the matching Termux:API companion. "
-            + "zword is brianreborn/zword, built in NewTermux and served on loopback with a token. "
-            + "Its import root is Documents/LocalFrontier when NewTermux storage can see that folder. "
-            + "adbmcp can start only after NewTermux adb lists a device.");
-        box.addView(note);
+        addSection(box, activity, "About this setup", "Connect API: 8765 · MCP: 8766–8769\n"
+            + "Providers run on loopback inside NewTermux. adbmcp needs a paired ADB device. "
+            + "Termux:API features need the matching companion app.");
 
         final boolean[] syncing = {false};
         Runnable paint = () -> {
@@ -200,6 +201,7 @@ final class LocalMcpServers {
             return "zword started and added to MCP catalog.";
         }, () -> stop(activity, "zword"));
 
+
         ScrollView scroll = new ScrollView(activity);
         NewTermuxSetup.stylePanel(box);
         scroll.addView(box);
@@ -222,7 +224,7 @@ final class LocalMcpServers {
         status.setText("Checking local servers…");
         new Thread(() -> {
             boolean[] running = new boolean[names.length];
-            String message = "Switches show running NewTermux processes.";
+            String message = "Switches show running NewTermux processes; providers remain enabled in the MCP catalog.";
             try {
                 StringBuilder script = new StringBuilder(env()).append(PROCESS_CHECK);
                 for (String name : names)
@@ -321,12 +323,19 @@ final class LocalMcpServers {
     }
 
     static String startAdbScript(String token) {
+        return startAdbScript(token, null);
+    }
+
+    static String startAdbScript(String token, String targetSerial) {
         String safe = requireToken(token);
+        String serial = targetSerial == null
+            ? "serial=$(adb devices | awk 'NR>1 && $2==\"device\" {print $1; exit}')\n"
+            : "serial='" + requireAdbSerial(targetSerial) + "'\n";
         return env()
             + httpReadyHelpers()
             + "set -e\n"
             + "mkdir -p \"$HOME/LocalFrontier-mcp\"\n"
-            + "serial=$(adb devices | awk 'NR>1 && $2==\"device\" {print $1; exit}')\n"
+            + serial
             + "if [ -z \"$serial\" ]; then echo 'NewTermux adb has no connected device. In NewTermux run: adb connect 127.0.0.1:<wireless-debug-port>'; adb devices; exit 2; fi\n"
             + "export ADB_PATH=\"$PREFIX/bin/adb\"\n"
             + "export ADBMCP_ALLOWED_DEVICES=\"$serial\"\n"
@@ -337,6 +346,164 @@ final class LocalMcpServers {
             + "test -f \"" + ADBMCP_JS + "\"\n"
             + "nohup node \"" + ADBMCP_JS + "\" --http --host 127.0.0.1 --port " + ADB_PORT + " >>\"$log\" 2>&1 &\n"
             + "echo $! >\"$pidfile\"\n");
+    }
+
+    static String adbPairScript(String pairingPort, String pairingCode, String connectPort) {
+        String pairing = requireAdbPort(pairingPort, "pairing port");
+        String code = requirePairingCode(pairingCode);
+        String serial = adbSerial(connectPort);
+        return env()
+            + "set -e\n"
+            + "adb pair '127.0.0.1:" + pairing + "' '" + code + "'\n"
+            + "adb connect '" + serial + "'\n"
+            + "if ! adb devices | awk '$1==\"" + serial + "\" && $2==\"device\" {found=1} END {exit !found}'; then\n"
+            + "  echo 'Wireless debugging paired, but adb did not list the phone as device.' >&2\n"
+            + "  adb devices >&2\n"
+            + "  exit 2\n"
+            + "fi\n"
+            + "echo 'Wireless debugging connection ready.'\n";
+    }
+
+    static String adbSerial(String connectPort) {
+        return "127.0.0.1:" + requireAdbPort(connectPort, "wireless debugging port");
+    }
+
+    private static String requireAdbSerial(String serial) {
+        if (serial == null || !serial.matches("127\\.0\\.0\\.1:[1-9][0-9]{0,4}"))
+            throw new IllegalArgumentException("ADB device address is invalid");
+        int port = Integer.parseInt(serial.substring(serial.lastIndexOf(':') + 1));
+        if (port > 65535) throw new IllegalArgumentException("ADB device port is invalid");
+        return serial;
+    }
+
+    private static String requireAdbPort(String raw, String label) {
+        String port = raw == null ? "" : raw.trim();
+        if (!port.matches("[1-9][0-9]{0,4}") || Integer.parseInt(port) > 65535)
+            throw new IllegalArgumentException("Enter a valid " + label + " (1–65535)");
+        return port;
+    }
+
+    private static String requirePairingCode(String raw) {
+        String code = raw == null ? "" : raw.replaceAll("\\s", "");
+        if (!code.matches("[0-9]{6}")) throw new IllegalArgumentException("Enter the six-digit pairing code");
+        return code;
+    }
+
+    private static EditText numberField(Activity activity, String hint, int maxLength, boolean secret) {
+        EditText field = new EditText(activity);
+        field.setSingleLine(true);
+        field.setHint(hint);
+        field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | (secret ? android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD : 0));
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(maxLength)});
+        return field;
+    }
+
+    private static void labeledField(Activity activity, LinearLayout parent, String label, EditText field) {
+        LinearLayout group = card(activity);
+        TextView caption = cardText(activity, label, true);
+        caption.setTextSize(14);
+        group.addView(caption);
+        group.addView(field, sectionParams(activity, 4));
+        parent.addView(group, sectionParams(activity, 8));
+    }
+
+    private static void showAdbPair(Activity activity, android.app.Dialog overlay) {
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(20 * activity.getResources().getDisplayMetrics().density);
+        content.setPadding(pad, pad / 2, pad, pad / 2);
+        TextView instructions = cardText(activity,
+                "1  Open Wireless debugging and choose Pair device with pairing code.\n"
+                + "2  Enter the pairing details and the separate debugging port.\n"
+                + "3  Pair and start adbmcp on this phone.", false);
+        instructions.setPadding(pad, pad, pad, pad);
+        android.graphics.drawable.GradientDrawable guide = new android.graphics.drawable.GradientDrawable();
+        guide.setColor(0xFF24212F);
+        guide.setCornerRadius(dp(activity, 14));
+        guide.setStroke(dp(activity, 1), 0xFF454052);
+        instructions.setBackground(guide);
+        content.addView(instructions, sectionParams(activity, 6));
+        EditText pairingPort = numberField(activity, "Pairing port", 5, false);
+        EditText pairingCode = numberField(activity, "Six-digit pairing code", 6, true);
+        EditText connectPort = numberField(activity, "Wireless debugging port", 5, false);
+        labeledField(activity, content, "Pairing port", pairingPort);
+        labeledField(activity, content, "Six-digit pairing code", pairingCode);
+        labeledField(activity, content, "Wireless debugging port", connectPort);
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle("Connect this phone for adbmcp")
+                .setView(content)
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Open Developer options", null)
+                .setPositiveButton("Pair and start", null)
+                .create();
+        McpSettings.attachOverlay(dialog, overlay);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            try {
+                activity.startActivity(developerSettingsIntent());
+            } catch (RuntimeException failure) {
+                Toast.makeText(activity, "Could not open Developer options.", Toast.LENGTH_LONG).show();
+            }
+        });
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            final String pairingPortValue = pairingPort.getText().toString().trim();
+            final String pairingCodeValue = pairingCode.getText().toString().trim();
+            final String connectPortValue = connectPort.getText().toString().trim();
+            try {
+                requireAdbPort(pairingPortValue, "pairing port");
+                requirePairingCode(pairingCodeValue);
+                requireAdbPort(connectPortValue, "wireless debugging port");
+            } catch (IllegalArgumentException invalid) {
+                Toast.makeText(activity, invalid.getMessage(), Toast.LENGTH_LONG).show();
+                return;
+            }
+            dialog.dismiss();
+            pairAndStartAdb(activity, pairingPortValue, pairingCodeValue, connectPortValue);
+        });
+    }
+
+    static android.content.Intent developerSettingsIntent() {
+        return new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                .addFlags(developerSettingsLaunchFlags());
+    }
+
+    static int developerSettingsLaunchFlags() {
+        return android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                | android.content.Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT;
+    }
+
+    private static void pairAndStartAdb(Activity activity, String pairingPort, String pairingCode, String connectPort) {
+        Toast.makeText(activity, "Pairing and starting adbmcp…", Toast.LENGTH_LONG).show();
+        new Thread(() -> {
+            String message;
+            try {
+                requireCommands(activity);
+                JSONObject paired = run(adbPairScript(pairingPort, pairingCode, connectPort), START_TIMEOUT_MS);
+                if (paired.optInt("exitCode", -1) != 0)
+                    throw new IllegalStateException(redactPairingCode(shortResult(paired, "ADB pairing failed"), pairingCode));
+                String serial = adbSerial(connectPort);
+                String token = savedToken(activity, PREF_ADB_TOKEN);
+                JSONObject started = run(startAdbScript(token, serial), START_TIMEOUT_MS);
+                if (started.optInt("exitCode", -1) != 0)
+                    throw new IllegalStateException(adbFailure(started, token));
+                remember(activity, ADB_URL, token);
+                lastAdbError = null;
+                message = "Phone paired. adbmcp is running and available to new chats.";
+            } catch (Exception failure) {
+                String text = failure.getMessage() == null ? "Could not pair or start adbmcp." : failure.getMessage();
+                message = redactPairingCode(text, pairingCode);
+                lastAdbError = message;
+            }
+            String result = message;
+            if (!activity.isFinishing() && !activity.isDestroyed())
+                activity.runOnUiThread(() -> Toast.makeText(activity, result, Toast.LENGTH_LONG).show());
+        }, "adbmcp-pair").start();
+    }
+
+    private static String redactPairingCode(String text, String pairingCode) {
+        if (text == null || pairingCode == null || pairingCode.isEmpty()) return text;
+        return text.replace(pairingCode, "[redacted]");
     }
 
     static String startZwordScript(String token) {
@@ -446,6 +613,60 @@ final class LocalMcpServers {
         toggle.setText(label);
         toggle.setChecked(false);
         return toggle;
+    }
+
+    private static Switch serviceCard(Activity activity, LinearLayout parent, String name, String address, String detail) {
+        LinearLayout card = card(activity);
+        TextView title = cardText(activity, name, true);
+        card.addView(title);
+        TextView description = cardText(activity, address + "  ·  " + detail, false);
+        card.addView(description, sectionParams(activity, 3));
+        Switch toggle = serverSwitch(activity, "Running");
+        toggle.setContentDescription("Start or stop " + name);
+        card.addView(toggle, sectionParams(activity, 8));
+        parent.addView(card, sectionParams(activity, 6));
+        return toggle;
+    }
+
+    private static void addSection(LinearLayout parent, Activity activity, String title, String description) {
+        TextView heading = cardText(activity, title, true);
+        heading.setTextSize(18);
+        parent.addView(heading, sectionParams(activity, 16));
+        TextView supporting = cardText(activity, description, false);
+        parent.addView(supporting, sectionParams(activity, 2));
+    }
+
+    private static LinearLayout card(Activity activity) {
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(activity, 14);
+        layout.setPadding(pad, pad, pad, pad);
+        android.graphics.drawable.GradientDrawable background = new android.graphics.drawable.GradientDrawable();
+        background.setColor(0xFF24212F);
+        background.setCornerRadius(dp(activity, 14));
+        background.setStroke(dp(activity, 1), 0xFF454052);
+        layout.setBackground(background);
+        return layout;
+    }
+
+    private static TextView cardText(Activity activity, String text, boolean strong) {
+        TextView view = new TextView(activity);
+        view.setText(text);
+        view.setTextColor(strong ? 0xFFFFFFFF : 0xFFCAC5D5);
+        view.setTextSize(strong ? 16 : 14);
+        if (strong) view.setTypeface(null, android.graphics.Typeface.BOLD);
+        return view;
+    }
+
+    private static LinearLayout.LayoutParams sectionParams(Activity activity, int topDp) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(activity, topDp);
+        return params;
+    }
+
+    private static int dp(Activity activity, int value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
     }
 
     private static void guideNewTermuxInstall(Activity activity) {
@@ -605,10 +826,10 @@ final class LocalMcpServers {
         detail.setTextIsSelectable(true);
         int pad = Math.round(20 * activity.getResources().getDisplayMetrics().density);
         detail.setPadding(pad, pad, pad, pad);
-        detail.setText("In NewTermux, run this command and enter the port from Wireless debugging → IP address & port."
-                + " The pairing port is separate.\n\n" + ADB_CONNECT
-                + "\n\nRun adb devices. Once the phone appears with status “device”, enable adbmcp again."
-                + (error == null ? "" : "\n\nLast startup error\n" + error));
+        detail.setText("CONNECT COMMAND\n" + ADB_CONNECT
+                + "\n\nPAIRING\nThe pairing port is separate from the Wireless debugging port above."
+                + " Run adb devices and check that this phone appears with status “device”."
+                + (error == null ? "" : "\n\nLAST STARTUP ERROR\n" + error));
         ScrollView scroll = new ScrollView(builder.getContext());
         scroll.addView(detail);
         AlertDialog dialog = builder.setTitle("adbmcp connection help").setView(scroll)

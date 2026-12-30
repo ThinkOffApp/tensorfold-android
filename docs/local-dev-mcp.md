@@ -16,7 +16,7 @@ These example counts came from device probes with mcp-socket `2199886`, adbmcp `
 
 ### Recover an adbmcp connection
 
-Open **Settings → Phone tools → MCP servers → Local MCP servers and setup → adbmcp connection help and last error**. Use **Copy command** and paste into NewTermux. When prompted, enter the port under **Wireless debugging → IP address & port**. Pair NewTermux first if needed. Run `adb devices` in NewTermux and check that the phone has status `device`, then enable adbmcp again.
+Open **Settings → Phone tools → MCP servers → Local MCP servers and setup → Pair this phone with adbmcp**. Tap **Open Developer options** to bring Android Developer options up beside LocalFrontier when split-screen is supported. Turn on Wireless debugging and choose **Pair device with pairing code**. Enter its pairing port and six-digit code, plus the separate port shown on the Wireless debugging screen, then tap **Pair and start**. LocalFrontier runs `adb pair`, connects to the phone, verifies that ADB reports it as `device`, starts adbmcp, and registers the provider. Android still requires the user to enable Wireless debugging and approve the pairing code; the code is not saved.
 
 Connection help stays available after a restart. The last startup failure stays in memory until the app process exits. Copy command copies only the connection command.
 

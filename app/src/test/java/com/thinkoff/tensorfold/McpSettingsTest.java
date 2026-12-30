@@ -238,6 +238,33 @@ public class McpSettingsTest {
         Assert.assertEquals("1 tool", McpSettings.serverStatus(suite, file, false));
     }
 
+    @Test public void failedProviderKeepsConciseStatusAndDoesNotDiscardHealthyBindings() {
+        java.io.File failedFile = new java.io.File("failed-provider");
+        java.io.File healthyFile = new java.io.File("healthy-provider");
+        McpSettings.Selected suite = new McpSettings.Selected();
+        McpSettings.ProviderInfo failed = new McpSettings.ProviderInfo();
+        failed.namespace = "failed";
+        failed.active = true;
+        suite.byFile.put(failedFile, failed);
+        suite.failed("failed__", "Could not load tool list (IOException)");
+
+        McpSettings.ProviderInfo healthy = new McpSettings.ProviderInfo();
+        healthy.namespace = "healthy";
+        healthy.active = true;
+        healthy.contacted = true;
+        suite.byFile.put(healthyFile, healthy);
+        McpSettings.Binding binding = new McpSettings.Binding();
+        binding.source = healthyFile;
+        binding.callName = "healthy__ping";
+        suite.bindings.add(binding);
+
+        Assert.assertEquals("Unavailable · Could not load tool list (IOException)",
+                McpSettings.serverStatus(suite, failedFile, false));
+        Assert.assertEquals("1 tool", McpSettings.serverStatus(suite, healthyFile, false));
+        Assert.assertEquals(1, suite.bindings.size());
+        Assert.assertEquals("healthy__ping", suite.bindings.get(0).callName);
+    }
+
     @Test public void discoveryRejectsPartialResultsButAcceptsEmptySearch() throws Exception {
         org.json.JSONObject results = new org.json.JSONObject();
         for (String method : new String[]{"list_servers", "list_tools", "search_tools"}) {
