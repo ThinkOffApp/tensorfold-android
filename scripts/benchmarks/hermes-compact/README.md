@@ -30,3 +30,19 @@ Hermes loop and grader only. They supply no evidence of model accuracy or speed.
   tools may need to be added. The trial restricts the available tools to the fixture.
 - localfrontier-registry.md is a separate Android chat prompt draft. The Connect
   API does not expose these provider management operations to Hermes.
+
+## Check a real Hermes built-in
+
+With the same interpreter and credentials, compare direct and deferred access to
+Hermes's installed `read_file` handler. Each invocation creates a private challenge
+file. The dispatcher accepts only that file and the test requires both a successful
+read and an exact match on the model's final answer.
+
+```sh
+python3 scripts/benchmarks/hermes-compact/builtin.py --live "$LF_CONNECT_URL"
+python3 scripts/benchmarks/hermes-compact/builtin.py --live "$LF_CONNECT_URL" --deferred
+```
+
+The second run explicitly defers `read_file` in its temporary profile. The phone
+receives only the three Hermes discovery and invocation functions. Android chat
+permissions and provider settings are independent of these host-side calls.
