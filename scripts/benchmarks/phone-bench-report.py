@@ -47,6 +47,17 @@ def trial_summary(trial, traceback):
                trial=trial.name, agent=agent.get("name"), model=agent.get("model_name"),
                verifier_result=result.get("verifier_result"), exception_info=error,
                result=str(path) if result else None)
+    # Harbor can spend minutes collecting artifacts and tearing down Podman.
+    # Keep these early files distinct from the authoritative result.json.
+    if not result:
+        exception = trial / "exception.txt"
+        reward = trial / "verifier/reward.txt"
+        if exception.is_file():
+            detail = exception.read_text(errors="replace").strip()
+            if detail:
+                row["pending_exception"] = detail if traceback else detail.splitlines()[-1]
+        if reward.is_file():
+            row["pending_reward"] = reward.read_text().strip()
     trajectory = read_json(trial / "agent/trajectory.json", errors)
     if trajectory:
         steps = trajectory.get("steps") or []
@@ -64,7 +75,7 @@ def trial_summary(trial, traceback):
 def snapshot(root, traceback):
     exit_file = root / "exit"
     code = exit_file.read_text().strip() if exit_file.exists() else ""
-    trials = {p.parent for name in ("config.json", "result.json", "trial.log")
+    trials = {p.parent for name in ("config.json", "result.json", "trial.log", "exception.txt")
               for p in (root / "jobs").glob("*/*/" + name)}
     rows = [trial_summary(trial, traceback) for trial in sorted(trials)]
     lines = ["harbor exit (process only): " + (code or "pending")]

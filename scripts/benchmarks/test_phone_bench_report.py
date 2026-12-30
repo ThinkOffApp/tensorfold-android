@@ -45,11 +45,18 @@ class ReportTests(unittest.TestCase):
         self.assertIn("No trials", self.report("--wait", expected=1))
 
     def test_wait_for_failed_trial_before_process_exit(self):
-        self.trial.mkdir(parents=True)
+        (self.trial / "verifier").mkdir(parents=True)
+        (self.trial / "exception.txt").write_text("details\ntmux failed\n")
+        (self.trial / "verifier/reward.txt").write_text("0\n")
+        early = json.loads(self.report().splitlines()[-1])
+        self.assertIsNone(early["result"])
+        self.assertEqual(early["pending_exception"], "tmux failed")
+        self.assertEqual(early["pending_reward"], "0")
         (self.trial / "result.json").write_text(json.dumps({
             "exception_info": {"exception_message": "tmux failed", "exception_traceback": "details"}}))
         report = self.report("--wait")
         self.assertIn("tmux failed", report)
+        self.assertNotIn("pending_reward", report)
         self.assertNotIn("details", report)
         self.assertIn("details", self.report("--traceback"))
 
