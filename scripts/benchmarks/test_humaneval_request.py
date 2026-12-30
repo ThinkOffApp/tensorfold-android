@@ -20,6 +20,14 @@ class HumanEvalRequestTest(unittest.TestCase):
         self.assertEqual(body["reasoning_effort"], "off")
         self.assertEqual(body["max_tokens"], 1536)
 
+    def test_resume_ignores_only_profile_creation_timestamp(self):
+        old = {"advertised_profile": {"created": 1, "default_reasoning_effort": "high"}}
+        new = {"advertised_profile": {"created": 2, "default_reasoning_effort": "high"}}
+        self.assertEqual(module.stable_metadata(old), module.stable_metadata(new))
+        new["advertised_profile"]["default_reasoning_effort"] = "off"
+        self.assertNotEqual(module.stable_metadata(old), module.stable_metadata(new))
+        self.assertEqual(old["advertised_profile"]["created"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

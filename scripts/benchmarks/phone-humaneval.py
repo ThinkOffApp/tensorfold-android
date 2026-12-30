@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Single-sample HumanEval chat trials on a forwarded phone, graded in rootless Podman."""
 import argparse
+import copy
 import gzip
 import hashlib
 import json
@@ -33,6 +34,13 @@ def request_body(model, prompt, effort, max_tokens):
     if max_tokens:
         body["max_tokens"] = max_tokens
     return body
+
+
+def stable_metadata(metadata):
+    value = copy.deepcopy(metadata)
+    if isinstance(value.get("advertised_profile"), dict):
+        value["advertised_profile"].pop("created", None)
+    return value
 
 
 def grade(host, task, source, path):
@@ -92,9 +100,11 @@ def main():
             if args.effort == "default" and profiles[0].get("default_reasoning_effort") in (None, "off"):
                 parser.error("server default does not advertise enabled reasoning")
     manifest = root / "run.json"
-    if manifest.exists() and json.loads(manifest.read_text()) != metadata:
-        parser.error("run directory belongs to a different benchmark")
-    manifest.write_text(json.dumps(metadata, indent=2))
+    if manifest.exists():
+        if stable_metadata(json.loads(manifest.read_text())) != stable_metadata(metadata):
+            parser.error("run directory belongs to a different benchmark")
+    else:
+        manifest.write_text(json.dumps(metadata, indent=2))
     prior = {}
     if (root / "results.jsonl").exists():
         for line in (root / "results.jsonl").read_text().splitlines():
