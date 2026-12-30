@@ -1,6 +1,7 @@
 package com.thinkoff.tensorfold;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -102,17 +103,41 @@ public class McpSettingsTest {
         Assert.assertEquals("localfrontier__echo", McpSettings.resolveBinding(s, "localfrontier__echo").callName);
     }
 
+    @Test public void discoveryAliasesResolveEvenWhenCatalogIsIncompleteOrCollides() throws Exception {
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_tool_providers", "list_tools", "search_tools");
+        McpSettings.Binding other = suite(LocalMcpServers.ADB_URL, "list_tools").bindings.get(0);
+        other.serverName = "adbmcp"; other.callName = "adbmcp__list_tools"; s.bindings.add(other);
+        s.namesComplete = false;
+        for (String name : new String[]{"list_tool_providers", "list_tools", "search_tools"}) {
+            McpSettings.Binding resolved = McpSettings.resolveBinding(s, name);
+            Assert.assertEquals("localfrontier__" + name, resolved.callName);
+            Assert.assertEquals(name, McpSettings.shortToolName(s, resolved));
+            Assert.assertTrue(McpSettings.prompt(s).contains("`localfrontier__" + name + "` | `" + name + "`"));
+        }
+        Assert.assertEquals(other, McpSettings.resolveBinding(s, "adbmcp__list_tools"));
+        Assert.assertEquals("—", McpSettings.shortToolName(s, other));
+        JSONObject result = new JSONObject(McpSuiteBridge.listToolsIn(s, "{}"));
+        Assert.assertEquals("list_tools", result.getJSONArray("tools").getJSONObject(1).getString("bare_name"));
+        Assert.assertTrue(result.getJSONArray("tools").getJSONObject(3).isNull("bare_name"));
+    }
+
     @Test public void prompt_suiteHeaderListsServers() {
         McpSettings.Selected s = suite(McpConfig.NEWTERMUX_SPEC, "execute");
         s.bindings.add(suite(LocalMcpServers.ADB_URL, "list_devices").bindings.get(0));
         String p = McpSettings.prompt(s);
         Assert.assertTrue(p.contains("Namespace prefix"));
         Assert.assertFalse(p.contains("list_tools"));
-        Assert.assertTrue(p.contains("MCP servers"));
+        Assert.assertTrue(p.contains("Tool provider registry"));
     }
 
     @Test public void promptUsesMarkdownAndExplainsFullAndBareNames() {
-        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_servers", "list_tools", "search_tools");
+        McpSettings.Selected s = suite(McpConfig.BUILTIN_SPEC, "list_tool_providers", "list_tools", "search_tools");
+        s.bindings.get(0).operation = new Remote.Operation("list_tool_providers", "List registered MCP providers.",
+                "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"Optional provider name or namespace.\"},\"examples\":{\"type\":\"boolean\",\"default\":false}},\"additionalProperties\":false}");
+        s.bindings.get(1).operation = new Remote.Operation("list_tools", "List currently available MCP tools.",
+                "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"examples\":{\"type\":\"boolean\",\"default\":false}},\"additionalProperties\":false}");
+        s.bindings.get(2).operation = new Remote.Operation("search_tools", "Find tools without running them.",
+                "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"examples\":{\"type\":\"boolean\",\"default\":false}},\"additionalProperties\":false}");
         McpSettings.ProviderInfo provider = new McpSettings.ProviderInfo();
         provider.name = "LocalFrontier";
         provider.namespace = "localfrontier";
@@ -120,12 +145,12 @@ public class McpSettingsTest {
         provider.toolCount = 6;
         s.providers.add(provider);
         String p = McpSettings.prompt(s);
-        Assert.assertTrue(p.contains("### MCP servers\n| Namespace prefix | Name | Description | Tool count |"));
-        Assert.assertTrue(p.startsWith("\n### MCP discovery tools\n| Qualified name | Unqualified name | Purpose | Arguments |"));
-        Assert.assertTrue(p.contains("`localfrontier__list_servers` | `list_servers`"));
+        Assert.assertTrue(p.contains("### Tool provider registry\n| Namespace prefix | Name | Description | Tool count |"));
+        Assert.assertTrue(p.startsWith("\n### Tool registry discovery\n| Qualified name | Unqualified name | Purpose | Arguments |"));
+        Assert.assertTrue(p.contains("`localfrontier__list_tool_providers` | `list_tool_providers`"));
         Assert.assertTrue(p.contains("`<namespace>__<tool>`"));
         Assert.assertTrue(p.contains("globally unique among available tools"));
-        Assert.assertTrue(p.contains("with just `name`"));
+        Assert.assertTrue(p.contains("search by `name`"));
         Assert.assertTrue(p.contains("provider name or namespace"));
         Assert.assertTrue(p.contains("with every required argument"));
         Assert.assertTrue(p.contains("A large result may contain only `names`; then search again using the exact full name"));
@@ -134,13 +159,24 @@ public class McpSettingsTest {
         Assert.assertFalse(p.contains("One specific search is enough"));
         Assert.assertTrue(p.contains("Avoid broad searches when you already know the tool name"));
         Assert.assertTrue(p.contains("case-insensitive globs"));
-        Assert.assertTrue(p.contains("`*__read_file`"));
-        Assert.assertTrue(p.contains("`zword__*`"));
+        Assert.assertTrue(p.contains("`*__list_devices`"));
+        Assert.assertTrue(p.contains("`adbmcp__*`"));
+        Assert.assertTrue(p.contains("\"examples\":{\"type\":\"boolean\",\"default\":false}"));
+        Assert.assertFalse(p.contains("&#124;"));
+        Assert.assertTrue(p.contains("\"description\":{\"type\":\"string\"}"));
+        Assert.assertTrue(p.contains("`termux__download`"));
+        Assert.assertFalse(p.contains("zword"));
         Assert.assertTrue(p.contains("Thinking is not a tool call"));
         Assert.assertTrue(p.contains("Put independent calls in separate `<tool_call>` blocks"));
         Assert.assertTrue(p.contains("keep discovery separate from actions"));
         Assert.assertTrue(p.contains("You may perform tool re-discovery on demand."));
         Assert.assertFalse(p.contains(".py"));
+    }
+
+    @Test public void promptSchemaEscapesTableSeparatorAsValidJson() throws Exception {
+        String safe = McpSettings.mdTableSchema("{\"name\":\"a|b\"}");
+        Assert.assertEquals("{\"name\":\"a\\u007cb\"}", safe);
+        Assert.assertEquals("a|b", new org.json.JSONObject(safe).getString("name"));
     }
 
     @Test public void noAvailableToolsIsValidAndHasNoMcpPrompt() throws Exception {

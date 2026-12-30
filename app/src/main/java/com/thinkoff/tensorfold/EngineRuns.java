@@ -241,13 +241,24 @@ final class EngineRuns {
         } finally {
             lock.unlock();
         }
+        Throwable generationFailure = null;
         try {
             if (setup != null) setup.run();
             write(run, asked, model, messages, stream);
             run.cut = ended(run, asked);
+        } catch (RuntimeException | Error failure) {
+            generationFailure = failure;
+            throw failure;
         } finally {
             try {
-                if (cleanup != null) cleanup.run();
+                if (cleanup != null) {
+                    try {
+                        cleanup.run();
+                    } catch (RuntimeException | Error cleanupFailure) {
+                        if (generationFailure != null) generationFailure.addSuppressed(cleanupFailure);
+                        else throw cleanupFailure;
+                    }
+                }
             } finally {
                 give(run, null);
             }

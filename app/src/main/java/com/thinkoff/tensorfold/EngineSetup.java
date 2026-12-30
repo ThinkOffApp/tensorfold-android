@@ -406,6 +406,33 @@ final class EngineSetup {
         return savingStarts = savedStarts(android.os.Build.MANUFACTURER, mem.availMem >> 20, mem.lowMemory, savingStarts);
     }
 
+    static final String PREF_CONNECT_MAX_CTX = "connect_max_ctx";
+
+    static int[] allowedConnectContexts(long totalMb, boolean isQwen4) {
+        if (!isQwen4 || totalMb < 10_000) return new int[]{4096};
+        if (totalMb < 14_000) return new int[]{4096, 8192};
+        return new int[]{4096, 8192, 12288, 16384};
+    }
+
+    private static long totalRamMb(Context c) {
+        android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+        return mem.totalMem >> 20;
+    }
+
+    static int[] allowedConnectContexts(Context c) {
+        return allowedConnectContexts(totalRamMb(c), ModelSpec.current(c).isQwen4());
+    }
+
+    /** Connect Chat can opt into a RAM-sized window without changing local Chat or Coder. */
+    static ChatOptions connectOptions(Context c, boolean coder) {
+        ChatOptions options = ChatOptions.read(prefs(c), coder);
+        if (coder || !ModelSpec.current(c).isQwen4()) return options;
+        int saved = prefs(c).getInt(PREF_CONNECT_MAX_CTX, 0);
+        if (saved != 0) options.applyServerWindow(saved, allowedConnectContexts(c));
+        return options;
+    }
+
     static void apply(Context c, boolean fastMode, int maxTokens) {
         apply(c, fastMode, maxTokens, null);
     }
@@ -432,6 +459,7 @@ final class EngineSetup {
             env.put("TF_VK_CHAT_MAX_TOKENS", String.valueOf(profile == null ? replyLimit(c, maxTokens) : Math.min(maxTokens, profile.replyLimit())));
             env.put("TF_VK_EXP_Q2", fastMode ? "1" : "0");
             env.put("TF_VK_HMX_PREFILL", npu ? "1" : "0");
+            env.put("TF_VK_DEV_ZERO_PLE_NAN", BuildConfig.DEBUG && prefs(c).getBoolean("dev_zero_ple_nan", false) ? "1" : null);
             // 512-token chunks (the engine's cap). S26 Ultra bench, engine 9e9809a24, 551-token prompt, three
             // alternating pairs on 13 Dec 2026: 61.74, 63.22, 63.52 tok/s against 54.74, 59.15, 57.95 with 256-token
             // chunks, the same tokens, the same peak memory (5.24 to 5.33 GB); writing after it 13.71 against 11.27
@@ -502,8 +530,9 @@ final class EngineSetup {
             // The NPU looks for its kernel library in the app's own native library folder first.
             Os.setenv("ADSP_LIBRARY_PATH", c.getApplicationInfo().nativeLibraryDir
                     + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
-        } catch (Exception ignored) {
-            // A switch that cannot be set leaves the engine's default.
+        } catch (Exception failure) {
+            // A switch that cannot be set leaves the engine's default. Keep the cause visible when diagnosing a run.
+            android.util.Log.e("TensorFold", "Could not apply native engine settings; engine defaults may be active", failure);
         }
     }
 

@@ -13,6 +13,8 @@ public class LocalMcpServersTest {
         Assert.assertTrue(script.contains("python-cryptography"));
         Assert.assertTrue(script.contains("mcp>=1.28.0,<2"));
         Assert.assertTrue(script.contains("android-tools"));
+        Assert.assertTrue(script.contains("termux-api"));
+        Assert.assertTrue(script.contains("command -v termux-download"));
         Assert.assertTrue(script.contains(LocalMcpServers.ADBMCP_JS));
         Assert.assertTrue(script.contains("node --check"));
         Assert.assertFalse(script.contains("--help"));

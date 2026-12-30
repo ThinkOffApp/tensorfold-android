@@ -32,8 +32,9 @@ final class EngineBridge {
         try (java.io.FileOutputStream log = new java.io.FileOutputStream(file)) {
             android.system.Os.dup2(log.getFD(), 2);
             redirected = true;
-        } catch (java.io.IOException | android.system.ErrnoException | SecurityException ignored) {
-            // Diagnostics must not prevent startup.
+        } catch (java.io.IOException | android.system.ErrnoException | SecurityException failure) {
+            // Diagnostics must not prevent startup, but retain the reason for a failed redirect.
+            android.util.Log.w("TensorFold", "Unable to redirect native engine diagnostics", failure);
         }
     }
 
@@ -256,6 +257,7 @@ final class EngineBridge {
                         if (trimmed == null) throw overflow;
                         messages = trimmed.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                     } catch (org.json.JSONException malformed) {
+                        overflow.addSuppressed(malformed);
                         throw overflow;
                     }
                 }

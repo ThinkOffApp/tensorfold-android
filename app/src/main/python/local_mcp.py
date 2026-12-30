@@ -34,27 +34,27 @@ _TOOLS = (
     },
     {
         "name": "list_tool_providers",
-        "description": "List registered MCP providers with names, namespace prefixes, descriptions, enabled status, and distinct tool-name counts observed so far; a null count means no tool list has been recorded. Optional name filters providers with a case-insensitive exact name or glob.",
+        "description": "List the tool provider registry with names, namespace prefixes, descriptions, enabled status, and distinct tool-name counts observed so far; a null count means no tool list has been recorded. Optional name filters providers with a case-insensitive exact name or glob.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try zword for one provider."}
+                "name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try adbmcp for one provider."}
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "list_tools",
-        "description": "List currently available MCP tools. Optional name filters by provider name or namespace prefix using a case-insensitive exact name or glob. Omit name to list tools from all providers.",
+        "description": "List currently available tools in the tool registry. Optional name filters by provider name or namespace prefix using a case-insensitive exact name or glob. Omit name to list tools from all providers.",
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try zword for one provider."}},
+            "properties": {"name": {"type": "string", "description": "Optional provider name or namespace prefix. Case-insensitive; * matches any text and ? matches one character. Try adbmcp for one provider."}},
             "additionalProperties": False,
         },
     },
     {
         "name": "search_tools",
-        "description": "Find tools without running them. Use name for a known tool or description for a purpose. Both filters must match if combined.",
+        "description": "Search the tool registry without running tools. Use name for a known tool or description for a purpose. Both filters must match if combined.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -70,7 +70,7 @@ _TOOLS = (
 for tool in _TOOLS[3:]:
     props = tool["inputSchema"]["properties"]
     props["examples"] = {"type": "boolean", "default": False, "description": "Include available example arguments."}
-    props["name"]["description"] += " Separate alternatives with |, as in *termux*|zword|a??."
+    props["name"]["description"] += " Separate alternatives with |, as in *termux*|adbmcp|a??."
 
 
 def provider_tool(action):

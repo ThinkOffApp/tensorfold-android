@@ -9,8 +9,8 @@ final class ToolExamples {
             case "get_current_time": return new JSONArray().put(new JSONObject("{\"timezone\":\"UTC\"}"));
             case "app_build_info": return new JSONArray().put(new JSONObject("{}"));
             case "read_engine_stderr": return new JSONArray().put(new JSONObject("{\"max_bytes\":256}"));
-            case "list_tool_providers": return new JSONArray().put(new JSONObject("{\"name\":\"*termux*|zword|a??\"}"));
-            case "list_tools": return new JSONArray().put(new JSONObject("{\"name\":\"zword\"}"));
+            case "list_tool_providers": return new JSONArray().put(new JSONObject("{\"name\":\"*termux*|adbmcp|a??\"}"));
+            case "list_tools": return new JSONArray().put(new JSONObject("{\"name\":\"adbmcp\"}"));
             case "search_tools": return new JSONArray().put(new JSONObject("{\"name\":\"*read*\"}"));
             case "register_tool_provider": return new JSONArray().put(new JSONObject("{\"name\":\"demo\",\"url\":\"https://example.org/mcp\"}"));
             case "update_tool_provider": return new JSONArray().put(new JSONObject("{\"name\":\"demo\",\"new_name\":\"sample\"}"));

@@ -18,6 +18,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$skip_native" = 0 ]; then
+  . "$ROOT/scripts/setup-android-env.sh"
   if [ -z "${TENSORFOLD_ENGINE_DIR:-}" ] && [ -f "$ROOT/../s26-engine/vulkan_m1/build_lab.sh" ]; then
     export TENSORFOLD_ENGINE_DIR="$ROOT/../s26-engine"
     if [ -f "$ROOT/s26/tools/lab5.profdata" ]; then

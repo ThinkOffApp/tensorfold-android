@@ -107,6 +107,20 @@ final class NewTermuxSetup {
         }
     }
 
+    /** Keep the setup controls readable even when the device overrides dialog colors. */
+    static void stylePanel(LinearLayout panel) {
+        panel.setBackgroundColor(0xFF17151F);
+        for (int i = 0; i < panel.getChildCount(); i++) {
+            android.view.View child = panel.getChildAt(i);
+            if (!(child instanceof TextView)) continue;
+            TextView label = (TextView) child;
+            label.setTextColor(0xFFFFFFFF);
+            if (child instanceof Button && !(child instanceof Switch)) {
+                label.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF42385C));
+            }
+        }
+    }
+
     static void show(Activity activity) {
         show(activity, null);
     }
@@ -204,6 +218,7 @@ final class NewTermuxSetup {
             paint.run();
         });
 
+        stylePanel(box);
         AlertDialog dialog = new AlertDialog.Builder(activity)
             .setTitle("Set up NewTermux")
             .setView(box)
@@ -394,6 +409,45 @@ final class NewTermuxSetup {
         String raw = EngineSetup.prefs(c).getString(PREF_TREE, "");
         if (raw == null || raw.isEmpty()) return null;
         return Uri.parse(raw);
+    }
+
+    static String writePromptDraft(Context c, String name, String text) throws Exception {
+        Uri tree = savedTree(c);
+        if (tree == null) throw new IllegalStateException("Grant access to NewTermux home in Set up NewTermux first.");
+        if (!name.matches("lf-prompt-[a-f0-9-]+\\.txt")) throw new IllegalArgumentException("Invalid prompt draft name");
+        ContentResolver resolver = c.getContentResolver();
+        String homeId = DocumentsContract.getTreeDocumentId(tree);
+        String id = childId(homeId, name);
+        Uri file = documentUri(tree, id);
+        if (!documentExists(resolver, tree, id)) {
+            file = DocumentsContract.createDocument(resolver, documentUri(tree, homeId), "text/plain", name);
+            if (file == null) throw new IllegalStateException("Could not create the prompt draft in NewTermux home.");
+        }
+        try (OutputStream out = resolver.openOutputStream(file, "wt")) {
+            if (out == null) throw new IllegalStateException("Could not write the prompt draft.");
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+        return "/data/data/com.termux/files/home/" + name;
+    }
+
+    static String readPromptDraft(Context c, String name) throws Exception {
+        Uri tree = savedTree(c);
+        if (tree == null || !name.matches("lf-prompt-[a-f0-9-]+\\.txt"))
+            throw new IllegalStateException("NewTermux home access is unavailable.");
+        ContentResolver resolver = c.getContentResolver();
+        String id = childId(DocumentsContract.getTreeDocumentId(tree), name);
+        if (!documentExists(resolver, tree, id)) throw new IllegalStateException("The prompt draft was not found.");
+        return readUtf8(resolver, documentUri(tree, id));
+    }
+
+    static void deletePromptDraft(Context c, String name) {
+        try {
+            Uri tree = savedTree(c);
+            if (tree == null || !name.matches("lf-prompt-[a-f0-9-]+\\.txt")) return;
+            String id = childId(DocumentsContract.getTreeDocumentId(tree), name);
+            if (documentExists(c.getContentResolver(), tree, id))
+                DocumentsContract.deleteDocument(c.getContentResolver(), documentUri(tree, id));
+        } catch (Exception ignored) {}
     }
 
     private static boolean writeProperties(Context c, Uri tree, boolean allow) {

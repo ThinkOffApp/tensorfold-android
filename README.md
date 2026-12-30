@@ -1,28 +1,47 @@
 # LocalFrontier Emmanuel Edition
 
-**Beta 35 · 0.7.3-beta35 · Android · Galaxy S26+**
+**0.8.0 development branch · Android · Galaxy S26+** · [Draft release notes](RELEASE_NOTES.md) · Published build: 0.7.3-beta35
 
 Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone. Give Qwen4 access to NewTermux to edit files and run tests, or connect a coding client that supplies its own tools. You can inspect each tool call, follow Qwen4’s thinking and move a saved chat to another installation.
 
 [Download Beta 35 and SHA-256](https://github.com/brianreborn/tensorfold-android/releases/tag/s26-beta35) · [Build the lab APK](s26/README.md#build-from-this-fork) · [Beta 35 setup](s26/BETA35.md) · [Local MCP guide](docs/local-dev-mcp.md) · [S26+ results](#performance-figures) · [Upstream README](#upstream-localfrontier)
 
 > [!TIP]
-> **Trying this fork?** The launcher shows **Emmanuel Edition**. This is a debug-signed testing build. Install the `githubDebug` APK (`com.thinkoff.tensorfold.lab`) and select Qwen4. The Play app stores its models separately. For local commands, open **Settings → MCP servers → Local MCP servers and setup** and follow the [NewTermux setup guide](s26/BETA35.md#in-app).
+> **Trying this fork?** The launcher shows **Emmanuel Edition**. This is a debug-signed testing build. Install the `githubDebug` APK (`com.thinkoff.tensorfold.lab`) and select Qwen4. The Play app stores its models separately. For local commands, open **Settings → Phone tools → MCP servers → Local MCP servers and setup** and follow the [NewTermux setup guide](s26/BETA35.md#in-app).
 
 **Testing the development branch on a Galaxy A57?** Read the [model results and limits](docs/a57-validation.md). MiniCPM5-2B can return garbled text. MiniCPM5-15B took over six minutes to answer a short request.
 
 ## What this fork adds
+
+### Switch Qwen4 checkpoints
+
+The two [experimental v3.5 checkpoints](https://github.com/brianreborn/tensorfold-android/issues/32) use NVFP4 safetensors. Both still need a first load and reply on a phone. The app keeps earlier models and custom lists intact.
+
+1. Finish the current request and save any settings. Tap the **model name** above the chat.
+2. Choose **Qwen4 SC117 Abliterated v3.5** for the new SC117 version, or **Qwen4 UD v3.5** for the Unsloth base. Switching starts a new chat. Your previous conversation stays under **Chats**.
+3. Review the storage estimate and tap **Download** or **Resume**. After setup, use **Settings → Check installed model**. Keep the old installation until you have verified the new one.
+4. To return, tap the model name and choose **Qwen4-35B-A3B** for RadixArk or the name from your previous model list. Reopen the matching conversation from **Chats**.
+
+Alternatively, paste either repository URL below into **Settings → Model list address** and confirm **Switch**. The app recognizes these two addresses locally. Other addresses still use the model-list format. Connect clients continue to select **qwen4-chat** or **qwen4-coder** against the weights selected on the phone.
+
+| Selection and repository URL | Revision | Model folder |
+| --- | --- | --- |
+| [SC117 Abliterated v3.5](https://huggingface.co/BrianReborn/Qwen4-35B-A3B-SC117-abliterated-v3.5-NVFP4) | `48401d94fab0e7721fb0c854fd027b2465858ff0` | `model-sc117-qwen4-v35-nvfp4` |
+| [UD v3.5 base](https://huggingface.co/BrianReborn/Qwen4-35B-A3B-UD-v3.5-NVFP4) | `a5213b7dfb258e7d81ceb6f94719146d346a1b1e` | `model-qwen4-v35-nvfp4` |
+
+Each manifest totals **46.92 GB** before generated files and storage headroom. The v3.5 pair shares seven of eleven shards (27.10 GB). Shards 7–10 differ (19.78 GB). These savings apply between the two new variants. Budget for a full download when moving from an older checkpoint. Use **Clean up storage** to review reclaimable files before deleting anything.
 
 ### Code with Qwen4
 
 - **Reasoning effort** sits in the status row above the composer. Select Off, Low, High or XHigh for Qwen4 with a single-choice radio list. The app remembers separate choices for each model and mode. [See defaults and small-model support](s26/BETA35.md#reasoning-controls).
 - **Open a coding project** from **+ → Working directory**. Choose a NewTermux folder, reference files with `@` and let the model search, edit and verify changes. The chat remembers its working directory. [Project tools and examples](docs/local-dev-mcp.md#coding-projects)
 - **Directory rules** can allow a specific file operation on a pattern such as `src/**/*.kt`. Use **Always allow** or **Always deny** for one tool in the current project chat. For commands, match the complete command with a pattern such as `git diff src/*.java`. Clear the pattern to allow unrestricted execution after a warning. Revoke rules under **+ → Project permissions**.
-- **Prompt templates** let you choose separate defaults for Chat and Coder. Long-press **+ New** to edit instructions for one chat or save a named template. Tap **System prompt** under the model name to inspect the instructions.
+- **Prompt templates** let you choose separate defaults for Chat and Coder. The system prompt preview shows the complete assembled message, including the current model/mode and tool discovery text. Edit the composed prompt in the app or an external editor: generated sections have clear markers and are rebuilt when settings change; custom text outside them is kept. The editor settings offer Markor, Simple Text Editor, and Xed-Editor through F-Droid listings, or Vim, Neovim, and Nano through NewTermux after confirmation. [Prompt preview, rebuilding, and editor setup](docs/prompt-templates.md). Long-press **+ New** to browse saved templates.
 - **Raw tool output** shows the full call name, compact JSON arguments and original stored result. Choose **Settings → Chat & coding options → Tool display → Raw**. Expand or collapse calls independently.
 - **Coder mode** defaults to High and uses a shorter default coding prompt. Coder uses your selected template and skips personal onboarding answers and instructions from model lists. Tool descriptions, workspace details and configured approval reminders still apply. Changing modes starts a new chat. A coding request can use up to 12 MCP calls by default, adjustable from 2 to 16.
-- **Thinking controls** live in **Settings → Chat & coding options**. Qwen4’s thinking streams separately from the answer. Choose **Hidden**, **Collapsed initially** (default) or **Expanded initially**. Hiding the trace changes what you see. Qwen4 can still think.
+- **Thinking controls** live in **Settings → Chat & coding options**. Qwen4’s thinking streams separately from the answer. Choose **Hidden**, **Collapsed initially** (default) or **Expanded initially**. Hidden affects display only. Reasoning remains in saved chats, exported archives and retained prompt turns, including tool calls. Select **Off** to request no new thinking. A client that manages its own history must return each assistant message’s `reasoning_content` separately from `content`.
 - **Thinking safety limit** stops long traces at roughly 2K, 4K, 8K (default) or 16K tokens. A separate repetition guard catches loops. With **Continue after a thinking stop** enabled, the app retries without thinking.
+- **Coder input budget** is visible under **Settings → Coder mode** for Qwen4. The 64K default leaves 48,896 tokens for instructions, conversation and tool results after reserving 16,384 for the reply and 256 for formatting. Older 4K and 8K Coder selections revert to 64K. Choose 16K, 32K or 48K to reduce memory use. For long tool results, try 64K context, Auto input and a 4K reply (61,184 input tokens).
 - **Context and reply limits** let you choose a 16K, 32K, 48K or 64K context. Auto gives thinking and the answer a combined quarter of that window, up to 16,384 tokens. Preview the budget or set input and reply limits separately. Older turns drop out of the model input while the saved chat stays intact.
 
 ### Save and move a conversation
@@ -33,7 +52,7 @@ Emmanuel Edition is an unofficial fork of LocalFrontier for coding on your phone
 
 ### Connect and control tools
 
-- **Local MCP servers** run in NewTermux. Use Termux for commands and files, adbmcp for connected Android devices, zword for documents and binaries, and mcp-socket for TCP connections. Each service has its own switch and progress indicator.
+- **Local MCP servers** run in NewTermux. Use Termux for commands and files, adbmcp for connected Android devices, zword for documents and binaries, and mcp-socket for TCP connections. Each service has its own switch and progress indicator. For Android downloads, [install Termux:API from LocalFrontier](docs/local-dev-mcp.md#android-downloads-in-newtermux).
 - **Bring your own agent.** Connect an OpenAI-compatible Chat Completions client to port 8765. The phone generates replies and function calls. The client executes its own functions and returns results by call ID. The endpoint supports [required and named functions](connect/README.md#client-functions-on-android), streaming text and buffered tool responses with keepalives. Request independent calls together or set `parallel_tool_calls` to `false` for one at a time. LAN access is optional and uses a server key.
 - **Find tools** under **+ → Browse tools**. Search by name, provider or description, then tap a match to inspect its arguments and permissions.
 - **Review tool calls.** Tap a call to see its arguments and result, or turn on **Expand tool calls**. Tool details remain selectable and copyable in pretty or raw view. Review project requests in chat. Other MCP requests also accept notification approvals and saved rules for a tool, a provider or all providers. The **Tools** switch turns off built-in and MCP tools together.
@@ -331,21 +350,19 @@ JDK 17 or newer, Android SDK 36, NDK 27.2, Zig 0.17.1, and an engine checkout at
 The lab packaging check requires `libhmx_prefill_skel.so`. To build it yourself, use Qualcomm’s Hexagon SDK 6.7 under its own licence. Phones without a supported NPU read prompts on the GPU.
 
 ```sh
-export ANDROID_HOME=...          # Android SDK
-export ANDROID_NDK_HOME=...      # NDK 27.2
-export ZIG=...                   # Zig 0.17.1
-git clone --branch main https://github.com/brianreborn/TensorFold ../TensorFold
+# On the configured build host, scripts/setup-android-env.sh supplies defaults.
+# Override ANDROID_HOME, ANDROID_NDK_HOME, NDK_HOST_TAG or ZIG for another layout.
+git clone --branch integration/post-0.8.0 https://github.com/brianreborn/TensorFold ../TensorFold
 git -C ../TensorFold checkout --detach "$(sed -n 's/.*"commit": *"\([0-9a-f]*\)".*/\1/p' engine-pin.json)"
-export LAB_PROFDATA="$PWD/s26/tools/lab5.profdata"
-export TENSORFOLD_ENGINE_DIR=$PWD/../TensorFold
-sh scripts/build-native.sh       # writes app/src/main/jniLibs/arm64-v8a/
-# If you need to build the NPU library, use the Hexagon SDK and Docker (the SDK tools run in a linux/amd64
-# container image named hexagon-cc:amd64, see the engine's vulkan_m1/hmx/build_skel.sh)
-HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
-cp ../TensorFold/vulkan_m1/hmx/build/libhmx_prefill_skel.so app/src/main/jniLibs/arm64-v8a/
-sh scripts/assemble-github-debug.sh --skip-native   # Gradle + verify libhmx_prefill_skel.so is in the APK (SM8850)
+export TENSORFOLD_ENGINE_DIR="$PWD/../TensorFold"
+# If needed, build the NPU library first with the Hexagon SDK and hexagon-cc:amd64 image.
+# HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
+# Alternatively, set HMX_SKEL to a compatible prebuilt libhmx_prefill_skel.so.
+sh scripts/assemble-github-debug.sh
 # app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
+
+The one-step script uses the Linux compatibility environment at `/compat/ubuntu` for Gradle on the development host. It builds native code first, then checks the packaged ABI and HMX library. An adjacent `../s26-engine` checkout at the pin is detected automatically. Use `--skip-native` only when intentionally reusing matching libraries. Profile guidance is off by default.
 
 The lab build is `github` (`com.thinkoff.tensorfold.lab`): the release APK, the abliterated model list, sideload updates, and **Control my phone**. `play` is the Google Play channel and is not the lab target. `control` keeps the same phone-control sources under the older package id.
 
@@ -406,7 +423,7 @@ After that the app runs fully offline.
 
 The Qwen4 folders remain in place for their config, tokenizer and safetensors index. Checkpoint shards move to
 `Android/data/<applicationId>/files/model-store/sha256/`; a shard with the same SHA-256 and size is stored only once
-and can serve both Qwen4 variants. On upgrade, the app asks before moving shard files from the older `model/` and
+and can serve multiple Qwen4 variants. On upgrade, the app asks before moving shard files from the older `model/` and
 `model-listed/` locations, verifies each move, and keeps the original usable if the user chooses **Later**. The app's
 **Clean up storage** screen shows model storage use and reclaimable files, and Android's per-app **Manage space** entry
 opens that same screen.

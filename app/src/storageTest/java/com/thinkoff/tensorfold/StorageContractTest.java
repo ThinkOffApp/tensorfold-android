@@ -91,7 +91,46 @@ public class StorageContractTest {
     }
 
     private ModelStore.Cleanup orphans() throws IOException {
-        return ModelStore.plan(ModelStore.Kind.ORPHAN, stock, added, null, null);
+        return ModelStore.plan(ModelStore.Kind.ORPHAN, stock, null);
+    }
+
+    @Test public void additionalVariantsProtectInstalledAndPendingObjects() throws Exception {
+        File base = tmp.newFolder(ModelSpec.QWEN4_V35.dirName);
+        File sc = tmp.newFolder(ModelSpec.QWEN4_SC117.dirName);
+        ModelStore.writeMapFromManifest(base, manifest(first));
+        ModelStore.reserveDownload(sc, manifest(orphan));
+        assertEquals(0, orphans().bytes);
+        assertEquals(0, ModelStore.plan(ModelStore.Kind.VARIANT, stock, a).bytes);
+        assertEquals(0, ModelStore.plan(ModelStore.Kind.VARIANT, base, manifest(first)).bytes);
+        assertEquals(object(first), ModelStore.resolveNamedFile(base, first.path));
+        survivors();
+    }
+
+    @Test public void inventoryRequiresMatchingMapAndCompleteFiles() throws Exception {
+        assertTrue(ModelStore.inventory(stock, a).complete);
+        assertTrue(ModelStore.inventory(added, b).complete);
+        assertEquals(a.totalBytes, ModelStore.inventory(stock, a).present);
+        Files.delete(object(first).toPath());
+        put(ModelStore.part(object(first)), 39);
+        put(new File(stock, "unrelated"), 250);
+        assertFalse(ModelStore.inventory(stock, a).complete);
+        assertEquals(a.totalBytes - first.size + 39, ModelStore.inventory(stock, a).present);
+        var rows = ModelStore.readMap(added);
+        rows.put(second.path, new ModelStore.Mapping(first.sha256, second.size, object(second)));
+        ModelStore.writeMap(added, rows);
+        assertFalse(ModelStore.inventory(added, b).complete);
+    }
+
+    @Test public void inventoryCountsLegacyAndNestedFilesOnce() throws Exception {
+        File legacy = tmp.newFolder("legacy");
+        put(new File(legacy, first.path), 103);
+        assertTrue(ModelStore.inventory(legacy, manifest(first)).complete);
+        File nested = new File(legacy, "nested");
+        assertTrue(nested.mkdir());
+        put(new File(nested, "data"), 31);
+        var seen = new java.util.HashSet<String>();
+        assertEquals(134, ModelStore.diskBytes(legacy, seen));
+        assertEquals(0, ModelStore.diskBytes(nested, seen));
     }
 
     @Test public void onlyUnreferencedObjects() throws Exception {
@@ -99,13 +138,13 @@ public class StorageContractTest {
     }
 
     @Test public void removeStock() throws Exception {
-        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, stock, added, a, b), object(first), 103);
+        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, stock, a), object(first), 103);
         assertFalse(ModelStore.readMap(stock).containsKey(first.path));
         assertEquals(object(shared), ModelStore.readMap(added).get("model-7.safetensors").file);
     }
 
     @Test public void removeAdded() throws Exception {
-        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, added, stock, b, a), object(second), 107);
+        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, added, b), object(second), 107);
         assertTrue(ModelStore.references(added).contains(object(pending).getCanonicalPath()));
     }
 
@@ -141,6 +180,6 @@ public class StorageContractTest {
         var rows = ModelStore.readMap(added);
         rows.put("model-11.safetensors", new ModelStore.Mapping(shard(11,31).sha256,31,part));
         ModelStore.writeMap(added, rows);
-        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, stock, added, a, b), object(first), 103);
+        clean(() -> ModelStore.plan(ModelStore.Kind.VARIANT, stock, a), object(first), 103);
     }
 }

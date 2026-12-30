@@ -27,6 +27,16 @@ import java.util.concurrent.TimeUnit;
  * EngineRuns.MAX_QUEUE requests wait in line, one more gets 503.
  */
 final class ConnectServer {
+    static volatile boolean serving;
+    static volatile Runnable onServingChanged;
+
+    private static void setServing(boolean active) {
+        if (serving == active) return;
+        serving = active;
+        Runnable r = onServingChanged;
+        if (r != null) r.run();
+    }
+
     static final int PORT = 8765;
     private static final String QWEN4_ID = "qwen4-35b-a3b";
 
@@ -52,7 +62,7 @@ final class ConnectServer {
 
     private static JSONObject modelInfo(Context context, boolean coder) throws org.json.JSONException {
         boolean qwen = ModelSpec.current(context).isQwen4();
-        ChatOptions options = ChatOptions.read(EngineSetup.prefs(context), coder);
+        ChatOptions options = EngineSetup.connectOptions(context, coder);
         int reply = qwen ? options.replyLimit() : EngineSetup.replyLimit(context, MAX_REPLY_TOKENS);
         JSONObject info = new JSONObject().put("id", qwen ? profileId(coder) : modelId(context))
                 .put("context_length", qwen ? options.context : EngineSetup.contextTokens(context))
@@ -359,9 +369,13 @@ final class ConnectServer {
                         refused = new Refusal(503, "server_error", "The selected model changed while waiting. Retry.");
                     if (refused != null) return null;
                     setup.run();
+                    setServing(true);
                     if (heartbeat != null) heartbeat.start();
                     return model;
-                }, sink, heartbeat == null ? null : heartbeat::finish, this::waiting);
+                }, sink, () -> {
+                    setServing(false);
+                    if (heartbeat != null) heartbeat.finish();
+                }, this::waiting);
             } finally {
                 active = null;
                 if (heartbeat != null) heartbeat.awaitWriter();
@@ -391,7 +405,7 @@ final class ConnectServer {
             boolean coder = qwen && selectCoder(body.optString("model", ""), EngineSetup.coderMode(app));
             if (!qwen && (profileId(true).equals(body.optString("model")) || profileId(false).equals(body.optString("model"))))
                 throw new IllegalArgumentException("Select Qwen4 in LocalFrontier first.");
-            options = ChatOptions.read(EngineSetup.prefs(app), coder);
+            options = EngineSetup.connectOptions(app, coder);
             responseModel = qwen ? profileId(coder) : modelId(app);
             rpc=new AgentRpc(body);
             int asked = ConnectHttp.replyTokens(body, DEFAULT_REPLY_TOKENS, MAX_REPLY_TOKENS);

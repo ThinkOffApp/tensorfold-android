@@ -309,9 +309,11 @@ class Workspace:
 
     def info(self):
         env, wrapper = command_environment(self.command_config)
-        names = "python git clang make cmake java javac gradle aapt2 node cargo rg termux-chroot"
+        names = "python git clang make cmake java javac gradle aapt2 sdkmanager adb node cargo rg curl termux-download termux-chroot"
         available = [name for name in names.split() if shutil.which(name, path=env.get("PATH"))]
         return dict(provider="newtermux", cwd=str(self.cwd), workspace_root=str(self.root),
+                    commands_missing=[name for name in names.split() if name not in available],
+                    android_platforms=android_platforms(env),
                     commands_on_path=available, command_wrapper=str(wrapper) if wrapper else None,
                     wrapper_ready=not wrapper or (wrapper.is_file() and os.access(wrapper, os.X_OK)),
                     shell=shell_path(), capabilities=dict(read=os.access(self.cwd, os.R_OK),
@@ -682,10 +684,51 @@ def cancel_path(token):
     return Path(tempfile.gettempdir()) / ("lf-cancel-" + token)
 
 
+def android_platforms(env):
+    """Report usable platform IDs without exposing environment values or SDK paths."""
+    sdk = env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT")
+    if not sdk or not os.path.isabs(sdk):
+        return []
+    try:
+        return sorted(p.name for p in (Path(sdk) / "platforms").iterdir()
+                      if re.fullmatch(r"android-[0-9]+", p.name) and (p / "android.jar").is_file())
+    except OSError:
+        return []
+
+
 def command_environment(config):
     """Resolve operator choices before applying any command-specific environment."""
     env = os.environ.copy()
     paths = []
+    prefix = env.get("PREFIX")
+    if prefix and os.path.isabs(prefix):
+        # RUN_COMMAND and interactive terminals do not necessarily have the same setup.
+        # Preserve explicit settings. Never run a profile or infer paths from the project.
+        base = env.get("PATH", "").split(os.pathsep)
+        for directory in (str(Path(prefix) / "bin"), "/system/bin"):
+            if directory not in base:
+                base.append(directory)
+        env["PATH"] = os.pathsep.join(filter(None, base))
+        if not env.get("JAVA_HOME"):
+            javac = shutil.which("javac", path=str(Path(prefix) / "bin"))
+            if javac:
+                jdk = Path(javac).resolve().parent.parent
+                if (jdk / "bin/java").is_file() and (jdk / "release").is_file():
+                    env["JAVA_HOME"] = str(jdk)
+        sdk = env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT")
+        if not sdk:
+            for candidate in (Path.home() / "Android/Sdk", Path(prefix) / "share/android-sdk"):
+                if (candidate / "platforms").is_dir():
+                    sdk = str(candidate)
+                    break
+        if sdk and os.path.isabs(sdk):
+            for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+                if not env.get(key):
+                    env[key] = sdk
+            for child in ("platform-tools", "cmdline-tools/latest/bin"):
+                tools = Path(sdk) / child
+                if tools.is_dir() and str(tools) not in env["PATH"].split(os.pathsep):
+                    env["PATH"] += os.pathsep + str(tools)
     for entry in config.get("paths", []):
         if not entry.startswith(("/", "~/")) or ":" in entry or any(ord(c) < 32 for c in entry):
             raise ValueError("Expected an absolute PATH directory or ~/directory")

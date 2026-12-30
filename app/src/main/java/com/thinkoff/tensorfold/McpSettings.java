@@ -760,27 +760,24 @@ final class McpSettings {
  static String promptOpenMcp(Selected s){return prompt(s);}
 
  static String promptSuiteHeader(Selected s){
-  StringBuilder out=new StringBuilder("\n### MCP discovery tools\n| Qualified name | Unqualified name | Purpose | Arguments |\n|---|---|---|---|\n");
-  String[][] discovery={
-      {discoveryBinding(s,"list_tool_providers") == null ? "list_servers" : "list_tool_providers","Which providers are registered?","`{}` for all, or `{\"name\":\"zword\"}` for a provider name or namespace."},
-      {"list_tools","Which tools does a provider offer?","`{}` for all, or `{\"name\":\"zword\"}` for a provider name or namespace."},
-      {"search_tools","Find a tool by name or purpose.","Use `{\"name\":\"read_file\"}` or `{\"description\":\"*weather*\"}`. Both filters must match if combined."}
-  };
-  for(String[] row:discovery){
-   Binding b=discoveryBinding(s,row[0]);
+  StringBuilder out=new StringBuilder("\n### Tool registry discovery\n| Qualified name | Unqualified name | Purpose | Arguments |\n|---|---|---|---|\n");
+  String[] discovery={discoveryBinding(s,"list_tool_providers")==null?"list_servers":"list_tool_providers","list_tools","search_tools"};
+  for(String name:discovery){
+   Binding b=discoveryBinding(s,name);
    if(b==null)continue;
    out.append("| `").append(b.callName).append("` | `").append(shortToolName(s,b)).append("` | ")
-      .append(row[1]).append(" | ").append(row[2]).append(" |\n");
+      .append(md(b.operation.getDescription())).append(" | `")
+      .append(mdTableSchema(b.operation.getSchema())).append("` |\n");
   }
   boolean search = discoveryBinding(s,"search_tools") != null;
   boolean list = discoveryBinding(s,"list_tools") != null;
-  if(search)out.append("\nSearch with just `name` for a known tool or provider. Use `description` for a purpose. Filters are case-insensitive globs over the whole field: `*` matches any text and `?` one character. Examples: exact `zword__read_file`, bare `read_file` when it is unique, provider `zword` (same as `zword__`, `zword__*`, and `zword*`), and suffix `*__read_file`. Avoid broad searches when you already know the tool name, and do not batch unrelated description searches such as fetch, url, and github. Thinking is not a tool call; only a `<tool_call>` block runs. Set `examples` to true for sample arguments.\n");
+  if(search)out.append("\nThe Arguments column is the complete JSON Schema accepted by each discovery tool; fields absent from `required` are optional. For a known tool, search by `name`, for example `termux__download`, `read_file`, or `*__list_devices`. For a provider, use `adbmcp`, `adbmcp__`, `adbmcp__*`, or `adbmcp*`. Use `description` to match a tool's purpose, for example `*download*`. Name and description are case-insensitive globs: `*` matches any text and `?` one character; separate alternatives with `|`. If both filters are supplied, both must match. Set `examples` to true to ask for available sample arguments. Avoid broad searches when you already know the tool name, and do not batch unrelated description searches such as fetch, url, and github. Thinking is not a tool call; only a `<tool_call>` block runs.\n");
   if(search && discoveryBinding(s,"register_tool_provider")!=null)
    out.append("\nFor provider changes, search for `*_tool_provider`. Each change needs separate operator approval. Send it alone.\n");
   if(search || list)out.append("\nDiscovery returns tool details when they fit. A large result may contain only `names`; then search again using the exact full name you need. When a result includes a tool's `input_schema`, call that tool with every required argument. Do not repeat broad searches or search unrelated descriptions. Put independent calls in separate `<tool_call>` blocks, and keep discovery separate from actions. Change the working directory alone. Wait for results before dependent calls or reporting success.\n");
   out
-      .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. An unqualified name (`bare_name`) works only when globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
-      .append("\n### MCP servers\n| Namespace prefix | Name | Description | Tool count |\n|---|---|---|---:|\n");
+      .append("\nA qualified name (`full_name`) includes the provider prefix, as in `<namespace>__<tool>`. Use an unqualified name (`bare_name`) when shown; ordinary tool names must be globally unique among available tools. Use the qualified name if the other is null, shared (`—`) or unknown (`?`).\n")
+      .append("\n### Tool provider registry\n| Namespace prefix | Name | Description | Tool count |\n|---|---|---|---:|\n");
   List<ProviderInfo> providers=s.providers.isEmpty()?providersFromBindings(s):s.providers;
   for(ProviderInfo p:providers){
    out.append("| `").append(md(p.namespace)).append("__` | `").append(md(p.name)).append("` | ")
@@ -799,10 +796,18 @@ final class McpSettings {
  }
 
  static String shortToolName(Selected s,Binding binding){
-  if(s==null||binding==null||!s.namesComplete)return "?";
+  if(s==null||binding==null)return "?";
+  if(reservedDiscoveryName(binding.operation.getName()) && discoveryBinding(s,binding.operation.getName())==binding)
+   return binding.operation.getName();
+  if(reservedDiscoveryName(binding.operation.getName()) && discoveryBinding(s,binding.operation.getName())!=null)return "—";
+  if(!s.namesComplete)return "?";
   int matches=0;
   for(Binding b:s.bindings)if(binding.operation.getName().equals(b.operation.getName()))matches++;
   return matches==1?binding.operation.getName():"—";
+ }
+
+ static boolean reservedDiscoveryName(String name){
+  return "list_tool_providers".equals(name)||"list_tools".equals(name)||"search_tools".equals(name);
  }
 
  static List<ProviderInfo> providersFromBindings(Selected s){
@@ -817,6 +822,9 @@ final class McpSettings {
 
  static String md(String value){return value==null?"":value.replace("|","/").replace("\n"," ").replace("\r"," ");}
 
+ /** Keeps schema text valid JSON and safe inside a Markdown table cell. */
+ static String mdTableSchema(String value){return value==null?"":value.replace("|","\\u007c").replace("\n"," ").replace("\r"," ");}
+
  static String suiteRole(Binding b){
   String url=b==null||b.link==null?"":b.link.getUrl();
   return suiteRoleForUrl(url);
@@ -826,7 +834,7 @@ final class McpSettings {
   if(McpConfig.isNewTermux(url))
    return "Runs one command in NewTermux after the user enables its permissions.";
   if(McpConfig.isInProcess(url))
-   return "Provides on-device app status and discovers registered MCP servers and tools.";
+   return "Provides on-device app status and discovers the tool provider registry and tool registry.";
   if(isLocalMcpServer(url,LocalMcpServers.SOCKET_URL))
    return "Opens TCP connections on this phone, including connections that stay open.";
   if(isLocalMcpServer(url,LocalMcpServers.ADB_URL))
@@ -851,6 +859,10 @@ final class McpSettings {
 
  static Binding resolveBinding(Selected s,String toolName){
   if(s==null||toolName==null||toolName.isEmpty())return null;
+  if(reservedDiscoveryName(toolName)){
+   Binding discovery=discoveryBinding(s,toolName);
+   if(discovery!=null)return discovery;
+  }
   if (("list_servers".equals(toolName) || "localfrontier__list_servers".equals(toolName))
       && discoveryBinding(s,"list_tool_providers")!=null)
    toolName="localfrontier__list_tool_providers";

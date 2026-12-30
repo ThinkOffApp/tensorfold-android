@@ -9,7 +9,7 @@ final class ChatOptions {
     static final int CODER_CONTEXT = EngineSetup.MAX_CTX, CODER_PROMPT = 49152;
     static final int DEFAULT_CALLS = 12;
     static final int[] CHAT_CONTEXTS = {CHAT_CONTEXT, 8*K, 16*K, 32*K, EngineSetup.MAX_CTX};
-    static final int[] CODER_CONTEXTS = {CHAT_CONTEXT, 8*K, 16*K, 32*K, 48*K, EngineSetup.MAX_CTX};
+    static final int[] CODER_CONTEXTS = {16*K, 32*K, 48*K, EngineSetup.MAX_CTX};
     static final int[] CHAT_INPUTS = {0, CHAT_PROMPT, 4*K, 8*K, 12*K, 16*K, 24*K, 32*K, 40*K, 48*K};
     static final int[] CODER_INPUTS = {0, 8*K, 12*K, 16*K, 24*K, 32*K, 40*K, 48*K, 56*K, 60*K};
     static final int[] CHAT_REPLIES = {0, CHAT_REPLY, 2*K, 4*K, 8*K, 12*K, EngineSetup.MAX_REPLY};
@@ -119,6 +119,25 @@ final class ChatOptions {
     private static int valid(int[] choices, int saved, int fallback) {
         for (int value : choices) if (value == saved) return value;
         return fallback;
+    }
+
+    void applyServerWindow(int requested, int[] allowed) {
+        if (coder || requested == 0 || valid(allowed, requested, 0) == 0) return;
+        context = requested;
+        if (input == 0 && context > CHAT_CONTEXT) input = context;
+    }
+
+    void swapLimits(ChatOptions other) {
+        boolean mode = coder;
+        int window = context, cap = input, output = reply;
+        coder = other.coder;
+        context = other.context;
+        input = other.input;
+        reply = other.reply;
+        other.coder = mode;
+        other.context = window;
+        other.input = cap;
+        other.reply = output;
     }
 
     int replyLimit() {
