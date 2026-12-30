@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run all HumanEval cases with the installed S26+ Coder defaults, then regrade.
+# Run all HumanEval cases with S26+ Coder defaults and an optional effort override, then regrade.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
@@ -9,8 +9,12 @@ dataset=${HUMANEVAL_DATA:-/tmp/emmanuel-humaneval.jsonl.gz}
 checkout=${HUMANEVAL_CHECKOUT:-/tmp/localfrontier-official-humaneval}
 apk=${S26_APK:-app/build/outputs/apk/github/debug/app-github-debug.apk}
 stamp=${S26_REPORT_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
-root=${S26_RUN_DIR:-$HOME/localfrontier-benchmarks/s26-coder-default-$stamp}
-report="docs/benchmarks/s26-humaneval-$stamp-coder-default.md"
+effort=${S26_REASONING_EFFORT:-default}
+case "$effort" in default|off|low|high|xhigh) ;; *) echo "Invalid effort: $effort" >&2; exit 1 ;; esac
+label=coder-default
+[[ "$effort" == default ]] || label="coder-$effort"
+root=${S26_RUN_DIR:-$HOME/localfrontier-benchmarks/s26-$label-$stamp}
+report="docs/benchmarks/s26-humaneval-$stamp-$label.md"
 mkdir -p "$root"
 printf 'Evidence: %s\nReport: %s\n' "$root" "$report"
 apk_hash=$(sha256 -q "$apk")
@@ -34,8 +38,8 @@ else
   git rev-parse HEAD >> "$root/resume-commits.txt"
 fi
 printf 'apk_sha256 %s\npackaged_native_sha256 %s\nsource_native_sha256 %s\n' "$apk_hash" "$native_hash" "$source_hash" > "$root/build-hashes.txt"
-printf '%s\n' 'Using server defaults: no reasoning_effort or max_tokens override; host timeout 7200 seconds.'
-python3 -u scripts/benchmarks/phone-humaneval.py --key-file "$key" --dataset "$dataset" --effort default --max-tokens 0 --timeout 7200 --all --run-dir "$root/humaneval"
+printf 'Reasoning effort: %s; max_tokens uses server default; host timeout 7200 seconds.\n' "$effort"
+python3 -u scripts/benchmarks/phone-humaneval.py --key-file "$key" --dataset "$dataset" --effort "$effort" --max-tokens 0 --timeout 7200 --all --run-dir "$root/humaneval"
 python3 scripts/benchmarks/record-humaneval.py "$root/humaneval" "$report" --apk-sha256 "$apk_hash" --engine-sha256 "$native_hash" --source-engine-sha256 "$source_hash"
 HUMANEVAL_STATUS_OUT="$root/official-status.jsonl" bash scripts/benchmarks/official-regrade.sh "$dataset" "$root/humaneval" "$checkout" | tee "$root/official-regrade.log"
 python3 - "$root/humaneval/results.jsonl" "$root/official-status.jsonl" "$report" <<'PY'
