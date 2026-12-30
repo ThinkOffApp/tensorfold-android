@@ -39,4 +39,6 @@ An optional second argument points to a Terminal-Bench launcher directory. The p
 
 To run the complete HumanEval dataset after the current Terminal-Bench trial, start `s26-full-sprint.sh` in the benchmark Screen session. It verifies the source library against the engine pin and the installed library against the APK, retries case 132 at xhigh, then runs all 164 cases with thinking off. Each run records its configuration and individual results under `~/localfrontier-benchmarks`. Reuse the same `--run-dir` to resume after an infrastructure failure. Pass `S26_SKIP_WAIT=1 S26_SKIP_INSTALL=1` only when the previous trial has ended and the APK is already installed.
 
+After the full run, `record-humaneval.py` produces a Markdown report and a sanitized JSON ledger in `docs/benchmarks`. Supply the APK, installed native library, and pre-packaging source library SHA-256 values printed by the sprint; use `--watch` to wait for all 164 terminal outcomes. It refuses to score an incomplete run or one whose latest result includes an infrastructure or grader error. Keep raw requests, generated code and grading logs in the private run directory.
+
 Run `minicpm-diagnose.sh` inside the benchmark Screen session to save optional and required tool-call requests and responses under a private temporary directory. Its output may contain model-generated text.
