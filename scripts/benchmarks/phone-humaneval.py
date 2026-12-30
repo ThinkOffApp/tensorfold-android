@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Single-sample HumanEval chat trials on a forwarded phone, graded in rootless Podman."""
+import argparse
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+from phone_api import phone_request, read_key
+
+SOURCE = "https://raw.githubusercontent.com/openai/human-eval/master/data/HumanEval.jsonl.gz"
+SHA256 = "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef"
+INSTRUCTION = "Complete the following Python task. Return the full Python source including imports and function definition, without Markdown or explanation.\n\n"
+# No credentials, host directories, or network access inside the grading container.
+GRADE = ("timeout 45 podman run --rm -i --pull=never --network=none --read-only "
+         "--cap-drop=all --security-opt=no-new-privileges --pids-limit=24 "
+         "--memory=192m --ulimit=cpu=6:7 --timeout=15 --user=65534:65534 "
+         "docker.io/library/python:3.12-slim python -I -B -c ")
+CHECK = Path(__file__).with_name("humaneval_check.py").read_text()
+
+
+def grade(host, task, source, path):
+    payload = json.dumps([source, task["test"], task["entry_point"]])
+    proc = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
+                           "set -o pipefail; " + GRADE + shlex.quote(CHECK) + " 2>&1 | head -c 8192"],
+                          input=payload, text=True, capture_output=True, timeout=65)
+    path.write_text(proc.stdout + proc.stderr)
+    if proc.returncode == 0 and proc.stdout.rstrip().endswith("TEST_PASS"):
+        return "passed"
+    if proc.returncode == 1 and re.search(r"^TEST_ERROR ", proc.stdout, re.M):
+        return "failed"
+    return "grader_error"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="miryam")
+    parser.add_argument("--key-file", type=Path)
+    parser.add_argument("--reference", action="store_true", help="Check the grader with canonical solutions only")
+    parser.add_argument("--cases", type=int, nargs="+", default=[0, 1, 10, 57, 132])
+    parser.add_argument("--dataset", type=Path, help="Cached HumanEval.jsonl.gz")
+    parser.add_argument("--port", type=int, default=18765)
+    parser.add_argument("--effort", choices=["off", "low", "high"], default="off")
+    args = parser.parse_args()
+    if not args.reference and not args.key_file:
+        parser.error("supply --key-file or --reference")
+    raw = args.dataset.read_bytes() if args.dataset else urllib.request.urlopen(SOURCE, timeout=30).read()
+    if hashlib.sha256(raw).hexdigest() != SHA256:
+        parser.error("unexpected HumanEval dataset hash")
+    tasks = {t["task_id"]: t for t in map(json.loads, gzip.decompress(raw).splitlines())}
+    if len(set(args.cases)) != len(args.cases) or any(f"HumanEval/{i}" not in tasks for i in args.cases):
+        parser.error("case IDs must be distinct and present in the dataset")
+    cases = [tasks[f"HumanEval/{i}"] for i in args.cases]
+    root = Path(tempfile.mkdtemp(prefix="phone-humaneval-"))
+    model = "reference" if args.reference else "qwen4-coder"
+    print(root, model, flush=True)
+    if not args.reference:
+        key = read_key(args.key_file)
+    passed = 0
+    for task in cases:
+        case = root / task["task_id"].split("/")[-1]
+        case.mkdir()
+        start = time.monotonic()
+        row = dict(task=task["task_id"], model=model, status="incomplete")
+        try:
+            if args.reference:
+                source = task["prompt"] + task["canonical_solution"]
+            else:
+                body = dict(model=model, reasoning_effort=args.effort, max_tokens=1536,
+                            messages=[dict(role="user", content=INSTRUCTION + task["prompt"])])
+                (case / "request.json").write_text(json.dumps(body))
+                data = phone_request(args.port, key, body)
+                choice = data["choices"][0]
+                row.update(seconds=round(time.monotonic() - start, 2), usage=data.get("usage"),
+                           finish=choice.get("finish_reason"))
+                source = choice["message"].get("content") or ""
+                (case / "answer.txt").write_text(source)
+                block = re.fullmatch(r"\s*```(?:python|py)?\s*\n(.*?)\n```\s*", source, re.S | re.I)
+                if block:
+                    source = block[1]
+            if source.strip():
+                row["status"] = grade(args.host, task, source, case / "grade.log")
+            else:
+                row["status"] = "empty"
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError) as exc:
+            row.update(status="infrastructure_error", error=str(exc))
+        with (root / "results.jsonl").open("a") as results:
+            print(json.dumps(row), file=results)
+        print(row, flush=True)
+        passed += row["status"] == "passed"
+        if row["status"] in ("grader_error", "infrastructure_error"):
+            return 2
+    print(f"{model} passed {passed}/{len(cases)} selected HumanEval cases")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

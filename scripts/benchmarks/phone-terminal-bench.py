@@ -4,14 +4,14 @@ import argparse
 import datetime
 import json
 import os
-import pathlib
 import shlex
 import signal
 import subprocess
 import sys
 import time
-import urllib.request
 import uuid
+
+from phone_api import phone_request, read_key
 
 
 def ssh(host, command, **kwargs):
@@ -39,13 +39,8 @@ def main():
     if any(not 1 <= port <= 65535 for port in (args.local_port, args.remote_port)):
         p.error('ports must be between 1 and 65535')
     if args.agent != 'oracle':
-        key = pathlib.Path(args.key_file).read_text().strip()
-        if not key or '\n' in key:
-            p.error('key file must contain a single nonempty key')
-        req = urllib.request.Request(f'http://127.0.0.1:{args.local_port}/v1/models', headers={'Authorization': 'Bearer '+key})
-        with urllib.request.urlopen(req, timeout=10) as response:
-            if response.status != 200:
-                raise RuntimeError('phone API did not return HTTP 200')
+        key = read_key(args.key_file)
+        phone_request(args.local_port, key)
     else:
         key = None
     run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
