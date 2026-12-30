@@ -28,3 +28,11 @@ Run `python3 angel-reasoning.py` on Angel with system Python and PyYAML after co
 The A57 aliases share each phone's chat profile. Their templates default to thinking on. The sprint opts out to conserve output tokens. Liquid AI cautions that disabling traces may be inconsistent. [OpenBMB](https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B) also documents a boolean switch. [Qwen4](https://huggingface.co/Qwen/Qwen4-35B-A3B) supports off, low, high and xhigh. Hermes none maps to off.
 
 After HumanEval exits, run `sh next-terminal.sh` to add Terminal-Bench and Harbor windows to the existing benchmark session. The prepared sampler uses a threefold agent timeout. Check the verifier result separately from process exit.
+
+The adapter keeps distinct A57 names in Hermes, translates them at the HTTP boundary, and adds a compact coding instruction to Coder tool requests. It removes the standard batching instructions and requests one call per turn on all three phones. This does not serialize independently launched clients.
+
+To check one route in the benchmark session, run the following from the repository root. The probe prints channel lengths and tool-call counts without displaying model output.
+
+    screen -S localfrontier-benchmark -X screen -t wire sh "$PWD/scripts/benchmarks/wire.sh" lfm3-coder
+
+An optional second argument points to a Terminal-Bench launcher directory. The probe waits for its exit record before using the same phone.

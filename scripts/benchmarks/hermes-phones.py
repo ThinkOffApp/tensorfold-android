@@ -29,7 +29,7 @@ for name, ip, model, keyfile in [
     var = "LOCALFRONTIER_"+name.upper()+"_KEY"
     secrets = re.sub("^"+var+"=.*\n?", "", secrets, flags=re.M).rstrip()+"\n"+var+"="+key+"\n"
     for mode in ("chat", "coder"):
-        aliases[name+"-"+mode] = dict(provider="custom", model=model, base_url=url, key_env=var)
+        aliases[name+"-"+mode] = dict(provider="custom", model=name+"-"+mode, base_url=url, key_env=var)
         print(name+"-"+mode, url, model)
 
 s26 = next(p for p in yaml.safe_load(original)["custom_providers"]
@@ -42,7 +42,10 @@ start, end = "# BEGIN LocalFrontier phones", "# END LocalFrontier phones"
 base = re.sub(re.escape(start)+".*?"+re.escape(end), "", original, flags=re.S).rstrip()
 if "model_aliases" in yaml.safe_load(base):
     sys.exit("Existing model_aliases section requires manual merge")
-updated = base+"\n"+start+"\n"+yaml.safe_dump({"model_aliases":aliases})+end+"\n"
+if "model_overrides" in yaml.safe_load(base):
+    sys.exit("Existing model_overrides requires manual merge")
+limits = {k: dict(context_window=4096) for k in aliases if not k.startswith("qwen4-")}
+updated = base+"\n"+start+"\n"+yaml.safe_dump({"model_aliases":aliases, "model_overrides":{"custom":limits}})+end+"\n"
 assert yaml.safe_load(updated)["model_aliases"] == aliases
 backup = Path(tempfile.mkdtemp(dir=home, prefix="before-phones-"))
 for path, data in [(env, secrets), (config, updated)]:
