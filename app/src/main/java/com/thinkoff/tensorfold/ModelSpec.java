@@ -55,6 +55,15 @@ final class ModelSpec {
             "35B MoE · NVFP4 · from your model list", "model-listed", null, true, "From the model list you added in Settings.");
 
     /**
+     * SC117/Qwen4-35B-A3B-abliterated-UD-GGUF (#29): the abliterated Qwen4 UD-GGUF finetune. Its own folder, never
+     * "model" (base Qwen4) or "model-listed" (the Qwen4 from an added model list). Offered once the user enters
+     * its URL in Settings, or while its files are on the phone. See Qwen4Sc117.
+     */
+    static final ModelSpec QWEN4_SC117 = new ModelSpec("qwen4-sc117", "Qwen4 Abliterated UD-GGUF (UD-Q4_K_M)",
+            "35B MoE · UD-GGUF · SC117 abliterated", "model-sc117-qwen4-abliterated-ud", "qwen4-sc117.manifest.json", true,
+            "The SC117 abliterated Qwen4 in GGUF. Download only in this build: the phone engine reads NVFP4.");
+
+    /**
      * MiniCPM5-2B (OpenBMB, Apache 2.0): a dense 2B model, published as LlamaForCausalLM in BF16 (5.0 GB). The Vulkan
      * engine keeps every weight on the GPU and quantizes it to 8 bits while loading (about 2.4 GB).
      */
@@ -126,6 +135,7 @@ final class ModelSpec {
     static List<ModelSpec> offered(Context c) {
         List<ModelSpec> out = own(c);
         if (ModelList.addedManifest(c) != null) out.add(QWEN4_ADDED);
+        if (Qwen4Sc117.offered(c)) out.add(QWEN4_SC117);
         return out;
     }
 
@@ -135,7 +145,7 @@ final class ModelSpec {
                 && c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_SHOW_UNREADY, false);
         java.util.ArrayList<ModelSpec> out = new java.util.ArrayList<>();
         for (ModelSpec s : ALL) {
-            if (s == QWEN4_ADDED || !(s.engineReady || all)) continue;
+            if (s == QWEN4_ADDED || s == QWEN4_SC117 || !(s.engineReady || all)) continue;
             if (s == MINICPM5_15B && !MINICPM5_15B_PUBLISHED && s.bytesOnPhone(c) == 0) continue;
             out.add(s);
         }

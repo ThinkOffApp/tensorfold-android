@@ -3591,8 +3591,10 @@ public final class ChatActivity extends Activity implements FaceStage {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(6), dp(22), 0);
         TextView info = new TextView(this);
-        info.setText("Paste a BrianReborn v3.5 NVFP4 repository URL to switch models, or enter a model list. Whoever runs the list "
-                + "chooses the model, so use one you trust. Files come from huggingface.co, and each one is checked against the list.");
+        info.setText("Paste the address of a model list to get one more model beside the app's own. Whoever runs the list "
+                + "chooses the model, so use one you trust. Files come from huggingface.co, and each one is checked against the list."
+                + "\n\nOr paste the huggingface.co URL of SC117/Qwen4-35B-A3B-abliterated-UD-GGUF (the model page, a tier "
+                + "folder or a shard) to add that Qwen4 variant in its own folder and switch to it.");
         info.setTextSize(13.5f);
         info.setTextColor(TEXT_MUTED);
         box.addView(info);
@@ -3601,6 +3603,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         field.setSingleLine(true);
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         if (saved != null) field.setText(saved);
+        else if (Qwen4Sc117.savedUrl(this) != null) field.setText(Qwen4Sc117.savedUrl(this));
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(12);
         box.addView(field, fp);
@@ -3616,19 +3619,21 @@ public final class ChatActivity extends Activity implements FaceStage {
             result.setText(m == null ? "" : m.name + " is in Models.\nFrom huggingface.co/" + m.repo
                     + (words.isEmpty() ? "" : "\n\nModel-list instructions for Chat only. Coder ignores these instructions:\n" + words));
             TextView badge = (TextView) row.getChildAt(1);
-            badge.setText(ModelList.addedAddress(this) == null ? "None" : "Added");
+            badge.setText(ModelList.addedAddress(this) == null && sc117 == null ? "None" : "Added");
         };
         describe.run();
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(box);
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Model list address").setView(scroll)
                 .setPositiveButton("Use this list", null).setNegativeButton("Close", null);
-        if (saved != null) b.setNeutralButton("Remove", (d, w) -> {
-            boolean inUse = ModelSpec.current(this) == ModelSpec.QWEN4_ADDED;
-            ModelList.remove(this);
+        if (saved != null || Qwen4Sc117.savedUrl(this) != null) b.setNeutralButton("Remove", (d, w) -> {
+            ModelSpec before = ModelSpec.current(this);
+            boolean inUse = before == ModelSpec.QWEN4_ADDED || before == ModelSpec.QWEN4_SC117;
+            if (ModelList.addedAddress(this) != null) ModelList.remove(this);
+            Qwen4Sc117.remove(this);
             describe.run();
             // Nothing of its model was on the phone, so it is gone with the list: back to the app's own.
-            if (inUse && ModelSpec.current(this) != ModelSpec.QWEN4_ADDED) {
+            if (inUse && ModelSpec.current(this) != before) {
                 EngineBridge.reset();
                 recreate();
             }
@@ -3655,7 +3660,12 @@ public final class ChatActivity extends Activity implements FaceStage {
             new Thread(() -> {
                 String problem = null;
                 try {
-                    ModelList.add(getApplicationContext(), typed);
+                    String tier = Qwen4Sc117.tierForUrl(typed);
+                    if (tier != null) {
+                        Qwen4Sc117.use(getApplicationContext(), typed.trim(), tier);
+                    } else {
+                        ModelList.add(getApplicationContext(), typed);
+                    }
                 } catch (java.io.IOException e) {
                     problem = e.getMessage();
                 }
@@ -3664,8 +3674,14 @@ public final class ChatActivity extends Activity implements FaceStage {
                     if (isFinishing() || isDestroyed()) return;
                     use.setEnabled(true);
                     if (why == null) {
-                        field.setText(ModelList.addedAddress(this));
+                        String shown = ModelList.addedAddress(this);
+                        if (Qwen4Sc117.tierForUrlSafe(field.getText().toString())) shown = Qwen4Sc117.savedUrl(this);
+                        if (shown != null) field.setText(shown);
                         describe.run();
+                        if (ModelSpec.current(this) == ModelSpec.QWEN4_SC117 && Qwen4Sc117.tierForUrlSafe(typed)) {
+                            EngineBridge.reset();
+                            recreate();
+                        }
                     } else {
                         result.setTextColor(0xFFFF6B6B);
                         result.setText(why);
@@ -3746,6 +3762,10 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private String checkModelFiles() {
+        if (ModelSpec.current(this) == ModelSpec.QWEN4_SC117) {
+            return ModelSpec.QWEN4_SC117.label + " is GGUF. This build's engine reads the NVFP4 Qwen4 checkpoint, "
+                    + "so it can download and check these files but cannot chat with them yet. Pick another model in Models.";
+        }
         if (!EngineBridge.ready()) {
             return "Native Vulkan engine library is not packaged in this build.";
         }
@@ -9679,7 +9699,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
 
         LinearLayout listRow = addSettingsActionRow(modelCard, "Model list address", "Add a model from someone else's list",
-                ModelList.addedAddress(this) == null ? "None" : "Added", Color.WHITE, true);
+                ModelList.addedAddress(this) == null && Qwen4Sc117.savedUrl(this) == null ? "None" : "Added", Color.WHITE, true);
         listRow.setOnClickListener(v -> showModelListAddress(listRow));
 
         final android.widget.Switch fastBox = addSettingsSwitchRow(modelCard,

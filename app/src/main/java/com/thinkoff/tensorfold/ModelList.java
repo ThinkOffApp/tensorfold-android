@@ -483,10 +483,20 @@ final class ModelList {
         }
     }
 
+    /** Drops the manifest chosen for spec, so the next read decides again (the SC117 tier changed, #29). */
+    static synchronized void forget(ModelSpec spec) {
+        chosen.remove(spec.id);
+    }
+
     /** The manifest in use for spec: chosen once per process from the cached list, kept copy and bundled asset. */
     static synchronized ModelDownloader.Manifest manifest(Context c, ModelSpec spec) throws Exception {
         ModelDownloader.Manifest m = chosen.get(spec.id);
         if (m != null) return m;
+        if (spec == ModelSpec.QWEN4_SC117) {
+            m = Qwen4Sc117.manifest(c);
+            chosen.put(spec.id, m);
+            return m;
+        }
         if (spec == ModelSpec.QWEN4_ADDED) {
             m = addedManifest(c);
             if (m == null) throw new IOException("There is no model from an added list");
