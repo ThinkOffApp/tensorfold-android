@@ -103,6 +103,10 @@ final class LocalMcpServers {
         Switch zword = serverSwitch(activity, "zword on 127.0.0.1:" + ZWORD_PORT);
         box.addView(socket);
         box.addView(adb);
+        Button adbHelp = new Button(activity);
+        adbHelp.setText("adbmcp connection help and last error");
+        adbHelp.setOnClickListener(v -> showAdbHelp(activity, settingsOverlay, lastAdbError));
+        box.addView(adbHelp);
         box.addView(termux);
         box.addView(zword);
 
@@ -147,7 +151,7 @@ final class LocalMcpServers {
             return "zword installed in NewTermux.";
         }, paint));
 
-        bind(activity, status, socket, syncing, paint, () -> {
+        bind(activity, status, socket, null, syncing, paint, () -> {
             requireCommands(activity);
             JSONObject result = run(startSocketScript(), START_TIMEOUT_MS);
             if (result.optInt("exitCode", -1) != 0) {
@@ -157,18 +161,22 @@ final class LocalMcpServers {
             return "mcp-socket started and added to MCP catalog.";
         }, () -> stop(activity, "mcp-socket"));
 
-        bind(activity, status, adb, syncing, paint, () -> {
+        bind(activity, status, adb, error -> {
+            lastAdbError = error;
+            if (!activity.isFinishing() && !activity.isDestroyed())
+                showAdbHelp(activity, settingsOverlay, error);
+        }, syncing, paint, () -> {
             requireCommands(activity);
             String token = savedToken(activity, PREF_ADB_TOKEN);
             JSONObject result = run(startAdbScript(token), START_TIMEOUT_MS);
             if (result.optInt("exitCode", -1) != 0) {
-                throw new IllegalStateException(shortResult(result, "adbmcp did not start"));
+                throw new IllegalStateException(adbFailure(result, token));
             }
             remember(activity, ADB_URL, token);
             return "adbmcp started and added to MCP catalog.";
         }, () -> stop(activity, "adbmcp"));
 
-        bind(activity, status, termux, syncing, paint, () -> {
+        bind(activity, status, termux, null, syncing, paint, () -> {
             requireCommands(activity);
             JSONObject result = run(startTermuxScript(), START_TIMEOUT_MS);
             if (result.optInt("exitCode", -1) != 0) {
@@ -180,7 +188,7 @@ final class LocalMcpServers {
             return "termux-mcp started and added to MCP catalog.";
         }, () -> stop(activity, "termux-mcp"));
 
-        bind(activity, status, zword, syncing, paint, () -> {
+        bind(activity, status, zword, null, syncing, paint, () -> {
             requireCommands(activity);
             String token = savedToken(activity, PREF_ZWORD_TOKEN);
             JSONObject result = run(startZwordScript(token), START_TIMEOUT_MS);
@@ -464,7 +472,8 @@ final class LocalMcpServers {
         guide.show();
     }
 
-    private static void bind(Activity activity, TextView status, Switch toggle, boolean[] syncing, Runnable paint,
+    private static void bind(Activity activity, TextView status, Switch toggle,
+            java.util.function.Consumer<String> startFailure, boolean[] syncing, Runnable paint,
             Action start, Action stop) {
         toggle.setOnCheckedChangeListener((button, on) -> {
             if (syncing[0]) return;
@@ -489,11 +498,14 @@ final class LocalMcpServers {
                 String text = message;
                 boolean ok = succeeded;
                 activity.runOnUiThread(() -> {
+                    boolean handled = !ok && on && startFailure != null;
+                    if (handled) startFailure.accept(text);
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
                     toggle.setEnabled(true);
                     paint.run();
                     status.setText(ok ? text : "Could not change " + label + ": " + text);
                     if (ok) Toast.makeText(activity, text, Toast.LENGTH_LONG).show();
-                    else new AlertDialog.Builder(activity).setTitle("Could not change " + label)
+                    else if (!handled) new AlertDialog.Builder(activity).setTitle("Could not change " + label)
                             .setMessage(text).setPositiveButton("Close", null).show();
                 });
             }, "phone-mcp").start();
@@ -571,6 +583,41 @@ final class LocalMcpServers {
             throw new IllegalArgumentException("local MCP token is invalid");
         }
         return token;
+    }
+
+    // Retain diagnostics across panel closes without writing shell output to preferences.
+    private static String lastAdbError;
+    static final String ADB_CONNECT = "read -p 'Wireless debugging port: ' port && adb connect \"127.0.0.1:$port\"";
+
+    static String adbFailure(JSONObject result, String token) {
+        StringBuilder message = new StringBuilder("adbmcp did not start");
+        if (result.optBoolean("timedOut")) message.append(" (NewTermux timed out)");
+        for (String key : new String[]{"errmsg", "stderr", "stdout"}) {
+            String output = result.optString(key, "").trim();
+            if (!output.isEmpty()) message.append("\n\n").append(output);
+        }
+        return message.toString().replace(token, "[redacted]");
+    }
+
+    static void showAdbHelp(Activity activity, android.app.Dialog overlay, String error) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+        TextView detail = new TextView(builder.getContext());
+        detail.setTextIsSelectable(true);
+        int pad = Math.round(20 * activity.getResources().getDisplayMetrics().density);
+        detail.setPadding(pad, pad, pad, pad);
+        detail.setText("In NewTermux, run this command and enter the port from Wireless debugging → IP address & port."
+                + " The pairing port is separate.\n\n" + ADB_CONNECT
+                + "\n\nRun adb devices. Once the phone appears with status “device”, enable adbmcp again."
+                + (error == null ? "" : "\n\nLast startup error\n" + error));
+        ScrollView scroll = new ScrollView(builder.getContext());
+        scroll.addView(detail);
+        AlertDialog dialog = builder.setTitle("adbmcp connection help").setView(scroll)
+                .setPositiveButton("Close", null).setNeutralButton("Copy command", null).create();
+        McpSettings.attachOverlay(dialog, overlay);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
+                activity.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+                        android.content.ClipData.newPlainText("NewTermux adb connect", ADB_CONNECT)));
     }
 
     private static String shortResult(JSONObject result, String fallback) {

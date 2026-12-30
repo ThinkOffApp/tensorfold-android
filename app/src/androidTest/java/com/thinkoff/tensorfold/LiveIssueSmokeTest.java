@@ -23,8 +23,8 @@ import org.junit.runner.RunWith;
 
 /**
  * Live S26+ checks for open GitHub issues (#22, #24, #25). Opt in with {@code -e live true}.
- * Approval cards auto-tap {@code Allow once} after {@code -e approvalMs} (default {@code 550},
- * just over {@link ToolApproval#MIN_VISIBLE_MS}) so the dialog is briefly visible without
+ * Approval cards auto-tap {@code Allow once} after {@code -e approvalMs} (default {@code 3000},
+ * well past {@link ToolApproval#MIN_VISIBLE_MS}) so the dialog is briefly visible without
  * tripping the accidental-tap confirm. Set higher to watch longer; {@code 0} still waits out
  * the cooldown before tapping.
  */
@@ -312,11 +312,11 @@ public final class LiveIssueSmokeTest {
 
     /** Milliseconds to leave the approval card on screen before tapping Allow once. */
     private long approvalVisibleMs() {
-        String raw = args.getString("approvalMs", "550");
+        String raw = args.getString("approvalMs", "3000");
         try {
             return Math.max(0, Long.parseLong(raw));
         } catch (NumberFormatException bad) {
-            return 550;
+            return 3000;
         }
     }
 

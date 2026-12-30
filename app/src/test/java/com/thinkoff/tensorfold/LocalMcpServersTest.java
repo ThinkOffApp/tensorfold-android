@@ -4,6 +4,17 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class LocalMcpServersTest {
+    @Test public void adbFailureKeepsBothStreamsAndRedactsTheToken() throws Exception {
+        String token = "ab".repeat(32);
+        String stdout = "adb connect 127.0.0.1:PORT" + "x".repeat(500);
+        String message = LocalMcpServers.adbFailure(new org.json.JSONObject().put("errmsg", "bridge")
+                .put("stdout", stdout).put("stderr", "warning " + token), token);
+        Assert.assertTrue(message.contains(stdout));
+        Assert.assertTrue(message.contains("warning"));
+        Assert.assertTrue(message.contains("bridge"));
+        Assert.assertFalse(message.contains(token));
+    }
+
     @Test public void installPinsUpstreamServers() {
         String script = LocalMcpServers.installScript();
         Assert.assertTrue(script.contains(LocalMcpServers.MCP_SOCKET_COMMIT));

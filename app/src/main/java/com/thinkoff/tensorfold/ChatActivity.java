@@ -817,6 +817,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private String stageText = "", voiceState = "idle", faceState = "idle";
     private TextView canvasEmptyHint;
 
+    private FrameLayout transcriptPane;
     private ScrollView scroll;
     private LinearLayout messages;
     private LinearLayout welcomeContainer;
@@ -1314,7 +1315,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         scrollContent.addView(messages, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        chatPane.addView(scroll, new LinearLayout.LayoutParams(
+        transcriptPane = new FrameLayout(this);
+        transcriptPane.addView(scroll);
+        chatPane.addView(transcriptPane, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         chatPane.addView(buildUpdateBar(), new LinearLayout.LayoutParams(
@@ -7599,7 +7602,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             runApproved.run();
             return;
         }
-        showToolApprovalCard(reply,serverUrl,toolName,callArgs,runApproved,()->end.accept("MCP call denied."));
+        showToolApprovalCard(serverUrl,toolName,callArgs,runApproved,()->end.accept("MCP call denied."),null);
     }
 
     private static final class PendingToolApproval {
@@ -7620,11 +7623,7 @@ public final class ChatActivity extends Activity implements FaceStage {
     private PendingToolApproval pendingToolApproval;
     private int toolApprovalSeq;
 
-    private void showToolApprovalCard(AssistantBubble reply,String server,String tool,String args,Runnable allow,Runnable deny){
-        showToolApprovalCard(reply, server, tool, args, allow, deny, null);
-    }
-
-    private void showToolApprovalCard(AssistantBubble reply,String server,String tool,String args,
+    void showToolApprovalCard(String server,String tool,String args,
             Runnable allow,Runnable deny,Runnable checkRules) {
         dismissToolApprovalCard();
         final int token=++toolApprovalSeq;
@@ -7634,19 +7633,15 @@ public final class ChatActivity extends Activity implements FaceStage {
         pendingToolApproval.checkRules = checkRules;
         setStatus("Waiting for tool approval…",MAGENTA,true);
         View box=ToolApproval.card(this,prompt,null,(choice,clickAt)->chooseToolApproval(token,choice,clickAt,false));
-        // The reply bubble wraps its text. A tool call leaves only "…", so a
-        // match-parent approval card would collapse to that width and hide the actions.
-        widenBubble(reply);
-        LinearLayout.LayoutParams boxLp=new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);
-        boxLp.topMargin=dp(8);
-        reply.card.addView(box,boxLp);
-        pendingToolApproval.card=box;
-        if (reply.group == null) scrollToBottom();
-        else box.post(() -> {
-            if (scrollAutoFollow && !userDraggingScroll && box.isAttachedToWindow())
-                box.requestRectangleOnScreen(new android.graphics.Rect(0, 0, box.getWidth(), box.getHeight()));
-        });
+        // Paused follow, grouped calls and history redraws must never hide a pending decision.
+        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        layout.setMargins(dp(8), 0, dp(8), dp(4));
+        box.setElevation(dp(6));
+        box.setOnTouchListener((v, event) -> true); // Block fall-through to transcript links.
+        box.setAccessibilityPaneTitle(prompt.title());
+        transcriptPane.addView(box, layout);
+        pendingToolApproval.card = box;
         if(!hasWindowFocus())showToolApprovalNotificationIfNeeded();
     }
 
@@ -7822,7 +7817,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             if (epoch != turn || destroyed || workspace != project) return;
             if (stoppedByUser) { end.accept("Cancelled"); return; }
             String environment = CodingWorkspace.SHELL.equals(op.getName()) ? CommandEnvironment.summary(this) : "";
-            showToolApprovalCard(reply, "NewTermux · " + workspace.cwd() + environment, op.getName(), callArgs,
+            showToolApprovalCard("NewTermux · " + workspace.cwd() + environment, op.getName(), callArgs,
                     () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,next,true),
                     () -> end.accept("Project request denied."),
                     () -> runMcpInvoke(reply,turn,depth,prose,binding,callArgs,reasoning,end,next,false));

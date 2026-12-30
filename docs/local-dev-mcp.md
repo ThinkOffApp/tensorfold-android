@@ -14,6 +14,12 @@ Follow the [NewTermux setup guide](../s26/BETA35.md#in-app) to install and start
 
 These example counts came from device probes with mcp-socket `2199886`, adbmcp `0.8.0`, termux-mcp `0.15.0` and zword `30b3688`. The app remembers distinct tool names seen for each provider, including tools later disabled or denied. A question mark means no list has arrived. Zero means the recorded list was empty.
 
+### Recover an adbmcp connection
+
+Open **Settings → Phone tools → MCP servers → Local MCP servers and setup → adbmcp connection help and last error**. Use **Copy command** and paste into NewTermux. When prompted, enter the port under **Wireless debugging → IP address & port**. Pair NewTermux first if needed. Run `adb devices` in NewTermux and check that the phone has status `device`, then enable adbmcp again.
+
+Connection help stays available after a restart. The last startup failure stays in memory until the app process exits. Copy command copies only the connection command.
+
 ### Find a tool
 
 The initial prompt lists the discovery functions and registered providers. Its **Arguments** column contains each discovery function's complete JSON Schema. Other MCP tools return their complete `input_schema` when discovered.
@@ -111,6 +117,10 @@ The shared `termux__run` service starts with `$PREFIX/bin:/system/bin` and skips
 **Install sample** creates [localfrontier-command-wrapper](../app/src/main/assets/coding/localfrontier-command-wrapper) under `~/.local/bin` without overwriting an existing file. Review it in NewTermux and add any required exports, then enable the wrapper and save. It receives the shell, `-c` and the command as separate arguments. Keep `exec "$@"` intact. Avoid printing startup messages or changing directories. An enabled but missing wrapper stops execution. Disable it and clear the path list to restore defaults. File operations and worker startup use the original environment.
 
 ### Project approvals
+
+Pending tool approvals stay at the bottom of the chat pane even when follow is paused. Choose an action or stop the turn. Connect clients such as Hermes handle their own tools outside Android chat.
+
+With both matching debug APKs installed, run `sh scripts/test-tool-approvals.sh ADB_SERIAL` to check one-time decisions, adbmcp help and command rules. The separate opt-in LiveIssueSmokeTest waits three seconds before choosing **Allow once**. Set `-e approvalMs 5000` for a longer observation window.
 
 The project uses the registered LocalFrontier provider and the chat's Tools switch. Its file operations resolve relative paths against the chat directory. A resolved path outside the project fails. An existing MCP auto-approval never authorizes a project operation.
 

@@ -82,6 +82,37 @@ public final class ChatAccessibilityTest {
                 .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).iterator().next();
     }
 
+    @Test public void pendingApprovalStaysVisibleWithFollowPaused() throws Exception {
+        BySelector paused = By.descStartsWith("Keep at bottom: off");
+        if (!device.hasObject(paused)) device.findObject(By.descStartsWith("Keep at bottom: on")).click();
+        assertTrue(device.wait(Until.hasObject(paused), 3000));
+        java.util.concurrent.atomic.AtomicInteger decisions = new java.util.concurrent.atomic.AtomicInteger();
+        for (String choice : new String[]{"Deny once", "Allow once"}) {
+            instrumentation.runOnMainSync(() -> ((ChatActivity) resumed()).showToolApprovalCard(
+                    "test.invalid", "read_case", new String(new char[100]).replace("\0", "long argument "),
+                    () -> decisions.addAndGet(10), decisions::incrementAndGet, null));
+            assertTrue(device.wait(Until.hasObject(By.text("Allow read_case?")), 5000));
+            Thread.sleep(3000);
+            assertTrue(device.hasObject(paused));
+            assertEquals(choice.equals("Deny once") ? 0 : 1, decisions.get());
+            assertNotNull(device.findObject(By.text("Allow once")));
+            assertNotNull(device.findObject(By.text("Deny once")));
+            device.findObject(By.text(choice)).click();
+            assertTrue(device.wait(Until.gone(By.text("Allow read_case?")), 3000));
+        }
+        assertEquals(11, decisions.get());
+        device.findObject(paused).click();
+    }
+
+    @Test public void adbRecoveryCommandRemainsReadable() throws Exception {
+        instrumentation.runOnMainSync(() -> LocalMcpServers.showAdbHelp(resumed(), null, "fixture failure"));
+        assertTrue(device.wait(Until.hasObject(By.textContains(LocalMcpServers.ADB_CONNECT)), 5000));
+        Thread.sleep(3500);
+        assertTrue(device.hasObject(By.textContains("fixture failure")));
+        assertTrue(device.hasObject(By.res("android", "button3")));
+        device.findObject(By.res("android", "button1")).click();
+    }
+
     @Test public void commandRuleWarningIsCancelableAndDoesNotSaveAGrant() throws Exception {
         CommandRules grants = new CommandRules();
         CommandRules.Request request = new CommandRules.Request("provider", "exec",

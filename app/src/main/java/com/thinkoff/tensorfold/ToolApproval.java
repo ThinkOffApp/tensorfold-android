@@ -303,13 +303,19 @@ final class ToolApproval {
         detail.setTextIsSelectable(true);
         int availableHeight = a.getResources().getDisplayMetrics().heightPixels;
         float maxHeightFraction = a.getResources().getFraction(R.fraction.tool_approval_body_max_height, 1, 1);
-        detail.setMaxHeight(Math.round(availableHeight * maxHeightFraction));
+        int maxBodyHeight = Math.round(availableHeight * maxHeightFraction);
         detail.setPadding(0, dimen(a, R.dimen.tool_approval_detail_padding_top), 0,
                 dimen(a, R.dimen.tool_approval_detail_padding_bottom));
-        ScrollView scroll = new ScrollView(a);
+        // Bound the viewport, leaving all lines of the request reachable inside it.
+        ScrollView scroll = new ScrollView(a) {
+            @Override protected void onMeasure(int width, int height) {
+                int limit = Math.min(maxBodyHeight, MeasureSpec.getSize(height));
+                super.onMeasure(width, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+            }
+        };
         scroll.addView(detail);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         box.addView(scroll, scrollLp);
 
         if (footnote != null && !footnote.isEmpty()) {
