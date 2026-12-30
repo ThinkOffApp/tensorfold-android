@@ -1,0 +1,7 @@
+# S26+ HumanEval: official evaluator regrade
+
+OpenAI's original `openai/human-eval` evaluator at commit `b9453e8f1865df0a0057a1383767caa400acfbcf` regraded the 164 saved answers from the [Off run](s26-humaneval-2026-12-30.md). It reported **pass@1 = 120/164 = 73.17%**. All 164 individual pass/fail outcomes matched the original run's custom grader. The original reported score is unchanged.
+
+The saved answers were generated with a chat prompt asking for complete Python programs. The official evaluator normally concatenates a problem prompt and a completion, so `scripts/benchmarks/prepare-official-regrade.py` created a private grading copy of the dataset with empty prompts and submitted each complete answer as the completion. The task IDs, tests and entry points were unchanged. As in the original run, only a Markdown fence wrapping the entire response was removed. No new model generation, tool use, corrections, or code repair occurred. This is an official-evaluator regrade of the existing chat-prompt run, not a new completion-style HumanEval run.
+
+The original evaluator used one worker and its default three-second timeout, within a rootless Podman container with no network, a read-only root filesystem, dropped capabilities, and CPU, memory and process limits. The grading image ID was `sha256:2af17f5629f2756840fee572600034784c1f5f51e3b8b62dd14cf864457ad058`. Raw answers and evaluator output remain in the private run directories; the original report links the sanitized outcome ledger and build/dataset hashes.
