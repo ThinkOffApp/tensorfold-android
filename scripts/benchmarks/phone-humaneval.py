@@ -25,6 +25,14 @@ GRADE = ("timeout 45 podman run --rm -i --pull=never --network=none --read-only 
          "--memory=192m --ulimit=cpu=6:7 --timeout=15 --user=65534:65534 "
          "docker.io/library/python:3.12-slim python -I -B -c ")
 CHECK = Path(__file__).with_name("humaneval_check.py").read_text()
+OFFICIAL_REV = "b9453e8f1865df0a0057a1383767caa400acfbcf"
+OFFICIAL_CHECK = '''import json, sys
+payload = json.load(sys.stdin)
+namespace = {}
+exec(payload["evaluator"], namespace)
+result = namespace["check_correctness"](payload["problem"], payload["completion"], 3.0)
+print(json.dumps(result))
+'''
 
 
 def request_body(model, prompt, effort, max_tokens):
@@ -43,7 +51,23 @@ def stable_metadata(metadata):
     return value
 
 
-def grade(host, task, source, path):
+def grade(host, task, source, path, official=None):
+    if official is not None:
+        problem = dict(task, prompt="")
+        payload = json.dumps(dict(evaluator=official, problem=problem, completion=source))
+        cmd = ("timeout 45 podman run --rm -i --pull=never --network=none --read-only "
+               "--tmpfs /tmp:rw,nosuid,nodev,size=128m --cap-drop=all "
+               "--security-opt=no-new-privileges --pids-limit=128 --memory=768m --cpus=1 "
+               "localhost/localfrontier-humaneval-eval:1 python -c " + shlex.quote(OFFICIAL_CHECK))
+        proc = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, cmd],
+                              input=payload, text=True, capture_output=True, timeout=65)
+        path.write_text(proc.stdout + proc.stderr)
+        if proc.returncode != 0:
+            return "grader_error"
+        result = json.loads(proc.stdout)
+        if result.get("task_id") != task["task_id"] or not isinstance(result.get("passed"), bool):
+            return "grader_error"
+        return "passed" if result["passed"] else "failed"
     payload = json.dumps([source, task["test"], task["entry_point"]])
     proc = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
                            "set -o pipefail; " + GRADE + shlex.quote(CHECK) + " 2>&1 | head -c 8192"],
@@ -65,12 +89,21 @@ def main():
     parser.add_argument("--all", action="store_true", help="Run all dataset tasks")
     parser.add_argument("--run-dir", type=Path, help="Persistent run directory, resumed if it exists")
     parser.add_argument("--dataset", type=Path, help="Cached HumanEval.jsonl.gz")
+    parser.add_argument("--official-checkout", type=Path, help="Use the pinned official evaluator for each case")
     parser.add_argument("--port", type=int, default=18765)
     parser.add_argument("--effort", choices=["default", "off", "low", "high", "xhigh"], default="off")
     parser.add_argument("--max-tokens", type=int, default=1536,
                         help="Reply cap; use 0 to omit the field and use the server default")
     parser.add_argument("--timeout", type=int, default=600, help="HTTP request timeout in seconds")
     args = parser.parse_args()
+    official = None
+    if args.official_checkout:
+        checkout = str(args.official_checkout)
+        rev = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
+        clean = subprocess.run(["git", "-C", checkout, "diff", "--quiet", "HEAD", "--", "human_eval"]).returncode == 0
+        if rev != OFFICIAL_REV or not clean:
+            parser.error("official evaluator checkout has the wrong revision or modifications")
+        official = (args.official_checkout / "human_eval/execution.py").read_text()
     if args.max_tokens < 0 or args.timeout < 1:
         parser.error("max-tokens must be nonnegative and timeout must be positive")
     if not args.reference and not args.key_file:
@@ -89,6 +122,8 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     metadata = dict(model="reference" if args.reference else "qwen4-coder", effort=args.effort,
                     cases=args.cases, dataset_sha256=SHA256)
+    if official is not None:
+        metadata["evaluator"] = "openai/human-eval " + OFFICIAL_REV + " timeout=3s"
     if args.effort == "default" or args.max_tokens != 1536:
         metadata.update(max_tokens=args.max_tokens or "server_default", timeout_seconds=args.timeout)
         if not args.reference:
@@ -148,7 +183,7 @@ def main():
                 if block:
                     source = block[1]
             if source.strip():
-                row["status"] = grade(args.host, task, source, case / "grade.log")
+                row["status"] = grade(args.host, task, source, case / "grade.log", official)
             else:
                 row["status"] = "empty"
         except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError) as exc:

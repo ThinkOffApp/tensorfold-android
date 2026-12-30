@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run all HumanEval cases with S26+ Coder defaults and an optional effort override, then regrade.
+# Run all HumanEval cases with S26+ Coder defaults and the official evaluator.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
@@ -39,19 +39,6 @@ else
 fi
 printf 'apk_sha256 %s\npackaged_native_sha256 %s\nsource_native_sha256 %s\n' "$apk_hash" "$native_hash" "$source_hash" > "$root/build-hashes.txt"
 printf 'Reasoning effort: %s; max_tokens uses server default; host timeout 7200 seconds.\n' "$effort"
-python3 -u scripts/benchmarks/phone-humaneval.py --key-file "$key" --dataset "$dataset" --effort "$effort" --max-tokens 0 --timeout 7200 --all --run-dir "$root/humaneval"
+python3 -u scripts/benchmarks/phone-humaneval.py --key-file "$key" --dataset "$dataset" --official-checkout "$checkout" --effort "$effort" --max-tokens 0 --timeout 7200 --all --run-dir "$root/humaneval"
 python3 scripts/benchmarks/record-humaneval.py "$root/humaneval" "$report" --apk-sha256 "$apk_hash" --engine-sha256 "$native_hash" --source-engine-sha256 "$source_hash"
-HUMANEVAL_STATUS_OUT="$root/official-status.jsonl" bash scripts/benchmarks/official-regrade.sh "$dataset" "$root/humaneval" "$checkout" | tee "$root/official-regrade.log"
-python3 - "$root/humaneval/results.jsonl" "$root/official-status.jsonl" "$report" <<'PY'
-import json, pathlib, sys
-custom = {r['task']: r['status'] == 'passed' for r in map(json.loads, pathlib.Path(sys.argv[1]).read_text().splitlines())}
-official = {r['task']: r['passed'] for r in map(json.loads, pathlib.Path(sys.argv[2]).read_text().splitlines())}
-if set(custom) != set(official):
-    raise SystemExit('Official evaluator returned a different task set')
-changed = [t for t in custom if custom[t] != official[t]]
-with pathlib.Path(sys.argv[3]).open('a') as out:
-    out.write('\nOfficial evaluator regrade: pass@1 **%d/164 (%.2f%%)**; %d per-case outcomes differ from the custom grader. '
-              'OpenAI evaluator commit `b9453e8f1865df0a0057a1383767caa400acfbcf`, original tests, 3-second timeout, full-program responses with empty grading prompts; whole-response Markdown fences stripped.\n' % (sum(official.values()), sum(official.values()) / 164 * 100, len(changed)))
-print('Official pass@1:', sum(official.values()), '/164; changed cases:', changed)
-PY
 printf 'Completed; review and commit report %s and its JSON ledger.\n' "$report"
