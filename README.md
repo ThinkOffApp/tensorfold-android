@@ -39,9 +39,9 @@
 > ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
 > and paste the result into an issue. It contains no chat text.
 
-**Get it:** download `LocalFrontier-0.8.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.8), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
+**Get it:** download `LocalFrontier-0.8.1.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.8.1), join the Google Play beta at [localfrontier.app](https://localfrontier.app), or [build it yourself](#build-from-source).
 
-**For voice control (Remote):** download `LocalFrontier-0.8-control.apk` from the same page. The Google Play version does not have it.
+**For voice control (Remote):** download `LocalFrontier-0.8.1-control.apk` from the same page. The Google Play version does not have it.
 
 ## Models
 
@@ -63,10 +63,14 @@ work with Qwen4 only.
 
 1. **Check the phone:** 12 GB of RAM or more, Vulkan 1.2, and free storage for the model you choose: about 4 GB for the smallest, 49 GB for Qwen4 (tested on a Galaxy Z Fold8 and a
    Galaxy S26 Ultra).
-2. **Install the app** from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.8), the Google Play beta (without voice control), or the APK you built. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
+2. **Install the app** from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.8.1), the Google Play beta (without voice control), or the APK you built. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
 3. **Choose a model** in the app and download it (Wi-Fi only by default; it resumes after a pause).
 4. **Optional, for Qwen4:** turn on **Fast mode** in Settings. On Snapdragon phones with the newest Hexagon NPU (v81) it reads
    prompts on the NPU; elsewhere it reads them on the GPU.
+
+### New in 0.8.1
+
+Fixed on Android 9 to 13: the app no longer closes after an answer or a mail with code or web page tags in it.
 
 ### New in 0.8
 
@@ -87,7 +91,7 @@ Thanks to **Vernon Stinebaker** (Server mode, the GPU check, the waiting line) a
 
 ### New in 0.7.2
 
-- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.8-control.apk` adds **Control my phone**:
+- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.8.1-control.apk` adds **Control my phone**:
   say or type "open WhatsApp", "scroll down" or "take a photo", and the app does it in other apps. You turn on its
   accessibility service yourself in Android's settings. When a button's
   words look like sending, calling, paying or deleting, it shows the action and waits for your tap. It goes by the
