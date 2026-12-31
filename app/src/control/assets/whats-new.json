@@ -1,10 +1,14 @@
 {
-  "version": "0.8",
-  "title": "What's new in LocalFrontier 0.8",
+  "version": "0.8.1",
+  "title": "What's new in LocalFrontier 0.8.1",
   "items": [
     {
       "title": "Remote: use your phone by voice",
       "text": "Say \"open Chrome\", \"scroll down\", \"go back\" or \"take a screenshot\", in any app. It listens on the phone and shows what it heard. Set it up in Settings, Hardware, Remote: the app opens each page you need and checks that it works."
+    },
+    {
+      "title": "Fixed on Android 9 to 13",
+      "text": "The app no longer closes after an answer with code or web page tags in it."
     },
     {
       "title": "Call by name",

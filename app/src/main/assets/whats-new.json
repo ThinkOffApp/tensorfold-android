@@ -1,7 +1,11 @@
 {
-  "version": "0.8",
-  "title": "What's new in LocalFrontier 0.8",
+  "version": "0.8.1",
+  "title": "What's new in LocalFrontier 0.8.1",
   "items": [
+    {
+      "title": "Fixed on Android 9 to 13",
+      "text": "The app no longer closes after an answer with code or web page tags in it."
+    },
     {
       "title": "Call by name",
       "text": "Say or write \"call Anna\". The app asks before it uses your contacts and the phone. Voice waits during the call and listens again after it."
