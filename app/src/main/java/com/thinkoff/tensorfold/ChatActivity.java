@@ -9472,7 +9472,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 options.expandTools, true).setOnCheckedChangeListener((v, checked) -> options.expandTools = checked);
         String[] effortLabels = efforts();
         int effortIndex = Math.max(0, java.util.Arrays.asList(effortLabels).indexOf(pendingEffort[0]));
-        TextView effortValue = optionRow(panel, "Effort", "Default follows the model. Qwen4 starts at High. Off turns thinking off.",
+        TextView effortValue = optionRow(panel, "Effort", "Default follows the mode. Qwen4 Coder starts at Low and Chat starts at High. Off turns thinking off.",
                 effortLabels, effortIndex, i -> pendingEffort[0] = effortLabels[i]);
         optionRow(panel, "Thinking trace", "Hidden only changes the display. Qwen4 reasoning stays in chat history and exported chats.",
                 new String[]{"Hidden", "Collapsed initially", "Expanded initially"},

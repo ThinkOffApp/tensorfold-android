@@ -265,7 +265,7 @@ final class EngineSetup {
         return ModelSpec.current(c).isQwen4() && prefs(c).getBoolean("coder_mode", false);
     }
 
-    /** Qwen4's template defaults to high. Other models stay off until the user turns thinking on. */
+    /** Qwen4 Coder starts at Low, while Qwen4 Chat keeps its higher reasoning default. */
     static String defaultEffort(Context c) {
         if (ModelSpec.current(c) == ModelSpec.INKLING2_EXL3) return "Off";
         return ModelSpec.current(c).isQwen4() ? "High" : "Off";
@@ -276,7 +276,7 @@ final class EngineSetup {
     }
 
     static String effort(Context c, boolean coder) {
-        String fallback = defaultEffort(c);
+        String fallback = coder && ModelSpec.current(c).isQwen4() ? "Low" : defaultEffort(c);
         String key = "reasoning." + ModelSpec.current(c).id + (coder ? ".coder" : ".chat");
         String value = prefs(c).getString(key, fallback);
         if ("Off".equals(value) || "Low".equals(value) || "High".equals(value) || "XHigh".equals(value)
