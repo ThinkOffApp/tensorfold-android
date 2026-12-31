@@ -78,6 +78,7 @@ final class ConnectServer {
                 .put("max_request_bytes", ConnectHttp.MAX_BODY)
                 .put("max_header_bytes", ConnectHttp.MAX_HEAD)
                 .put("supports_tools", true).put("supports_parallel_tool_calls", qwen);
+        if (qwen && coder) info.put("default_system_prompt", "coder_if_missing");
         if (binaryThinking(ModelSpec.current(context)))
             info.put("supports_enable_thinking", true).put("default_enable_thinking", false);
         if (qwen) info.put("reasoning_efforts", new JSONArray(AgentRpc.EFFORTS))
@@ -433,7 +434,7 @@ final class ConnectServer {
                 throw new IllegalArgumentException("Select Qwen4 in LocalFrontier first.");
             options = EngineSetup.connectOptions(app, coder);
             responseModel = qwen ? profileId(coder) : modelId(app);
-            rpc=new AgentRpc(body);
+            rpc = new AgentRpc(body, profileId(true).equals(body.optString("model")));
             int asked = ConnectHttp.replyTokens(body, DEFAULT_REPLY_TOKENS, MAX_REPLY_TOKENS);
             maxTokens = qwen ? Math.max(1, Math.min(asked, options.replyLimit())) : EngineSetup.replyLimit(app, asked);
             stream = body.optBoolean("stream", false);

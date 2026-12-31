@@ -6277,7 +6277,14 @@ public final class ChatActivity extends Activity implements FaceStage {
         String system = SystemText.compose(base, coder,
                 coder ? null : PersonalStartSheet.systemLine(this),
                 canvasPrompt || coder ? "" : ModelList.instructions(this, ModelSpec.current(this)));
-        if (tools) system = withToolInstructions(system, suite);
+        if (tools) {
+            if (coder && !canvasPrompt) {
+                String label = ModelSpec.current(this).label;
+                if (system.equals(SystemText.coderInstruction(label, false)))
+                    system = SystemText.coderInstruction(label, true);
+            }
+            system = withToolInstructions(system, suite);
+        }
         if (!canvasPrompt && promptRisk(tools, suite)) system = template.finish(system, true);
         return system;
     }
