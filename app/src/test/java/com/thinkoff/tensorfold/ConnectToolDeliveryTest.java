@@ -50,6 +50,25 @@ public final class ConnectToolDeliveryTest {
         assertFalse(wire.contains("data: [DONE]"));
     }
 
+    @Test public void thermalRefusalExplainsRetryBeforeAndAfterStreaming() throws Exception {
+        ByteArrayOutputStream before = new ByteArrayOutputStream();
+        new ConnectHttp.StreamReply(before).failThermal();
+        String wire = before.toString(StandardCharsets.UTF_8);
+        assertTrue(wire.startsWith("HTTP/1.1 503"));
+        assertTrue(wire.contains("Retry-After: 60\r\n"));
+        assertTrue(wire.contains("\"code\":\"thermal_throttle\""));
+        assertTrue(wire.contains("phone is too hot"));
+
+        ByteArrayOutputStream after = new ByteArrayOutputStream();
+        ConnectHttp.StreamReply stream = new ConnectHttp.StreamReply(after);
+        stream.start();
+        stream.failThermal();
+        wire = after.toString(StandardCharsets.UTF_8);
+        assertTrue(wire.startsWith("HTTP/1.1 200"));
+        assertTrue(wire.contains("\"code\":\"thermal_throttle\""));
+        assertTrue(wire.endsWith("data: [DONE]\n\n"));
+    }
+
     @Test public void streamedFailureIsOneErrorEventAndDone() throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ConnectHttp.StreamReply reply = new ConnectHttp.StreamReply(out);

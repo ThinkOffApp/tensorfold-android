@@ -94,9 +94,13 @@ final class ConnectHttp {
     }
 
     static byte[] response(int status, String json) {
+        return response(status, json, "");
+    }
+
+    private static byte[] response(int status, String json, String extraHeaders) {
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         String head = "HTTP/1.1 " + status + " " + reason(status) + "\r\nContent-Type: application/json\r\nContent-Length: "
-                + body.length + "\r\nConnection: close\r\n\r\n";
+                + body.length + "\r\n" + extraHeaders + "Connection: close\r\n\r\n";
         byte[] h = head.getBytes(StandardCharsets.UTF_8);
         byte[] out = new byte[h.length + body.length];
         System.arraycopy(h, 0, out, 0, h.length);
@@ -106,6 +110,15 @@ final class ConnectHttp {
 
     static byte[] error(int status, String type, String message) {
         return response(status, "{\"error\":{\"message\":" + quote(message) + ",\"type\":" + quote(type) + "}}");
+    }
+
+    private static String thermalErrorBody() {
+        return "{\"error\":{\"message\":\"Service temporarily unavailable: the phone is too hot. Try again when it has cooled down.\","
+                + "\"type\":\"server_error\",\"code\":\"thermal_throttle\"}}";
+    }
+
+    static byte[] thermalError() {
+        return response(503, thermalErrorBody(), "Retry-After: 60\r\n");
     }
 
     /** Commit HTTP 200 only after admission. Once a stream starts, failures must stay in the event stream. */
@@ -132,6 +145,13 @@ final class ConnectHttp {
             }
             out.write(event("{\"error\":{\"message\":" + quote(message) + ",\"type\":" + quote(type) + "}}"));
             out.write(DONE);
+        }
+        synchronized void failThermal() throws IOException {
+            if (!started) out.write(thermalError());
+            else {
+                out.write(event(thermalErrorBody()));
+                out.write(DONE);
+            }
         }
     }
 
