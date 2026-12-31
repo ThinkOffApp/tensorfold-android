@@ -134,6 +134,7 @@ final class Ear {
         if (running && recognizer != null) recognizer.cancel();
     }
 
+    @android.annotation.TargetApi(31)   // SpeechLoop asks for the version first
     private void start() {
         if (listener == null) return;
         tries++;
