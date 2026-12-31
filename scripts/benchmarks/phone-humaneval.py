@@ -16,6 +16,7 @@ import urllib.request
 import urllib.error
 
 from phone_api import phone_request, read_key
+from coder_trials import PROMPTS, phone_sample, selected_cases
 
 SOURCE = "https://raw.githubusercontent.com/openai/human-eval/master/data/HumanEval.jsonl.gz"
 SHA256 = "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef"
@@ -36,8 +37,12 @@ print(json.dumps(result))
 '''
 
 
-def request_body(model, prompt, effort, max_tokens):
+def request_body(model, prompt, effort, max_tokens, profile="server"):
     body = dict(model=model, messages=[dict(role="user", content=INSTRUCTION + prompt)])
+    if profile == "control":
+        body["use_default_system_prompt"] = False
+    elif profile != "server":
+        body["messages"].insert(0, dict(role="system", content=PROMPTS[profile]))
     if effort != "default":
         body["reasoning_effort"] = effort
     if max_tokens:
@@ -88,6 +93,9 @@ def main():
     parser.add_argument("--reference", action="store_true", help="Check the grader with canonical solutions only")
     parser.add_argument("--cases", type=int, nargs="+", default=None)
     parser.add_argument("--all", action="store_true", help="Run all dataset tasks")
+    parser.add_argument("--subset", choices=["pilot", "reserve", "slow"])
+    parser.add_argument("--sample-device", help="ADB serial for optional between-case performance snapshots")
+    parser.add_argument("--prompt-profile", choices=["server", "control", *PROMPTS], default="server")
     parser.add_argument("--run-dir", type=Path, help="Persistent run directory, resumed if it exists")
     parser.add_argument("--dataset", type=Path, help="Cached HumanEval.jsonl.gz")
     parser.add_argument("--official-checkout", type=Path, help="Use the pinned official evaluator for each case")
@@ -113,8 +121,12 @@ def main():
     if hashlib.sha256(raw).hexdigest() != SHA256:
         parser.error("unexpected HumanEval dataset hash")
     tasks = {t["task_id"]: t for t in map(json.loads, gzip.decompress(raw).splitlines())}
-    if args.all and args.cases:
-        parser.error("choose --all or --cases")
+    if sum(map(bool, (args.all, args.cases, args.subset))) > 1:
+        parser.error("choose --all, --cases or --subset")
+    if args.subset:
+        args.cases = selected_cases(args.subset)
+    if args.reference and args.prompt_profile != "server":
+        parser.error("reference solutions do not use a system prompt")
     args.cases = sorted(int(k.split("/")[1]) for k in tasks) if args.all else (args.cases or [0, 1, 10, 57, 132])
     if len(set(args.cases)) != len(args.cases) or any(f"HumanEval/{i}" not in tasks for i in args.cases):
         parser.error("case IDs must be distinct and present in the dataset")
@@ -123,6 +135,10 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     metadata = dict(model="reference" if args.reference else "qwen4-coder", effort=args.effort,
                     cases=args.cases, dataset_sha256=SHA256)
+    if args.prompt_profile != "server" or args.subset:
+        metadata.update(prompt_profile=args.prompt_profile, subset=args.subset,
+                        system_prompt=PROMPTS.get(args.prompt_profile), instruction=INSTRUCTION,
+                        max_tokens=args.max_tokens or "server_default", timeout_seconds=args.timeout)
     if official is not None:
         metadata["evaluator"] = "openai/human-eval " + OFFICIAL_REV + " timeout=3s"
     if args.effort == "default" or args.max_tokens != 1536:
@@ -156,21 +172,30 @@ def main():
             continue
         case = root / task["task_id"].split("/")[-1]
         case.mkdir(exist_ok=True)
-        start = time.monotonic()
         row = dict(task=task["task_id"], model=model, status="incomplete")
+        saved = case / "generation.json"
         try:
             if args.reference:
                 source = task["prompt"] + task["canonical_solution"]
+            elif saved.exists():
+                generation = json.loads(saved.read_text())
+                row = generation["metrics"]
+                source = generation["answer"]
+            elif (case / "answer.txt").exists():
+                raise ValueError("Untracked answer on disk. Review it before resuming.")
             else:
-                body = request_body(model, task["prompt"], args.effort, args.max_tokens)
+                if args.sample_device:
+                    row["device_before"] = phone_sample(args.sample_device)
+                body = request_body(model, task["prompt"], args.effort, args.max_tokens, args.prompt_profile)
                 (case / "request.json").write_text(json.dumps(body))
                 print(f"\033[1;36m{task['task_id']} · {model}\033[0m", flush=True)
-                prompt = body["messages"][0]["content"].strip()
+                prompt = body["messages"][-1]["content"].strip()
                 if shutil.which("pygmentize"):
                     subprocess.run(["pygmentize", "-l", "python", "-f", "terminal256", "-O", "style=monokai"],
                                    input=prompt, text=True)
                 else:
                     print(prompt, flush=True)
+                start = time.monotonic()
                 while True:
                     try:
                         data = phone_request(args.port, key, body, timeout=args.timeout)
@@ -179,7 +204,8 @@ def main():
                         detail = exc.read().decode('utf-8', errors='replace')
                         with (case / 'http-errors.jsonl').open('a') as errors:
                             print(json.dumps(dict(status=exc.code, detail=detail, time=time.time())), file=errors)
-                        if exc.code != 503:
+                        if (exc.code != 503 or time.monotonic() - start + 60 >= args.timeout
+                                or ("thermal_throttle" not in detail and "too hot" not in detail.lower())):
                             raise
                         print(f'HTTP 503: {detail}; retrying in 60 seconds', flush=True)
                         time.sleep(60)
@@ -187,10 +213,17 @@ def main():
                 row.update(seconds=round(time.monotonic() - start, 2), usage=data.get("usage"),
                            finish=choice.get("finish_reason"))
                 source = choice["message"].get("content") or ""
+                # Commit the sample before grading so a grader retry cannot resample.
+                if args.sample_device:
+                    row["device_after"] = phone_sample(args.sample_device)
+                pending = saved.with_suffix(".tmp")
+                pending.write_text(json.dumps(dict(metrics=row, answer=source)))
+                pending.replace(saved)
                 reasoning = choice["message"].get("reasoning_content") or ""
                 if reasoning:
                     (case / "reasoning.txt").write_text(reasoning)
                 (case / "answer.txt").write_text(source)
+            if not args.reference:
                 block = re.fullmatch(r"\s*```(?:python|py)?\s*\n(.*?)\n```\s*", source, re.S | re.I)
                 if block:
                     source = block[1]
