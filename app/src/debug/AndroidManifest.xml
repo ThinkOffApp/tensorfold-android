@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".BookActivity" android:exported="false"/>
+        <activity android:name=".StoryActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <service android:name=".AudioService" android:exported="false" android:process=":audiogen"/>
+        <service android:name=".VoiceService" android:exported="false" android:process=":voicegen"/>
+        <service
+            android:name=".StoryService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Makes one picture book on the phone after the user asked for it, for about 15 minutes, or longer when its narration is recorded too, with progress and Stop"/>
+        </service>
+    </application>
+</manifest>

@@ -11,10 +11,10 @@ import android.content.Context;
 final class GoogleDrive {
     private GoogleDrive() {}
 
-    static final boolean OFFERED = true;
+    static final boolean OFFERED = Accounts.GOOGLE;
 
     static boolean connected(Context c) {
-        return GoogleAccess.connected(c, DriveCore.SCOPE);
+        return OFFERED && GoogleAccess.connected(c, DriveCore.SCOPE);
     }
 
     static String email(Context c) {

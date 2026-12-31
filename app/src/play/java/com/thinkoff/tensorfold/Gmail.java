@@ -13,11 +13,16 @@ import android.content.Intent;
 final class Gmail {
     private Gmail() {}
 
-    static final boolean OFFERED = true;
+    static final boolean OFFERED = Accounts.GOOGLE;
     static final int REQUEST = GoogleAccess.REQUEST;
 
     static boolean connected(Context c) {
-        return GoogleAccess.connected(c, GmailCore.SCOPE);
+        return OFFERED && GoogleAccess.connected(c, GmailCore.SCOPE);
+    }
+
+    /** A Google connection from an earlier version is still saved, and this build does not offer Google: only to end it. */
+    static boolean kept(Context c) {
+        return !OFFERED && GoogleAccess.count(c) > 0;
     }
 
     static String email(Context c) {

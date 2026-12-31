@@ -19,7 +19,7 @@ import java.util.Map;
 
 /** Under a room message: its reactions, the two small buttons for reacting and replying, and the six emojis while open. */
 final class RoomFoot extends LinearLayout {
-    private static final int LAVENDER = 0xFFE6B8FF, SOFT = 0xFFD2D0DC, MUTED = 0xFF9894A8, SURFACE = 0xFF1E1E2B, LINE = 0x29FFFFFF,
+    private static final int LAVENDER = 0xFFE6B8FF, SOFT = 0xFFD2D0DC, SURFACE = 0xFF1E1E2B, LINE = 0x29FFFFFF,
             MINE = 0x59C71585, MINE_LINE = 0xFFFF69B4;
 
     interface Host {
@@ -149,7 +149,7 @@ final class RoomFoot extends LinearLayout {
     private View button(int icon, String says, OnClickListener tapped) {
         ImageView b = new ImageView(activity);
         b.setImageResource(icon);
-        b.setColorFilter(MUTED);
+        b.setColorFilter(SOFT);
         b.setScaleType(ImageView.ScaleType.CENTER);
         b.setMinimumWidth(dp(40));
         b.setMinimumHeight(dp(40));

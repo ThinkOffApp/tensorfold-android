@@ -19,6 +19,9 @@ import java.util.List;
  * the app's cache folder share/, and only to an app the share intent granted it to (the provider is not exported).
  * The same job as androidx FileProvider, without adding a library to an app that has none.
  * URIs look like content://<package>.share/<folder>/<name>.html.
+ *
+ * The other way round for "Take a photo" in a room: the camera app writes its photo into a file that this app made in
+ * the cache folder room-photo/, and only that one it was granted.
  */
 public final class ShareProvider extends ContentProvider {
     static String authority(Context c) {
@@ -28,6 +31,26 @@ public final class ShareProvider extends ContentProvider {
     /** The folder shared files are written to. */
     static File folder(Context c) {
         return new File(c.getCacheDir(), "share");
+    }
+
+    /** The folder the camera app's photos come to. */
+    static File photos(Context c) {
+        return new File(c.getCacheDir(), PHOTOS);
+    }
+
+    private static final String PHOTOS = "room-photo";
+
+    static void clearOld(File root) {
+        File[] old = root.listFiles();
+        if (old != null) {   // files shared more than a day ago are no longer needed
+            long cutoff = System.currentTimeMillis() - 24L * 3600 * 1000;
+            for (File dir : old) {
+                if (dir.lastModified() >= cutoff) continue;
+                File[] inside = dir.listFiles();
+                if (inside != null) for (File f : inside) f.delete();
+                dir.delete();
+            }
+        }
     }
 
     static Uri uriFor(Context c, File file) {
@@ -44,6 +67,10 @@ public final class ShareProvider extends ContentProvider {
         if (parts.size() != 2) return null;
         for (String p : parts) if (p.isEmpty() || p.equals(".") || p.equals("..") || p.contains("/")) return null;
         try {
+            if (parts.get(0).equals(PHOTOS)) {
+                File dir = photos(c).getCanonicalFile(), f = new File(dir, parts.get(1)).getCanonicalFile();
+                return dir.equals(f.getParentFile()) && f.isFile() ? f : null;
+            }
             File root = folder(c).getCanonicalFile();
             File f = new File(new File(root, parts.get(0)), parts.get(1)).getCanonicalFile();
             File parent = f.getParentFile();
@@ -61,15 +88,18 @@ public final class ShareProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        if (uri.getPath() != null && uri.getPath().endsWith(".png")) return "image/png";
+        if (uri.getPath() != null && uri.getPath().endsWith(".wav")) return "audio/x-wav";
         return uri.getPath() != null && uri.getPath().endsWith(".jpg") ? "image/jpeg" : "text/html";
     }
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (!"r".equals(mode)) throw new FileNotFoundException("read only");
+        boolean photo = !uri.getPathSegments().isEmpty() && uri.getPathSegments().get(0).equals(PHOTOS);
+        if (!"r".equals(mode) && !photo) throw new FileNotFoundException("read only");
         File f = fileFor(uri);
         if (f == null) throw new FileNotFoundException(uri.toString());
-        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.parseMode(mode));
     }
 
     @Override

@@ -43,6 +43,7 @@ final class Musing {
      */
     private static final Pattern THOUGHT = Pattern.compile("(?i)^\\s*(?:" + LEAD + ")?(?:"
             + "(?:the\\s+user|user|the\\s+person)(?:\\s+(?:(?:is|was)\\s+(?:just\\s+)?(?:asking|saying|greeting|requesting|curious"
+            + "|sharing\\s+(?:that|how|about|their\\s+(?:plans?|day|thoughts|feelings|news))|telling\\s+me|letting\\s+me\\s+know|expressing|making\\s+(?:small\\s+talk|conversation)"
             + "|trying\\s+to\\s+(?:test|ask|say|tell|figure|understand|make\\s+me|get\\s+me|trick|see\\s+(?:if|whether|how)|find\\s+out|check\\s+(?:if|whether)|start|talk|chat|be|know|learn))"
             + "|(?:has\\s+)?(?:just|asked|asks|said|says|greet\\w*|sent|wrote|writes|typed|request\\w*|mentioned)"
             + "|seems|would\\s+like|wants\\s+(?:to\\s+(?:know|talk|chat|hear|learn|understand|test"
@@ -51,11 +52,24 @@ final class Musing {
             + "|'s\\s+(?:(?:last|latest|first|new|current)\\s+)?(?:message|question|request)\\s+(?:(?:is|was)\\s+(?:just\\s+|only\\s+|simply\\s+)?"
             + "(?:about|asking|unclear|vague|short|simple|(?:an?\\s+)?(?:very\\s+)?(?:simple|short|casual|friendly|common|basic|quick|general|greeting|question|joke|test|hello|hi))"
             + "|seems|says|asks)\\b).*"
+            + "|(?:this|that|it)(?:'s|\\s+is|\\s+seems\\s+(?:to\\s+be|like))\\s+(?:just\\s+|only\\s+)?an?\\s+(?:casual|friendly|simple|personal)\\s+(?:conversation|chat|greeting|question|message|statement|remark|comment)\\b.*"
             + "|.*\\b(?:" + NO_TOOL + "|i\\s+(?:should|need\\s+to|must)\\b"
             + "|i\\s+(?:will|'ll|can)\\s+(?:just\\s+(?:respond|reply|answer|greet|say|keep|give|be)"
             + "|(?:respond|reply|answer|greet|say|give)\\s+(?:with|briefly|directly|the\\s+user|them|him|her)|keep\\s+it)"
             + "|let\\s+me\\s+(?:respond|reply|answer|greet|think)|(?:a|the)\\s+(?:simple|friendly|casual)\\s+greeting)\\b.*)$",
             Pattern.DOTALL);
+    /**
+     * What the model was told, said again before the thoughts about the person ("I'm running on TensorFold engine. The
+     * date is Thursday 2026-12-31. The user is Anna. I should respond warmly.", 31 Dec 2026). "The time is 11:30." may be
+     * the answer as well: only a plain thought right after it makes it one (thoughtAhead).
+     */
+    private static final Pattern RECITAL = Pattern.compile("(?i)^(?:(?:i'm|i\\s+am)\\s+running\\s+on\\s+(?:the\\s+)?tensorfold\\b|(?:the\\s+|today's\\s+)?(?:current\\s+)?(?:date|time)\\s+is\\b|today\\s+is\\b)");
+    private static final String[] TOLD_OPENINGS = {"i'm running on tensorfold", "i'm running on the tensorfold", "i am running on tensorfold",
+            "i am running on the tensorfold", "the date is", "the time is", "the current date is", "the current time is", "today's date is", "today is"};
+    /** "Maybe ask if they need help.": a thought right after another one. */
+    private static final Pattern ASIDE = Pattern.compile("(?i)^(?:maybe|perhaps|or)\\b.*\\b(?:they|them|their|the\\s+user)\\b.*$", Pattern.DOTALL);
+    /** What to write, planned: such a sentence makes the ones before it thoughts too, whatever they say. */
+    private static final Pattern PLAN = Pattern.compile("(?i)\\b(?:i\\s+(?:should|need\\s+to|must)\\s+(?:just\\s+|also\\s+)?(?:respond|reply|answer|greet|acknowledge|suggest|offer|ask|give|keep|mention|be|provide|help)|let\\s+me\\s+(?:respond|reply|answer|greet|think|give|suggest|offer|keep|provide))\\b");
     /** "The user is Markus and he wants a greeting." */
     private static final Pattern NAMED = Pattern.compile("^(?:The user|User|The person) (?:is|was) \\p{Lu}\\p{Ll}+(?:,| and\\b| who\\b).*$",
             Pattern.DOTALL);
@@ -76,7 +90,34 @@ final class Musing {
     private static final Pattern NO_SUCH_TOOL = Pattern.compile("(?i)^(?:(?:but|so|however)[,]?\\s+)?(?!.*[,;_])(?:i\\s+(?:don't|do\\s+not)\\s+have|there(?:'s|\\s+is))\\s+(?:no|an?y?)\\s+(?:[\\w\"'-]+\\s+){0,3}tools?\\b.*$", Pattern.DOTALL);
     private static final Pattern SORRY_ONLY = Pattern.compile("(?i)^(?:(?:i'm|i\\s+am)\\s+)?(?:(?:so|very)\\s+)?sorry(?:\\s+about\\s+that)?[.!]*$");
 
+    /**
+     * Sent as a user turn, unseen, after a reply that opened with such a thought. More than half of those had no answer
+     * at all, so nothing was left to show; asked again, the model answered (31 Dec 2026).
+     */
+    static final String ASK_AGAIN = "[App: That was a note to yourself, and the person has not seen it. If a tool is needed, call it now. Otherwise write your reply to the person.]";
+    private static final Pattern USERS = Pattern.compile("(?i)\\b(?:users?|the\\s+person)\\b");
+
     private Musing() {
+    }
+
+    /**
+     * The thought a reply opens with, to its first stop that makes it plainly one, or null: there is none, it cannot be
+     * told yet, or the answer has begun as well. {@code finished}: the whole reply, so its end ends the last sentence too.
+     */
+    static String noteOpening(String reply, boolean finished) {
+        if (reply == null || !strip(reply, finished).trim().isEmpty()) return null;
+        Matcher end = SENTENCE_END.matcher(reply);
+        while (end.find()) {
+            String note = reply.substring(0, end.end());
+            if (!note.trim().isEmpty() && strip(note, true).trim().isEmpty()) return note;
+        }
+        return finished && !reply.trim().isEmpty() ? reply : null;
+    }
+
+    /** What was asked is about a user itself ("Summarise this: The user is ..."), so an answer may open like a thought. */
+    static boolean aboutUsers(java.util.List<String> asked) {
+        if (asked != null) for (String a : asked) if (a != null && USERS.matcher(a).find()) return true;
+        return false;
     }
 
     /** A reply still being written: a sentence counts as ended only when something follows its stop. */
@@ -90,6 +131,19 @@ final class Musing {
         return s.trim().isEmpty() ? (reply == null ? "" : reply) : s;
     }
 
+    /** The finished reply when it is nothing but thoughts and calls no tool, else null. */
+    static String onlyThought(String reply) {
+        String s = reply == null ? "" : reply.trim();
+        return s.isEmpty() || AgentTools.callAt(s) >= 0 || !strip(s, true).trim().isEmpty() ? null : s;
+    }
+
+    /** The chat as it was sent, with the thought and a request for the answer after it. */
+    static String askAgain(String messages, String thought) throws org.json.JSONException {
+        return new org.json.JSONArray(messages).put(new org.json.JSONObject().put("role", "assistant").put("content", thought))
+                .put(new org.json.JSONObject().put("role", "user").put("content", "That was only your thought. Write just the answer to my message now."))
+                .toString();
+    }
+
     /** {@code finished}: the whole reply, so its end ends the last sentence too. */
     static String strip(String partial, boolean finished) { return strip(partial, finished, false); }
 
@@ -97,8 +151,9 @@ final class Musing {
     static String strip(String partial, boolean finished, boolean strict) {
         if (partial == null || partial.isEmpty()) return partial == null ? "" : partial;
         String lead = partial.replaceFirst("^\\s+", "");
-        final boolean user = OPENER.matcher(lead).find(), name = !user && NAME.matcher(lead).matches();
-        if (!user && !name) {
+        final boolean user = OPENER.matcher(lead).find(), recites = !user && RECITAL.matcher(lead).find();
+        final boolean name = !user && !recites && NAME.matcher(lead).matches();
+        if (!user && !recites && !name) {
             // Too short to tell yet: "The us" may become "The user just said", and is held back until it can be told.
             return !finished && mayStillOpen(lead) ? "" : partial;
         }
@@ -112,16 +167,25 @@ final class Musing {
             else if (finished) stop = partial.length();
             else break;
             String sentence = partial.substring(from, stop).trim();
-            if (user && !TO_YOU.matcher(sentence).find() && TOOLS.matcher(sentence).matches()) return finished ? afterTools(partial, start) : "";
+            if ((user || recites && thinking) && !TO_YOU.matcher(sentence).find() && TOOLS.matcher(sentence).matches()) return finished ? afterTools(partial, start) : "";
             if (quoted(partial, start, from, finished)) {   // more of what the person said
                 from = stop;
                 continue;
             }
-            boolean thought = name ? from > start && REPLYING.matcher(sentence).matches()
+            boolean thought = recites && !thinking ? plainly(sentence)
+                    : name ? from > start && REPLYING.matcher(sentence).matches()
                     : THOUGHT.matcher(sentence).matches() || NAMED.matcher(sentence).matches()
-                    || from == start && LED.matcher(sentence).matches() || strict && ABOUT.matcher(sentence).matches();
+                    || from == start && LED.matcher(sentence).matches() || strict && ABOUT.matcher(sentence).matches()
+                    || thinking && (ASIDE.matcher(sentence).matches() || plainly(sentence));
             if (thought) thinking = true;
             else if (!sentence.isEmpty() && !(name ? NAME : ABOUT).matcher(sentence).matches()) {
+                int after = name || spoken(sentence) ? 0 : thoughtAhead(partial, stop, finished, thinking);
+                if (after < 0) return "";   // the next sentences tell
+                if (after > 0) {
+                    thinking = true;
+                    from = after;
+                    continue;
+                }
                 return thinking || user && GREETING.matcher(sentence).matches()
                         ? partial.substring(from).replaceFirst("^\\s+", "") : partial;
             }
@@ -129,6 +193,37 @@ final class Musing {
         }
         // Every whole sentence so far may be thoughts; the one being written is held back until it ends.
         return finished && !thinking ? partial : "";
+    }
+
+    /** A sentence that can only be a thought, whatever stands before it. */
+    private static boolean plainly(String s) {
+        return !TO_YOU.matcher(s).find() && (REPLYING.matcher(s).matches() || PLAN.matcher(s).find() || NAMED.matcher(s).matches()
+                || ABOUT.matcher(s).matches() && THOUGHT.matcher(s).matches());
+    }
+
+    /** Said to the person: the answer has begun. */
+    private static boolean spoken(String s) {
+        return TO_YOU.matcher(s).find() || GREETING.matcher(s).matches() || s.endsWith("!") || s.endsWith("?");
+    }
+
+    /**
+     * Between two thoughts anything can stand ("They mention a free day. I should respond warmly."): where the first plain
+     * thought of the next sentences ends, 0 when there is none, -1 while those are still being written.
+     */
+    private static int thoughtAhead(String reply, int from, boolean finished, boolean thinking) {
+        Matcher end = SENTENCE_END.matcher(reply);
+        int left = thinking ? 2 : 3;
+        while (left > 0 && (from < reply.length() || !finished)) {
+            int stop = from < reply.length() && end.find(from) ? end.end() : finished ? reply.length() : -1;
+            if (stop < 0) return -1;
+            String s = reply.substring(from, stop).trim();
+            from = stop;
+            if (s.isEmpty()) continue;
+            if (plainly(s) || thinking && !TO_YOU.matcher(s).find() && THOUGHT.matcher(s).matches()) return stop;
+            if (spoken(s)) return 0;
+            left--;
+        }
+        return 0;
     }
 
     /** A finished reply that thought about its tools: what comes after the last thought, or else its last paragraph. */
@@ -144,7 +239,8 @@ final class Musing {
                 continue;
             }
             if (!s.isEmpty() && !TO_YOU.matcher(s).find() && (TOOLS.matcher(s).matches() || THOUGHT.matcher(s).matches()
-                    || ABOUT.matcher(s).matches() || RETHINK.matcher(s).matches())) {
+                    || ABOUT.matcher(s).matches() || RETHINK.matcher(s).matches()
+                    || answer == from && from > start && ASIDE.matcher(s).matches())) {
                 answer = stop;
                 limit = NO_SUCH_TOOL.matcher(s).matches() ? from : -1;
             }
@@ -186,6 +282,7 @@ final class Musing {
     private static boolean mayStillOpen(String lead) {
         if (lead.length() > 80) return false;
         String l = lead.toLowerCase(java.util.Locale.ROOT);
+        for (String o : TOLD_OPENINGS) if (o.startsWith(l)) return true;
         for (String said : new String[]{"", "okay", "ok", "alright", "so", "hmm", "well"}) {
             for (String mark : said.isEmpty() ? new String[]{""} : new String[]{" ", ", "}) {
                 for (String who : new String[]{"the user", "user", "the person"}) {

@@ -611,8 +611,8 @@ final class PhoneControl {
                         }
                         PhoneControlService.sleep(120);
                     }
-                    // Speech's other guesses for the same line, tried against this screen: "tap ki heart" first, "tap Kim
-                    // Hart" second (a review, 18 Dec 2026).
+                    // Speech's other guesses for the same line, tried against this screen: "tap ki laine" first, "tap Kim
+                    // Lane" second (a review, 18 Dec 2026).
                     if (found.isEmpty() && (d.action.equals("tap") || d.action.equals("long_press")) && steps.size() == 1) {
                         for (String g : heardAlso) {
                             java.util.List<DirectCommand> other = DirectCommand.parse(g);

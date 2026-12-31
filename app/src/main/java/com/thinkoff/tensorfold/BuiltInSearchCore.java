@@ -111,7 +111,7 @@ final class BuiltInSearchCore {
     }
 
     private static No ask(String why) {
-        return new No(why, "web search works again with Premium, or with their own key in Settings, Accounts and web", true);
+        return new No(why, "web search works again with Premium, or with their own key in Settings, under web search", true);
     }
 
     static No monthUsed(int limit, long resets, ZoneId zone) {
@@ -192,7 +192,7 @@ final class BuiltInSearchCore {
     static String unavailable(String tool, boolean chosen) {
         boolean quote = tool.equals("market_quote");
         return chosen ? (quote ? "live quotes are" : "web search is") + " not available right now"
-                : quote ? "live quotes need web search. Turn it on in Settings, Accounts and web" : "web search is off. Turn it on in Settings, Accounts and web";
+                : quote ? "live quotes need web search. Turn it on in Settings, under web search" : "web search is off. Turn it on in Settings, under web search";
     }
 
     /** In the guide on the download card: built in only where Settings has the switch. */

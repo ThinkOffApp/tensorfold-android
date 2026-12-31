@@ -58,7 +58,7 @@ final class BridgeAccess {
         if (!asks(c)) return "";
         SharedPreferences p = prefs(c);
         BridgeDay.State s = state(c);
-        return BridgeDay.line(s, BridgeDay.hoursLeft(p.getLong(START, 0), p.getLong(LATEST, 0), System.currentTimeMillis()), BuiltInSearch.dayOver(c));
+        return BridgeDay.line(s, BridgeDay.hoursLeft(p.getLong(START, 0), p.getLong(LATEST, 0), System.currentTimeMillis()), BuiltInSearch.dayOver(c), Accounts.ANY);
     }
 
     /**

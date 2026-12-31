@@ -38,10 +38,10 @@ final class WhatsNew {
         prefs.edit().putInt(key(appVersion), OPENS_TO_SHOW).apply();
     }
 
-    /** Shows the notes if this open is one of the first three of this version. */
+    /** Shows the notes if this open is one of the first three of this version. {@code create}: see isHere. */
     private static boolean shownThisRun;
 
-    static void maybeShow(Activity activity) {
+    static void maybeShow(Activity activity, boolean create) {
         if (shownThisRun) return;  // folding the phone makes the activity again: that is not a new open
         shownThisRun = true;
         try {
@@ -52,11 +52,13 @@ final class WhatsNew {
             SharedPreferences prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             if (!shouldShow(prefs, version, notes.optString("version", null))) return;
             JSONArray items = notes.getJSONArray("items");
+            boolean voice = VoiceModels.offered(activity);
             StringBuilder text = new StringBuilder();
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.getJSONObject(i);
+                if (!isHere(item, create)) continue;
                 if (text.length() > 0) text.append("\n\n");
-                text.append("• ").append(item.getString("title")).append("\n").append(item.getString("text"));
+                text.append("• ").append(item.getString("title")).append("\n").append(text(item, voice));
             }
             new AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle(notes.getString("title"))
@@ -67,6 +69,14 @@ final class WhatsNew {
         } catch (Exception ignored) {
             // No notes, or a broken file: the app opens as usual.
         }
+    }
+
+    /** Making pictures, sounds and books is not in a release build (createItems in ChatActivity): such a build says nothing of it. */
+    static boolean isHere(JSONObject item, boolean create) { return create || !item.optBoolean("needsCreate"); }
+
+    /** A note that names the story voice has other words for the phones that are not offered it. */
+    static String text(JSONObject item, boolean voice) throws org.json.JSONException {
+        return voice || !item.has("textWithoutVoice") ? item.getString("text") : item.getString("textWithoutVoice");
     }
 
     private static JSONObject read(Context context) {

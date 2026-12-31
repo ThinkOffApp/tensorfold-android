@@ -5,7 +5,7 @@ voice_test_dir=$(mktemp -d)
 trap 'rm -rf "$voice_test_dir"' EXIT HUP INT TERM
 # android.jar only to compile: BridgesCore names org.json, which these tests never reach.
 ANDROID_JAR="${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/platforms/android-*/android.jar | sort -V | tail -1)}"
-"${JAVA_HOME:+$JAVA_HOME/bin/}javac" -cp "$ANDROID_JAR" -d "$voice_test_dir" \
+"${JAVA_HOME:+$JAVA_HOME/bin/}javac" -cp "$ANDROID_JAR" -sourcepath app/src/main/java:app/src/debug/java:app/src/nogroup/java:app/src/github/java:app/src/nocontrol/java -d "$voice_test_dir" \
   app/src/main/java/com/thinkoff/tensorfold/ConnectionEpoch.java tests/ConnectionEpochTest.java \
   app/src/main/java/com/thinkoff/tensorfold/DownloadPolicy.java tests/DownloadPolicyTest.java \
   app/src/main/java/com/thinkoff/tensorfold/DownloadRuns.java tests/DownloadRunsTest.java \
@@ -17,7 +17,7 @@ ANDROID_JAR="${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"
   app/src/main/java/com/thinkoff/tensorfold/RoomReadout.java tests/RoomReadoutTest.java \
   app/src/main/java/com/thinkoff/tensorfold/RoomQwenCore.java tests/RoomQwenCoreTest.java \
   app/src/main/java/com/thinkoff/tensorfold/VoiceLanguage.java tests/VoiceLanguageTest.java \
-  app/src/main/java/com/thinkoff/tensorfold/Musing.java tests/MusingTest.java \
+  app/src/main/java/com/thinkoff/tensorfold/Musing.java \
   app/src/main/java/com/thinkoff/tensorfold/ModelStorage.java tests/ModelStorageTest.java \
   app/src/main/java/com/thinkoff/tensorfold/FleetCore.java tests/FleetCoreTest.java \
   app/src/main/java/com/thinkoff/tensorfold/Thoughts.java tests/ThoughtsTest.java \
@@ -49,7 +49,6 @@ ANDROID_JAR="${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.RoomReadoutTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.RoomQwenCoreTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.VoiceLanguageTest
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.MusingTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.ModelStorageTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.FleetCoreTest
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$voice_test_dir" com.thinkoff.tensorfold.ThoughtsTest

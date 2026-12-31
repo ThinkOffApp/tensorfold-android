@@ -14,6 +14,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Runs the model download as a foreground service (type dataSync) so it keeps going with the
@@ -33,6 +34,25 @@ public class DownloadService extends Service {
     private static volatile ModelDownloader.Listener ui;
     /** The model that listener shows: another model's download, still running from before, must not speak for it. */
     private static volatile String uiModel;
+
+    /** Multi-model observer for screens that show more than one download row (e.g. Dreamworld New story). */
+    interface Observer {
+        void onProgress(String modelId, long done, long total, String phase);
+        void onWaiting(String modelId, boolean waiting, String phase);
+        void onComplete(String modelId);
+        void onPaused(String modelId, long done, long total);
+        void onError(String modelId, String message);
+    }
+
+    private static final CopyOnWriteArrayList<Observer> observers = new CopyOnWriteArrayList<>();
+
+    static void observe(Observer o) {
+        if (o != null && !observers.contains(o)) observers.add(o);
+    }
+
+    static void unobserve(Observer o) {
+        if (o != null) observers.remove(o);
+    }
 
     static void show(ModelSpec model, ModelDownloader.Listener listener) {
         ui = null;
@@ -55,14 +75,25 @@ public class DownloadService extends Service {
     private volatile boolean timedOut;
 
     static void start(Context ctx) {
-        Intent i = new Intent(ctx, DownloadService.class).setAction(ACTION_START);
+        start(ctx, ModelSpec.current(ctx));
+    }
+
+    private static final String EXTRA_MODEL = "model";
+
+    /** A model that need not be the one chats run on: one that draws pictures (ImageModels). */
+    static void start(Context ctx, ModelSpec model) {
+        Intent i = new Intent(ctx, DownloadService.class).setAction(ACTION_START).putExtra(EXTRA_MODEL, model.id);
         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i); else ctx.startService(i);
     }
 
     /** The Pause button in the app: the model it shows. The notification's pauses every download. */
     static void pause(Context ctx) {
+        pause(ctx, ModelSpec.current(ctx));
+    }
+
+    static void pause(Context ctx, ModelSpec model) {
         try {
-            ModelDownloader.get(ctx).pause();
+            ModelDownloader.get(ctx, model).pause();
         } catch (Exception ignored) {
         }
     }
@@ -93,7 +124,8 @@ public class DownloadService extends Service {
             if (runs.none()) stopSelf(startId);
             return START_NOT_STICKY;
         }
-        final ModelSpec model = ModelSpec.current(this);
+        ModelSpec asked = intent == null ? null : ModelSpec.byId(intent.getStringExtra(EXTRA_MODEL));
+        final ModelSpec model = asked != null ? asked : ModelSpec.current(this);
         boolean begun = runs.begin(model.id, model.label);
         Notification n = progress();
         if (Build.VERSION.SDK_INT >= 29) {
@@ -105,7 +137,9 @@ public class DownloadService extends Service {
         try {
             dl = ModelDownloader.get(this, model);
         } catch (Exception e) {
-            finish(model, "Download could not start: " + e.getMessage());
+            String msg = "Download could not start: " + e.getMessage();
+            for (Observer o : observers) o.onError(model.id, msg);
+            finish(model, msg);
             return START_NOT_STICKY;
         }
         if (dl.isRunning()) {
@@ -117,9 +151,11 @@ public class DownloadService extends Service {
         awake(model, false);
         dl.start(new ModelDownloader.Listener() {
             private long lastNotifyMs;
+            private volatile String lastPhase = "";
 
             @Override
             public void onProgress(long d, long tot, int idx, int cnt, String file, double mbps, String phase) {
+                lastPhase = phase == null ? "" : phase;
                 long now = System.currentTimeMillis();
                 if (now - lastNotifyMs >= 1000) {
                     lastNotifyMs = now;
@@ -131,18 +167,21 @@ public class DownloadService extends Service {
                 }
                 ModelDownloader.Listener l = listener(model);
                 if (l != null) l.onProgress(d, tot, idx, cnt, file, mbps, phase);
+                for (Observer o : observers) o.onProgress(model.id, d, tot, lastPhase);
             }
 
             @Override
             public void onWaiting(boolean waiting) {
                 lastNotifyMs = 0;   // what it waits for shows at once
                 awake(model, waiting);
+                for (Observer o : observers) o.onWaiting(model.id, waiting, lastPhase);
             }
 
             @Override
             public void onComplete() {
                 ModelDownloader.Listener l = listener(model);
                 if (l != null) l.onComplete();
+                for (Observer o : observers) o.onComplete(model.id);
                 finish(model, "Model ready. Runs fully offline from now on.");
             }
 
@@ -152,6 +191,10 @@ public class DownloadService extends Service {
                 if (l != null) {
                     if (timedOut) l.onError(TIME_LIMIT); else l.onPaused(d, tot);
                 }
+                for (Observer o : observers) {
+                    if (timedOut) o.onError(model.id, TIME_LIMIT);
+                    else o.onPaused(model.id, d, tot);
+                }
                 finish(model, null);
             }
 
@@ -159,6 +202,7 @@ public class DownloadService extends Service {
             public void onError(String message) {
                 ModelDownloader.Listener l = listener(model);
                 if (l != null) l.onError(message);
+                for (Observer o : observers) o.onError(model.id, message);
                 finish(model, "Download stopped: " + message);
             }
         });

@@ -252,6 +252,14 @@ final class EngineSetup {
         return Math.min(PROMPT_CAP, MAX_CTX - Math.min(replyTokens, REPLY_ROOM)) - 64;
     }
 
+    /**
+     * Whether the engine reuses what it read after a stop in the middle of a reply. The bundled one does not with its draft
+     * head: the head is one token ahead then, and the whole prompt is read again (about 740 tokens), which takes longer
+     * than most notes to their end (22 to 260 tokens, 31 Dec 2026). True from engine 744024ab2 on: a note is then
+     * stopped at its first sentence (ChatActivity.generate).
+     */
+    static final boolean STOP_KEEPS_PROMPT = false;
+
     static boolean npuChipKnown() {
         return android.os.Build.VERSION.SDK_INT >= 31 && ("SM8850".equals(android.os.Build.SOC_MODEL) || "SM8975".equals(android.os.Build.SOC_MODEL));
     }
@@ -262,13 +270,17 @@ final class EngineSetup {
 
     private static final int[] automaticCache = {-1, -1};
 
-    /** Once per run for each kind (givesBack or not): a changed value makes the engine load again. */
+    /**
+     * Once per run, for both kinds (givesBack or not) from the same look at the free memory: a changed value makes the
+     * engine load again, and measured later, with an engine loaded, the other kind got the smallest cache.
+     */
     private static synchronized int automaticCacheMb(Context c, boolean givesBack) {
         int kind = givesBack ? 1 : 0;
         if (automaticCache[kind] < 0) {
             android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
             ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
-            automaticCache[kind] = automaticCacheMb(android.os.Build.MANUFACTURER, mem.totalMem >> 20, mem.availMem >> 20, givesBack);
+            for (int k = 0; k < 2; k++)
+                automaticCache[k] = automaticCacheMb(android.os.Build.MANUFACTURER, mem.totalMem >> 20, mem.availMem >> 20, k == 1);
             android.util.Log.i("LF-F2F", "expert cache " + automaticCache[kind] + " MB, free " + (mem.availMem >> 20) + " MB");
         }
         return automaticCache[kind];

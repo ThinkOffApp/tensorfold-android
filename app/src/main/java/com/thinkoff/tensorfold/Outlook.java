@@ -28,6 +28,7 @@ import javax.crypto.spec.GCMParameterSpec;
 final class Outlook {
     private Outlook() {}
 
+    static final boolean OFFERED = Accounts.OUTLOOK;
     private static final String TAG = "TensorFold";
     private static final String KEY_ALIAS = "app.localfrontier.outlook.aes";
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -42,7 +43,12 @@ final class Outlook {
 
     static boolean connected(Context c) {
         SharedPreferences p = prefs(c);
-        return p.getBoolean("on", false) && (!readSecret(c, "refresh").isEmpty() || !readSecret(c, "access").isEmpty());
+        return OFFERED && p.getBoolean("on", false) && (!readSecret(c, "refresh").isEmpty() || !readSecret(c, "access").isEmpty());
+    }
+
+    /** A connection from an earlier version is still saved, and this build does not offer Outlook: only to end it. */
+    static boolean kept(Context c) {
+        return !OFFERED && prefs(c).getBoolean("on", false);
     }
 
     static String email(Context c) {
@@ -112,6 +118,7 @@ final class Outlook {
             return false;
         }
         intent.setData(null);   // used once: a rebuilt screen gets the same intent again
+        if (!OFFERED) return true;
         SignInWait wait = SignInWait.of(readSecret(c, "signin"), System.currentTimeMillis());
         // A new process has lost Settings' own answer line: a short message says it instead.
         Consumer<String> done = pendingDone != null ? pendingDone : err -> android.widget.Toast.makeText(c.getApplicationContext(),

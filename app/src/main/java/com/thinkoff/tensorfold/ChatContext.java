@@ -39,7 +39,8 @@ final class ChatContext {
      * last turn's start, while the chat still fits from there. The engine reuses what it read last turn only up to the
      * first message that differs, so a start that moved by one turn each time made it read the whole chat again: 830
      * tokens and 22.6 s before the first word on the Fold8 (21 Dec 2026). A new start leaves room for a few
-     * turns (three fifths of the budget), so it moves rarely. {@code from} 0 is no earlier start.
+     * turns (three fifths of the budget), so it moves rarely. {@code from} 0 is no earlier start. The app's own line after
+     * a note starts no turn: with a long tool result after it the question itself would be left out.
      */
     static int keepFrom(JSONArray history, int budget, int from) {
         JSONObject sys = history.optJSONObject(0);
@@ -54,7 +55,8 @@ final class ChatContext {
         int target = budget * 3 / 5;
         int start = history.length();
         for (int i = history.length() - 1; i >= first; i--) {
-            if (!"user".equals(history.optJSONObject(i).optString("role"))) continue;
+            JSONObject m = history.optJSONObject(i);
+            if (!"user".equals(m.optString("role")) || Musing.ASK_AGAIN.equals(m.optString("content"))) continue;
             if (sysTokens + tail[i] > target && start < history.length()) break;
             start = i;
             if (sysTokens + tail[i] > target) break;
@@ -77,7 +79,7 @@ final class ChatContext {
      * The page a request with Canvas on is about, when it is no longer in what is sent (from {@code start} on), else
      * null. Two pages and their questions do not fit the prompt, so "make it blue" worked and "make it bigger" after it
      * reached the model without any page: with 29 real pages of 1,019 to 2,146 tokens the page was gone at the second
-     * change every time, and at the first 9 times (found by @glm, 25 Dec 2026). {@code open}: the page on the Canvas,
+     * change every time, and at the first 9 times (25 Dec 2026). {@code open}: the page on the Canvas,
      * which may be an earlier one of the chat; a drawing there is no page of the chat. Null: the chat's newest page.
      */
     static String lostPage(JSONArray history, int start, String open) {

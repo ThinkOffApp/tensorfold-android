@@ -37,6 +37,13 @@ final class BridgeDay {
         }
     }
 
+    /** {@code accounts} false: this build offers no accounts (Accounts.ANY), so the free day and Premium are for web search alone. */
+    static String line(State state, int hours, boolean searchOver, boolean accounts) {
+        if (accounts) return line(state, hours, searchOver);
+        if (state == State.OVER || searchOver) return "Your free day is over. Subscribe to Premium to keep using the built-in web search.";
+        return state == State.NOT_STARTED ? "Free for one day, from your first built-in web search. After that it needs Premium." : line(state, hours);
+    }
+
     /**
      * The same line when the search server said that this phone's free day is over ({@code searchOver}: it remembers one
      * from before the app was installed again) and the app's own day is not: the accounts still have theirs.

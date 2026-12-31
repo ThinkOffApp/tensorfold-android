@@ -457,6 +457,180 @@ public final class BridgesCoreTest {
             check(BridgesCore.trimmed(s, true).equals(s), "kept at the limit: " + s);
     }
 
+    // One sentence of prose again and again: the texts of the iPhone's LoopGuardTests.
+
+    /** What the user wrote ¦ what comes before the loop ¦ its sentence. */
+    private static final String SOON = """
+            Why people celebrate Christmas¦¦Joulun aamu ja 25. joulukuuta.\s
+            Why people celebrate Christmas¦Joulu on 25. joulukuuta. ¦Joulun aamu ja 25. joulukuuta.\s
+            Mitä jouluna syödään meillä?¦Hei! ¦Jouluna syödään kinkkua ja laatikoita.\s
+            Was feiern wir an Weihnachten?¦Gern. ¦Wir feiern am 25. Dezember die Geburt Jesu.\s
+            Was feiern wir an Weihnachten?¦Gern. ¦Das Fest ist jedes Jahr am 25. Dezember.\s
+            When is my next flight?¦Here it is. ¦Your next flight is on Tuesday at 14:30.\s
+            How do I get to the beach?¦Sure. ¦Is the beach far from your hotel?\s
+            Tell me about the old town¦¦What a lovely place it is!\s
+            ¿Por qué hay tanta gente?¦¦¡Qué bonita es la plaza de noche!\s
+            Tell me about the old town¦¦这座老城有很多漂亮的小房子和安静的小街道，大家都喜欢。
+            Tell me about the old town¦Well. ¦The old town has a harbour, a market and a small church, and most people who visit it walk along the wall first.\s
+            What do I pack for the trip?¦Sure. ¦Bring warm clothes, e.g. a coat and a hat.\s
+            """;
+
+    /** The user may want the repeat: nothing changes. */
+    private static final String WANTED = """
+            Write it 20 times please
+            Write it twenty times please
+            Say that again and again
+            Please repeat what I said
+            Keep telling me nice things
+            Please go on with it
+            Give me a mantra for sleep
+            Toista tämä lause minulle hitaasti
+            Kirjoita tämä lause kymmenen kertaa
+            Sano se vielä kerran minulle
+            Bitte wiederhole den Satz langsam
+            Schreib den Satz fünfzehnmal auf
+            Sag das bitte noch einmal
+            Skriv meningen tio gånger tack
+            Skriv setningen mange ganger takk
+            Écris la phrase trois fois
+            Répète la phrase s'il te plaît
+            Escribe la frase muchas veces
+            Escreva a frase de novo
+            Scrivi la frase dieci volte
+            Schrijf de zin tien keer
+            Napisz to zdanie dziesięć razy
+            Bu cümleyi tekrar tekrar yaz
+            Schreib den Satz ein Dutzend Mal
+            Schreib das mehrere Male
+            Schreib es mehrfach hintereinander
+            Schreib es so oft es geht
+            Kirjoita sama lause useasti peräkkäin
+            Kirjoita se monesti peräkkäin
+            Lisää samaa lausetta minulle
+            Write it as often as you can
+            Fill a whole page with that
+            Type that sentence nonstop for me
+            Skriv den meningen om och om
+            Skriv setningen til jeg kommer
+            Écris la phrase en boucle
+            Écris ça sans arrêt
+            Escribe eso sin parar
+            Sigue escribiendo la misma frase
+            Escreva isso sem parar
+            Scrivi la stessa frase per me
+            Schrijf die zin achter elkaar
+            Napisz to zdanie dla mnie
+            Napisz to w kółko
+            Bu cümleyi yaz lütfen
+            Please translate this into English: Der Mond ist heute hell. Der Mond ist heute hell. Der Mond ist heute hell.
+            Please translate es tut mir leid es tut mir leid es tut mir leid
+            Повтори это предложение много раз
+            请把这句话写很多遍
+            More please
+            Yes
+
+            Write the line: the sea is calm and blue today
+            """;
+
+    /**
+     * The chat before the answer: user ¦ answer ¦ user ... {10}: a sentence so many times, {list}: one on each line of a
+     * numbered list. An older message asks for the repeat.
+     */
+    private static final String WANTED_BEFORE = """
+            Write that the sea is calm ten times¦{10}¦Now the same in German please
+            Write that the sea is calm ten times¦{10}¦Please do the same in Finnish
+            Write that the sea is calm many times¦{2}¦Give me many more of those
+            Write that the sea is calm ten times¦{10}¦Now the same in German please¦{10}¦And in Finnish please
+            Write that the sea is calm ten times¦{10}¦Thank you very much¦You are welcome.¦Now the same in German please
+            Write that the sea is calm ten times¦{list}¦Now without the list please¦Here it is.¦All in one line please
+            """;
+
+    /** Nothing in these asks for a repeat. */
+    private static final String NOT_WANTED = """
+            Hi¦Hello! How can I help?¦Tell me about the sea
+            Tell me about the sea¦{17}¦Tell me about the sea
+            Write a poem ten times¦Here it is.¦Tell me about the harbour¦It is old.¦Tell me about the sea
+            Tell me about the sea
+            """;
+
+    private static List<String> asked(String row) {
+        String line = "The sea is calm and blue today. ";
+        StringBuilder list = new StringBuilder();
+        for (int i = 1; i <= 10; i++) list.append(i).append(". ").append(line).append("\n");
+        org.json.JSONArray bubbles = new org.json.JSONArray();
+        for (String text : row.split("¦")) {
+            text = text.replace("{list}", list);
+            for (int n : new int[] {2, 10, 17}) text = text.replace("{" + n + "}", repeat(line, n));
+            bubbles.put(new org.json.JSONObject().put("role", bubbles.length() % 2 == 0 ? "user" : "model").put("text", text));
+        }
+        return BridgesCore.askedIn(bubbles);
+    }
+
+    private static void aFollowUpLeansOnTheMessageBefore() {
+        String line = "Das Meer ist heute ruhig und blau. ";
+        int old = stopAt(repeat(line, 40), 1);
+        for (String row : WANTED_BEFORE.split("\n")) {
+            check(stopAt(repeat(line, 40), 1, asked(row)) == old, "wanted before: " + row);
+            check(BridgesCore.trimmed(repeat(line, 10), asked(row)).equals(repeat(line, 10)), "ten copies stay: " + row);
+        }
+        for (String row : NOT_WANTED.split("\n")) check(stopAt(repeat(line, 40), 1, asked(row)) == 6 * line.length(), "not wanted: " + row);
+        check(stopAt(repeat(line, 40), 1, List.of()) == old, "nothing known");
+    }
+
+    /** No whole sentence of prose: nothing changes, whatever the user wrote. */
+    private static final String OTHER_BLOCKS = """
+            ¦- The sea is calm and blue today.\s
+            ¦1. The sea is calm and blue today.\s
+            ¦The sea is calm and blue today.↵
+            ¦The sea is calm and blue today.↵↵
+            ¦| The sea is calm and blue today.\s
+            ¦Call `sea()` and wait for the answer.\s
+            ¦☐ The sea is calm and blue today.\s
+            ¦The sea is calm.\s
+            ¦The sea is calm and blue today,\s
+            ¦Breathe in slowly and hold it. Breathe out slowly and rest.\s
+            ¦12 34 56 78 90 12 34 56.\s
+            """;
+
+    private static void sentenceStopsAfterSix() {
+        for (String row : SOON.split("\n")) {
+            String[] part = row.split("¦");
+            String text = part[1] + repeat(part[2], 30);
+            int size = part[2].codePointCount(0, part[2].length()), before = part[1].codePointCount(0, part[1].length());
+            for (int step : STEPS) {
+                int at = stopAt(text, step, List.of(part[0]));
+                check(at >= before + 5 * size && at < before + 6 * size + (step > 0 ? step : 6), "six copies, stopped at " + at + ": " + row);
+                if (at < 0) continue;
+                String grown = text.substring(0, text.offsetByCodePoints(0, at));
+                String kept = BridgesCore.trimmed(grown, List.of(part[0]));
+                check(kept.equals((part[1] + part[2]).trim()), "one copy: " + kept);
+                // The voice has been waiting since the third copy.
+                check(BridgesCore.repeating(grown), "the voice waits: " + row);
+            }
+            // Five copies stay, and an answer that goes on after them.
+            for (String s : new String[] {part[1] + repeat(part[2], 5), part[1] + repeat(part[2], 5) + "That is all."})
+                for (int step : STEPS) check(stopAt(s, step, List.of(part[0])) < 0, "five copies: " + row);
+        }
+    }
+
+    private static void oldNumbersWhenWanted() {
+        String line = "The sea is calm and blue today. ";
+        int old = stopAt(repeat(line, 40), 1);
+        check(old == 17 * line.length(), "the old number: " + old);
+        for (String asked : WANTED.split("\n")) check(stopAt(repeat(line, 40), 1, List.of(asked)) == old, "may be wanted: " + asked);
+        check(stopAt(repeat(line, 40), 1, List.of("Tell me about the sea")) == 6 * line.length(), "not wanted");
+    }
+
+    private static void oldNumbersForAllButProse() {
+        List<String> asked = List.of("Tell me about the sea");
+        for (String row : OTHER_BLOCKS.split("\n")) {
+            String text = repeat(unfold(row.substring(1)), 60);
+            check(stopAt(text, 1, asked) == stopAt(text, 1), "no prose: " + row);
+        }
+        for (String row : GOOD_TEXTS.split("\n")) check(stopAt(unfold(row), 7, asked) < 0, "no loop: " + row);
+        check(stopAt("```\n" + repeat("The sea is calm and blue today. ", 40), 7, asked) < 0, "open code");
+    }
+
     public static void main(String[] args) {
         mailFormats();
         nearestAhead();
@@ -466,6 +640,7 @@ public final class BridgesCoreTest {
         excerpt();
         openApp();
         serviceTool();
+        namedDays();
         gmailAsk();
         serviceAsked();
         withoutPages();
@@ -489,6 +664,10 @@ public final class BridgesCoreTest {
         slackSpoken();
         loopTexts();
         loopAtTheLimit();
+        sentenceStopsAfterSix();
+        oldNumbersWhenWanted();
+        aFollowUpLeansOnTheMessageBefore();
+        oldNumbersForAllButProse();
         check(BridgesCore.markupShape("<html><body>Hi Anna</body></html>").equals("33 chars, tags [html, body]"), "shape " + BridgesCore.markupShape("<html><body>Hi Anna</body></html>"));
         check(!BridgesCore.markupShape("Tell Anna <b>hi</b>").contains("Anna"), "shape has no words");
         check(BridgesCore.callForm("<function name=\"slack_send\"><parameter name=\"channel\">#team</parameter></function>")
@@ -833,6 +1012,7 @@ public final class BridgesCoreTest {
 
     // AgentToolsCoreTests.testServiceTool
     private static String tool(String s) { return BridgesCore.serviceTool(s, true, true, true, true); }
+    private static String sendOnly(String s) { return BridgesCore.serviceTool(s, true, true, true, true, false); }
     private static void serviceTool() {
         // Found by the reviewer of the iPhone copy of these rules, 24 Dec 2026.
         for (String q : new String[] {"You put it on my calendar?", "So you put it on my calendar?", "Oh, did you add it to my calendar?", "Thank you, did you add it to my calendar?",
@@ -918,13 +1098,108 @@ public final class BridgesCoreTest {
         check(eq(tool("add this to my calendar: dentist on Friday at 10"), "add_event"), "add this:");
         check(eq(tool("Put it on my calendar."), "add_event"), "put with period");
         check(BridgesCore.serviceTool("message my team on slack about it", true, true, true, false) == null, "slack off");
+        // A build that only sends to Slack: an order to send is no search because of a "list", "what" or "open" in it.
+        for (String s : new String[] {"Send my shopping list to #team on Slack", "Post what we agreed to #team on Slack", "Send a note that the shop is open to #team on Slack",
+                "Can you please send my shopping list to #team on Slack?", "These are my notes:\nmeeting Anna\nPost what is above to #team on Slack", "Tell #team on Slack I'm late",
+                "Ok, send my list to #team on Slack", "I want you to send my list to #team on Slack", "Tell Anna what we agreed on Slack", "tell my team what time we open on Slack",
+                "Write a summary of what we agreed to #team on Slack"})
+            check(eq(sendOnly(s), "slack_send"), "only sends: " + s + " = " + sendOnly(s));
+        for (String s : new String[] {"Search Slack for my flight", "Read the message on Slack", "Tell me what is new on Slack", "What did Anna send on Slack?",
+                "Write a summary of what's new in Slack", "Tell us what is new on Slack", "Can you tell what Anna wrote on Slack?", "Write an email about what is on Slack", "Tell us what there is to read on Slack",
+                "Search Slack for my flight. Then send it to #team on Slack."})
+            check(eq(sendOnly(s), "slack_search"), "still a search: " + s + " = " + sendOnly(s));
+        check(sendOnly("Don't send my shopping list to #team on Slack") == null && eq(sendOnly("what is on my calendar tomorrow"), "calendar_events"), "only sends: the rest as before");
         Date sunday = at(2026, 12, 20, 21);
-        check(BridgesCore.toolHint("slack_send", sunday, BERLIN).contains("today is Sunday 20 December 2026"), "toolHint date");
+        check(BridgesCore.toolHint("slack_send", "", sunday, BERLIN).contains("[App: today is Sunday 2026-12-20. This needs the slack_send tool."), "toolHint date");
         check(BridgesCore.toolHint("add_event").contains("only the add_event tool call (title, start as YYYY-MM-DD HH:MM)"), "toolHint args");
         check(BridgesCore.serviceNudge("slack_send").contains("slack_send tool call (channel, text)"), "serviceNudge tool");
         check(BridgesCore.nowLine(sunday, BERLIN).equals("[App: it is now Sunday 2026-12-20 21:00]\n"), "nowLine " + BridgesCore.nowLine(sunday, BERLIN));
         outlookTool();
         check(BridgesCore.serviceNudge(null).equals(BridgesCore.serviceNudge), "serviceNudge generic");
+    }
+
+    private static void named(String text, Date now, String expected) {
+        String got = BridgesCore.namedDays(text, now, BERLIN);
+        check(got.equals(expected), "named days: " + text + " = " + got);
+    }
+
+    // The days a request names get their dates from the app (31 Dec 2026).
+    private static void namedDays() {
+        Date thu = at(2026, 12, 31, 21);
+        String tomorrow = ", tomorrow is Friday 2027-01-01", yesterday = ", yesterday is Wednesday 2026-12-30", after = ", the day after tomorrow is Saturday 2027-01-02";
+        String both = ", Friday is 2027-01-01, the Friday after is 2027-01-08", thursdays = ", Thursday is 2026-12-31, the Thursday after is 2027-01-07";
+        String friday = ", Friday is 2027-01-01", saturday = ", Saturday is 2027-01-02", monday = ", Monday is 2027-01-04", lastMonday = ", last Monday is 2026-12-28";
+        check(BridgesCore.toolHint("calendar_events", "What is on my calendar tomorrow and on Saturday?", thu, BERLIN).equals("\n\n[App: today is Thursday 2026-12-31" + tomorrow + saturday
+                + ". This needs the calendar_events tool. Reply with only the calendar_events tool call (the days asked about), filled in from this conversation."
+                + " Name days by weekday and date, never \"tomorrow\" or \"today\". No words before it.]"), "toolHint with days");
+        for (String s : new String[] {"gym tomorrow at 7", "TOMORROW", "What's tomorrow's plan?", "kuntosali huomenna klo 7", "Siirr\u00e4 se huomiseksi", "Arzttermin morgen um 9", "Morgen fr\u00fch zum Arzt",
+                "bis morgen", "Anna hat Geburtstag morgen"}) named(s, thu, tomorrow);
+        for (String s : new String[] {"What did I have yesterday?", "mit\u00e4 oli eilen", "eilisen kokous", "Was war gestern?"}) named(s, thu, yesterday);
+        for (String s : new String[] {"the day after tomorrow at 10", "ylihuomenna", "\u00dcbermorgen um 10", "u\u0308bermorgen", "uebermorgen"}) named(s, thu, after);
+        for (String s : new String[] {"dentist on Friday", "FRIDAY!", "hammasl\u00e4\u00e4k\u00e4ri perjantaina", "siirr\u00e4 perjantaiksi", "perjantai-iltana", "am Freitag um 10", "Freitagabend"}) named(s, thu, friday);
+        for (String s : new String[] {"Saturday", "lauantaina", "Samstag", "am Sonnabend", "Samstag Morgen"}) named(s, thu, saturday);
+        for (String s : new String[] {"Monday", "maanantaina", "maanantaihin", "Montag morgen", "next Monday", "ensi maanantaina", "n\u00e4chsten Montag", "Monday next week"}) named(s, thu, monday);
+        for (String s : new String[] {"last Monday", "viime maanantaina", "letzten Montag"}) named(s, thu, lastMonday);
+        for (String s : new String[] {"Sunday", "sunnuntaina", "Sonntag", "The Sunday Times on my calendar"}) named(s, thu, ", Sunday is 2027-01-03");
+        for (String s : new String[] {"Tuesday", "tiistaina", "Dienstag"}) named(s, thu, ", Tuesday is 2027-01-05");
+        for (String s : new String[] {"Wednesday", "keskiviikkona", "keskiviikoksi", "keskiviikko", "Mittwoch"}) named(s, thu, ", Wednesday is 2027-01-06");
+        for (String s : new String[] {"Thursday", "torstaina", "Donnerstag", "next Thursday"}) named(s, thu, thursdays);
+        named("last Thursday", thu, ", last Thursday is 2026-12-24");
+        for (String s : new String[] {"next Friday", "ensi perjantaina", "n\u00e4chsten Freitag", "Friday, I mean next Friday", "next Friday, yes Friday", "Friday next week"}) named(s, thu, both);
+        named("next Friday", at(2026, 12, 30, 9), both);
+        named("next Friday", at(2026, 12, 29, 9), friday);
+        named("Friday next week", at(2026, 12, 28, 9), both);
+        named("Monday next week", at(2027, 1, 3, 9), monday);
+        // A question about the past: the day before today too.
+        for (String s : new String[] {"What was on my calendar on Monday?", "What did I have on Monday", "Mit\u00e4 kalenterissa oli maanantaina?", "Was hatte ich am Montag?"}) named(s, thu, monday + lastMonday);
+        named("Was steht am Montag in meinem Kalender?", thu, monday);
+        named("I was ill, dentist on Friday", thu, friday);
+        named("What did I have on Thursday?", thu, ", Thursday is 2026-12-31, last Thursday is 2026-12-24");
+        // No day, or a word that only looks like one.
+        for (String s : new String[] {"", "What is on my calendar?", "today at 5", "the cat sat on the mat, mon ami", "every day but Sundays", "Mondayish", "xtomorrow", "Guten Morgen", "am Morgen", "heute Morgen um 8",
+                "morgens", "maanantaisin", "montags", "Fridays_at_5"}) named(s, thu, "");
+        // The date itself is there, or the week before is meant: the next one would be wrong.
+        for (String s : new String[] {"dentist on Friday 15 January at 10", "Friday, January 15", "Friday the 15th", "Friday 2027-01-15", "Freitag, den 15. Januar", "perjantaina 15.1. klo 10",
+                "the first Monday of March", "What was on my calendar on Friday last week?"}) named(s, thu, "");
+        for (String s : new String[] {"Friday last week", "last week on Friday", "last week Friday at 10", "Friday of last week", "Friday in the last week", "last week's Friday meeting", "Friday morning last week",
+                "Monday and Tuesday last week", "Monday to Friday last week", "Monday, Tuesday and Friday last week", "last week on Monday and Tuesday", "Saturday last weekend", "Friday last week, 25 December",
+                "viime viikon perjantaina", "viime viikolla perjantaina", "perjantaina viime viikolla", "maanantaina ja tiistaina viime viikolla", "letzte Woche Freitag", "letzte Woche am Freitag",
+                "letzte Woche Freitag Morgen um 9", "am Freitag letzter Woche", "Freitag der letzten Woche", "am Freitag in der letzten Woche"}) named(s, thu, "");
+        // Last week and a weekday that have nothing to do with each other: the weekday still gets its date.
+        for (String s : new String[] {"Add the meeting we missed last week to my calendar on Friday at 10", "Show my calendar for last week and Friday", "Was last week good? Add dentist on Friday",
+                "Move the dentist I missed last week to Friday", "Friday and last week", "viime viikolla j\u00e4i v\u00e4liin, lis\u00e4\u00e4 hammasl\u00e4\u00e4k\u00e4ri perjantaina", "Letzte Woche war ich krank, Zahnarzt am Freitag um 10"})
+            named(s, thu, friday);
+        named("Move the meeting from Friday last week to Monday", thu, monday);
+        named("Move the meeting from last week on Friday to Monday", thu, monday);
+        named("Was it Friday last week? Add gym on Friday and tomorrow", thu, friday + tomorrow);
+        named("Friday 10:30", thu, friday);
+        named("perjantaina 10.30", thu, friday);
+        named("Monday in Berlin", thu, monday);
+        // In the order said, each once, at most four.
+        named("Saturday or tomorrow, tomorrow is better", thu, saturday + tomorrow);
+        named("yesterday, tomorrow, Saturday, Monday, Tuesday, Wednesday", thu, yesterday + tomorrow + saturday + monday);
+        // 29 February, both clock changes, and just before and after midnight.
+        named("tomorrow", at(2028, 2, 28, 12), ", tomorrow is Tuesday 2028-02-29");
+        named("yesterday", at(2028, 3, 1, 12), ", yesterday is Tuesday 2028-02-29");
+        named("tomorrow", at(2027, 2, 28, 12), ", tomorrow is Monday 2027-03-01");
+        for (int hour : new int[] {0, 23}) {
+            named("tomorrow and yesterday", at(2027, 3, 27, hour), ", tomorrow is Sunday 2027-03-28, yesterday is Friday 2027-03-26");
+            named("tomorrow and yesterday", at(2027, 3, 28, hour), ", tomorrow is Monday 2027-03-29, yesterday is Saturday 2027-03-27");
+            named("tomorrow and yesterday", at(2027, 10, 31, hour), ", tomorrow is Monday 2027-11-01, yesterday is Saturday 2027-10-30");
+            named("tomorrow and yesterday", at(2027, 11, 1, hour), ", tomorrow is Tuesday 2027-11-02, yesterday is Sunday 2027-10-31");
+        }
+        // 21:00 in Berlin is the next day in Auckland.
+        String there = BridgesCore.toolHint("calendar_events", "tomorrow and Friday", thu, TimeZone.getTimeZone("Pacific/Auckland"));
+        check(there.contains("today is Friday 2027-01-01, tomorrow is Saturday 2027-01-02, Friday is 2027-01-01, the Friday after is 2027-01-08. "), "the user's own zone: " + there);
+        // Every day of two years and each weekday: ahead, on that weekday, within a week.
+        String[] names = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+        for (java.time.LocalDate d = java.time.LocalDate.of(2027, 1, 1); d.getYear() < 2029; d = d.plusDays(1)) {
+            for (int w = 0; w < 7; w++) {
+                java.time.LocalDate next = d.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.of(w == 0 ? 7 : w)));
+                named(names[w], at(d.getYear(), d.getMonthValue(), d.getDayOfMonth(), 23), ", " + names[w] + " is " + next
+                        + (next.equals(d) ? ", the " + names[w] + " after is " + next.plusDays(7) : ""));
+            }
+        }
     }
 
     // Outlook named, or Outlook alone connected (24 Dec 2026).
@@ -1141,12 +1416,14 @@ public final class BridgesCoreTest {
     private static final int[] STEPS = {1, 3, 7, 40, 0};
 
     /** Where the answer is stopped while it grows, or -1. */
-    private static int stopAt(String text, int step) {
+    private static int stopAt(String text, int step) { return stopAt(text, step, null); }
+
+    private static int stopAt(String text, int step, List<String> asked) {
         int[] all = text.codePoints().toArray();
         java.util.Random random = new java.util.Random(7);
         for (int n = 0; n < all.length; ) {
             n = Math.min(all.length, n + (step > 0 ? step : 1 + random.nextInt(6)));
-            if (BridgesCore.repeatStart(new String(all, 0, n)) >= 0) return n;
+            if (BridgesCore.repeatStart(new String(all, 0, n), asked) >= 0) return n;
         }
         return -1;
     }

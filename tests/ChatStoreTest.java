@@ -58,7 +58,29 @@ public final class ChatStoreTest {
         paged.getJSONArray("bubbles").put(new JSONObject().put("role", "assistant").put("text", "x").put("page", true));
         check(!ChatStore.drawingOnly(paged, "RULES"), "old chat with a page and a drawing");
 
+        File image = ImageFiles.file(dir, id2, ImageFiles.name());
+        check(image.getParentFile().mkdirs() && image.createNewFile(), "private picture created");
+        JSONArray picture = bubbles("draw a cat");
+        picture.getJSONObject(1).put("picture", image.getName()).put("pictureModel", "sd15").put("drawLine", "draw a cat");
+        ChatStore.save(dir, id2, new JSONArray(), picture, false, false, null);
+        JSONObject reopened = ChatStore.load(dir, id2);
+        check(reopened.getJSONArray("history").length() == 0, "no image turn in model history");
+        check(ImageFiles.file(dir, id2, reopened.getJSONArray("bubbles").getJSONObject(1).getString("picture"))
+                .equals(image), "restored image");
+        check(ImageFiles.file(dir, "../chat", image.getName()) == null
+                && ImageFiles.file(dir, id2, "../x.png") == null, "no path traversal");
+        File sound = AudioFiles.file(dir, id2, AudioFiles.name());
+        check(sound.getParentFile().mkdirs() && sound.createNewFile(), "private sound created");
+        JSONArray made = bubbles("make a sound of rain");
+        made.getJSONObject(1).put("sound", sound.getName()).put("soundKind", "sfx").put("soundLine", "make a sound of rain");
+        ChatStore.save(dir, id2, new JSONArray(), made, false, false, null);
+        check(AudioFiles.file(dir, id2, ChatStore.load(dir, id2).getJSONArray("bubbles").getJSONObject(1).getString("sound"))
+                .equals(sound), "restored sound");
+        check(AudioFiles.file(dir, "../chat", sound.getName()) == null
+                && AudioFiles.file(dir, id2, "../x.wav") == null, "no path traversal for sounds");
         ChatStore.delete(dir, id2);
+        check(!sound.exists() && !sound.getParentFile().exists(), "deleting chat removes its sounds");
+        check(!image.exists() && !image.getParentFile().exists(), "deleting chat removes its images");
         check(ChatStore.current(dir) == null, "deleted chat still current");
         check(ChatStore.list(dir).size() == 1, "delete");
         System.out.println("ChatStoreTest ok");

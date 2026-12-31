@@ -592,7 +592,7 @@ final class DirectCommand {
         switch (steps.get(steps.size() - 1).action) {
             case "scroll": case "back": case "home": return 300;
             case "quick": return l.matches(".*\\b(timer|alarm|wake)\\b.*|.*\\bvolume\\b.*(\\d|\\b(to|at) [a-z]+([- ][a-z]+)?)") ? 0 : 600;   // "7" may go on with "30 pm", "volume to 5" with "0"
-            // A tap waits for the end of the line: "tap Kim" may go on with "Hart" (a review, 18 Dec 2026).
+            // A tap waits for the end of the line: "tap Kim" may go on with "Lane" (a review, 18 Dec 2026).
             // A place or a song name may go on ("Alexander" ... "platz"): those wait for the end of the line.
             // An address that may go on ("news dot ycombinator" ... "dot com", "bbc dot co" ... "dot uk") waits as well.
             case "open_url":
@@ -812,12 +812,12 @@ final class DirectCommand {
     }
 
     /**
-     * A name as speech spells it: "kim heart" for "Kim Hart" (a tester's WhatsApp test, 18 Dec 2026). The one item on
+     * A name as speech spells it: "kim laine" for "Kim Lane" (a tester's WhatsApp test, 18 Dec 2026). The one item on
      * the screen whose first words are within a letter or two of what was said; none when two are that close.
      */
     static List<Integer> near(ScreenDump d, String label) {
         List<Integer> out = new ArrayList<>();
-        // "K I M H A R T" spelled out and "kim heart" are both compared without spaces.
+        // "K I M L A N E" spelled out and "kim laine" are both compared without spaces.
         String want = norm(label).replace(" ", "");
         if (d == null || want.length() < 4) return out;
         int allowed = want.length() <= 6 ? 1 : 2, best = allowed + 1;
@@ -839,7 +839,7 @@ final class DirectCommand {
         }
         if (best > allowed) return out;
         // The closest wins only by a clear margin, 2 letters or more: a wrong chat is worse than "say it again".
-        // "kim heart" with Kim Hart (1 off) and Kim Hard (2 off) on screen picks neither (a reviewer's W6, over
+        // "kim laine" with Kim Lane (1 off) and Kim Land (2 off) on screen picks neither (a reviewer's W6, over
         // a reviewer's 1-beats-2); an exact name still beats one 2 letters off.
         for (int id = 1; id <= d.ids.size(); id++) if (dist[id] <= best + 1 && dist[id] <= allowed) out.add(id);
         out = outermost(d, out);
@@ -868,7 +868,7 @@ final class DirectCommand {
 
     /**
      * One thing on screen, found twice: a contact's row and the photo or name inside it carry the same name. Keeps the
-     * matches that no other match encloses; two separate rows of the same name stay two ("ki heart" in WhatsApp found
+     * matches that no other match encloses; two separate rows of the same name stay two ("ki laine" in WhatsApp found
      * nothing to tap, Fold8, 18 Dec 2026).
      */
     static List<Integer> outermost(ScreenDump d, List<Integer> ids) {
@@ -931,8 +931,8 @@ final class DirectCommand {
             String shown = n.shown.isEmpty() ? n.ownLabel() : n.shown;
             int dot = shown.indexOf(" · ");
             String first = norm(dot > 0 ? shown.substring(0, dot) : shown), all = norm(shown);
-            // In a messaging app a row is a name and then a message: "tap Kim Hart" is the name, never a chat whose
-            // last message mentions Kim Hart (a review, 18 Dec 2026).
+            // In a messaging app a row is a name and then a message: "tap Kim Lane" is the name, never a chat whose
+            // last message mentions Kim Lane (a review, 18 Dec 2026).
             if (SensitiveAction.messagingPackage(d.pkg)) all = first;
             int rank = first.equals(want) || all.equals(want) ? 0 : all.startsWith(want + " ") ? 1
                     : (" " + all + " ").contains(" " + want + " ") ? 2
@@ -942,7 +942,7 @@ final class DirectCommand {
             bestRank = rank;
             best.add(id);
         }
-        // "search for Kim", then "tap Kim Hart": the search box holds the same words as the contact. One taps the
+        // "search for Kim", then "tap Kim Lane": the search box holds the same words as the contact. One taps the
         // contact, never the box that was typed into (a tester's WhatsApp plan, 18 Dec 2026).
         if (best.size() > 1) {
             List<Integer> fixed = new ArrayList<>();

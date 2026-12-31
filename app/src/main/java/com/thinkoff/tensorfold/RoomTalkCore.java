@@ -87,8 +87,7 @@ final class RoomTalkCore {
         static Reply to(Message m) {
             String b = !m.body.isEmpty() ? m.body : !m.imageUrl.isEmpty() ? "Picture" : !m.audioUrl.isEmpty() ? "Sound"
                     : m.fileName.isEmpty() ? "File" : m.fileName;
-            if (b.length() > MAX) b = b.substring(0, Character.isHighSurrogate(b.charAt(MAX - 1)) ? MAX - 1 : MAX) + "\u2026";
-            return new Reply(m.id, m.sender, b);
+            return new Reply(m.id, m.sender, cut(b, MAX));
         }
 
         static Reply parse(JSONObject o) {
@@ -97,6 +96,169 @@ final class RoomTalkCore {
 
         /** On one line and without the marks for bold and links, for the quote and the line above the message box. */
         String line() { return RoomText.parse(body).text.trim().replaceAll("\\s+", " "); }
+    }
+
+    private static String cut(String s, int most) {
+        return s.length() <= most ? s : s.substring(0, Character.isHighSurrogate(s.charAt(most - 1)) ? most - 1 : most) + "\u2026";
+    }
+
+    /** Without the words the server writes for an attachment that came alone ("Image attachment"). */
+    static String words(Message m) {
+        boolean with = !m.imageUrl.isEmpty() || !m.fileUrl.isEmpty() || !m.audioUrl.isEmpty();
+        String bare = m.body.replaceFirst("^[^\\p{L}\\p{N}]+", "");
+        return with && (bare.matches("(?:Image|Audio|File) attachment") || !m.fileName.isEmpty() && bare.equals(m.fileName)) ? "" : m.body;
+    }
+
+    /** The server's time {@code a} is before {@code b}. One that cannot be read is compared as it is written. */
+    static boolean before(String a, String b) {
+        try {
+            return java.time.OffsetDateTime.parse(a).toInstant().isBefore(java.time.OffsetDateTime.parse(b).toInstant());
+        } catch (RuntimeException e) {
+            return a.compareTo(b) < 0;
+        }
+    }
+
+    /**
+     * The way back to the older messages of the open room: what to ask for next and which messages of the answer to
+     * show. They are only shown: what the phone answers or reads aloud comes from the newest messages, never from here.
+     */
+    static final class Earlier {
+        static final int PAGE = 30;
+        /** With more than this in one list the screen gets slow on an older phone. */
+        static final int MOST = 400;
+        private String oldest = "", newest = "";
+        private int count;
+        private boolean loading, failed, begins, over;
+
+        /** The room's newest messages are on the screen. */
+        void opened(List<Message> newest) {
+            step(newest);
+            count = newest.size();
+            begins = newest.size() < PAGE;
+            this.newest = seenTime(newest);
+        }
+
+        /**
+         * More came since the last look than one page holds: between that look and this page are messages the screen
+         * does not have, so its list starts again from this page and they come as earlier ones.
+         */
+        boolean skipped(List<Message> page) {
+            String was = newest, from = "";
+            for (Message m : page) if (!m.createdAt.isEmpty() && (from.isEmpty() || before(m.createdAt, from))) from = m.createdAt;
+            if (from.isEmpty()) return false;
+            if (was.isEmpty() || before(was, seenTime(page))) newest = seenTime(page);
+            return !over && !was.isEmpty() && page.size() >= PAGE && before(was, from);
+        }
+
+        /** The time to ask before, or null when there is nothing to ask now. After a failure only a tap asks again. */
+        String ask(boolean tapped) {
+            if (oldest.isEmpty() || loading || begins || over || count >= MOST || failed && !tapped) return null;
+            loading = true;
+            failed = false;
+            return oldest;
+        }
+
+        void failed() {
+            loading = false;
+            failed = true;
+        }
+
+        /** The messages of the answer that are older than the screen and not on it, oldest first. */
+        List<Message> took(List<Message> page, java.util.function.Predicate<Message> known) {
+            loading = false;
+            List<Message> old = new ArrayList<>();
+            boolean any = false;
+            for (Message m : page) {
+                if (!isOlder(m)) continue;
+                any = true;
+                if (!m.id.isEmpty() && !known.test(m)) old.add(m);
+            }
+            // A server that does not know "before" sends its newest ones again: then there is no way back.
+            if (!page.isEmpty() && !any) over = true;
+            else if (page.size() < PAGE) begins = true;
+            step(page);
+            count += old.size();
+            return old;
+        }
+
+        /**
+         * It belongs to a page that was not asked for yet. When a message is deleted, the server's newest ones reach one
+         * further back: that one is not new.
+         */
+        boolean later(Message m) { return !begins && isOlder(m); }
+
+        private boolean isOlder(Message m) { return !oldest.isEmpty() && !m.createdAt.isEmpty() && before(m.createdAt, oldest); }
+
+        private void step(List<Message> list) {
+            for (Message m : list) if (!m.createdAt.isEmpty() && (oldest.isEmpty() || before(m.createdAt, oldest))) oldest = m.createdAt;
+        }
+
+        /** There may be older messages than the ones on the screen. */
+        boolean more() { return !oldest.isEmpty() && !begins && !over && count < MOST; }
+
+        /** The line above the oldest message; empty for none. */
+        String line() {
+            if (oldest.isEmpty() || over) return "";
+            if (begins) return "This is where the room begins.";
+            if (loading) return "Loading earlier messages\u2026";
+            if (failed) return "Earlier messages did not load. Tap to try again.";
+            return more() ? "Earlier messages" : "This screen goes back no further.";
+        }
+    }
+
+    /** {@code m} is from this handle, with or without "@". False for a handle that is not known. */
+    static boolean is(Message m, String handle) {
+        return handle != null && !stripAt(handle).isEmpty() && stripAt(handle).equalsIgnoreCase(stripAt(m.sender));
+    }
+
+    static String who(Message m) { return stripAt(m.fromName.isEmpty() ? m.sender : m.fromName); }
+
+    /** What a message says, on one line and cut after {@code most} characters; "Photo" for one that came without words. */
+    static String what(Message m, int most) {
+        String with = !m.imageUrl.isEmpty() ? "Photo" : !m.audioUrl.isEmpty() ? "Sound" : m.fileUrl.isEmpty() ? ""
+                : m.fileName.matches("(?i).+\\.(?:mp4|m4v|mov|webm|mkv|3gp)") ? "Video" : "File";
+        String said = new Reply("", "", cut(stripPersonPrefix(words(m)), most)).line();
+        return with.isEmpty() ? said : said.isEmpty() ? with : with + " \u00B7 " + said;
+    }
+
+    /** What the rooms list shows of a room: its last message, and how many came after the last one seen on this phone. */
+    static final class Peek {
+        /** "Anna: See you at six"; empty for a room without messages. */
+        final String line;
+        /** The times of the messages that are not this person's own. */
+        private final List<String> others = new ArrayList<>();
+        /** The oldest message read, when there may be more before it; else empty. */
+        private String from = "";
+
+        /** {@code newest}: at most {@code asked}, oldest first. {@code owner} and {@code phone} are this person's handles, or null. */
+        Peek(List<Message> newest, int asked, String owner, String phone) {
+            for (Message m : newest) if (!is(m, owner) && !is(m, phone) && !m.createdAt.isEmpty()) others.add(m.createdAt);
+            if (newest.size() >= asked) from = newest.get(0).createdAt;
+            line = newest.isEmpty() ? "" : line(newest.get(newest.size() - 1), owner);
+        }
+
+        private static String line(Message m, String owner) {
+            String who = is(m, owner) ? "You" : who(m), what = what(m, 300);
+            return who.isEmpty() ? what : what.isEmpty() ? who : who + ": " + what;
+        }
+
+        /** "3 new", or "30+ new" when even the oldest message read is new. Empty for a room never opened on this phone. */
+        String fresh(String seen) {
+            if (seen == null || seen.isEmpty()) return "";
+            int n = 0;
+            for (String t : others) if (before(seen, t)) n++;
+            return n == 0 ? "" : n + (!from.isEmpty() && before(seen, from) ? "+ new" : " new");
+        }
+    }
+
+    /** Seen in a room that was empty: everything after it is new. */
+    private static final String BEFORE_ALL = "1970-01-01T00:00:00Z";
+
+    /** Up to when a room is seen once these messages, its newest, are on the screen. */
+    static String seenTime(List<Message> list) {
+        String newest = list.isEmpty() ? BEFORE_ALL : "";
+        for (Message m : list) if (!m.createdAt.isEmpty() && (newest.isEmpty() || before(newest, m.createdAt))) newest = m.createdAt;
+        return newest;
     }
 
     static final class PersonUtterance {
@@ -214,6 +376,30 @@ final class RoomTalkCore {
         } catch (Exception e) {
             return base + "?limit=100";
         }
+    }
+
+    /** The page of messages after {@code since} and, when it is not null, before {@code before}. */
+    static String betweenUrl(String baseUrl, String roomSlug, String since, String before) {
+        String url = messagesUrl(baseUrl, roomSlug, since);
+        try {
+            return before == null ? url : url + "&before=" + java.net.URLEncoder.encode(before.trim(), StandardCharsets.UTF_8.name());
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The page of messages before {@code createdAt}. */
+    static String earlierUrl(String baseUrl, String roomSlug, String createdAt) {
+        try {
+            return newestUrl(baseUrl, roomSlug, Earlier.PAGE) + "&before=" + java.net.URLEncoder.encode(createdAt.trim(), StandardCharsets.UTF_8.name());
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The newest {@code limit} messages, for the rooms list. */
+    static String newestUrl(String baseUrl, String roomSlug, int limit) {
+        return normalizeBaseUrl(baseUrl) + "/api/v1/rooms/" + roomSlug.trim() + "/messages?limit=" + limit;
     }
 
     /**
@@ -580,7 +766,7 @@ final class RoomTalkCore {
         return s;
     }
 
-    private static String stripAt(String s) {
+    static String stripAt(String s) {
         if (s == null) return "";
         String t = s.trim();
         return t.startsWith("@") ? t.substring(1) : t;

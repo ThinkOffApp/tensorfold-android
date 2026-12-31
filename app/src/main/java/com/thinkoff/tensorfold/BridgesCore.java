@@ -918,6 +918,23 @@ final class BridgesCore {
      * before its first reply: left to itself it often answers in words (Duo, 20 Dec 2026).
      */
     static String serviceTool(String text, boolean gmail, boolean calendar, boolean drive, boolean slack) {
+        return serviceTool(text, gmail, calendar, drive, slack, true);
+    }
+
+    /** Somebody or some channel: "#team", "@anna", "Anna", "my team", "everybody". */
+    private static final String SOMEBODY = "(?:[#@]\\w|(?-i:\\p{Lu})|(?:my|the|our|this|that) (?!latest|news|newest|last)\\p{L}|every(?:one|body)\\b|them\\b|h(?:im|er)\\b)";
+    /**
+     * A line that begins with an order to send and says to whom: "send my list to #team", "tell Anna what we agreed".
+     * "Tell me ...", "tell us what is new" and "write a summary of what is new on Slack" ask.
+     */
+    private static final Pattern STARTS_SENDING = Pattern.compile("(?im)^\\s*(?:(?:hey|ok|okay|please|then|and|now|also|(?:can|could|would|will) you"
+        + "|i (?:want|need) you to|i['\u2019]d like you to)[,\\s]+)*(?:(?:message|tell|notify|ping)\\s+" + SOMEBODY
+        + "|(?:message|send|post|write|reply)\\b[^.?!]{0,120}?\\bto\\s+" + SOMEBODY + ")");
+
+    /**
+     * slackSearch false: Slack only sends, so "Send my shopping list to #team on Slack" is no search because of its "list".
+     */
+    static String serviceTool(String text, boolean gmail, boolean calendar, boolean drive, boolean slack, boolean slackSearch) {
         // "How do I add an event to my calendar?" asks about the app, not for an event (a reviewer's replay).
         if (has(text, "^\\s*(?:how (?:do|can|would|should) (?:i|you|we)|how to|can you explain|what happens)\\b", CI)) return null;
         // "Check this for mistakes: ...": what follows is the text to work on, not a request. "Can you do this for me:
@@ -932,7 +949,7 @@ final class BridgesCore {
         for (String s : text.split("[.!?;]")) if (!s.isEmpty()) sentences.add(s);
         if (sentences.size() > 1) {
             for (String sentence : sentences) {
-                String tool = serviceTool(sentence, gmail, calendar, drive, slack);
+                String tool = serviceTool(sentence, gmail, calendar, drive, slack, slackSearch);
                 if (tool != null) return tool;
             }
             return null;
@@ -944,7 +961,7 @@ final class BridgesCore {
         if (has(text, "\\b(?:don['\u2019]t|dont|do not|never|without|no need to|(?<!\\bif )not)\\b", CI)) return null;
         // Looking something up comes first: "search Slack about my flight", "read the message on Slack".
         String looks = "\\b(?:search|find|check|look|read|show|open|list|what|when|any)\\b";
-        if (slack && has(text, looks + "[^.?!]{0,80}\\bslack\\b", CI)) return "slack_search";
+        if (slack && (slackSearch || !STARTS_SENDING.matcher(text).find()) && has(text, looks + "[^.?!]{0,80}\\bslack\\b", CI)) return "slack_search";
         if (calendar && has(text, looks + "[^.?!]{0,80}\\bcalendar\\b", CI)) return "calendar_events";
         if (ASKS_IF_ADDED.matcher(text).find()) return calendar ? "calendar_events" : null;
         if (has(text, "\\b(?:put|add|save|store|schedule|book)\\b[^.?!]{0,60}\\bcalendar\\b", CI)) return "add_event";
@@ -1022,13 +1039,94 @@ final class BridgesCore {
     /** The one way to write a call. Shown next to a request, or the model writes it in a new way each time. */
     static final String CALL_FORM = "<tool_call>\n<function=name>\n<parameter=name>\nvalue\n</parameter>\n</function>\n</tool_call>";
 
-    /** Goes after the user's words, unseen: names the one tool this request needs. */
-    static String toolHint(String tool, Date now, TimeZone tz) {
-        // Today's weekday and date: Slack drafts called Tuesday "tomorrow" on a Sunday (a reviewer's Mac runs, 20 Dec 2026).
-        SimpleDateFormat f = new SimpleDateFormat("EEEE d MMMM yyyy", Locale.US);
+    // The days a request names, in English, Finnish and German. A part of the day may be joined on ("Freitagabend",
+    // "perjantai-iltana"). "sat" and "ma" are words of their own, so no short forms.
+    private static final String FI_ENDS = "(?:na|ksi|n|ta|sta|hin|lle|lta|-?(?:aamu|ilta|illa)\\p{L}*)?";
+    private static final String DE_ENDS = "(?:morgen|vormittag|mittag|nachmittag|abend|nacht)?";
+    private static final String[] WEEKDAY_WORDS = {
+        "sunday|sonntag" + DE_ENDS + "|sunnuntai" + FI_ENDS, "monday|montag" + DE_ENDS + "|maanantai" + FI_ENDS,
+        "tuesday|dienstag" + DE_ENDS + "|tiistai" + FI_ENDS,
+        "wednesday|mittwoch" + DE_ENDS + "|keskiviik(?:ko(?:na|a|on|-?(?:aamu|ilta|illa)\\p{L}*)?|o(?:ksi|n|sta|lle|lta))",
+        "thursday|donnerstag" + DE_ENDS + "|torstai" + FI_ENDS, "friday|freitag" + DE_ENDS + "|perjantai" + FI_ENDS,
+        "saturday|(?:samstag|sonnabend)" + DE_ENDS + "|lauantai" + FI_ENDS,
+    };
+    // "Friday last week", "Monday to Friday last week", "last week on Friday": not the next one, so these get no date.
+    // Only where the two stand together: "add what we missed last week on my calendar for Friday" means the next Friday.
+    private static final String ANY_WEEKDAY = "(?:" + String.join("|", WEEKDAY_WORDS) + ")";
+    private static final String LAST_WEEK = "(?:last\\s+week(?:end)?(?:['\u2019]s)?|viime\\s+viiko\\p{L}+|letzte[nrs]?\\s+woche(?:nende)?)";
+    private static final String LAST_WEEK_DAYS = "(?:" + ANY_WEEKDAY + "(?:(?:\\s*[,-]\\s*|\\s+(?:and|or|to|ja|tai|und|oder|bis)\\s+)(?:(?:on|am)\\s+)?" + ANY_WEEKDAY + ")*"
+        + "(?:\\s+(?:morning|afternoon|evening|night|morgen|abend))?\\s+(?:(?:of|in|from)\\s+(?:the\\s+)?|(?:in\\s+)?der\\s+)?" + LAST_WEEK
+        + "|" + LAST_WEEK + "\\s+(?:(?:on|am)\\s+)?" + ANY_WEEKDAY + "(?:\\s+(?:and|or|ja|tai|und|oder)\\s+" + ANY_WEEKDAY + ")*)";
+    // Groups: 1 the day after tomorrow, 2 tomorrow, 3 yesterday, 4 last, 5 next, 6 to 12 Sunday to Saturday; none for LAST_WEEK_DAYS.
+    private static final Pattern NAMED_DAY = Pattern.compile("(?<![\\p{L}\\p{N}_])(?:" + LAST_WEEK_DAYS + "(?![\\p{L}\\p{N}_])|(?:"
+        + "(day\\s+after\\s+tomorrow|ylihuomenna|ylihuomi(?:nen|sen|sta|seksi|selle|sesta)|(?:\u00fc|ue?\u0308?)bermorgen)"
+        // "am Morgen", "heute Morgen", "Montag Morgen" are the morning; "morgen fr\u00fch" is tomorrow.
+        + "|(tomorrow|huomenna|huomi(?:nen|sen|sta|seksi|selle|sesta)|(?<!\\b(?:am|zum|vom|gegen|der|den|dem|diesen|jeden|jedem|guten|fr\u00fchen|n\u00e4chsten"
+            + "|heute|gestern|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|sonnabend)\\s)morgen)"
+        + "|(yesterday|eilen|eili(?:nen|sen|sta|seksi|selle|sesta|selt\u00e4)|gestern)"
+        + "|(?:(last|viime|letzte[nrm]?)\\s+|(next|ensi|n\u00e4chste[nrm]?)\\s+)?(?:(" + String.join(")|(", WEEKDAY_WORDS) + ")))(?![\\p{L}\\p{N}_])"
+        // With its date beside it ("Friday 15 January", "Freitag, den 15.1.", "first Friday of March") a weekday may be any week's.
+        + "(?![,\\s(]+(?:(?:the|den|on)\\s+)?(?:20\\d{2}-|\\d{1,2}(?:st|nd|rd|th)\\b|\\d{1,2}/\\d|\\d{1,2}\\.(?:0?[1-9]|1[0-2])\\."
+            + "|\\d{1,2}\\.?\\s+(?:of\\s+)?(?:" + MONTH_PATTERN + ")\\b|(?:" + MONTH_PATTERN + ")\\.?\\s+\\d)"
+            + "|\\s+(?:of|in)\\s+(?:the\\s+month|" + MONTH_PATTERN + ")\\b))", CI);
+    private static final Pattern NEXT_WEEK = Pattern.compile("\\b(?:next\\s+week|ensi\\s+viiko|n\u00e4chste[rn]?\\s+woche)", CI);
+
+    private static final Pattern PAST = Pattern.compile("(?<!\\p{L})(?:(?:what|when|where|who|how|which)\\s+was|was\\s+(?:i|it|there|the|my|on|anything)|were|did|had|oli(?:ko|vat)?|war(?:en)?|hatten?)(?!\\p{L})", CI);
+
+    /** "Friday 2027-01-01": {@code days} calendar days from now. */
+    private static String dayText(Date now, int days, TimeZone tz) {
+        GregorianCalendar c = new GregorianCalendar(tz, Locale.US);
+        c.setTime(now);
+        c.set(Calendar.HOUR_OF_DAY, 12);   // no clock change at noon
+        c.add(Calendar.DAY_OF_MONTH, days);
+        SimpleDateFormat f = new SimpleDateFormat("EEEE yyyy-MM-dd", Locale.US);
         f.setCalendar(new GregorianCalendar(tz, Locale.US));
         f.setTimeZone(tz);
-        return "\n\n[App: today is " + f.format(now) + ". This needs the " + tool + " tool. Reply with only the " + tool
+        return f.format(c.getTime());
+    }
+
+    /**
+     * The days the user's own words name, with their dates: ", tomorrow is Friday 2027-01-01, Saturday is 2027-01-02",
+     * at most four, else "". The model counted them itself and was a day off in 4 of 14 calendar requests. A weekday is
+     * the next one; where it can be two days ("next Friday" on a Thursday, today's own weekday) both are given.
+     */
+    static String namedDays(String text, Date now, TimeZone tz) {
+        GregorianCalendar c = cal(tz);
+        c.setTime(now);
+        int today = c.get(Calendar.DAY_OF_WEEK) - 1;
+        boolean nextWeek = NEXT_WEEK.matcher(text).find();
+        Map<String, String> items = new LinkedHashMap<>();
+        Matcher m = NAMED_DAY.matcher(text);
+        while (items.size() < 4 && m.find()) {
+            if (m.group(1) != null) items.put("+2", ", the day after tomorrow is " + dayText(now, 2, tz));
+            else if (m.group(2) != null) items.put("+1", ", tomorrow is " + dayText(now, 1, tz));
+            else if (m.group(3) != null) items.put("-1", ", yesterday is " + dayText(now, -1, tz));
+            else {
+                int day = 0;
+                while (day < 7 && m.group(6 + day) == null) day++;
+                if (day == 7) continue;   // "Friday last week"
+                int away = (day - today + 7) % 7;
+                if (m.group(4) != null) {
+                    items.put("last " + day, ", last " + dayText(now, away == 0 ? -7 : away - 7, tz).replace(" ", " is "));
+                    continue;
+                }
+                // "Friday next week" on a Monday is not this week's Friday (a week ends on Sunday).
+                boolean both = away == 0 || m.group(5) != null && away <= 2 || nextWeek && away <= (7 - today) % 7;
+                String is = dayText(now, away, tz).replace(" ", " is ");
+                // "What was on my calendar on Monday?" may mean the one before today; "I was ill, dentist on Friday" not.
+                boolean past = m.group(5) == null && !nextWeek && PAST.matcher(text.substring(0, m.end()).replaceFirst("(?s)^.*[,.;:!?\\n](?=.*\\p{L})", "")).find();
+                if (past) is += ", last " + dayText(now, away - 7, tz).replace(" ", " is ");
+                else if (both) is += ", the " + dayText(now, away + 7, tz).replace(" ", " after is ");
+                if (both || !items.containsKey("" + day)) items.put("" + day, ", " + is);
+            }
+        }
+        return String.join("", items.values());
+    }
+
+    /** Goes after the user's words, unseen: names the one tool this request needs. {@code asked}: those words alone. */
+    static String toolHint(String tool, String asked, Date now, TimeZone tz) {
+        // Today's weekday and date: Slack drafts called Tuesday "tomorrow" on a Sunday (a reviewer's Mac runs, 20 Dec 2026).
+        return "\n\n[App: today is " + dayText(now, 0, tz) + namedDays(asked, now, tz) + ". This needs the " + tool + " tool. Reply with only the " + tool
             + " tool call (" + toolArgs(tool) + "), filled in from this conversation. Name days by weekday and date, never \"tomorrow\" or \"today\". No words before it.]";
     }
 
@@ -1043,7 +1141,7 @@ final class BridgesCore {
         return "[App: it is now " + f.format(now) + "]\n";
     }
 
-    static String toolHint(String tool) { return toolHint(tool, new Date(), TimeZone.getDefault()); }
+    static String toolHint(String tool) { return toolHint(tool, "", new Date(), TimeZone.getDefault()); }
 
     static final String serviceNudge = "[App] No tool was called, so nothing was searched, sent or saved, and what you wrote was not shown to the user. Do not answer from memory. Reply only with the tool call for the user's last request: gmail_search, slack_search, calendar_events or drive_search with one or two key words to find something; slack_send to send a Slack message; add_event to add a calendar event.";
 
@@ -1551,14 +1649,22 @@ final class BridgesCore {
      * repeats a line for good reasons (the nine cells of a board, a grid of zeros), and the reply limit ends a real
      * loop there.
      */
-    static int repeatStart(String text) { return repeatStart(text, false); }
+    static int repeatStart(String text) { return repeatStart(text, false, null); }
+
+    /**
+     * {@code asked}: what the user wrote (see askedIn). One whole sentence of prose is then a loop after 6 copies, unless a
+     * message may want it repeated (mayWantRepeats). null: not known, the numbers of copies stay.
+     */
+    static int repeatStart(String text, List<String> asked) { return repeatStart(text, false, asked); }
 
     /**
      * {@code atLimit}: a short reply (a room's, or in Group mode) ran into its token limit before the loop was long
      * enough. Then 8 copies of a block under 12 characters or 3 of a longer one are a loop. Never for a reply that ended
      * by itself: three equal rows or lines are an answer.
      */
-    static int repeatStart(String text, boolean atLimit) {
+    static int repeatStart(String text, boolean atLimit) { return repeatStart(text, atLimit, null); }
+
+    private static int repeatStart(String text, boolean atLimit, List<String> asked) {
         int[] all = text.codePoints().toArray();
         int n = all.length, least = atLimit ? 3 : 4, unit = 241, unitFrom = -1;
         for (int p = 2; p <= 240; p++) {
@@ -1569,6 +1675,10 @@ final class BridgesCore {
             // The same repeat in blocks of two or three copies: its single copies are counted.
             if (length < least * p || p % unit == 0 && from == unitFrom) continue;
             if (length >= p * copies(all, p, atLimit)) return codeIsOpen(text) ? -1 : copyEnd(all, from, p);
+            int[] copy = !atLimit && asked != null && length >= 6 * p ? sentence(all, p) : null;
+            // The first whole copy stays.
+            if (copy != null && !mayWantRepeats(asked, new String(all, copy[0], copy[1])))
+                return codeIsOpen(text) ? -1 : from + (copy[0] - from) % p + copy[1];
             unit = p;
             unitFrom = from;
         }
@@ -1617,6 +1727,157 @@ final class BridgesCore {
         return Math.max(Math.min(24, over(540, p)), Math.min(12, over(960, p)));
     }
 
+    /**
+     * Where a whole copy of the sentence begins and its length, without the space after it, when the block of p characters is
+     * one whole sentence of prose: words on one line, 20 characters or more, one end, and none of the marks of a table, a
+     * list or code. null: anything else, or not sure.
+     */
+    private static int[] sentence(int[] all, int p) {
+        // The last block but one: what follows it is there too.
+        int from = all.length - 2 * p, sure = 0, sureEnd = -1, days = 0, dayEnd = -1;
+        boolean words = false;
+        for (int i = from; i < from + p; i++) {
+            if ("\n\r\t\u2028\u2029|`[]{}<>=\u2610\u2611\u2612".indexOf(all[i]) >= 0) return null;
+            words |= Character.isLetter(all[i]) && Character.isLetter(all[i + 1]);
+            if (FULL_STOPS.indexOf(all[i]) >= 0 && FULL_STOPS.indexOf(all[i + 1]) < 0) {
+                sure++;
+                sureEnd = i + 1;
+            }
+            if (".!?".indexOf(all[i]) < 0 || !isWhitespace(all[i + 1])) continue;
+            int next = wordAt(all, i + 1);
+            // "25. joulukuuta", "e.g. this": the sentence goes on.
+            if (next == all.length || Character.isLowerCase(all[next])) continue;
+            // "25. Dezember" may go on too.
+            int digits = i;
+            while (digits > 0 && i - digits < 3 && Character.isDigit(all[digits - 1])) digits--;
+            if (all[i] == '.' && i - digits >= 1 && i - digits <= 2 && digits > 0 && isWhitespace(all[digits - 1])) {
+                days++;
+                dayEnd = i + 1;
+            } else {
+                sure++;
+                sureEnd = i + 1;
+            }
+        }
+        int end = sure == 0 ? dayEnd : sureEnd;
+        if (!words || (sure == 0 ? days : sure) != 1) return null;
+        int first = wordAt(all, end), size = end + p - first;
+        return size >= 20 && (Character.isLetter(all[first]) || "\u00BF\u00A1".indexOf(all[first]) >= 0) ? new int[] {first, size} : null;
+    }
+
+    /** The first character from {@code i} on that is no space. */
+    private static int wordAt(int[] all, int i) {
+        while (i < all.length && isWhitespace(all[i])) i++;
+        return i;
+    }
+
+    private static final String FULL_STOPS = "\u3002\uFF01\uFF1F";
+
+    /**
+     * The user's messages that count for repeatStart, the newest first: the last one and the one before, which it may lean on
+     * ("now the same in German"), and older ones whose answer holds a repeat. {@code bubbles}: the chat as shown, {role, text},
+     * the oldest first; its newest 40 are read.
+     */
+    static List<String> askedIn(org.json.JSONArray bubbles) {
+        List<String> asked = new ArrayList<>();
+        boolean held = false;
+        for (int i = bubbles.length() - 1; i >= 0 && i >= bubbles.length() - 40; i--) {
+            org.json.JSONObject bubble = bubbles.optJSONObject(i);
+            if (bubble == null) continue;
+            String text = bubble.optString("text");
+            if (!"user".equals(bubble.optString("role"))) {
+                held = held || saysAgain(text, 20);
+            } else {
+                if (asked.size() < 2 || held) asked.add(text);
+                held = false;
+            }
+        }
+        return asked;
+    }
+
+    /**
+     * A message may want {@code sentence} again and again: it has a number, a word for "repeat", the sentence itself, or a
+     * repeat of its own (a text to translate). Also when that is not sure: one or two words ("more", "yes please") lean on
+     * what was said before, and in other scripts than the Latin one the words are not known here.
+     */
+    static boolean mayWantRepeats(List<String> asked, String sentence) {
+        if (asked.isEmpty() || plain(asked.get(0)).trim().split(" ").length < 3) return true;
+        String line = plain(sentence);
+        for (String message : asked) {
+            String words = plain(message);
+            if (words.contains(line) || WANTS_REPEATS.matcher(words).find() || saysAgain(message, 1)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The same words, up to 40 and {@code least} characters or more, stand three times one after another somewhere in
+     * {@code text}. The numbers of a list do not count.
+     */
+    private static boolean saysAgain(String text, int least) {
+        List<String> words = new ArrayList<>();
+        for (String word : plain(text).trim().split(" ")) if (word.codePoints().anyMatch(Character::isLetter)) words.add(word);
+        for (int p = 1; p <= 40 && 3 * p <= words.size(); p++) {
+            int same = 0;
+            for (int i = p; i < words.size(); i++) {
+                same = words.get(i).equals(words.get(i - p)) ? same + 1 : 0;
+                if (same < 2 * p) continue;
+                String block = String.join(" ", words.subList(i - p + 1, i + 1));
+                if (block.codePointCount(0, block.length()) >= least) return true;
+            }
+        }
+        return false;
+    }
+
+    /** The words in small letters with one space around each, without any marks. */
+    private static String plain(String text) {
+        StringBuilder out = new StringBuilder(" ");
+        java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC).toLowerCase(Locale.ROOT).codePoints().forEach(c -> {
+            if (isAlphanumeric(c)) out.appendCodePoint(c);
+            else if (out.charAt(out.length() - 1) != ' ') out.append(' ');
+        });
+        if (out.charAt(out.length() - 1) != ' ') out.append(' ');
+        return out.toString();
+    }
+
+    /**
+     * Numbers from two on, "times", "repeat", "again", "go on". Left out: words that are common in another language ("to",
+     * "on", "ni", "sei", "bin", "once", "mal"). The same rows as the iPhone's LoopGuard.
+     */
+    private static final Pattern WANTS_REPEATS = Pattern.compile("\\p{N}|(?!\\p{script=Latin})\\p{L}| (?:"
+            + "two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty"
+            + "|hundreds?|thousands?|million|dozens?|several|twice|thrice|times|repeat\\p{L}*|repetit\\p{L}*|again|once more|one more|over and over|loop"
+            + "|keep (?:on )?\\p{L}+ing|continue|go on|endless\\p{L}*|forever|mantras?|affirmations?"
+            // Finnish, with and without the dots
+            + "|kaksi|kahta|kahde\\p{L}*|kolm\\p{L}*|nelj\\p{L}*|viisi|viide\\p{L}*|viitt[äa]|kuusi|kuude\\p{L}*|kuutta|seitsem\\p{L}*|yhdeks\\p{L}*|kymmen\\p{L}*"
+            + "|sata|sataa|sadan|tuhat|tuhatta|tuhan\\p{L}*|kertaa\\p{L}*|kertoja|viel[äa] kerran|toist[aeou]\\p{L}*|uudelleen|uudestaan|taas|j[äa]lleen|jatka\\p{L}*"
+            // German
+            + "|zwei|drei|vier|f(?:ü|ue|u)nf|sechs|sieben|acht|neun|zehn|elf|zw(?:ö|oe|o)lf|\\p{L}+zehn|\\p{L}*(?:zwan|vier|f(?:ü|ue|u)nf|sech|sieb|acht|neun)zig|\\p{L}*drei(?:ß|ss)ig"
+            + "|\\p{L}*hundert\\p{L}*|\\p{L}*tausend\\p{L}*|\\p{L}*(?:zwei|drei|vier|f(?:ü|ue|u)nf|sechs|sieben|acht|neun|zehn|elf|zw(?:ö|oe|o)lf|zig|ßig|viel|mehr)mals?|(?:paar|viele) male?"
+            + "|noch ?(?:ein)?mal\\p{L}*|wieder|wiederhol\\p{L}*|erneut|weiter"
+            // Swedish, Danish, Norwegian
+            + "|tv[åa]|tre|fyra|fem|sju|syv|[åa]tta|[åa]tte|otte|nio|tio|tolv|tjugo|tyve|tjue|hundra|hundre\\p{L}*|tusen|g[åa]nger|gange|en g[åa]ng till|en gang til"
+            + "|upprepa\\p{L}*|gjenta\\p{L}*|gentag\\p{L}*|igen|igjen|forts[äæe]tt?\\p{L}*"
+            // French
+            + "|deux|trois|quatre|cinq|sept|huit|neuf|dix|onze|douze|quinze|vingt\\p{L}*|trente|quarante|cinquante|cents?|mille|fois|plusieurs|r[ée]p[éèe]t\\p{L}*|encore|nouveau"
+            // Spanish, Portuguese, Italian
+            + "|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce|veinte|treinta|cincuenta|cien\\p{L}*|mil|veces|otra vez|una vez m[áa]s|rep[ei]t\\p{L}*|de nuevo|nuevamente"
+            + "|dois|duas|tr[êe]s|quatro|sete|oito|nove|dez|vinte|trinta|cem|vezes|outra vez|de novo|novamente|contin[uú]\\p{L}*"
+            + "|due|quattro|cinque|sette|otto|dieci|venti|trenta|cento|volte|una volta|ripet\\p{L}*|ancora|di nuovo|nuovamente"
+            // Dutch, Polish, Turkish
+            + "|twee|drie|vijf|zes|zeven|negen|tien|twintig|dertig|honderd|duizend|\\p{L}*keer|\\p{L}*maal|herhaa?l\\p{L}*|opnieuw|nogmaals|weer|ga door"
+            + "|dwa|dwie|trzy|cztery|pi[ęe][ćc]|sze[śs][ćc]|siedem|osiem|dziewi[ęe][ćc]|dziesi[ęe][ćc]|sto|tysi[ąa]c|razy|jeszcze raz|powt[óo]rz\\p{L}*|powtarza\\p{L}*|znowu|ponownie"
+            + "|i\u0307?ki|üç|dört|beş|altı|yedi|sekiz|dokuz|yirmi|yüz|kez|kere|defa|tekrar\\p{L}*|yine|yeniden|devam"
+            // The sentence itself, and words for many times or without an end: the languages in the same order
+            + "|sentences?|phrases?|as often as|non ?stop|(?:don t|never|without) stop\\p{L}*|in a row|copies|fill"
+            + "|lause\\p{L}*|virke\\p{L}*|virkkee\\p{L}*|useasti|monesti|per[äa]kk[äa]in|putkeen|loputtom\\p{L}*|tauotta|niin (?:usein|monta) kuin"
+            + "|satz(?:es)?|s(?:ä|ae|a)tze\\p{L}*|dutzend\\p{L}*|mehrere male|mehrfach\\p{L}*|hintereinander|nacheinander|so oft|endlos\\p{L}*|ununterbrochen|pausenlos|ohne (?:pause|ende)"
+            + "|mening(?:en|ar\\p{L}*)|s(?:æ|ae|e)tning\\p{L}*|dussin\\p{L}*|dusin\\p{L}*|(?:i|p[åa]) rad|om (?:och|og) om|s[åa] oft[ae]|oavbrutet|ut[ae]n (?:stopp?|uppeh[åa]ll|pause?)"
+            + "|douzaine\\p{L}*|en boucle|sans (?:arr[êe]t\\p{L}*|cesse|fin)|aussi souvent|autant de fois|d affil[ée]e"
+            + "|fras[ei]s?|oraci[óo]n(?:es)?|docenas?|sin (?:parar|cesar|fin)|en bucle|sigue \\p{L}+ndo|d[úu]zias?|sem (?:parar|fim)|dozzin[ae]|senza (?:sosta|fine|fermarti|smettere)|di fila"
+            + "|zin|zinnen|dozijn\\p{L}*|keren|achter elkaar|zo vaak|zonder (?:te )?stoppen|zdani[ae]\\p{L}*|zda[ńn]|tuzin\\p{L}*|w k[óo][łl]ko|wielokrotnie|bez (?:przerwy|ko[ńn]ca)"
+            + "|c[üu]mle\\p{L}*|d[üu]zine\\p{L}*|s[üu]rekli|durmadan|defalarca"
+            + ") ");
+
     /** How many blocks of p characters make at least {@code chars}. */
     private static int over(int chars, int p) { return (chars + p - 1) / p; }
 
@@ -1652,10 +1913,14 @@ final class BridgesCore {
     }
 
     /** {@code text} without the repeated copies at its end; unchanged when nothing repeats. */
-    static String trimmed(String text) { return trimmed(text, false); }
+    static String trimmed(String text) { return trimmed(text, false, null); }
 
-    static String trimmed(String text, boolean atLimit) {
-        int start = repeatStart(text, atLimit);
+    static String trimmed(String text, List<String> asked) { return trimmed(text, false, asked); }
+
+    static String trimmed(String text, boolean atLimit) { return trimmed(text, atLimit, null); }
+
+    private static String trimmed(String text, boolean atLimit, List<String> asked) {
+        int start = repeatStart(text, atLimit, asked);
         if (start < 0) return text;
         int[] all = text.codePoints().toArray();
         return trimWhitespace(new String(all, 0, start));

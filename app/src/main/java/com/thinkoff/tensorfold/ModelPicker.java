@@ -47,7 +47,7 @@ final class ModelPicker {
         body.setBackground(sheet);
 
         body.addView(text(a, "Choose a model", 19, Color.WHITE, true));
-        TextView lead = text(a, "They all run on this phone, with no internet after the download. Larger models know more; smaller ones take far less space and memory, but get more facts wrong.", 12.5f, MUTED, false);
+        TextView lead = text(a, lead(a, models) + " Larger models know more; smaller ones take far less space and memory, but get more facts wrong.", 12.5f, MUTED, false);
         lead.setPadding(0, dp(a, 4), 0, dp(a, 10));
         body.addView(lead);
         List<ModelStorage.Item> here = new java.util.ArrayList<>();
@@ -81,6 +81,12 @@ final class ModelPicker {
             w.setLayout(Math.min(screen - dp(a, 24), dp(a, 520)), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         d.show();
+    }
+
+    private static String lead(Activity a, List<ModelSpec> models) {
+        List<DeviceSupport.Level> levels = new java.util.ArrayList<>();
+        for (ModelSpec m : models) levels.add(DeviceSupport.check(a, m).level);
+        return DeviceSupport.listLead(levels);
     }
 
     private static View card(Activity a, ModelSpec m, boolean current, View.OnClickListener tap) {

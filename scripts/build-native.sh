@@ -22,7 +22,22 @@ TOOL="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST"
 JNI="$ROOT/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$VK_OUT_DIR" "$JNI"
 
-sh "$TENSORFOLD_ENGINE_DIR/vulkan_m1/build_android_lib.sh"
+# Until the engine exports unload itself, extend its entry point in a private build directory.
+# Never modify the engine checkout (other builds can use it at the same time).
+ENGINE=$(CDPATH= cd -- "$TENSORFOLD_ENGINE_DIR" && pwd)
+if ! grep -q 'export fn tf_vk_chat_unload(' "$ENGINE/vulkan_m1/vk_android_chat.zig"; then
+  STAGE=$(mktemp -d "$VK_OUT_DIR/chat.XXXXXX")
+  trap 'rm -rf "$STAGE"' EXIT
+  ln -s "$ENGINE/zig" "$STAGE/zig"
+  mkdir -p "$STAGE/vulkan_m1/shaders"
+  cp "$ENGINE"/vulkan_m1/shaders/*.comp "$ENGINE"/vulkan_m1/shaders/*.glsl "$STAGE/vulkan_m1/shaders/"
+  for source in "$ENGINE"/vulkan_m1/*; do
+    if [ -f "$source" ]; then cp "$source" "$STAGE/vulkan_m1/"; fi
+  done
+  cat "$ROOT/app/src/main/cpp/chat_unload.zig" >> "$STAGE/vulkan_m1/vk_android_chat.zig"
+  ENGINE=$STAGE
+fi
+sh "$ENGINE/vulkan_m1/build_android_lib.sh"
 
 "$TOOL/bin/aarch64-linux-android28-clang" -O2 -fPIC -shared "$ROOT/app/src/main/cpp/chat_jni.c" \
   -L "$VK_OUT_DIR" -ltensorfold_vulkan -Wl,-z,max-page-size=16384 -Wl,-soname,libtensorfold_chat.so -o "$VK_OUT_DIR/libtensorfold_chat.so"

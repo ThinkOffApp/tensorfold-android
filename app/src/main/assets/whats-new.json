@@ -1,34 +1,37 @@
 {
-  "version": "0.8.1",
-  "title": "What's new in LocalFrontier 0.8.1",
+  "version": "0.9",
+  "title": "What's new in LocalFrontier 0.9",
   "items": [
     {
-      "title": "Fixed on Android 9 to 13",
-      "text": "The app no longer closes after an answer with code or web page tags in it."
+      "title": "Dreamworld, an experiment",
+      "needsCreate": true,
+      "text": "Write one wish, and the phone makes a picture book of six pages with pictures, sounds and a voice that reads it. It takes about half an hour, so start it when the phone is on its charger.",
+      "textWithoutVoice": "Write one wish, and the phone makes a picture book of six pages with pictures and sounds. It takes about half an hour, so start it when the phone is on its charger."
     },
     {
-      "title": "Call by name",
-      "text": "Say or write \"call Anna\". The app asks before it uses your contacts and the phone. Voice waits during the call and listens again after it."
+      "title": "Pictures, sounds and music in any chat",
+      "needsCreate": true,
+      "text": "Ask for \"a red barn in the snow\" or \"the sound of rain on a tent\". Tap + and Create to see all of them."
     },
     {
-      "title": "For other apps",
-      "text": "Apps that you connect can let the model choose one of their functions. Their questions now wait in line, and your own chat goes first."
+      "title": "Cleaner answers",
+      "text": "Notes that the model writes to itself no longer show in front of an answer. When only notes come, the app asks the model again."
     },
     {
-      "title": "Server mode",
-      "text": "After an install or update, open the app once. It then checks the phone's GPU by itself."
+      "title": "Less repetition",
+      "text": "An answer that starts to repeat itself is stopped much sooner."
     },
     {
-      "title": "Faster on some phones",
-      "text": "RedMagic, nubia and ZTE phones use more memory while the app is open and give it back when you leave it. Phones with Snapdragon 8 Gen 3 read long questions faster in Fast mode."
+      "title": "Days and dates",
+      "text": "When you say \"Friday\" or \"in two weeks\", the app gives the model the right date."
     },
     {
-      "title": "Easier to read",
-      "text": "Settings are in seven short pages. Answers show headings, points and italic words."
+      "title": "Person or AI",
+      "text": "In Rooms, a small mark shows whether a person or an AI agent is writing."
     },
     {
-      "title": "Small fixes",
-      "text": "In email, Fleet and voice."
+      "title": "Older phones",
+      "text": "A crash on Android 9 to 13 when opening some messages is fixed."
     }
   ]
 }

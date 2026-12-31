@@ -8,7 +8,7 @@ public final class MusingTest {
         if (!v) throw new AssertionError(what);
     }
 
-    public static void main(String[] a) {
+    public static void main(String[] a) throws Exception {
         String s26 = "The user just said \"hello\" - a simple greeting. No tool needed, just a friendly response. Hi Markus! How can I help?";
         check(Musing.strip(s26, true).equals("Hi Markus! How can I help?"), "the S26 reply: " + Musing.strip(s26, true));
         check(Musing.strip("Hello! How are you?").equals("Hello! How are you?"), "a plain answer is whole");
@@ -110,8 +110,8 @@ public final class MusingTest {
                 {"Markus just said \"Hi! How are you?\" I should reply. ", "Fine, thanks!"},
                 {"The user wants a 24\" screen. ", "It costs 300 euros. Buy it."},
                 {"The user wants to set a timer. ", "For how long?"},
-                {"The user wants to send a message to Margit but gave no text. ", "What should I write to Margit?"},
-                {"The user wants to write a message to Margit but didn't say what. ", "What should I write to Margit?"},
+                {"The user wants to send a message to Anna but gave no text. ", "What should I write to Anna?"},
+                {"The user wants to write a message to Anna but didn't say what. ", "What should I write to Anna?"},
                 {"The user wants to write an email. ", "Sure, who is it for?"},
                 {"The user wants the U.S. population. ", "It is 340 million."},
                 {"The user asked e.g. about dogs. ", "Dogs are loyal."},
@@ -127,6 +127,110 @@ public final class MusingTest {
         check(Musing.strip("The user said \"hi. Hello! How are you?", true).equals("Hello! How are you?"), "a quotation that never ends");
         String quotedTools = "The user said \"Hi! How are you?\" I should not call send_message. I'm fine!";
         check(Musing.strip(quotedTools, true).equals("I'm fine!"), Musing.strip(quotedTools, true));
+        // What the model was told, repeated in front of the answer (31 Dec 2026), and answers that only look like it.
+        for (String[] t : new String[][]{
+                {"The user is sharing that they're using the last day of the year to go to the gym. This is a casual conversation, not a request that needs a tool. I should respond warmly and conversationally.\n\nThe date is Thursday 2026-12-31, time is 08:05 GMT+1. The user is Anna, who works on apps.\n\nI should respond in a friendly way, acknowledging their gym plans. Maybe ask if they need help with anything, or just engage in conversation. ", "Good luck at the gym, Anna! Have fun."},
+                {"I'm running on TensorFold engine, working offline. The date is Thursday 2026-12-31, time is 08:05 GMT+1. The user is Anna, who works on apps.\n\nI should respond in a friendly, conversational way. Since there's no tool needed here, I'll just answer briefly in plain words.\n\nThe user seems to be greeting me and asking about my mood. I should respond warmly and ask how they're doing. ", "Good morning! I'm running smoothly on the TensorFold engine. How is your morning going?"},
+                {"The user is telling me about their dog. ", "What a lovely dog!"},
+                {"The user wants to know the time. ", "The time is 11:30. Shall I set a timer?"},
+                {"The user is asking for the date. ", "Today is Thursday."},
+                {"The time is 11:30. The user is Anna, who works on apps. ", "Hi Anna! What can I do?"},
+                {"Today is Thursday. I should respond briefly. ", "Good morning!"},
+                {"The user is sharing that it's cold. They mention a free day. I should respond warmly. ", "How about a walk?"},
+                {"The user is asking what to do today. It's December 31, so New Year's Eve. I should suggest a few ideas. ", "How about a walk?"},
+                {"The user is asking what to do today. Let me give a few ideas. ", "How about a walk?"},
+                {"The user is asking what to do today. This is a casual question. ", "How about a walk?"},
+                {"The user is planning a trip. They have two days. Rome is popular. I should offer some ideas. ", "Rome is lovely in spring. Stay two days."},
+                {"The user is asking about Rome. ", "Rome is old. It was founded in 753 BC. It has seven hills."}}) {
+            String all = t[0] + t[1];
+            check(Musing.strip(all, true).equals(t[1]), "told again: " + all + " -> " + Musing.strip(all, true));
+            for (int k = 0; k <= all.length(); k++) check(t[1].startsWith(Musing.strip(all.substring(0, k))), "shown at " + k + " of: " + all);
+        }
+        for (String whole : new String[]{
+                "The time is 11:30.",
+                "The user is logged in. The token is stored. It should expire. I must add that it can be renewed.",
+                "The user is offline. The app waits. You should check the cable. I should help.",
+                "The date is 31 December 2026. It is a Thursday.",
+                "Today is Thursday. The shops close early.",
+                "I'm running on TensorFold engine, working offline. Your words stay on this phone.",
+                "I'm running late. The user is waiting.",
+                "The time is 11:30. The user is logged out after ten minutes.",
+                "The user is sharing a folder. The server checks the rights.",
+                "Maybe ask them again tomorrow. They were busy.",
+                "The time isn't known. Ask again.",
+                "This is a casual conversation. I should respond when asked.",
+                "The date is wrong. The user is created without one. It ends."}) {
+            check(Musing.strip(whole, true).equals(whole), "whole: " + Musing.strip(whole, true));
+            for (int k = 0; k <= whole.length(); k++) check(whole.startsWith(Musing.strip(whole.substring(0, k))), "whole, shown at " + k + " of: " + whole);
+        }
+        noteOpenings();
+        // A reply that is nothing but a thought is asked for once more, and only the answer is shown (RedMagic, 30 Dec 2026).
+        String hello = "The user is saying hello to me. I should respond with a friendly greeting.";
+        check(hello.equals(Musing.onlyThought(hello)) && hello.equals(Musing.onlyThought("\n" + hello + "\n")), "only a thought");
+        for (String no : new String[]{null, "", "  ", "Hello! How can I help you?", s26, "The user is authenticated with a password. Then a token is made. It ends.",
+                hello + "\n<tool_call>\n{\"name\": \"save_note\", \"arguments\": {\"text\": \"hi\"}}\n</tool_call>"}) {
+            check(Musing.onlyThought(no) == null, "not only a thought: " + no);
+        }
+        String reply = "Hello! \ud83d\udc4b How can I help you today?", both = hello + "\n\n" + reply;
+        for (int k = 0; k <= reply.length(); k++) check(reply.startsWith(Musing.strip(hello + "\n\n" + reply.substring(0, k))), "shown at " + k);
+        check(Musing.orWhole(both).equals(reply), "the second answer alone: " + Musing.orWhole(both));
+        try {
+            org.json.JSONArray again = new org.json.JSONArray(Musing.askAgain("[{\"role\":\"user\",\"content\":\"Say hello\"}]", hello));
+            check(again.length() == 3 && again.getJSONObject(0).getString("content").equals("Say hello")
+                    && again.getJSONObject(1).getString("role").equals("assistant") && again.getJSONObject(1).getString("content").equals(hello)
+                    && again.getJSONObject(2).getString("role").equals("user"), "asked again: " + again);
+        } catch (org.json.JSONException e) {
+            throw new AssertionError(e);
+        }
         System.out.println("MusingTest: " + checks + " checks passed");
+    }
+
+    /** Where a reply is stopped and asked again: at a note, before anything of it was shown, and never in an answer. */
+    private static void noteOpenings() throws Exception {
+        // What Qwen4 wrote to small talk in fast mode (31 Dec 2026): 27 whole replies with a note, and the ordinary ones to about 40 tokens.
+        String all = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("tests/reply-openings.txt")), java.nio.charset.StandardCharsets.UTF_8);
+        int notes = 0, answers = 0;
+        for (String block : all.split("(?m)^=== ")) {
+            if (block.isEmpty()) continue;
+            int line = block.indexOf('\n');
+            String reply = block.substring(line + 1).trim();
+            if (block.startsWith("note")) {
+                notes++;
+                opens(reply, true);
+            } else {
+                answers++;
+                opens(reply, false);
+            }
+        }
+        check(notes == 27 && answers == 151, "the replies: " + notes + " and " + answers);
+        check("The user is asking about dogs.".equals(Musing.noteOpening("The user is asking about dogs. Dogs are", false)), "its first sentence");
+        check("The user is cooking dinner. This is a casual statement.".equals(Musing.noteOpening("The user is cooking dinner. This is a casual statement. I", false)), "told by the second");
+        check(Musing.noteOpening("The user is asking about dogs.", false) == null, "its end is not seen yet");
+        check("The user is asking about dogs.".equals(Musing.noteOpening("The user is asking about dogs.", true)), "a whole reply that is a note");
+        check(Musing.noteOpening("The user is asking about dogs. Dogs are loyal.", true) == null, "an answer after the note stays");
+        check(Musing.noteOpening("", true) == null && Musing.noteOpening(null, false) == null && Musing.noteOpening(" \n", true) == null, "nothing written");
+        for (String answer : new String[]{
+                "The user is not found error means that the account does not exist. Check the name. Then try again.",
+                "The user is logged in. The token is stored. It should expire.",
+                "The user manual says to hold the button. Then wait.",
+                "As a user, I want to reset my password so that I can sign in again. I should get an e-mail.",
+                "The time is 11:30.",
+                "Today is Thursday. The shops close early.",
+                "Anna said she comes at 7. Bring a cake."}) opens(answer, false);
+        // These open like notes in the filter's eyes too: the question tells.
+        for (String asked : new String[]{"Summarise this: The user is asking for a refund.", "Write a user story for the login", "What do users want?", "What did the person say?"})
+            check(Musing.aboutUsers(java.util.Arrays.asList(asked, "Hi")) && Musing.aboutUsers(java.util.Arrays.asList("Shorter", asked)), "about users: " + asked);
+        check(!Musing.aboutUsers(java.util.Arrays.asList("I am cooking dinner", null, "What should I use?")) && !Musing.aboutUsers(null), "not about users");
+        check(Musing.noteOpening(Musing.ASK_AGAIN, true) == null, "the app's own line");
+    }
+
+    private static void opens(String reply, boolean note) {
+        String found = null;
+        for (int k = 0; k <= reply.length() && found == null; k++) {
+            found = Musing.noteOpening(reply.substring(0, k), false);
+            if (found != null) check(note && reply.startsWith(found) && k - found.length() <= 1 && Musing.strip(found).isEmpty(), "at " + k + " of: " + reply);
+        }
+        if (found == null) found = Musing.noteOpening(reply, true);
+        check(note == (found != null), (note ? "no note in: " : "a note in: ") + reply);
     }
 }

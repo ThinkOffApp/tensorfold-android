@@ -1,0 +1,35 @@
+{
+  "title": "The Rain’s Long Way Home",
+  "language": "en",
+  "pages": [
+    {
+      "image": "tent.png",
+      "sound": "rain.wav",
+      "narration": "Pip and Ash lay in their tent, counting raindrops. One little drop hung from the flap. “Where have you been?” whispered Ash."
+    },
+    {
+      "image": "fox.png",
+      "sound": "rain.wav",
+      "narration": "“Once I was a snowflake on a fox’s nose. He sneezed me all the way up to a cloud!”"
+    },
+    {
+      "image": "space.png",
+      "sound": "rain.wav",
+      "narration": "“Did you go as high as the moon?” asked Pip. “Almost! A cat in a space suit waved at me through a little round window.”"
+    },
+    {
+      "image": "cafe.png",
+      "sound": "rain.wav",
+      "narration": "“Then I came down on a café roof. A thousand of us drummed on the awning until the baker danced.”"
+    },
+    {
+      "image": "fisher.png",
+      "sound": "rain.wav",
+      "narration": "“I hitched a ride on a fisherman’s hat, all the way back to your lake.” The drop slipped off the tent. Plip!"
+    },
+    {
+      "image": "lake.png",
+      "narration": "That night the cats dreamed they were floating on the lake. A tiny ripple nudged their boat. “Welcome home,” they murmured together."
+    }
+  ]
+}

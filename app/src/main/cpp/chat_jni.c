@@ -15,3 +15,74 @@ JNIEXPORT void JNICALL Java_com_thinkoff_tensorfold_EngineBridge_stopNative(JNIE
 JNIEXPORT void JNICALL Java_com_thinkoff_tensorfold_EngineBridge_resetNative(JNIEnv*e,jclass c){(void)e;(void)c;}
 JNIEXPORT jboolean JNICALL Java_com_thinkoff_tensorfold_EngineBridge_canGiveMemoryBackNative(JNIEnv*e,jclass c){(void)e;(void)c;return tf_vk_chat_background?JNI_TRUE:JNI_FALSE;}
 JNIEXPORT void JNICALL Java_com_thinkoff_tensorfold_EngineBridge_backgroundNative(JNIEnv*e,jclass c,jboolean on){(void)e;(void)c;if(tf_vk_chat_background)tf_vk_chat_background(on?1:0);}
+
+extern void tf_vk_chat_unload(void) __attribute__((weak));
+JNIEXPORT jboolean JNICALL Java_com_thinkoff_tensorfold_EngineBridge_unloadNative(JNIEnv *env, jclass cls) {
+    (void)env;
+    (void)cls;
+    if (!tf_vk_chat_unload) return JNI_FALSE;
+    tf_vk_chat_unload();
+    return JNI_TRUE;
+}
+
+/* The document UI reports an unavailable engine on binaries built before saved prefixes. */
+extern int tf_vk_chat_count_tokens(const char *, const uint8_t *, size_t, int) __attribute__((weak));
+extern int tf_vk_chat_prefill_and_save(const char *, const uint8_t *, size_t, const char *) __attribute__((weak));
+extern int tf_vk_chat_prefill_progress(void) __attribute__((weak));
+extern void tf_vk_chat_set_state_file(const char *) __attribute__((weak));
+
+JNIEXPORT jboolean JNICALL Java_com_thinkoff_tensorfold_DocumentEngine_supported(JNIEnv *e, jclass cls) {
+    (void)e; (void)cls;
+    return tf_vk_chat_count_tokens && tf_vk_chat_prefill_and_save &&
+           tf_vk_chat_prefill_progress && tf_vk_chat_set_state_file;
+}
+
+JNIEXPORT jint JNICALL Java_com_thinkoff_tensorfold_DocumentEngine_progress(JNIEnv *e, jclass cls) {
+    (void)e; (void)cls;
+    return tf_vk_chat_prefill_progress ? tf_vk_chat_prefill_progress() : 0;
+}
+
+JNIEXPORT void JNICALL Java_com_thinkoff_tensorfold_DocumentEngine_use(JNIEnv *e, jclass cls, jstring path) {
+    (void)cls;
+    if (!tf_vk_chat_set_state_file) return;
+    const char *p = path ? (*e)->GetStringUTFChars(e, path, NULL) : NULL;
+    tf_vk_chat_set_state_file(p);
+    if (p) (*e)->ReleaseStringUTFChars(e, path, p);
+}
+
+JNIEXPORT jint JNICALL Java_com_thinkoff_tensorfold_DocumentEngine_run(
+        JNIEnv *e, jclass cls, jstring model, jbyteArray bytes, jboolean prefix, jstring save) {
+    if (!Java_com_thinkoff_tensorfold_DocumentEngine_supported(e, cls)) return -1;
+    const char *m = (*e)->GetStringUTFChars(e, model, NULL);
+    if (!m) return -1;
+    jint result = -1;
+    jsize n = (*e)->GetArrayLength(e, bytes);
+    jbyte *b = (*e)->GetByteArrayElements(e, bytes, NULL);
+    if (b) {
+        if (!save) {
+            result = tf_vk_chat_count_tokens(m, (const uint8_t *)b, (size_t)n, prefix ? 1 : 0);
+        } else {
+            const char *file = (*e)->GetStringUTFChars(e, save, NULL);
+            if (file) {
+                result = tf_vk_chat_prefill_and_save(m, (const uint8_t *)b, (size_t)n, file);
+                (*e)->ReleaseStringUTFChars(e, save, file);
+            }
+        }
+        (*e)->ReleaseByteArrayElements(e, bytes, b, JNI_ABORT);
+    }
+    (*e)->ReleaseStringUTFChars(e, model, m);
+    return result;
+}
+
+extern int tf_vk_chat_document_source(void) __attribute__((weak));
+extern void tf_vk_chat_trim_memory(int level) __attribute__((weak));
+
+JNIEXPORT jint JNICALL Java_com_thinkoff_tensorfold_DocumentEngine_source(JNIEnv *e, jclass cls) {
+    (void)e; (void)cls;
+    return tf_vk_chat_document_source ? tf_vk_chat_document_source() : -1;
+}
+
+JNIEXPORT void JNICALL Java_com_thinkoff_tensorfold_EngineBridge_trimIdleNative(JNIEnv *e, jclass cls) {
+    (void)e; (void)cls;
+    if (tf_vk_chat_trim_memory) tf_vk_chat_trim_memory(10);
+}

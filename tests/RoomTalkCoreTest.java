@@ -23,12 +23,12 @@ public final class RoomTalkCoreTest {
         check(RoomTalkCore.when("2026-12-27T22:05:52Z", now, false).replace('\u202f', ' ').equalsIgnoreCase("12:05 AM"), "12 hours");
         check(RoomTalkCore.when("", now, true).isEmpty() && RoomTalkCore.when("soon", now, true).isEmpty() && RoomTalkCore.when(null, now, true).isEmpty(), "no time");
         // 1. URLs, since= paging, POST JSON, and HTTP 200 {filtered:true}
-        check(RoomTalkCore.messagesUrl("http://100.64.0.3:8000/", "phones")
-                .equals("http://100.64.0.3:8000/api/v1/rooms/phones/messages?limit=30"), "initial messagesUrl");
-        check(RoomTalkCore.messagesUrl("http://100.64.0.3:8000/", "phones", "2026-12-15T20:00:08Z")
-                .equals("http://100.64.0.3:8000/api/v1/rooms/phones/messages?since=2026-12-15T20%3A00%3A08Z&limit=100"), "since messagesUrl");
-        check(RoomTalkCore.postUrl("http://100.64.0.3:8000///")
-                .equals("http://100.64.0.3:8000/api/v1/messages"), "postUrl");
+        check(RoomTalkCore.messagesUrl("http://10.0.0.5:8000/", "phones")
+                .equals("http://10.0.0.5:8000/api/v1/rooms/phones/messages?limit=30"), "initial messagesUrl");
+        check(RoomTalkCore.messagesUrl("http://10.0.0.5:8000/", "phones", "2026-12-15T20:00:08Z")
+                .equals("http://10.0.0.5:8000/api/v1/rooms/phones/messages?since=2026-12-15T20%3A00%3A08Z&limit=100"), "since messagesUrl");
+        check(RoomTalkCore.postUrl("http://10.0.0.5:8000///")
+                .equals("http://10.0.0.5:8000/api/v1/messages"), "postUrl");
         JSONObject post = new JSONObject(RoomTalkCore.buildPostBody("phones", "Hello Duo"));
         check(post.getString("room").equals("phones") && post.getString("body").equals("Hello Duo"), "postBody");
         check(RoomTalkCore.isFilteredPost(200, "{\"filtered\":true}"), "200 filtered:true detected");
@@ -181,9 +181,9 @@ public final class RoomTalkCoreTest {
 
         // LocalFrontier Rooms phone link from the install's Add a phone page.
         RoomTalkCore.PhoneLink pl = RoomTalkCore.parsePhoneLink(
-                "localfrontier-rooms://v1?base=http%3A%2F%2Fserver3.tail1.ts.net%3A3005%2F&room=thinkoff-development&key=antfarm_abc");
+                "localfrontier-rooms://v1?base=http%3A%2F%2Fserver3.tail1.ts.net%3A3005%2F&room=tea-room&key=antfarm_abc");
         check(pl != null && pl.base.equals("http://server3.tail1.ts.net:3005"), "phone link base decoded, trailing slash cut");
-        check(pl.room.equals("thinkoff-development") && pl.key.equals("antfarm_abc"), "phone link room and key");
+        check(pl.room.equals("tea-room") && pl.key.equals("antfarm_abc"), "phone link room and key");
         RoomTalkCore.PhoneLink pasted = RoomTalkCore.parsePhoneLink(
                 "  Link: localfrontier-rooms://v1?base=http://10.0.0.5:3005&key=k1 copied ");
         check(pasted != null && pasted.base.equals("http://10.0.0.5:3005") && pasted.room == null, "pasted with text around, no room");
@@ -192,6 +192,152 @@ public final class RoomTalkCoreTest {
         check(RoomTalkCore.parsePhoneLink("https://example.com/?base=http://x&key=k") == null, "other links refused");
         check(RoomTalkCore.parsePhoneLink(null) == null, "null refused");
 
+        earlier();
+        peeks();
+
         System.out.println("RoomTalkCoreTest: " + passed + "/" + passed + " checks passed");
+    }
+
+    /** Message n of a made-up room, n minutes after ten. */
+    private static RoomTalkCore.Message at(int n, String from) {
+        return new RoomTalkCore.Message("m" + n, from, "", "Line " + n, time(n), true);
+    }
+
+    private static String time(int n) { return String.format("2026-12-29T%02d:%02d:00.%d+00:00", 10 + n / 60, n % 60, 5 + n % 2); }
+
+    private static List<RoomTalkCore.Message> range(int from, int to) {
+        List<RoomTalkCore.Message> list = new ArrayList<>();
+        for (int i = from; i <= to; i++) list.add(at(i, "anna"));
+        return list;
+    }
+
+    /** Older messages in the open room. */
+    private static void earlier() {
+        check(RoomTalkCore.earlierUrl("http://h:1/", "tea", "2026-12-23T21:34:12.2+00:00")
+                .equals("http://h:1/api/v1/rooms/tea/messages?limit=30&before=2026-12-23T21%3A34%3A12.2%2B00%3A00"), "earlierUrl");
+        check(RoomTalkCore.before("2026-12-23T21:34:12Z", "2026-12-23T21:34:12.5Z"), "a time without parts of a second comes first");
+        check(RoomTalkCore.before("2026-12-23T23:30:00+02:00", "2026-12-23T22:00:00Z"), "other time zones");
+        check(!RoomTalkCore.before("2026-12-23T22:00:00Z", "2026-12-23T22:00:00+00:00"), "the same time is not before");
+        check(RoomTalkCore.before("a", "b") && !RoomTalkCore.before("b", "a"), "unreadable times as written");
+
+        java.util.Set<String> shown = new java.util.HashSet<>();
+        java.util.function.Predicate<RoomTalkCore.Message> known = m -> shown.contains(m.id);
+        RoomTalkCore.Earlier e = new RoomTalkCore.Earlier();
+        check(e.ask(true) == null && e.line().isEmpty() && !e.later(at(1, "anna")), "nothing before the room is on the screen");
+        e.opened(range(51, 80));
+        for (int i = 51; i <= 80; i++) shown.add("m" + i);
+        check(e.line().equals("Earlier messages") && e.more(), "a full page has more before it");
+        check(e.later(at(50, "anna")) && !e.later(at(51, "anna")) && !e.later(at(81, "anna")), "only what is further back waits for its page");
+        check(time(51).equals(e.ask(false)), "asks before the oldest");
+        check(e.ask(false) == null && e.ask(true) == null && e.line().startsWith("Loading"), "one request at a time");
+        e.failed();
+        check(e.ask(false) == null && e.line().contains("Tap"), "after a failure scrolling does not ask");
+        check(time(51).equals(e.ask(true)), "a tap does");
+        shown.add("m30");
+        List<RoomTalkCore.Message> page = range(21, 50);
+        page.add(at(51, "anna"));
+        page.add(at(90, "anna"));
+        List<RoomTalkCore.Message> old = e.took(page, known);
+        check(old.size() == 29 && old.get(0).id.equals("m21") && old.get(28).id.equals("m50"), "no message twice, and no new one among the old: " + old.size());
+        check(time(21).equals(e.ask(false)), "goes on before that page");
+        check(e.took(range(1, 20), known).size() == 20 && e.line().contains("begins") && !e.more(), "a short page is the beginning");
+        check(e.ask(true) == null && !e.later(at(0, "anna")), "then nothing is asked");
+
+        e = new RoomTalkCore.Earlier();
+        e.opened(range(51, 80));
+        e.ask(false);
+        check(e.took(new ArrayList<>(), known).isEmpty() && e.line().contains("begins"), "an empty page is the beginning too");
+        e = new RoomTalkCore.Earlier();
+        e.opened(range(51, 80));
+        e.ask(false);
+        check(e.took(range(51, 80), known).isEmpty() && e.line().isEmpty() && e.ask(true) == null, "a server without \"before\" gives up quietly");
+        e = new RoomTalkCore.Earlier();
+        e.opened(range(1, 3));
+        check(e.line().contains("begins") && e.ask(true) == null, "a short room");
+        e = new RoomTalkCore.Earlier();
+        e.opened(range(571, 600));
+        int asked = 0;
+        for (int to = 570; e.ask(false) != null; to -= 30, asked++) e.took(range(to - 29, to), known);
+        check(asked == 13 && e.line().contains("no further"), "not without end: " + asked);
+        skipped();
+    }
+
+    /** The phone slept in the open room while more came than one page. */
+    private static void skipped() {
+        RoomTalkCore.Earlier e = new RoomTalkCore.Earlier();
+        e.opened(range(51, 80));
+        check(!e.skipped(range(51, 80)) && !e.skipped(range(53, 82)) && !e.skipped(range(82, 111)), "each page goes on from the one before");
+        check(!e.skipped(range(80, 109)), "an older answer that comes late");
+        check(e.skipped(range(142, 171)), "112 to 141 are missing");
+        check(!e.skipped(range(142, 171)), "said once");
+        e = new RoomTalkCore.Earlier();
+        e.opened(range(142, 171));
+        check(e.later(at(111, "anna")) && !e.later(at(142, "anna")) && !e.later(new RoomTalkCore.Message("m999", "margit", "", "Just sent", "", true)), "what goes from the screen");
+        List<Integer> got = new ArrayList<>();
+        for (int to = 141; e.ask(false) != null; to -= 30) {
+            for (RoomTalkCore.Message m : e.took(range(Math.max(1, to - 29), to), m -> false)) got.add(Integer.parseInt(m.id.substring(1)));
+        }
+        java.util.Collections.sort(got);
+        check(got.size() == 141 && got.get(0) == 1 && got.get(140) == 141 && e.line().contains("begins"), "then every message can be reached: " + got.size());
+
+        e = new RoomTalkCore.Earlier();
+        e.opened(range(1, 3));
+        check(e.skipped(range(11, 40)), "a short room too, although its beginning was on the screen");
+        e = new RoomTalkCore.Earlier();
+        e.opened(new ArrayList<>());
+        check(!e.skipped(range(1, 5)) && e.skipped(range(20, 49)), "an empty room that fills up");
+        e = new RoomTalkCore.Earlier();
+        e.opened(new ArrayList<>());
+        check(e.skipped(range(31, 60)), "an empty room that fills at once");
+        e = new RoomTalkCore.Earlier();
+        e.opened(range(51, 80));
+        check(!e.skipped(range(90, 95)) && !e.skipped(new ArrayList<>()), "a short page has nothing before it");
+        e = new RoomTalkCore.Earlier();
+        e.opened(range(51, 80));
+        e.ask(false);
+        e.took(range(51, 80), m -> true);
+        check(!e.skipped(range(111, 140)), "with no way back the old ones stay");
+    }
+
+    /** The rooms list: the last message and how many are new. */
+    private static void peeks() {
+        check(RoomTalkCore.newestUrl("http://h:1/", "tea", 1).equals("http://h:1/api/v1/rooms/tea/messages?limit=1"), "newestUrl");
+        List<RoomTalkCore.Message> list = range(1, 5);
+        list.add(at(6, "@Margit"));
+        list.add(at(7, "tea-phone"));
+        RoomTalkCore.Peek p = new RoomTalkCore.Peek(list, 30, "margit", "@tea-phone");
+        check(p.fresh(time(3)).equals("2 new"), "own messages do not count: " + p.fresh(time(3)));
+        check(p.fresh(time(5)).isEmpty() && p.fresh(time(7)).isEmpty(), "all seen");
+        check(p.fresh("").isEmpty() && p.fresh(null).isEmpty(), "never opened: no number");
+        check(p.fresh("2026-12-01T00:00:00Z").equals("5 new"), "a short room is counted whole");
+        check(p.line.equals("tea-phone: Line 7"), "the phone's own answer has its name");
+        p = new RoomTalkCore.Peek(range(1, 30), 30, null, null);
+        check(p.fresh("2026-12-29T09:00:00Z").equals("30+ new"), "a long gap");
+        check(p.fresh(time(1)).equals("29 new"), "the oldest one read was seen");
+        list = range(1, 29);
+        list.add(at(30, "margit"));
+        check(new RoomTalkCore.Peek(list, 30, "margit", null).line.equals("You: Line 30"), "own message last");
+        check(new RoomTalkCore.Peek(list, 30, "margit", null).fresh("2026-12-29T09:00:00Z").equals("29+ new"), "a long gap with an own one");
+
+        check(RoomTalkCore.seenTime(list).equals(time(30)) && RoomTalkCore.seenTime(range(2, 2)).equals(time(2)), "seen up to the newest");
+        String empty = RoomTalkCore.seenTime(new ArrayList<>());
+        check(new RoomTalkCore.Peek(range(1, 1), 30, null, null).fresh(empty).equals("1 new"), "the first message in a room seen empty");
+        check(new RoomTalkCore.Peek(new ArrayList<>(), 30, null, null).line.isEmpty(), "no messages");
+
+        check(line("Look", "http://h/a.jpg", "", "").equals("Anna: Photo \u00B7 Look"), "photo with words");
+        check(line("\uD83D\uDDBC Image attachment", "http://h/a.jpg", "", "").equals("Anna: Photo"), "photo alone");
+        check(line("trip.mp4", "", "http://h/1", "trip.mp4").equals("Anna: Video") && line("", "", "http://h/1", "list.pdf").equals("Anna: File"), "video and file");
+        check(line("A **bold**\n\nword", "", "", "").equals("Anna: A bold word"), "one line without marks");
+        check(line(RoomTalkCore.formatPersonMessage("Good evening"), "", "", "").equals("Anna: Good evening"), "what a phone heard");
+        check(line(String.join("", Collections.nCopies(900, "a")), "", "", "").length() < 320, "not the whole of a long one");
+        check(line("", "", "", "").equals("Anna"), "nothing to say about it");
+    }
+
+    private static String line(String body, String image, String file, String fileName) {
+        RoomTalkCore.Message m = new RoomTalkCore.Message("x", "@anna", "Anna", body, time(1), true);
+        m.imageUrl = image;
+        m.fileUrl = file;
+        m.fileName = fileName;
+        return new RoomTalkCore.Peek(Collections.singletonList(m), 1, null, null).line;
     }
 }

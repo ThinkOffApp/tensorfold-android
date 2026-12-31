@@ -11,6 +11,8 @@ final class Gmail {
 
     static boolean connected(android.content.Context c) { return false; }
 
+    static boolean kept(android.content.Context c) { return false; }
+
     static String email(android.content.Context c) { return ""; }
 
     static void connect(android.app.Activity a, java.util.function.Consumer<String> done) {

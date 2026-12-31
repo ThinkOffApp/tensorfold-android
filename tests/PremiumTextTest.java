@@ -14,10 +14,19 @@ public class PremiumTextTest {
                 "web search and the five bridges, nothing that is free");
         check(PremiumText.FEATURES[3][0].equals("Google Calendar (read-only)") && PremiumText.FEATURES[4][0].equals("Google Drive (read-only)"),
                 "Calendar and Drive listed after Gmail");
-        check(PremiumText.features(true, true).size() == 6 && PremiumText.features(false, true).size() == 5
-                && PremiumText.features(true, false).size() == 5 && PremiumText.features(false, false).size() == 4, "only what this build can connect");
-        check(!PremiumText.row(true, false).contains("Outlook") && PremiumText.row(true, true).endsWith("Slack and Outlook")
-                && PremiumText.row(false, false).equals("Web search. Bridges: Gmail, Calendar and Drive"), "the row names the same");
+        for (boolean search : new boolean[] {true, false})
+            check(PremiumText.features(true, true, true, search).size() == 6 && PremiumText.features(true, false, true, search).size() == 5
+                    && PremiumText.features(true, true, false, search).size() == 5 && PremiumText.features(true, false, false, search).size() == 4, "only what this build can connect");
+        check(PremiumText.features(false, false, false, true).size() == 1 && PremiumText.features(false, false, false, true).get(0)[0].equals("Web search")
+                && PremiumText.features(false, true, true, true).size() == 3, "no accounts: web search alone");
+        check(PremiumText.features(true, true, true, true).get(1) == PremiumText.FEATURES[1]
+                && PremiumText.features(true, true, true, false).get(1)[1].equals("Send a Slack message after you tap Send."), "Slack without search promises sending only");
+        check(PremiumText.row(true, true, false).equals("Web search. Bridges: Gmail, Calendar, Drive and Slack")
+                && PremiumText.row(true, true, true).equals("Web search. Bridges: Gmail, Calendar, Drive, Slack and Outlook")
+                && PremiumText.row(true, false, true).equals("Web search. Bridges: Gmail, Calendar, Drive and Outlook")
+                && PremiumText.row(true, false, false).equals("Web search. Bridges: Gmail, Calendar and Drive"), "the row names the same");
+        check(PremiumText.row(false, false, false).equals("Web search without a key of your own"), "no accounts: no bridges in the row");
+        check(PremiumText.intro(true).equals(PremiumText.INTRO) && PremiumText.intro(false).endsWith("Premium is for web search without a key:"), "nor in the words above the list");
         check(PremiumText.INTRO.contains("own key stays free"), "a key of one's own needs no Premium");
         check(PremiumText.subscribe("4,99 €").equals("Subscribe for 4,99 €") && PremiumText.subscribe("$4.99").equals("Subscribe for $4.99"),
                 "the button has Play's price");

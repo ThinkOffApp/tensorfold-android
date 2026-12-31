@@ -11,10 +11,10 @@ import android.content.Context;
 final class GoogleCalendar {
     private GoogleCalendar() {}
 
-    static final boolean OFFERED = true;
+    static final boolean OFFERED = Accounts.GOOGLE;
 
     static boolean connected(Context c) {
-        return GoogleAccess.connected(c, CalendarCore.SCOPE);
+        return OFFERED && GoogleAccess.connected(c, CalendarCore.SCOPE);
     }
 
     static String email(Context c) {

@@ -521,6 +521,20 @@ final class ModelList {
         return pick;
     }
 
+    /** The added model comes from the list this build starts with, not from one the user added. */
+    static boolean isDefaultList(Context c) {
+        return sameList(DefaultList.ADDRESS, addedAddress(c));
+    }
+
+    /** builtIn stands without https://, but add() saves an address with it. */
+    static boolean sameList(String builtIn, String saved) {
+        try {
+            return builtIn != null && saved != null && checkAddress(builtIn).equals(checkAddress(saved));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /**
      * Fetches the list once per process (call off the main thread). Returns the specs whose manifest changed: only
      * a model with nothing on the phone and no download running moves to the new list's manifest.

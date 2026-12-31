@@ -273,7 +273,7 @@ public final class PhoneControlTest {
         // Messaging apps: moving around goes without a card, reaching someone asks (18 Dec 2026).
         check(!asksTap(button("Chats"), "com.whatsapp", null), "whatsapp: Chats, no card");
         check(!asksTap(button("New chat"), "com.whatsapp", null), "whatsapp: New chat, no card");
-        check(!asksTap(button("Kim Hart"), "org.telegram.messenger", null), "telegram: a contact, no card");
+        check(!asksTap(button("Kim Lane"), "org.telegram.messenger", null), "telegram: a contact, no card");
         check(refusedTap(button("Send"), "com.whatsapp").contains("can't read who"), "whatsapp: Send with no chat name is left to the user");
         check(asksTap(button("Attach"), "com.whatsapp", null), "whatsapp: Attach asks");
         check(refusedTap(button("Video call"), "com.whatsapp").contains("can't read who"), "whatsapp: a call with no chat name too");
@@ -305,7 +305,7 @@ public final class PhoneControlTest {
             ScreenNode header = node("android.widget.LinearLayout", "");
             header.clickable = true;
             header.viewId = "com.whatsapp:id/conversation_contact";
-            header.add(node("android.widget.TextView", "Kim Hart"));
+            header.add(node("android.widget.TextView", "Kim Lane"));
             header.add(node("android.widget.TextView", "online"));
             root.add(header);
             root.add(node("android.widget.TextView", "Hi there"));
@@ -316,12 +316,12 @@ public final class PhoneControlTest {
             for (int i = 1; i <= d.ids.size(); i++) if (!d.ids.get(i - 1).editable) sendId = i;
             PhonePlan p = PhonePlan.plan("tap", args("id", String.valueOf(sendId)), d);
             check(p.kind == PhonePlan.Kind.CONFIRM && p.question("WhatsApp").contains("See you at eight"), "the Send card shows the message: " + p.question("WhatsApp"));
-            check(p.question("WhatsApp").contains("to Kim Hart"), "the Send card shows who: " + p.question("WhatsApp"));
+            check(p.question("WhatsApp").contains("to Kim Lane"), "the Send card shows who: " + p.question("WhatsApp"));
             check(p.changedSince(d) == null, "same chat, same message: send");
             typed.text = "See you at nine";
             check(p.changedSince(ScreenDump.render(root, "WhatsApp", "com.whatsapp")) != null, "message changed after OK: not sent");
             typed.text = "See you at eight";
-            header.children.get(0).text = "Kim Hard";
+            header.children.get(0).text = "Kim Land";
             check(p.changedSince(ScreenDump.render(root, "WhatsApp", "com.whatsapp")) != null, "chat changed after OK: not sent");
         }
         check(asksTap(button("1"), "com.google.android.dialer", null), "dialer key");

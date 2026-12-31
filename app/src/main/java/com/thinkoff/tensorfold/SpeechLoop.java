@@ -382,7 +382,7 @@ final class SpeechLoop {
         return v != null && !v.isNetworkConnectionRequired()
                 && (v.getFeatures() == null || !v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED));
     }
-    private static Voice findOfflineVoice(TextToSpeech tts, String lang) {
+    static Voice findOfflineVoice(TextToSpeech tts, String lang) {
         if (tts == null || lang == null || lang.isEmpty()) return null;
         Voice def = tts.getDefaultVoice();
         if (offline(def)

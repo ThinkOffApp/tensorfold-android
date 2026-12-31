@@ -170,6 +170,8 @@ final class ChatStore {
     static void delete(File dir, String id) {
         if (!validId(id)) return;
         new File(chatsDir(dir), id + ".json").delete();
+        ImageFiles.delete(dir, id);
+        AudioFiles.delete(dir, id);
         if (id.equals(current(dir))) setCurrent(dir, null);
     }
 

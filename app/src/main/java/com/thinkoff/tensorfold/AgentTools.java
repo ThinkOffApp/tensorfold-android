@@ -82,6 +82,12 @@ final class AgentTools {
     /** {@code calls}: this is a phone, in a private chat, so the list gains call_contact. */
     static String systemBlock(Date now, boolean webSearch, String phoneLines, boolean gmail, boolean calendar, boolean drive,
                               boolean outlook, boolean slack, boolean pendant, boolean calls) {
+        return systemBlock(now, webSearch, phoneLines, gmail, calendar, drive, outlook, slack, pendant, calls, true);
+    }
+
+    /** {@code slackSearch}: this build may search and read Slack, not only send. */
+    static String systemBlock(Date now, boolean webSearch, String phoneLines, boolean gmail, boolean calendar, boolean drive,
+                              boolean outlook, boolean slack, boolean pendant, boolean calls, boolean slackSearch) {
         SimpleDateFormat day = new SimpleDateFormat("EEEE yyyy-MM-dd", Locale.US);
         SimpleDateFormat time = new SimpleDateFormat("HH:mm", Locale.US);
         return "Today is " + day.format(now) + ", the time is " + time.format(now) + ". "
@@ -101,7 +107,7 @@ final class AgentTools {
                 + (webSearch ? "\nweb_search: query (internet, for news or facts you may not know)\n"
                         + "market_quote: symbol (live price now: index, stock, crypto, currency, e.g. Nasdaq, AAPL, bitcoin)\n"
                         + "These two go online: use them for anything current; never say you are offline." : "")
-                + (slack ? SlackCore.TOOLS : "")
+                + (slack ? SlackCore.tools(slackSearch) : "")
                 + (gmail ? GmailCore.TOOL_LINES : "")
                 + (calendar ? CalendarCore.TOOL_LINES : "")
                 + (drive ? DriveCore.TOOL_LINES : "")
@@ -390,19 +396,36 @@ final class AgentTools {
 
     /**
      * True when the call at {@code at} is quoted rather than made: inside a code block, after unfinished prose or an
-     * inline `code` mark on its own line, or right after "for example:" or the like.
+     * inline `code` span, or right after "for example:" or the like.
      */
     static boolean quotedExample(String s, int at) {
         if (insideFence(s, at)) return true;
         int lineStart = s.lastIndexOf('\n', at - 1) + 1;
         // Text before it on its line makes it an example, unless that text is a finished sentence ("Sure! " then the
-        // call, when the engine dropped the <tool_call> line break). An inline `code` mark always quotes.
+        // call, when the engine dropped the <tool_call> line break). A call inside an open inline code span is quoted.
         String lead = s.substring(lineStart, at).trim();
-        if (!lead.isEmpty() && (lead.contains("`") || !(lead.endsWith(".") || lead.endsWith("!") || lead.endsWith("?")))) {
+        if (!lead.isEmpty() && (insideInlineCode(s, lineStart, at)
+                || !(lead.endsWith(".") || lead.endsWith("!") || lead.endsWith("?")))) {
             return true;
         }
         String before = s.substring(0, lineStart).replace("<tool_call>", "").replace("</tool_call>", "").trim();
         return EXAMPLE_LEAD.matcher(before).find();
+    }
+
+    /** Inline Markdown code only quotes a call while the matching backtick delimiter is open. */
+    private static boolean insideInlineCode(String text, int from, int to) {
+        int delimiter = 0;
+        for (int i = from; i < to;) {
+            if (text.charAt(i) != '`') { i++; continue; }
+            int end = i + 1;
+            while (end < to && text.charAt(end) == '`') end++;
+            int width = end - i;
+            if (width >= 3) { i = end; continue; }
+            if (delimiter == 0) delimiter = width;
+            else if (delimiter == width) delimiter = 0;
+            i = end;
+        }
+        return delimiter != 0;
     }
 
     /** True when {@code at} lies inside a ``` or ~~~ code block: an odd number of that fence opens before it. */
@@ -694,8 +717,8 @@ final class AgentTools {
                 case "save_note": return saveNote(a, c);
                 case "search_notes": return searchNotes(a, c);
                 // Goes over the network, so ChatActivity runs it off the main thread (WebSearch.run).
-                case "web_search": return Result.refused(WebSearch.key(a) == null ? "web search needs your own key. Add one in Settings, Accounts and web" : "web search is not available right now");
-                case "market_quote": return Result.refused(WebSearch.key(a) == null ? "live quotes need a web search key. Add one in Settings, Accounts and web" : "live quotes are not available right now");
+                case "web_search": return Result.refused(WebSearch.key(a) == null ? "web search needs your own key. Add one in Settings, under web search" : "web search is not available right now");
+                case "market_quote": return Result.refused(WebSearch.key(a) == null ? "live quotes need a web search key. Add one in Settings, under web search" : "live quotes are not available right now");
                 // Gmail goes over the network too: ChatActivity runs it on the same thread (GmailTools.run).
                 case "slack_search": case "slack_read": return Result.refused("Slack is unavailable in this chat.");
                 // A card in the private chat (ChatActivity, PhoneCalls); never from a room or another phone.
@@ -770,6 +793,21 @@ final class AgentTools {
         return r != null && r.shown != null && r.shown.endsWith(EVENT_ADDED) ? "Added to your calendar."
                 : r != null && r.shown != null && r.shown.contains(": already in Calendar") ? "It is already in your calendar."
                 : "Opened the calendar with the event. Save it there.";
+    }
+
+    /** Calendar editors waiting for the answer to Android's calendar question. Main thread only. */
+    private static final java.util.ArrayDeque<Intent> EDITORS = new java.util.ArrayDeque<>();
+
+    /** Android's calendar question was answered or closed (ChatActivity): opens the editors that waited for it. */
+    static void calendarAnswered(Activity a, int request) {
+        if (request != CALENDAR_REQUEST) return;
+        java.util.List<Intent> waiting = new java.util.ArrayList<>(EDITORS);
+        EDITORS.clear();
+        try {
+            for (Intent editor : waiting) a.startActivity(editor);
+        } catch (ActivityNotFoundException e) {
+            android.widget.Toast.makeText(a, "No calendar app was found.", android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     private static boolean calendarAllowed(Activity a) {
@@ -887,16 +925,23 @@ final class AgentTools {
                         + "the user to save it.", "📅 " + title + ", " + when + ": " + EVENT_ADDED, false);
             }
             android.util.Log.i("TensorFold", "add_event: no writable calendar, the Calendar editor opens instead");
-        } else {
-            android.util.Log.i("TensorFold", "add_event: no calendar access yet, asked for it; the Calendar editor opens this time");
-            a.requestPermissions(new String[] {android.Manifest.permission.READ_CALENDAR,
-                    android.Manifest.permission.WRITE_CALENDAR}, CALENDAR_REQUEST);
         }
-        a.startActivity(new Intent(Intent.ACTION_INSERT)
+        Intent editor = new Intent(Intent.ACTION_INSERT)
                 .setData(CalendarContract.Events.CONTENT_URI)
                 .putExtra(CalendarContract.Events.TITLE, title)
                 .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start.getTime())
-                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, start.getTime() + minutes * 60_000L));
+                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, start.getTime() + minutes * 60_000L);
+        if (calendarAllowed(a)) {
+            a.startActivity(editor);
+        } else {
+            // One window at a time: the editor opens when Android's question is answered (calendarAnswered), whatever the answer.
+            android.util.Log.i("TensorFold", "add_event: no calendar access yet, asked for it; the Calendar editor opens after the answer");
+            boolean asking = !EDITORS.isEmpty();
+            EDITORS.add(editor);
+            // A second question while the first is on screen would come back at once, unanswered.
+            if (!asking) a.requestPermissions(new String[] {android.Manifest.permission.READ_CALENDAR,
+                    android.Manifest.permission.WRITE_CALENDAR}, CALENDAR_REQUEST);
+        }
         return new Result("Opened the calendar with \"" + title + "\" at " + arg(c, "start") + "; the user saves it there.",
                 "📅 " + title + ", " + when + ": opened Calendar", false);
     }

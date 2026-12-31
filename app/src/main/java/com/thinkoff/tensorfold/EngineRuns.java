@@ -18,6 +18,7 @@ final class EngineRuns {
         void generate(String model, byte[] messages, EngineBridge.Stream stream);
         /** Ends what the engine is writing now. The engine forgets it when its next run begins. */
         void stop();
+        default boolean unload() { return false; }
         default void linkLost(String name) { }
     }
 
@@ -84,6 +85,55 @@ final class EngineRuns {
 
     boolean busy() { return taken; }
 
+    /** An image or a document operation can hold a turn across several native calls. */
+    final class Exclusive implements AutoCloseable {
+        private final Run run = new Run();
+
+        /** Generate without giving up the turn between setup, token counting and native execution. */
+        synchronized boolean generate(String model, byte[] messages, EngineBridge.Stream out) {
+            if (!run.writing || run.cancelled) return false;
+            int asked = stops;
+            write(run, asked, model, messages, out);
+            return !ended(run, asked);
+        }
+
+        void abort() { cancel(run); }
+
+        synchronized boolean prefill(String model, java.util.function.BooleanSupplier read) {
+            if (!run.writing || run.cancelled) return false;
+            opens(model);
+            int asked = stops;
+            return read.getAsBoolean() && !ended(run, asked);
+        }
+
+        /** Off the UI thread, before binding the picture service. */
+        synchronized boolean unload() {
+            if (!run.writing) return false;
+            synchronized (EngineRuns.this) {
+                if (open == null) return true;
+            }
+            if (!engine.unload()) return false;
+            closed();
+            return true;
+        }
+
+        @Override public synchronized void close() {
+            if (run.writing) give(run, null);
+        }
+    }
+
+    Exclusive tryExclusive() {
+        lock.lock();
+        try {
+            if (taken || ownWaiting != 0 || !line.isEmpty()) return null;
+            Exclusive picture = new Exclusive();
+            take(picture.run);
+            return picture;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** How many Connect callers wait in line. */
     int inLine() {
         lock.lock();
@@ -98,8 +148,7 @@ final class EngineRuns {
 
     /**
      * This model's files, {@code bytes} of them, are being deleted. True when the engine has them open: their space
-     * then comes back only when another model runs or the app is closed fully. The engine library has no call that
-     * closes a model.
+     * then comes back only when another model runs or the app is closed fully. An image turn also closes the model.
      */
     synchronized boolean deletedWhileOpen(String model, long bytes) {
         if (!java.util.Objects.equals(model, open)) return false;
