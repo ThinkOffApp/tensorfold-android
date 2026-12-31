@@ -216,7 +216,7 @@ final class ModelList {
         if (address.equalsIgnoreCase("https://huggingface.co/BrianReborn/Qwen4-35B-A3B-UD-v3.5-NVFP4"))
             return ModelSpec.QWEN4_V35;
         if (address.equalsIgnoreCase("https://huggingface.co/BrianReborn/Qwen4-35B-A3B-SC117-abliterated-v3.5-NVFP4"))
-            return ModelSpec.QWEN4_SC117;
+            return ModelSpec.QWEN4_SC117_V35;
         return null;
     }
 

@@ -2987,7 +2987,9 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private boolean promptRisk(boolean tools, McpSettings.Selected suite) {
-        return ModelSpec.current(this) == ModelSpec.QWEN4_ADDED || ModelSpec.current(this) == ModelSpec.QWEN4_SC117 || tools && (
+        ModelSpec model = ModelSpec.current(this);
+        return model == ModelSpec.QWEN4_ADDED || model == ModelSpec.QWEN4_SC117
+                || model == ModelSpec.QWEN4_SC117_V35 || tools && (
                 (suite != null && !suite.bindings.isEmpty()) || PhoneControl.enabled(this)
                 || WebSearch.key(this) != null || GmailTools.usable(this) || CalendarTools.usable(this)
                 || DriveTools.usable(this) || OutlookTools.usable(this) || SlackConnection.usable(this));
