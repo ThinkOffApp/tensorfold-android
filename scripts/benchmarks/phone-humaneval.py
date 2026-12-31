@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import urllib.error
 
 from phone_api import phone_request, read_key
 
@@ -170,7 +171,18 @@ def main():
                                    input=prompt, text=True)
                 else:
                     print(prompt, flush=True)
-                data = phone_request(args.port, key, body, timeout=args.timeout)
+                while True:
+                    try:
+                        data = phone_request(args.port, key, body, timeout=args.timeout)
+                        break
+                    except urllib.error.HTTPError as exc:
+                        detail = exc.read().decode('utf-8', errors='replace')
+                        with (case / 'http-errors.jsonl').open('a') as errors:
+                            print(json.dumps(dict(status=exc.code, detail=detail, time=time.time())), file=errors)
+                        if exc.code != 503:
+                            raise
+                        print(f'HTTP 503: {detail}; retrying in 60 seconds', flush=True)
+                        time.sleep(60)
                 choice = data["choices"][0]
                 row.update(seconds=round(time.monotonic() - start, 2), usage=data.get("usage"),
                            finish=choice.get("finish_reason"))
