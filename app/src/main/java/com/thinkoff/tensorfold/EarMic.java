@@ -73,6 +73,7 @@ final class EarMic {
         record.release();
     }
 
+    @android.annotation.TargetApi(33)   // Ear feeds a recognizer only from Android 13
     private void pour(Consumer<String> failed) {
         String why = null;
         try {
