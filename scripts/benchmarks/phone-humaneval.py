@@ -37,9 +37,13 @@ print(json.dumps(result))
 '''
 
 
-def request_body(model, prompt, effort, max_tokens, profile="server"):
+def request_body(model, prompt, effort, max_tokens, profile="server", system_prompt=None):
     body = dict(model=model, messages=[dict(role="user", content=INSTRUCTION + prompt)])
-    if profile == "control":
+    if system_prompt is not None:
+        if system_prompt:
+            body["messages"].insert(0, dict(role="system", content=system_prompt))
+        body["use_default_system_prompt"] = False
+    elif profile == "control":
         body["use_default_system_prompt"] = False
     elif profile != "server":
         body["messages"].insert(0, dict(role="system", content=PROMPTS[profile]))
@@ -95,13 +99,18 @@ def main():
     parser.add_argument("--all", action="store_true", help="Run all dataset tasks")
     parser.add_argument("--subset", choices=["pilot", "reserve", "slow"])
     parser.add_argument("--sample-device", help="ADB serial for optional between-case performance snapshots")
-    parser.add_argument("--prompt-profile", choices=["server", "control", *PROMPTS], default="server")
+    parser.add_argument("--prompt-profile", choices=["server", "control", *PROMPTS], default="server",
+                        help="Built-in prompt choice, overridden by --prompt-file")
+    parser.add_argument("--prompt-file", type=Path,
+                        help="System prompt text file. /dev/null sends no system prompt")
+    parser.add_argument("--model", default="qwen4-coder",
+                        help="Exact model ID advertised by the phone")
     parser.add_argument("--run-dir", type=Path, help="Persistent run directory, resumed if it exists")
     parser.add_argument("--dataset", type=Path, help="Cached HumanEval.jsonl.gz")
     parser.add_argument("--official-checkout", type=Path, help="Use the pinned official evaluator for each case")
     parser.add_argument("--port", type=int, default=18765)
-    parser.add_argument("--effort", choices=["default", "off", "low", "high", "xhigh"], default="off")
-    parser.add_argument("--max-tokens", type=int, default=1536,
+    parser.add_argument("--effort", choices=["default", "off", "low", "high", "xhigh"], default="low")
+    parser.add_argument("--max-tokens", type=int, default=0,
                         help="Reply cap; use 0 to omit the field and use the server default")
     parser.add_argument("--timeout", type=int, default=600, help="HTTP request timeout in seconds")
     args = parser.parse_args()
@@ -133,11 +142,12 @@ def main():
     cases = [tasks[f"HumanEval/{i}"] for i in args.cases]
     root = args.run_dir or Path(tempfile.mkdtemp(prefix="phone-humaneval-"))
     root.mkdir(parents=True, exist_ok=True)
-    metadata = dict(model="reference" if args.reference else "qwen4-coder", effort=args.effort,
+    system_prompt = None if args.prompt_file is None else args.prompt_file.read_text()
+    metadata = dict(model="reference" if args.reference else args.model, effort=args.effort,
                     cases=args.cases, dataset_sha256=SHA256)
     if args.prompt_profile != "server" or args.subset:
         metadata.update(prompt_profile=args.prompt_profile, subset=args.subset,
-                        system_prompt=PROMPTS.get(args.prompt_profile), instruction=INSTRUCTION,
+                        system_prompt=(system_prompt if args.prompt_file else PROMPTS.get(args.prompt_profile)), instruction=INSTRUCTION,
                         max_tokens=args.max_tokens or "server_default", timeout_seconds=args.timeout)
     if official is not None:
         metadata["evaluator"] = "openai/human-eval " + OFFICIAL_REV + " timeout=3s"
@@ -145,9 +155,9 @@ def main():
         metadata.update(max_tokens=args.max_tokens or "server_default", timeout_seconds=args.timeout)
         if not args.reference:
             model_list = phone_request(args.port, read_key(args.key_file))["data"]
-            profiles = [item for item in model_list if item.get("id") == "qwen4-coder"]
+            profiles = [item for item in model_list if item.get("id") == args.model]
             if len(profiles) != 1:
-                parser.error("qwen4-coder is unavailable or ambiguous")
+                parser.error(f"{args.model} is unavailable or ambiguous")
             metadata["advertised_profile"] = profiles[0]
             if args.effort == "default" and profiles[0].get("default_reasoning_effort") in (None, "off"):
                 parser.error("server default does not advertise enabled reasoning")
@@ -162,7 +172,7 @@ def main():
         for line in (root / "results.jsonl").read_text().splitlines():
             row = json.loads(line)
             prior[row["task"]] = row
-    model = "reference" if args.reference else "qwen4-coder"
+    model = "reference" if args.reference else args.model
     print(root, model, flush=True)
     if not args.reference:
         key = read_key(args.key_file)
@@ -186,7 +196,8 @@ def main():
             else:
                 if args.sample_device:
                     row["device_before"] = phone_sample(args.sample_device)
-                body = request_body(model, task["prompt"], args.effort, args.max_tokens, args.prompt_profile)
+                body = request_body(model, task["prompt"], args.effort, args.max_tokens,
+                                    args.prompt_profile, system_prompt)
                 (case / "request.json").write_text(json.dumps(body))
                 print(f"\033[1;36m{task['task_id']} · {model}\033[0m", flush=True)
                 prompt = body["messages"][-1]["content"].strip()

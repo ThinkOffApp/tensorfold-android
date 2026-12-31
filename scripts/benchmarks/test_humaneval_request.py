@@ -21,7 +21,8 @@ class HumanEvalRequestTest(unittest.TestCase):
             raw = gzip.compress(b'{"task_id":"HumanEval/0","prompt":"sample"}')
             data.write_bytes(raw)
             args = ["runner", "--dataset", str(data), "--cases", "0", "--key-file", "unused",
-                    "--run-dir", folder, "--prompt-profile", "control"]
+                    "--run-dir", folder, "--prompt-profile", "control", "--effort", "off",
+                    "--max-tokens", "1536"]
             response = {"choices": [{"message": {"content": "```py\npass\n```"}}]}
             with (patch("sys.argv", args), patch.object(module, "SHA256", hashlib.sha256(raw).hexdigest()),
                   patch.object(module, "read_key", return_value="unused"),

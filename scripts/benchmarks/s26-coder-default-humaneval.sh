@@ -9,18 +9,24 @@ dataset=${HUMANEVAL_DATA:-/tmp/emmanuel-humaneval.jsonl.gz}
 checkout=${HUMANEVAL_CHECKOUT:-/tmp/localfrontier-official-humaneval}
 apk=${S26_APK:-app/build/outputs/apk/github/debug/app-github-debug.apk}
 stamp=${S26_REPORT_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
-effort=${S26_REASONING_EFFORT:-default}
+effort=${S26_REASONING_EFFORT:-low}
+model=${S26_MODEL:-qwen4-coder}
+prompt_file=${S26_PROMPT_FILE:-}
 case "$effort" in default|off|low|high|xhigh) ;; *) echo "Invalid effort: $effort" >&2; exit 1 ;; esac
-label=coder-default
-[[ "$effort" == default ]] || label="coder-$effort"
+label=${model//\//_}-$effort
+if [[ -n "$prompt_file" ]]; then
+  label="$label-$(basename "$prompt_file" .txt)"
+fi
 selection=(--all)
 if [[ -n ${S26_SUBSET:-} ]]; then
-  profile=${S26_PROMPT_PROFILE:-control}
+  profile=${S26_PROMPT_PROFILE:-coder}
   case "$S26_SUBSET" in pilot|reserve|slow) ;; *) echo 'Invalid diagnostic group' >&2; exit 2 ;; esac
   case "$profile" in control|coder|review|server) ;; *) echo 'Invalid prompt profile' >&2; exit 2 ;; esac
   label="$label-$S26_SUBSET-$profile"
   selection=(--subset "$S26_SUBSET" --prompt-profile "$profile" --sample-device "$serial")
 fi
+[[ -n "$prompt_file" ]] && selection+=(--prompt-file "$prompt_file")
+selection+=(--model "$model")
 root=${S26_RUN_DIR:-$HOME/localfrontier-benchmarks/s26-$label-$stamp}
 report="docs/benchmarks/s26-humaneval-$stamp-$label.md"
 mkdir -p "$root"
