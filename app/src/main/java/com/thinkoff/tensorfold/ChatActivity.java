@@ -104,6 +104,10 @@ public final class ChatActivity extends Activity implements FaceStage {
             name = mod.toLowerCase().startsWith(mfg.toLowerCase()) ? mod : (mfg + " " + mod).trim();
         }
         String dev = (name == null || name.trim().isEmpty()) ? "this phone" : ("this phone (" + name.trim() + ")");
+        return systemInstructionOn(dev, model);
+    }
+
+    private static String systemInstructionOn(String dev, String model) {
         return "You are " + model + " running fully offline on " + dev
                 + " on its own GPU with the TensorFold engine. No internet and no cloud are used. Keep replies to one or two short sentences.";
     }
@@ -556,6 +560,120 @@ public final class ChatActivity extends Activity implements FaceStage {
                     updateVoiceButton(voice.active());
                     setStatus("Ready", TEXT_MUTED, false);
                     showDriverReport("Driver test", report.toString());
+                });
+            }
+        });
+    }
+
+    /**
+     * The Fast Mode test: the same questions with one part of Fast Mode off at a time (see FastTest). The app's own
+     * instructions and tools go with them, but no name, no own instruction and no connected account: the answers go into
+     * a report that people post in public. Takes several minutes; Stop ends it.
+     */
+    private void runFastTest() {
+        if (busy) {
+            Toast.makeText(this, "Wait for the current answer to finish first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!ModelSpec.current(this).isQwen4()) {
+            Toast.makeText(this, "The Fast Mode test is for Qwen4. Switch to it first.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final ModelSpec model = ModelSpec.current(this);
+        final String modelPath = model.path(this), own = ModelList.instructions(this, model),
+                system = systemInstructionOn("this phone (" + android.os.Build.MODEL + ")", model.label)
+                        + (own.isEmpty() ? "" : " " + own) + "\n"
+                        + AgentTools.systemBlock(new java.util.Date(), webSearchOn(), "", false, false, false, false, false);
+        busy = true;
+        stoppedByUser = false;
+        lastSentMessages.clear();   // the engine reads the test last, not the private chat
+        updateActionButton();
+        // In the background Android may cut the engine off, and a good setting would look like a bad one.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        final StringBuilder report = new StringBuilder(diagnostics()).append("Fast Mode test:\n");
+        saveDriverReport(report.toString());
+        worker.execute(() -> {
+            try {
+                for (int i = 0; i < FastTest.ROWS.length && !stoppedByUser && !destroyed; i++) {
+                    final FastTest.Row row = FastTest.ROWS[i];
+                    final int rowNo = i;
+                    final String[] used = {null};
+                    final String label = (i + 1) + "/" + FastTest.ROWS.length + " " + row.name;
+                    for (int q = 0; q < FastTest.QUESTIONS.length && !stoppedByUser && !destroyed; q++) {
+                        final String step = label + ", question " + (q + 1);
+                        onUi(() -> setStatus("Fast Mode test " + step + "\u2026", MAGENTA, true));
+                        final StringBuilder out = new StringBuilder();
+                        final int[] tokens = {0};
+                        final boolean[] looped = {false};
+                        final long[] began = {0};
+                        final EngineRuns.Run run = new EngineRuns.Run();
+                        String error = null;
+                        try {
+                            String messages = new JSONArray()
+                                    .put(new JSONObject().put("role", "system").put("content", system))
+                                    .put(new JSONObject().put("role", "user").put("content", FastTest.QUESTIONS[q])).toString();
+                            EngineBridge.generate(run, modelPath, messages, () -> {
+                                began[0] = System.nanoTime();
+                                EngineSetup.apply(this, row.fast, FastTest.REPLY_TOKENS);
+                                try {
+                                    for (java.util.Map.Entry<String, String> e : row.changed.entrySet()) {
+                                        if (e.getValue() == null) Os.unsetenv(e.getKey());
+                                        else Os.setenv(e.getKey(), e.getValue(), true);
+                                    }
+                                    // The app's own size once per row: it follows the free memory, and the engine
+                                    // would load again for the second question.
+                                    if (used[0] == null) {
+                                        String chosen = Os.getenv("TF_VK_CACHE_MB");
+                                        int mb = FastTest.cacheMb(rowNo, chosen == null ? 0 : Integer.parseInt(chosen));
+                                        used[0] = mb > 0 ? String.valueOf(mb) : "";
+                                        report.append(label).append(" (cache ").append(mb > 0 ? mb + " MB" : "automatic")
+                                                .append(Os.getenv("TF_VK_Q2_PACK") == null ? ", no packed file" : ", packed file")
+                                                .append(")\n");
+                                    }
+                                    if (!used[0].isEmpty()) Os.setenv("TF_VK_CACHE_MB", used[0], true);
+                                } catch (Exception e) {
+                                    throw new RuntimeException("could not set the engine switches", e);
+                                }
+                                // Saved first: if the phone closes the app, the next start shows how far it came.
+                                saveDriverReport(report + "  the app closed during " + step + "\n");
+                            }, delta -> {
+                                out.setLength(0);
+                                out.append(new String(delta, StandardCharsets.UTF_8));
+                                tokens[0]++;
+                                if (BridgesCore.repeatStart(out.toString()) >= 0) {
+                                    looped[0] = true;
+                                    EngineBridge.cancel(run);
+                                }
+                            }, () -> {
+                                try {
+                                    for (String name : FastTest.NOT_THE_APPS) Os.unsetenv(name);
+                                } catch (Exception ignored) {
+                                }
+                                applyEngineEnv(fastModeOn());
+                            });
+                        } catch (Exception e) {
+                            error = e.getMessage();
+                        }
+                        if (stoppedByUser || destroyed) break;   // half an answer says nothing
+                        long secs = began[0] == 0 ? 0 : (System.nanoTime() - began[0]) / 1_000_000_000L;
+                        String verdict = error != null ? "ERROR" : FastTest.verdict(looped[0], out.toString(), tokens[0]);
+                        report.append(FastTest.line(q, verdict, tokens[0], secs,
+                                error != null ? error + " " + out : out.toString()));
+                        android.util.Log.i("TensorFold", "Fast Mode test " + step + ": " + verdict);
+                        saveDriverReport(report.toString());
+                    }
+                }
+                if (stoppedByUser) report.append("(stopped early)\n");
+            } finally {
+                // Here, not on the screen: the screen may be closed.
+                driverReportFile().delete();
+                onUi(() -> {
+                    busy = false;
+                    updateActionButton();
+                    updateVoiceButton(voice.active());
+                    setStatus("Ready", TEXT_MUTED, false);
+                    if (!voice.active()) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    showDriverReport("Fast Mode test", report.toString());
                 });
             }
         });
@@ -8981,6 +9099,9 @@ public final class ChatActivity extends Activity implements FaceStage {
             LinearLayout driverRow = addSettingsActionRow(diagCard, "Run GPU driver test",
                     "Debug check for phones whose GPU check fails", null, LAVENDER, true);
             driverRow.setOnClickListener(v -> runDriverTest());
+            LinearLayout fastRow = addSettingsActionRow(diagCard, "Run Fast Mode test",
+                    "Finds the part of Fast Mode that repeats itself \u00b7 about 15 minutes, keep the app open", null, LAVENDER, true);
+            fastRow.setOnClickListener(v -> runFastTest());
         }
 
         // Support link: GitHub builds only (no external payment links in Google Play builds).

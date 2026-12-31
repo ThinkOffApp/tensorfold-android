@@ -82,7 +82,7 @@ android {
         targetSdk 36
         versionCode 92
         // The mark shows in Settings and in Play Console: such a build must never be promoted to production.
-        versionName '0.9.1' + (bridgesFree == '1' ? '-test' : '')
+        versionName '0.9.1' + '-fast-test' + (bridgesFree == '1' ? '-test' : '')
         ndk {
             abiFilters 'arm64-v8a'
         }
