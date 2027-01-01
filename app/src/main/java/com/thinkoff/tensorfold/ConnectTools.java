@@ -777,6 +777,10 @@ final class ConnectTools {
     private static final Pattern PLAIN = Pattern.compile("(?:\\[(" + NAME + ")\\]\\s*|(" + NAME + ")>?\\s*(?::([^<]*))?)</tool(?:_call)?>");
     /** "<tool_call>\npost_chat\n{\"text\": \"...\"}" (closing </tool_call> may be stripped as a special token). */
     private static final Pattern NAMED_JSON = Pattern.compile("(" + NAME + ")\\s*(?=\\{)");
+    /** "<tool_call>\nget_sleep>\n<parameter=..." or "<tool_call>\nwebdav_write\n</parameter>\n<parameter=..." (dropped <function=). */
+    private static final Pattern NAMED_PARAMS = Pattern.compile("(" + NAME + ")>?\\s*(?:</parameter>\\s*)?(?=<parameter=)");
+    /** "<tool_call>\nimcp_maps_directions(destinationCoordinates={...}, transportType=\"walking\")". */
+    private static final Pattern PYTHON_CALL = Pattern.compile("(" + NAME + ")\\s*\\(");
     private static final Pattern TAG = Pattern.compile("<(" + NAME + ")>");
     private static final Pattern PARAM = Pattern.compile(
             "\\s*<parameter=(" + NAME + ")>(.*?)</parameter>", Pattern.DOTALL);
@@ -1133,7 +1137,8 @@ final class ConnectTools {
         String name, rest;
         if ((m = FUNCTION.matcher(body)).lookingAt()
                 || (m = FUNCTION_UNDERSCORE.matcher(body)).lookingAt()
-                || opened && ((m = EQUALS.matcher(body)).lookingAt() || (m = FUNCTION_BARE.matcher(body)).lookingAt())) {
+                || opened && ((m = EQUALS.matcher(body)).lookingAt() || (m = FUNCTION_BARE.matcher(body)).lookingAt()
+                || (m = NAMED_PARAMS.matcher(body)).lookingAt())) {
             name = m.group(1);
             String afterFn = body.substring(m.end());
             String afterTrim = afterFn.trim();
@@ -1217,6 +1222,11 @@ final class ConnectTools {
                 if (checked && !argument(name, key, given.get(key), args)) return null;
             }
             rest = body.substring(end);
+        } else if (opened && (m = PYTHON_CALL.matcher(body)).lookingAt()) {
+            name = m.group(1);
+            if (!functions.containsKey(name)) return null;
+            rest = parseCallArgs(body, m.end() - 1, name, args, checked);
+            if (rest == null) return null;
         } else if (opened && (m = PLAIN.matcher(body)).lookingAt()) {
             name = m.group(1) != null ? m.group(1) : m.group(2);
             rest = body.substring(m.end());
@@ -1376,6 +1386,152 @@ final class ConnectTools {
         return -1;
     }
 
+    /** The end of the JSON array that starts at {@code from}, or -1. */
+    private static int arrayEnd(String text, int from) {
+        int depth = 0;
+        boolean quoted = false;
+        for (int i = from; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quoted) {
+                if (c == '\\') i++;
+                else if (c == '"') quoted = false;
+            } else if (c == '"') quoted = true;
+            else if (c == '[') depth++;
+            else if (c == ']' && --depth == 0) return i + 1;
+        }
+        return -1;
+    }
+
+    /** The index just past the closing quote matching {@code text.charAt(from)}, or -1. */
+    private static int quotedStringEnd(String text, int from, char quote) {
+        for (int i = from + 1; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\\') {
+                if (++i >= text.length()) return -1;
+            } else if (c == quote) {
+                return i + 1;
+            }
+        }
+        return -1;
+    }
+
+    /** Decode a single-quoted Python-style string literal spanning {@code [from, end)}. */
+    private static String parseSingleQuoted(String text, int from, int end) {
+        StringBuilder sb = new StringBuilder(end - from);
+        for (int i = from + 1; i < end - 1; i++) {
+            char c = text.charAt(i);
+            if (c != '\\') { sb.append(c); continue; }
+            if (++i >= end - 1) return null;
+            char esc = text.charAt(i);
+            switch (esc) {
+                case '\'': sb.append('\''); break;
+                case '"': sb.append('"'); break;
+                case '\\': sb.append('\\'); break;
+                case 'n': sb.append('\n'); break;
+                case 'r': sb.append('\r'); break;
+                case 't': sb.append('\t'); break;
+                case 'u':
+                    if (i + 4 >= end - 1) return null;
+                    try {
+                        sb.append((char) Integer.parseInt(text.substring(i + 1, i + 5), 16));
+                        i += 4;
+                    } catch (NumberFormatException e) {
+                        return null;
+                    }
+                    break;
+                default: return null;
+            }
+        }
+        return sb.toString();
+    }
+
+    private static final Pattern PY_NUMBER = Pattern.compile("-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?");
+
+    /**
+     * Parses strict keyword-only arguments from {@code openParen} ('(') through the matching ')'.
+     * Returns the substring after ')', or null on any syntax or schema violation.
+     */
+    private String parseCallArgs(String body, int openParen, String name, JSONObject args, boolean checked)
+            throws JSONException {
+        int n = body.length();
+        int i = openParen + 1;
+        while (i < n && Character.isWhitespace(body.charAt(i))) i++;
+        if (i < n && body.charAt(i) == ')') return body.substring(i + 1);
+        while (i < n) {
+            int keyStart = i;
+            while (i < n && nameChar(body.charAt(i))) i++;
+            if (i == keyStart) return null;
+            String key = body.substring(keyStart, i);
+            while (i < n && Character.isWhitespace(body.charAt(i))) i++;
+            if (i >= n || body.charAt(i) != '=') return null;
+            i++;
+            while (i < n && Character.isWhitespace(body.charAt(i))) i++;
+            if (i >= n) return null;
+            Object val;
+            char c = body.charAt(i);
+            if (c == '{') {
+                int end = objectEnd(body, i);
+                if (end < 0) return null;
+                val = new JSONObject(body.substring(i, end));
+                i = end;
+            } else if (c == '[') {
+                int end = arrayEnd(body, i);
+                if (end < 0) return null;
+                val = new JSONArray(body.substring(i, end));
+                i = end;
+            } else if (c == '"') {
+                int end = quotedStringEnd(body, i, '"');
+                if (end < 0) return null;
+                JSONTokener tok = new JSONTokener(body.substring(i, end));
+                Object parsed = tok.nextValue();
+                if (!(parsed instanceof String) || tok.nextClean() != 0) return null;
+                val = parsed;
+                i = end;
+            } else if (c == '\'') {
+                int end = quotedStringEnd(body, i, '\'');
+                if (end < 0) return null;
+                String parsed = parseSingleQuoted(body, i, end);
+                if (parsed == null) return null;
+                val = parsed;
+                i = end;
+            } else {
+                int litStart = i;
+                while (i < n) {
+                    char lc = body.charAt(i);
+                    if (Character.isLetterOrDigit(lc) || lc == '.' || lc == '_' || lc == '+' || lc == '-') i++;
+                    else break;
+                }
+                if (i == litStart) return null;
+                String lit = body.substring(litStart, i);
+                if ("true".equals(lit) || "True".equals(lit)) val = Boolean.TRUE;
+                else if ("false".equals(lit) || "False".equals(lit)) val = Boolean.FALSE;
+                else if ("null".equals(lit) || "None".equals(lit)) val = JSONObject.NULL;
+                else if (PY_NUMBER.matcher(lit).matches()) {
+                    try {
+                        val = lit.indexOf('.') >= 0 || lit.indexOf('e') >= 0 || lit.indexOf('E') >= 0
+                                ? Double.valueOf(lit) : Long.valueOf(lit);
+                    } catch (NumberFormatException e) {
+                        return null;
+                    }
+                } else {
+                    return null;
+                }
+            }
+            if (checked && !argument(name, key, val, args)) return null;
+            while (i < n && Character.isWhitespace(body.charAt(i))) i++;
+            if (i >= n) return null;
+            if (body.charAt(i) == ')') return body.substring(i + 1);
+            if (body.charAt(i) == ',') {
+                i++;
+                while (i < n && Character.isWhitespace(body.charAt(i))) i++;
+                if (i >= n || body.charAt(i) == ')') return null; // reject trailing comma
+                continue;
+            }
+            return null;
+        }
+        return null;
+    }
+
     /**
      * After a complete call only broken or repeated markup may follow: its closing tags, and the same call opened
      * again with nothing in it. Words, a parameter or another function's name may be a different call.
@@ -1391,6 +1547,13 @@ final class ConnectTools {
         }
         if (raw.opt("tool_call") instanceof JSONObject) {
             return raw.length() == 1 ? unwrapJsonCall(raw.optJSONObject("tool_call")) : null;
+        }
+        if (raw.opt("function_call") instanceof JSONObject) {
+            for (Iterator<String> keys = raw.keys(); keys.hasNext();) {
+                String k = keys.next();
+                if (!"function_call".equals(k) && !"type".equals(k) && !"id".equals(k)) return null;
+            }
+            return unwrapJsonCall(raw.optJSONObject("function_call"));
         }
         if (raw.opt("function") instanceof JSONObject) {
             for (Iterator<String> keys = raw.keys(); keys.hasNext();) {
