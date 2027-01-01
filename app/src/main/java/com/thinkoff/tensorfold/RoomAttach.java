@@ -1,9 +1,11 @@
 package com.thinkoff.tensorfold;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -11,6 +13,7 @@ import android.graphics.ImageDecoder;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.LruCache;
@@ -33,8 +36,11 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,10 +48,11 @@ import java.util.concurrent.Executors;
 /**
  * Photos and files in a room (24 Dec 2026: "we need attach in LF rooms"): Android's own picker, a strip of what
  * was picked above the message box, the upload to the user's own Rooms server, and the pictures in the messages.
- * The picked files are copied into the app's cache and deleted once sent or removed.
+ * The picked files are copied into the app's cache and deleted once sent or removed. "Take a photo" opens the phone's
+ * own camera app. A picture goes without the place where it was taken (RoomPhotoCore).
  */
 final class RoomAttach {
-    static final int PHOTOS = 5201, FILES = 5202;
+    static final int PHOTOS = 5201, FILES = 5202, CAMERA = 5203, CAMERA_ALLOWED = 5204;
     /** The server's own limit. */
     static final long MAX_BYTES = 200L * 1024 * 1024;
     static final int MAX_ITEMS = 10;
@@ -81,6 +88,8 @@ final class RoomAttach {
     private int copying;
     /** The room the picker was opened for. */
     private int pickedFor = -1;
+    /** The empty file the camera app was given; null when it is not open. */
+    private File photo;
 
     RoomAttach(Activity activity, Runnable changed, java.util.function.Consumer<String> say, java.util.function.Consumer<Item> giveBack) {
         this.giveBack = giveBack;
@@ -100,8 +109,104 @@ final class RoomAttach {
     boolean copying() { return copying > 0; }
 
     void choose() {
-        new AlertDialog.Builder(activity).setTitle("Attach")
-                .setItems(new String[]{"Photo or video", "File"}, (d, which) -> open(which == 0)).show();
+        boolean camera = activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+                && new Intent(MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(activity.getPackageManager()) != null;
+        String[] ways = camera ? new String[]{"Take a photo", "Photo or video", "File"} : new String[]{"Photo or video", "File"};
+        new AlertDialog.Builder(activity).setTitle("Attach").setItems(ways, (d, which) -> {
+            if (camera && which == 0) takePhoto();
+            else open(which == ways.length - 2);
+        }).show();
+    }
+
+    /** The app has the camera permission for its own QR scanner, so Android asks for it before the camera app too. */
+    private void takePhoto() {
+        if (items.size() + copying >= MAX_ITEMS) {
+            say.accept("At most " + MAX_ITEMS + " at a time.");
+            return;
+        }
+        if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_ALLOWED);
+            return;
+        }
+        dropPhoto();
+        File dir = ShareProvider.photos(activity);
+        dir.mkdirs();
+        File f = new File(dir, "photo-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".jpg");
+        try {
+            f.createNewFile();
+            Uri to = ShareProvider.uriFor(activity, f);
+            Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, to)
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            i.setClipData(ClipData.newRawUri("", to));
+            photo = f;
+            pickedFor = epoch;
+            activity.startActivityForResult(i, CAMERA);
+        } catch (java.io.IOException | android.content.ActivityNotFoundException | SecurityException e) {
+            photo = f;
+            dropPhoto();
+            say.accept("The camera could not be opened.");
+        }
+    }
+
+    void onPermissionResult(int code, int[] results, boolean inRoom) {
+        if (code != CAMERA_ALLOWED || results.length == 0 || !inRoom) return;   // no result: the question was closed
+        if (results[0] == PackageManager.PERMISSION_GRANTED) takePhoto();
+        else say.accept("The camera is off. Allow it in Android's settings.");
+    }
+
+    private void dropPhoto() {
+        if (photo != null) photo.delete();
+        photo = null;
+    }
+
+    /** Android often closes an app while the camera is open: the photo still comes back to the room it was taken for. */
+    void save(Bundle out) { if (photo != null) out.putString("room_photo", photo.getName()); }
+
+    void restore(Bundle b, boolean inRoom) {
+        String name = b.getString("room_photo");
+        if (name == null) return;
+        photo = new File(ShareProvider.photos(activity), name);
+        pickedFor = inRoom ? epoch : -1;
+    }
+
+    private void photoTaken(boolean ok, boolean inRoom) {
+        File f = photo;
+        photo = null;
+        if (f == null) return;
+        try { activity.revokeUriPermission(ShareProvider.uriFor(activity, f), Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (RuntimeException ignored) { }
+        if (ok && inRoom && pickedFor == epoch && f.length() > 0) {
+            add(() -> taken(f));
+            redraw();
+            return;
+        }
+        f.delete();
+        if (ok) say.accept(!inRoom || pickedFor != epoch ? "The room was closed or changed. Take the photo again." : "The camera gave no photo.");
+    }
+
+    /** The photo no larger than this app sends any, and with nothing but the picture in it. */
+    private Item taken(File f) throws Exception {
+        Item item = new Item();
+        item.name = f.getName();
+        item.mime = "image/jpeg";
+        item.file = f;
+        boolean done = false;
+        try {
+            File dir = new File(activity.getCacheDir(), "room-attach");
+            dir.mkdirs();
+            File to = File.createTempFile("attach", null, dir);
+            if (!f.renameTo(to)) {
+                to.delete();
+                throw new java.io.IOException("not moved");
+            }
+            item.file = to;
+            toJpeg(item);
+            item.thumb = decode(item.file, dp(260));
+            done = true;
+            return item;
+        } finally {
+            if (!done) item.file.delete();
+        }
     }
 
     private void open(boolean photos) {
@@ -123,6 +228,10 @@ final class RoomAttach {
 
     /** True when the answer was for this picker. */
     boolean onActivityResult(int request, int result, Intent data, boolean inRoom) {
+        if (request == CAMERA) {
+            photoTaken(result == Activity.RESULT_OK, inRoom);
+            return true;
+        }
         if (request != PHOTOS && request != FILES) return false;
         if (result != Activity.RESULT_OK || data == null) return true;
         if (!inRoom || pickedFor != epoch) {
@@ -135,31 +244,35 @@ final class RoomAttach {
         else if (data.getData() != null) picked.add(data.getData());
         int free = MAX_ITEMS - items.size() - copying;
         if (picked.size() > free) say.accept("At most " + MAX_ITEMS + " at a time.");
-        final int my = epoch;
         for (int i = 0; i < picked.size() && i < free; i++) {
             final Uri uri = picked.get(i);
-            copying++;
-            WORK.execute(() -> {
-                Item item = null;
-                String problem = null;
-                try { item = copy(uri); }
-                catch (Exception | OutOfMemoryError e) { problem = e instanceof TooLarge ? e.getMessage() : "That file could not be read."; }
-                final Item got = item;
-                final String why = problem;
-                activity.runOnUiThread(() -> {
-                    if (my != epoch || activity.isDestroyed()) {
-                        if (got != null) got.file.delete();
-                        return;
-                    }
-                    copying--;
-                    if (why != null) say.accept(why);
-                    else items.add(got);
-                    redraw();
-                });
-            });
+            add(() -> copy(uri));
         }
         redraw();
         return true;
+    }
+
+    private void add(java.util.concurrent.Callable<Item> get) {
+        final int my = epoch;
+        copying++;
+        WORK.execute(() -> {
+            Item item = null;
+            String problem = null;
+            try { item = get.call(); }
+            catch (Exception | OutOfMemoryError e) { problem = e instanceof TooLarge ? e.getMessage() : "That file could not be read."; }
+            final Item got = item;
+            final String why = problem;
+            activity.runOnUiThread(() -> {
+                if (my != epoch || activity.isDestroyed()) {
+                    if (got != null) got.file.delete();
+                    return;
+                }
+                copying--;
+                if (why != null) say.accept(why);
+                else items.add(got);
+                redraw();
+            });
+        });
     }
 
     private static final class TooLarge extends Exception {
@@ -192,8 +305,13 @@ final class RoomAttach {
                     out.write(buf, 0, n);
                 }
             }
+            byte[] first = first(item.file);
+            String kind = RoomPhotoCore.kind(first);
+            // Some apps do not tell that a file is a picture, or say something else.
+            if (kind != null && !item.mime.startsWith("image/")) item.mime = kind;
             if (item.mime.startsWith("image/")) {
                 if (item.mime.matches("image/(?:heic|heif)(?:-sequence)?")) toJpeg(item);   // browsers cannot show these
+                else withoutPlace(item, first);
                 try { item.thumb = decode(item.file, dp(260)); } catch (Exception ignored) { }
             }
             done = true;
@@ -207,7 +325,31 @@ final class RoomAttach {
         Bitmap b = decode(item.file, 4096);
         try (OutputStream out = new BufferedOutputStream(new FileOutputStream(item.file))) { b.compress(Bitmap.CompressFormat.JPEG, 90, out); }
         item.mime = "image/jpeg";
-        item.name = item.name.replaceFirst("(?i)\\.hei[cf]$", "") + ".jpg";
+        item.name = item.name.replaceFirst("(?i)\\.(?:hei[cf]|avif|png|webp|dng|tiff?|jpe?g)$", "") + ".jpg";
+    }
+
+    /** A picture says where it was taken: that stays on this phone. Written anew only when it cannot be cut out. */
+    private void withoutPlace(Item item, byte[] first) throws Exception {
+        if (RoomPhotoCore.isJpeg(first)) {
+            File clean = new File(item.file.getPath() + ".clean");
+            try {
+                try (InputStream in = new FileInputStream(item.file); OutputStream out = new FileOutputStream(clean)) { RoomPhotoCore.clean(in, out); }
+                if (clean.renameTo(item.file)) return;
+            } catch (java.io.IOException e) {
+                // Not made as others are.
+            } finally { clean.delete(); }
+            toJpeg(item);
+        } else if (hasPlace(item.file)) toJpeg(item);
+    }
+
+    private static byte[] first(File f) throws java.io.IOException {
+        byte[] b = new byte[RoomPhotoCore.FIRST];
+        try (InputStream in = new FileInputStream(f)) { return java.util.Arrays.copyOf(b, Math.max(0, in.read(b))); }
+    }
+
+    private static boolean hasPlace(File f) {
+        try { return new android.media.ExifInterface(f.getPath()).getLatLong(new float[2]); }
+        catch (java.io.IOException | RuntimeException e) { return false; }
     }
 
     /** Turned the right way up, no side longer than `most`. */
@@ -247,6 +389,7 @@ final class RoomAttach {
     void clear() {
         epoch++;
         copying = 0;
+        dropPhoto();
         for (Item i : items) i.file.delete();
         items.clear();
         redraw();
@@ -254,11 +397,13 @@ final class RoomAttach {
 
     /** Copies left behind when the app was closed half way. */
     static void sweep(Activity activity) {
-        final File dir = new File(activity.getCacheDir(), "room-attach");
+        final File[] dirs = {new File(activity.getCacheDir(), "room-attach"), ShareProvider.photos(activity)};
         final long old = System.currentTimeMillis() - 24 * 3600_000L;
         WORK.execute(() -> {
-            File[] left = dir.listFiles();
-            if (left != null) for (File f : left) if (f.lastModified() < old) f.delete();
+            for (File dir : dirs) {
+                File[] left = dir.listFiles();
+                if (left != null) for (File f : left) if (f.lastModified() < old) f.delete();
+            }
         });
     }
 
@@ -325,6 +470,7 @@ final class RoomAttach {
 
     /** Sends one file to the user's own server; its answer names the address. Not on the main thread. */
     static JSONObject upload(String base, String key, Item item) throws Exception {
+        HostedCore.homeOnly(base, key, BuildConfig.COMMUNITY_URL);
         String mark = "LocalFrontier-" + UUID.randomUUID();
         String name = item.name.replaceAll("[\"\\\\\\p{Cntrl}]", "_");
         byte[] head = ("--" + mark + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\nContent-Type: "
@@ -366,10 +512,13 @@ final class RoomAttach {
         return new JSONObject(RoomsScreen.read(c));
     }
 
-    /** What came with a message: the picture itself when it is on the user's own server, else something to tap. Null: nothing. */
-    static View shown(Activity activity, String base, RoomTalkCore.Message m, Bitmap own, Runnable loaded) {
+    /**
+     * What came with a message: the picture itself when it is on the user's own server, else something to tap. Null:
+     * nothing. {@code loaded} gets the change to the screen when a picture has come. {@code tap}: pictures too only on a tap.
+     */
+    static View shown(Activity activity, String base, RoomTalkCore.Message m, Bitmap own, boolean tap, java.util.function.Consumer<Runnable> loaded) {
         float density = activity.getResources().getDisplayMetrics().density;
-        if (web(m.imageUrl) && sameHost(base, m.imageUrl)) {
+        if (!tap && web(m.imageUrl) && sameHost(base, m.imageUrl)) {
             android.widget.FrameLayout frame = new android.widget.FrameLayout(activity);
             ImageView p = new ImageView(activity);
             p.setAdjustViewBounds(true);
@@ -384,12 +533,11 @@ final class RoomAttach {
                 frame.addView(p);
             } else {
                 frame.addView(link(activity, "Loading picture\u2026", m.imageUrl));
-                fetch(activity, base, m.imageUrl, (int) (320 * density), got -> {
+                fetch(activity, base, m.imageUrl, (int) (320 * density), got -> loaded.accept(() -> {
                     frame.removeAllViews();
                     if (got != null) p.setImageBitmap(got);
                     frame.addView(got != null ? p : link(activity, PICTURE, m.imageUrl));
-                    loaded.run();
-                });
+                }));
             }
             return frame;
         }

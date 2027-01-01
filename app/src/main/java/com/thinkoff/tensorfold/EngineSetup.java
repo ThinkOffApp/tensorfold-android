@@ -323,6 +323,14 @@ final class EngineSetup {
         return Math.max(0, Math.min(PROMPT_CAP, context - requested) - ChatOptions.MARGIN);
     }
 
+    /**
+     * Whether the engine reuses what it read after a stop in the middle of a reply. The bundled one does not with its draft
+     * head: the head is one token ahead then, and the whole prompt is read again (about 740 tokens), which takes longer
+     * than most notes to their end (22 to 260 tokens, 31 Dec 2026). True from engine 744024ab2 on: a note is then
+     * stopped at its first sentence (ChatActivity.generate).
+     */
+    static final boolean STOP_KEEPS_PROMPT = false;
+
     static boolean npuChipKnown() {
         return android.os.Build.VERSION.SDK_INT >= 31 && ("SM8850".equals(android.os.Build.SOC_MODEL) || "SM8975".equals(android.os.Build.SOC_MODEL));
     }
@@ -340,14 +348,20 @@ final class EngineSetup {
         }
     }
 
-    /** Once per run for each kind (givesBack or not): a changed value makes the engine load again. */
+    /**
+     * Once per run, for both kinds (givesBack or not) from the same look at the free memory: a changed value makes the
+     * engine load again, and measured later, with an engine loaded, the other kind got the smallest cache.
+     */
     private static synchronized int automaticCacheMb(Context c, boolean givesBack) {
         int kind = givesBack ? 1 : 0;
         if (automaticCache[kind] < 0) {
             android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
             ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
-            automaticCache[kind] = automaticCacheMb(android.os.Build.MANUFACTURER, mem.totalMem >> 20, mem.availMem >> 20, givesBack);
-            if (npuChipKnown() && !givesBack) automaticCache[kind] = Math.min(1024, automaticCache[kind]);
+            for (int k = 0; k < 2; k++) {
+                if (automaticCache[k] >= 0) continue;
+                automaticCache[k] = automaticCacheMb(android.os.Build.MANUFACTURER, mem.totalMem >> 20, mem.availMem >> 20, k == 1);
+                if (npuChipKnown() && k == 0) automaticCache[k] = Math.min(1024, automaticCache[k]);
+            }
             android.util.Log.i("LF-F2F", "expert cache " + automaticCache[kind] + " MB, free " + (mem.availMem >> 20) + " MB");
         }
         return automaticCache[kind];
@@ -437,7 +451,16 @@ final class EngineSetup {
         apply(c, fastMode, maxTokens, null);
     }
 
+    /** An explicit window for document reading; everything else uses the same configuration path. */
+    static void apply(Context c, boolean fastMode, int maxTokens, int maxCtx) {
+        apply(c, fastMode, maxTokens, null, Integer.valueOf(maxCtx));
+    }
+
     static synchronized void apply(Context c, boolean fastMode, int maxTokens, ChatOptions profile) {
+        apply(c, fastMode, maxTokens, profile, null);
+    }
+
+    private static synchronized void apply(Context c, boolean fastMode, int maxTokens, ChatOptions profile, Integer explicitContext) {
         android.content.Context app = c.getApplicationContext();
         if (app instanceof android.app.Application) FrontMemory.install((android.app.Application) app, true);
         boolean givesBack = givesBack(FrontMemory.works(), ModelSpec.current(c).isQwen4(), fastMode);
@@ -450,13 +473,13 @@ final class EngineSetup {
         try {
             EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
             env.put("TF_LF_BETA", MODE_VALUES[mode(c)]);
-            env.put("TF_VK_MAX_CTX", String.valueOf(profile == null ? contextTokens(c) : profile.context));
+            env.put("TF_VK_MAX_CTX", String.valueOf(explicitContext != null ? explicitContext : profile == null ? contextTokens(c) : profile.context));
             ModelSpec current = ModelSpec.current(c);
             if (current.usesDenseContext())
                 env.put("TF_VK_DENSE_MAX_CTX", String.valueOf(denseContextTokens(c)));
             else
                 env.put("TF_VK_DENSE_MAX_CTX", null);
-            env.put("TF_VK_CHAT_MAX_TOKENS", String.valueOf(profile == null ? replyLimit(c, maxTokens) : Math.min(maxTokens, profile.replyLimit())));
+            env.put("TF_VK_CHAT_MAX_TOKENS", String.valueOf(explicitContext != null ? maxTokens : profile == null ? replyLimit(c, maxTokens) : Math.min(maxTokens, profile.replyLimit())));
             env.put("TF_VK_EXP_Q2", fastMode ? "1" : "0");
             env.put("TF_VK_HMX_PREFILL", npu ? "1" : "0");
             env.put("TF_VK_DEV_ZERO_PLE_NAN", BuildConfig.DEBUG && prefs(c).getBoolean("dev_zero_ple_nan", false) ? "1" : null);

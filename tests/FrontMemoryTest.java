@@ -24,6 +24,18 @@ public final class FrontMemoryTest {
         s.stopped(true); is("");
         s.started(); s.stopped(false); is("back ");              // turned, then Home
         s.started(); s.stopped(false); s.started(); is("large back large ");   // quick there and back, in order
+        s = new FrontMemory.Screens(on -> seen.append(on ? "back " : "large "), false);
+        s.started(); s.resumed(); s.settled(); is("");           // open and in front
+        s.paused(); s.settled(); is("back ");                    // Android's question on top, our screen never stops
+        s.settled(); is("");                                     // not twice
+        s.resumed(); is("large ");                               // answered
+        s.paused(); s.resumed(); s.settled(); is("");            // a question that is gone at once
+        s.paused(); s.started(); s.resumed(); s.stopped(false); s.settled(); is("");   // to another screen of ours
+        s.paused(); s.settled(); s.stopped(false); is("back ");  // a question, then the other app fills the screen
+        s.started(); s.resumed(); s.settled(); is("large ");
+        s.paused(); s.stopped(false); s.settled(); is("back ");  // Home: once
+        s.started(); s.settled(); is("large back ");             // back, but a question is still on top
+        s.resumed(); is("large ");
         s = new FrontMemory.Screens(on -> seen.append(on ? "back " : "large "), true);
         is("back ");                                             // started by Server mode, without a screen
         s.started(); is("large ");                               // then the app is opened

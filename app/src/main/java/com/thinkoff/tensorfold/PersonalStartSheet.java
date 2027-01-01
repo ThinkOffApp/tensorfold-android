@@ -173,8 +173,8 @@ final class PersonalStartSheet {
             TextView icon = text("🔒", 40, Color.WHITE, false);
             icon.setPadding(0, dp(20), 0, dp(8));
             content.addView(icon);
-            addLine(text("Hi! Everything stays here.", 24, Color.WHITE, true), 8);
-            addLine(text("Your chats, photos and files never leave this phone. No account, no cloud.", 17, LAVENDER, true), 12);
+            addLine(text("Hi! Your chats stay here.", 24, Color.WHITE, true), 8);
+            addLine(text("Your chats, photos and files stay on this phone unless you send something yourself. No account, no cloud.", 17, LAVENDER, true), 12);
             addLine(text("Two quick questions help it feel like yours. Every one is optional.", 15, TEXT_SOFT, false), 12);
         } else if (step == 1) {
             question("What should I call you?", "Only the model on this phone uses it.");

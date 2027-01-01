@@ -23,8 +23,22 @@ android {
     def slackId = (project.findProperty('SLACK_CLIENT_ID') ?: System.getenv('SLACK_CLIENT_ID') ?: '').trim()
     if (slackId && !(slackId ==~ /[0-9]+\.[0-9]+/)) throw new GradleException('Invalid Slack client ID')
 
+    // -PSLACK_SEARCH=0: Slack only sends. Slack allows its search to apps in its Marketplace and to a workspace's own apps.
+    def slackSearch = (project.findProperty('SLACK_SEARCH') ?: System.getenv('SLACK_SEARCH') ?: '1').trim()
+    if (!(slackSearch in ['0', '1'])) throw new GradleException('SLACK_SEARCH is 1 or 0')
+
+    // Accounts that this build does not offer (Accounts.java), each 1 by default: -PTF_GOOGLE_ACCOUNTS=0 (Gmail, Google
+    // Calendar, Google Drive), -PTF_SLACK=0, -PTF_OUTLOOK=0. For a public release before Google and Slack let everybody
+    // connect, and without a built-in Microsoft client ID.
+    def offers = { name ->
+        def value = (project.findProperty(name) ?: '1').toString().trim()
+        if (!(value in ['0', '1'])) throw new GradleException(name + ' is 1 or 0')
+        return value == '1'
+    }
+    def slackOffered = offers('TF_SLACK')
+
     // A Play release without the Slack id would sell a Slack that cannot connect.
-    if (!slackId && gradle.startParameter.taskNames.any { it.toLowerCase().contains('playrelease') })
+    if (slackOffered && !slackId && gradle.startParameter.taskNames.any { it.toLowerCase().contains('playrelease') })
         throw new GradleException('A Play release needs SLACK_CLIENT_ID')
 
     // A Play release says which one it is: -PTF_BRIDGES_FREE=1 for the test tracks, where the bridges stay open for the
@@ -46,20 +60,42 @@ android {
     if (searchBase && !(searchBase ==~ /http:\/\/(10\.0\.2\.2|127\.0\.0\.1|localhost)(:[0-9]+)?/))
         throw new GradleException('TF_SEARCH_BASE must be a local address, for example http://10.0.2.2:8787')
 
+    // The community's server (Community.java), the one setting for it. Empty, as it is without the property: the Rooms page
+    // shows no card and nothing of the community can be reached. A release takes an https address of a host and nothing
+    // more; a debug build only a server on this computer (-PTF_COMMUNITY_URL=http://10.0.2.2:PORT from the emulator).
+    // The APK on GitHub is a debug build: it takes the public address with -PTF_GITHUB_RELEASE=1.
+    def communityUrl = (project.findProperty('TF_COMMUNITY_URL') ?: '').trim()
+    def communityLocal = communityUrl ==~ /http:\/\/(10\.0\.2\.2|127\.0\.0\.1|localhost)(:[0-9]+)?/
+    def communityPublic = communityUrl ==~ /https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+/
+    if (communityUrl && !communityLocal && !communityPublic)
+        throw new GradleException('TF_COMMUNITY_URL must be https://host for a release, or a local address such as http://10.0.2.2:8787 for a debug build')
+    gradle.taskGraph.whenReady { graph ->
+        def builds = { String type -> graph.allTasks.any { it.project == project && it.name ==~ /(assemble|bundle|package|compile)(Github|Play|Control)?${type}.*/ } }
+        if (communityLocal && builds('Release')) throw new GradleException('TF_COMMUNITY_URL is a local address: a release needs https://host, or no address')
+        if (communityPublic && builds('Debug') && project.findProperty('TF_GITHUB_RELEASE') != '1') throw new GradleException('TF_COMMUNITY_URL is a public address: a debug build takes only a local one, such as http://10.0.2.2:8787')
+    }
+
+    // -PTF_IMAGE_PREVIEW=1 exercises the chat UI for pictures and sounds on debug builds without weights.
+    def imageJni = project.findProperty('TF_IMAGE_PREVIEW') != '1'
     defaultConfig {
+        buildConfigField 'boolean', 'IMAGE_JNI', imageJni.toString()
         // Each install channel has its own id: see productFlavors below.
         applicationId 'com.thinkoff.tensorfold.lab'
         minSdk 28
         buildConfigField 'String', 'SLACK_CLIENT_ID', '"' + slackId + '"'
         buildConfigField 'String', 'GPU_RUNTIME_ID', '"' + gpuRuntime + '"'
+        buildConfigField 'boolean', 'SLACK_SEARCH', (slackSearch == '1').toString()
+        buildConfigField 'boolean', 'GOOGLE_ACCOUNTS', offers('TF_GOOGLE_ACCOUNTS').toString()
+        buildConfigField 'boolean', 'SLACK', slackOffered.toString()
+        buildConfigField 'boolean', 'OUTLOOK', offers('TF_OUTLOOK').toString()
         // Bridges open without the free day and Premium: test builds only (-PTF_BRIDGES_FREE=1), never a public one.
         buildConfigField 'boolean', 'BRIDGES_FREE', (bridgesFree == '1').toString()
         // A debug build that locks as a public one does (-PTF_PREMIUM_REAL=1), to see the free day end.
         buildConfigField 'boolean', 'PREMIUM_REAL', (project.findProperty('TF_PREMIUM_REAL') == '1').toString()
         targetSdk 36
-        versionCode 82
+        versionCode 91
         // The mark shows in Settings and in Play Console: such a build must never be promoted to production.
-        versionName '0.8.0-beta.2' + (bridgesFree == '1' ? '-test' : '')
+        versionName '0.9' + (bridgesFree == '1' ? '-test' : '')
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk {
             abiFilters 'arm64-v8a'
@@ -81,10 +117,12 @@ android {
     buildTypes {
         debug {
             buildConfigField 'String', 'SEARCH_BASE', '"' + searchBase + '"'
+            buildConfigField 'String', 'COMMUNITY_URL', '"' + (communityLocal || communityPublic ? communityUrl : '') + '"'
         }
         release {
             // Always empty, whatever was given on the command line.
             buildConfigField 'String', 'SEARCH_BASE', '""'
+            buildConfigField 'String', 'COMMUNITY_URL', '"' + (communityPublic ? communityUrl : '') + '"'
             minifyEnabled false
             if (signingConfigs.release.storeFile != null) {
                 signingConfig signingConfigs.release
@@ -98,8 +136,9 @@ android {
     //           src/github.
     //   play:   Google Play, with the upload key as before. Updates through Play In-App Updates; Play does not allow
     //           REQUEST_INSTALL_PACKAGES, so this build never has it. Two bundles for one release:
-    //             ./gradlew bundlePlayRelease -PTF_BRIDGES_FREE=1    internal and closed testing, named "0.8-test"
+    //             ./gradlew bundlePlayRelease -PTF_BRIDGES_FREE=1    internal and closed testing, named "0.9-test"
     //             ./gradlew bundlePlayRelease -PTF_BRIDGES_FREE=0    production
+    //           The first public release adds -PTF_GOOGLE_ACCOUNTS=0 -PTF_SLACK=0 -PTF_OUTLOOK=0.
     //           Never promote the test bundle to production. Each needs its own versionCode: Play takes a number once.
     // The Play id used to come from -PTF_APP_ID=app.localfrontier.android; the play flavor sets it now.
     //   control: the GitHub build plus "Control my phone" (./gradlew assembleControlDebug): an accessibility service
@@ -127,6 +166,11 @@ android {
         }
     }
     sourceSets {
+        if (!imageJni) {
+            main.java.exclude 'com/thinkoff/tensorfold/ImageNative.java', 'com/thinkoff/tensorfold/AudioNative.java'
+            debug.java.srcDirs += 'src/imagePreview/java'
+            release.java.srcDirs += 'src/noImage/java'
+        }
         test.java.srcDirs += "src/storageTest/java"
         androidTest.java.srcDirs += "src/storageTest/java"
         // Lab and control carry "Control my phone". Play stays on the stub: Play may refuse an accessibility service.

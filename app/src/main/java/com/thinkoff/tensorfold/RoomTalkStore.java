@@ -63,6 +63,11 @@ final class RoomTalkStore {
         }
     }
 
+    /** The connected install's address alone, without opening the key; empty for none. */
+    static String server(Context c) {
+        return RoomTalkCore.normalizeBaseUrl(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(P_URL, ""));
+    }
+
     static Config load(Context c) {
         SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String url = RoomTalkCore.normalizeBaseUrl(p.getString(P_URL, ""));
@@ -92,6 +97,7 @@ final class RoomTalkStore {
                 .putBoolean(P_TALK, talkEnabled)
                 .putBoolean(P_LISTEN, listenEnabled)
                 .apply();
+        RoomAlertJob.serverSaved(c);
     }
 
     static boolean hasKey(Context c) {
@@ -102,12 +108,11 @@ final class RoomTalkStore {
     static void saveKey(Context c, String rawKey) {
         SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String clean = rawKey == null ? "" : rawKey.trim();
-        if (!clean.equals(readKey(c))) RoomsScreen.forgetOwner(c);
-        if (clean.isEmpty()) {
-            p.edit().remove(P_KEY_ENC).apply();
-            return;
-        }
-        p.edit().putString(P_KEY_ENC, encrypt(clean)).apply();
+        boolean other = !clean.equals(readKey(c));
+        if (other) RoomsScreen.forgetOwner(c);
+        if (clean.isEmpty()) p.edit().remove(P_KEY_ENC).apply();
+        else p.edit().putString(P_KEY_ENC, encrypt(clean)).apply();
+        if (other) RoomAlertJob.keySaved(c);
     }
 
     /** Encrypted with a key that stays in this phone's Keystore. */
@@ -130,30 +135,72 @@ final class RoomTalkStore {
 
     /** null when there is nothing, or this phone's Keystore cannot read it. */
     static String decrypt(String encoded) {
-        if (encoded == null || encoded.isEmpty()) return null;
-        int sep = encoded.indexOf(':');
-        if (sep <= 0) return null;
         try {
-            byte[] iv = Base64.decode(encoded.substring(0, sep), Base64.NO_WRAP);
-            byte[] ct = Base64.decode(encoded.substring(sep + 1), Base64.NO_WRAP);
-            SecretKey secretKey = getOrCreateKey();
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(128, iv));
-            byte[] pt = cipher.doFinal(ct);
-            String out = new String(pt, StandardCharsets.UTF_8).trim();
-            return out.isEmpty() ? null : out;
+            return open(encoded);
         } catch (Exception e) {
             return null;
         }
     }
 
-    private static SecretKey getOrCreateKey() throws Exception {
+    /**
+     * True when {@code encoded} can never be read here again: the Keystore key it was made with is gone or is another
+     * one. False when it can be read, and also after an error that may pass, such as a Keystore that is busy.
+     */
+    static boolean lost(String encoded) {
+        try {
+            return open(encoded) == null;
+        } catch (Gone | javax.crypto.AEADBadTagException | android.security.keystore.KeyPermanentlyInvalidatedException | IllegalArgumentException e) {
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static final class Gone extends Exception {}
+
+    private static String open(String encoded) throws Exception {
+        if (encoded == null || encoded.isEmpty()) return null;
+        int sep = encoded.indexOf(':');
+        if (sep <= 0) return null;
+        byte[] iv = Base64.decode(encoded.substring(0, sep), Base64.NO_WRAP);
+        byte[] ct = Base64.decode(encoded.substring(sep + 1), Base64.NO_WRAP);
+        SecretKey secretKey = existingKey();
+        if (secretKey == null) throw new Gone();
+        Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(128, iv));
+        String out = new String(cipher.doFinal(ct), StandardCharsets.UTF_8).trim();
+        return out.isEmpty() ? null : out;
+    }
+
+    /** The time of the last message seen in each room on this phone, by server and room. */
+    private static final String SEEN = "room_seen";
+
+    /** The server and the room as one key. */
+    static String place(String server, String slug) { return RoomTalkCore.normalizeBaseUrl(server) + " " + slug.trim(); }
+
+    /** Empty when the room was never opened on this phone. */
+    static String seen(Context c, String server, String slug) {
+        return c.getSharedPreferences(SEEN, Context.MODE_PRIVATE).getString(place(server, slug), "");
+    }
+
+    /** Everything up to this time was on the screen. It only goes forward. */
+    static void saveSeen(Context c, String server, String slug, String createdAt) {
+        if (createdAt.isEmpty()) return;
+        String was = seen(c, server, slug);
+        if (!was.isEmpty() && !RoomTalkCore.before(was, createdAt)) return;
+        c.getSharedPreferences(SEEN, Context.MODE_PRIVATE).edit().putString(place(server, slug), createdAt).apply();
+    }
+
+    private static SecretKey existingKey() throws Exception {
         KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
         ks.load(null);
         KeyStore.Entry entry = ks.getEntry(KEY_ALIAS, null);
-        if (entry instanceof KeyStore.SecretKeyEntry) {
-            return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
-        }
+        return entry instanceof KeyStore.SecretKeyEntry ? ((KeyStore.SecretKeyEntry) entry).getSecretKey() : null;
+    }
+
+    private static SecretKey getOrCreateKey() throws Exception {
+        SecretKey have = existingKey();
+        if (have != null) return have;
         KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE);
         kg.init(new KeyGenParameterSpec.Builder(
                 KEY_ALIAS,

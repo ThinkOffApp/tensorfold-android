@@ -44,19 +44,21 @@ final class RoomsScreen {
             MUTED = 0xFF9A9AB0;
     /** How to install Rooms on a computer (25 Dec 2026: "it does not say how to install rooms??"). */
     static final String GUIDE = "https://localfrontier.app/rooms";
-    private static final String OWNER_PREFS = "rooms_owner", OWNER_HANDLE = "handle", PHONE_HANDLE = "phone", REACTS_AS = "reacts_as_", GUESSED = "guessed";
+    static final String OWNER_HANDLE = "handle", PHONE_HANDLE = "phone";
+    private static final String OWNER_PREFS = "rooms_owner", REACTS_AS = "reacts_as_", GUESSED = "guessed";
 
     static boolean installed(Context c) {
         RoomTalkStore.Config cfg = RoomTalkStore.load(c);
         return cfg.serverUrl != null && !cfg.serverUrl.isEmpty() && RoomTalkStore.hasKey(c);
     }
 
-    /** Saves a phone link's server and key, keeping Room talk's own name and switches as they were. */
     /** Another key can be another person's: what this phone learned about its owner goes. */
     static void forgetOwner(Context c) {
+        KEPT.clear();
         c.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE).edit().clear().apply();
     }
 
+    /** Saves a phone link's server and key, keeping Room talk's own name and switches as they were. */
     static void saveLink(Context c, RoomTalkCore.PhoneLink link) {
         RoomTalkStore.Config cfg = RoomTalkStore.load(c);
         String room = link.room != null && !link.room.isEmpty() ? link.room : cfg.roomSlug;
@@ -70,8 +72,19 @@ final class RoomsScreen {
     private final TextView title, back;
     private final Handler main = new Handler(Looper.getMainLooper());
     private int epoch;
+    /** The last messages in the rooms list on the screen. */
+    private Peeks peeks;
 
     private final RoomOpener opener;
+
+    // ---- The community (Community.java), only in a build that has its server ----
+
+    /** On top of the page; it stays the same one while the page under it is drawn again. */
+    private LinearLayout communityPart;
+    private CommunityCard community;
+    /** The page with nothing connected, and the page that connects an install (Back leads from it to the page before). */
+    private boolean onStart, onInstall;
+    private final Runnable communityChanged = this::communityChanged;
 
     private RoomsScreen(Activity activity, RoomOpener opener) {
         this.activity = activity;
@@ -98,7 +111,17 @@ final class RoomsScreen {
         title.setTextColor(Color.WHITE);
         bar.addView(title);
         root.addView(bar);
-        body = new LinearLayout(activity);
+        body = new LinearLayout(activity) {
+            @Override protected void onWindowVisibilityChanged(int visibility) {
+                super.onWindowVisibilityChanged(visibility);
+                // Back from another app: what is no longer fresh is read again, once.
+                if (visibility == VISIBLE) main.post(() -> {
+                    if (peeks != null) peeks.start();
+                    showAlerts();   // Android's own page for notifications may have been the other app
+                    if (community != null && Community.joined(activity)) community.show();
+                });
+            }
+        };
         body.setOrientation(LinearLayout.VERTICAL);
         root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         // Keep the title clear of the status bar and the message box above the navigation bar and keyboard
@@ -127,7 +150,11 @@ final class RoomsScreen {
             dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
         }
-        dialog.setOnDismissListener(d -> epoch++);
+        dialog.setOnDismissListener(d -> {
+            epoch++;
+            Community.drop(communityChanged);
+            if (shown == this) shown = null;
+        });
         if (dialog.getWindow() != null) {
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -135,12 +162,95 @@ final class RoomsScreen {
         }
     }
 
+    /** The page on the screen, or null. */
+    private static RoomsScreen shown;
+
+    private void show() {
+        close(activity);   // a scanned code can come while the list is open: one page, not two
+        shown = this;
+        if (Community.on()) Community.watch(communityChanged);
+        dialog.show();
+    }
+
+    /** The page of this screen goes: a tapped notification opens a room, or the screen itself ends. */
+    static void close(Activity of) {
+        if (Community.on()) Community.closeRooms(of);
+        if (shown != null && shown.activity == of) shown.dialog.dismiss();
+    }
+
     /** The arrow's action: the rooms list, or how to install Rooms when none is connected. */
     static void open(Activity activity, RoomOpener opener) {
         RoomsScreen s = new RoomsScreen(activity, opener);
-        if (installed(activity)) s.showList(); else s.showInstall(null);
-        s.dialog.show();
+        s.showHome();
+        s.show();
     }
+
+    private void showHome() {
+        if (installed(activity)) showList();
+        else if (Community.on()) showStart();
+        else showInstall(null);
+    }
+
+    /** Nothing is connected yet: the community, and the way to the person's own Rooms. */
+    private void showStart() {
+        epoch++;
+        inFleet = onInstall = false;
+        onStart = true;
+        title.setText("Rooms");
+        body.removeAllViews();
+        LinearLayout col = new LinearLayout(activity);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(14), dp(4), dp(14), dp(20));
+        col.addView(communityPart(false));
+        if (!HostedStore.rooms(activity).isEmpty()) {
+            col.addView(head("On this phone"));
+            col.addView(chatItem(), itemParams());
+        }
+        TextView add = text(CommunityText.LOCAL_BUTTON, 17, LAVENDER, true);
+        add.setGravity(Gravity.CENTER);
+        add.setMinHeight(dp(52));
+        add.setBackground(box(SURFACE));
+        add.setOnClickListener(v -> showInstall(null));
+        LinearLayout.LayoutParams lp = itemParams();
+        lp.topMargin = dp(20);
+        col.addView(add, lp);
+        TextView under = text(CommunityText.LOCAL_UNDER, 14, MUTED, false);
+        under.setGravity(Gravity.CENTER_HORIZONTAL);
+        under.setPadding(dp(10), dp(2), dp(10), dp(4));
+        col.addView(under);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(col);
+        body.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** {@code small}: the person's own rooms are on this page too, and should not move out of sight. */
+    private View communityPart(boolean small) {
+        if (communityPart == null) {
+            communityPart = new LinearLayout(activity);
+            communityPart.setOrientation(LinearLayout.VERTICAL);
+        }
+        if (communityPart.getParent() != null) ((ViewGroup) communityPart.getParent()).removeView(communityPart);
+        if (community == null || community.small != small) {
+            community = new CommunityCard(activity, communityPart, small);
+            community.show();
+        }
+        return communityPart;
+    }
+
+    /** Somebody joined, left, or read what was new. */
+    private void communityChanged() {
+        if (shown != this || activity.isDestroyed() || community == null) return;
+        if (onStart) { community = null; showStart(); } else community.show();
+    }
+
+    private TextView head(String s) {
+        TextView t = text(s, 13, MUTED, true);
+        t.setPadding(dp(6), dp(14), dp(6), dp(2));
+        return t;
+    }
+
+    /** A phone link that leads to our own server: Rooms at home are never there, and their key does not go there. */
+    private static boolean notAtHome(RoomTalkCore.PhoneLink link) { return link != null && HostedCore.ours(link.base, BuildConfig.COMMUNITY_URL); }
 
     /** "Scan QR code" in Settings: the camera first, then the same question as a tapped link. */
     static void scan(Activity activity, RoomOpener opener) {
@@ -172,11 +282,13 @@ final class RoomsScreen {
         RoomTalkCore.PhoneLink link = RoomTalkCore.parsePhoneLink(text);
         if (link == null) s.showInstall("That code is not a LocalFrontier Rooms phone link.");
         else s.showConfirm(link);
-        s.dialog.show();
+        s.show();
     }
 
     private void showConfirm(RoomTalkCore.PhoneLink link) {
+        if (notAtHome(link)) { showInstall(CommunityText.NOT_A_LOCAL_ADDRESS); return; }
         epoch++;
+        inFleet = onStart = onInstall = false;
         title.setText("Rooms");
         body.removeAllViews();
         LinearLayout col = new LinearLayout(activity);
@@ -214,7 +326,9 @@ final class RoomsScreen {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastBack < 300) return;
         lastBack = now;
-        if (inFleet) showList(); else dialog.dismiss();
+        if (inFleet) showList();
+        else if (onInstall && Community.on()) showHome();
+        else dialog.dismiss();
     }
 
     private static final long FLEET_EVERY_MS = 20_000;
@@ -333,6 +447,8 @@ final class RoomsScreen {
 
     private void showInstall(String problem) {
         epoch++;
+        inFleet = onStart = false;
+        onInstall = true;
         title.setText("Rooms");
         body.removeAllViews();
         ScrollView scroll = new ScrollView(activity);
@@ -391,6 +507,7 @@ final class RoomsScreen {
         connect.setOnClickListener(v -> {
             RoomTalkCore.PhoneLink link = RoomTalkCore.parsePhoneLink(field.getText().toString());
             if (link == null) { error.setText("Paste the whole phone link from Add a phone."); return; }
+            if (notAtHome(link)) { error.setText(CommunityText.NOT_A_LOCAL_ADDRESS); return; }
             saveLink(activity, link);
             opener.connected();
             showList();
@@ -409,12 +526,16 @@ final class RoomsScreen {
 
     private void showList() {
         final int my = ++epoch;
-        inFleet = false;
+        inFleet = onStart = onInstall = false;
         title.setText("Rooms");
         body.removeAllViews();
         LinearLayout loading = new LinearLayout(activity);
         loading.setOrientation(LinearLayout.VERTICAL);
         loading.setPadding(dp(14), dp(4), dp(14), dp(20));
+        if (Community.on()) {
+            loading.addView(communityPart(true));
+            loading.addView(head("On this phone"));
+        }
         loading.addView(chatItem(), itemParams());
         TextView status = text("Loading rooms…", 15, MUTED, false);
         status.setPadding(dp(6), dp(8), dp(6), dp(8));
@@ -428,6 +549,7 @@ final class RoomsScreen {
             try {
                 rooms = new JSONObject(get(RoomTalkCore.normalizeBaseUrl(cfg.serverUrl) + "/api/v1/rooms", key))
                         .optJSONArray("rooms");
+                RoomAlertJob.worksHere(activity, RoomTalkCore.normalizeBaseUrl(cfg.serverUrl));
             } catch (Exception e) { err = describe(e); }
             final JSONArray list = rooms;
             final String problem = err;
@@ -437,8 +559,12 @@ final class RoomsScreen {
                 LinearLayout col = new LinearLayout(activity);
                 col.setOrientation(LinearLayout.VERTICAL);
                 col.setPadding(dp(14), dp(4), dp(14), dp(20));
+                if (Community.on()) {
+                    col.addView(communityPart(true));
+                    col.addView(head("On this phone"));
+                }
                 col.addView(chatItem(), itemParams());
-                TextView roomsHead = text("Rooms", 13, MUTED, true);
+                TextView roomsHead = text(Community.on() ? "Your local Rooms" : "Rooms", 13, MUTED, true);
                 roomsHead.setPadding(dp(6), dp(14), dp(6), dp(2));
                 col.addView(roomsHead);
                 if (problem != null) {
@@ -447,20 +573,18 @@ final class RoomsScreen {
                 } else if (list == null || list.length() == 0) {
                     col.addView(text("This phone is not in any room yet. Add it to a room on your Rooms install.", 15, MUTED, false));
                 } else {
+                    Peeks last = new Peeks(my, cfg);
                     for (int i = 0; i < list.length(); i++) {
                         JSONObject r = list.optJSONObject(i);
                         if (r == null) continue;
                         String slug = r.optString("slug"), name = r.optString("name", slug);
-                        TextView item = text(name.isEmpty() ? slug : name, 17, Color.WHITE, true);
-                        item.setPadding(dp(16), dp(14), dp(16), dp(14));
-                        item.setBackground(box(SURFACE));
-                        item.setOnClickListener(v -> openRoomInChat(slug, name.isEmpty() ? slug : name));
-                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT);
-                        lp.setMargins(0, dp(6), 0, dp(6));
-                        col.addView(item, lp);
+                        col.addView(last.row(slug, name.isEmpty() ? slug : name), itemParams());
                     }
+                    peeks = last;
+                    last.start();
                 }
+                if (problem == null) RoomAlertJob.keyWorks(activity);
+                alertsPart(col, list == null ? 0 : list.length());
                 TextView fleetHead = text("Status", 13, MUTED, true);
                 fleetHead.setPadding(dp(6), dp(14), dp(6), dp(2));
                 col.addView(fleetHead);
@@ -483,6 +607,244 @@ final class RoomsScreen {
                         ViewGroup.LayoutParams.MATCH_PARENT));
             });
         }, "rooms-list").start();
+    }
+
+    // ---- Notifications: "Answers and mentions" (RoomAlertJob) ----
+
+    static final int NOTIFY_REQUEST = 7342;
+    private android.widget.Switch alerts;
+    private TextView alertsAbout, alertsProblem, alertsLast;
+    /** Android was asked, or the switch was moved, without the permission: the row says where to allow it. */
+    private boolean alertsRefused;
+
+    private void alertsPart(LinearLayout col, int rooms) {
+        TextView head = text(Community.on() ? "Notifications of your local Rooms" : "Notifications", 13, MUTED, true);
+        head.setPadding(dp(6), dp(14), dp(6), dp(2));
+        col.addView(head);
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(6), dp(16), dp(10));
+        card.setBackground(box(SURFACE));
+        LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(48));
+        row.addView(text("Answers and mentions", 17, Color.WHITE, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        alerts = new android.widget.Switch(activity);
+        alerts.setContentDescription("Answers and mentions");
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        alerts.setThumbTintList(new android.content.res.ColorStateList(states, new int[]{LAVENDER, 0xFF9894A8}));
+        alerts.setTrackTintList(new android.content.res.ColorStateList(states, new int[]{0xFF9B5DE5, 0xFF2B2838}));
+        alerts.setClickable(false);   // the whole row is the switch
+        alerts.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(alerts);
+        row.setOnClickListener(v -> moveAlerts());
+        row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.Switch");
+                info.setCheckable(true);
+                info.setChecked(alerts.isChecked());
+            }
+        });
+        card.addView(row);
+        alertsAbout = text("", 14, MUTED, false);
+        alertsProblem = text("", 14, 0xFFFFB74D, false);
+        alertsLast = text("", 14, MUTED, false);
+        card.addView(alertsProblem);
+        card.addView(alertsAbout);
+        card.addView(text(RoomAlertCore.limits(rooms) + " " + RoomAlertCore.COUNTS, 13, MUTED, false));
+        if (RoomAlertCore.unencrypted(RoomTalkStore.server(activity))) card.addView(text(RoomAlertCore.PLAIN, 13, MUTED, false));
+        card.addView(alertsLast);
+        col.addView(card, itemParams());
+        showAlerts();
+    }
+
+    private void showAlerts() {
+        if (alerts == null || activity.isDestroyed()) return;
+        boolean on = RoomAlertJob.on(activity), allowed = RoomAlertJob.allowed(activity);
+        String owner = ownerHandle(activity);
+        if (allowed) alertsRefused = false;
+        alerts.setChecked(on);
+        alertsAbout.setText(RoomAlertCore.about(owner));
+        String moved = RoomAlertJob.moved(activity) ? RoomAlertCore.MOVED : "";
+        String problem = on && RoomAlertJob.refused(activity) ? RoomAlertCore.KEY : owner == null ? (moved + " " + RoomAlertCore.NO_NAME).trim()
+                : !allowed && (on || alertsRefused) ? RoomAlertCore.OFF : moved;
+        line(alertsProblem, problem);
+        boolean settings = problem.equals(RoomAlertCore.OFF);
+        alertsProblem.setOnClickListener(settings ? v -> notificationSettings() : null);
+        alertsProblem.setClickable(settings);
+        line(alertsLast, on ? RoomAlertJob.lastLook(activity) : "");
+    }
+
+    private static void line(TextView t, String s) {
+        t.setText(s);
+        t.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void moveAlerts() {
+        if (RoomAlertJob.on(activity)) {
+            RoomAlertJob.setOn(activity, false, null);
+        } else if (ownerHandle(activity) == null) {
+            android.widget.Toast.makeText(activity, RoomAlertCore.NO_NAME, android.widget.Toast.LENGTH_LONG).show();
+        } else if (android.os.Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFY_REQUEST);
+            return;
+        } else {
+            alertsOn(activity);
+        }
+        showAlerts();
+    }
+
+    /** Android's answer to the question about notifications. No leaves the switch off. */
+    static void onPermissionResult(Activity activity, int code, int[] results) {
+        CommunityPages.onPermissionResult(activity, code, results);
+        if (code != NOTIFY_REQUEST || results.length == 0) return;   // an empty answer: the question was cut off
+        alertsOn(activity);
+        if (shown != null) shown.showAlerts();
+    }
+
+    private static void alertsOn(Activity activity) {
+        if (RoomAlertJob.allowed(activity)) {
+            RoomAlertJob.setOn(activity, true, () -> { if (shown != null) shown.showAlerts(); });
+        } else if (shown != null) {
+            shown.alertsRefused = true;
+        }
+    }
+
+    private void notificationSettings() {
+        activity.startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.getPackageName()));
+    }
+
+    /** A room as read not long ago, by RoomTalkStore.place. In memory only, and for the main thread only. */
+    private static final class Kept {
+        /** null when the room does not tell. */
+        final RoomTalkCore.Peek peek;
+        final long at = android.os.SystemClock.elapsedRealtime();
+        Kept(RoomTalkCore.Peek peek) { this.peek = peek; }
+        boolean fresh() { return android.os.SystemClock.elapsedRealtime() - at < 20_000; }
+    }
+
+    private static final Map<String, Kept> KEPT = new java.util.HashMap<>();
+
+    /**
+     * The open room was read: the list knows its last message without asking. {@code looked}: the person has it in front,
+     * so up to here nothing in it is new any more.
+     */
+    static void seen(Context c, String server, String slug, List<RoomTalkCore.Message> newest, boolean looked) {
+        KEPT.put(RoomTalkStore.place(server, slug), new Kept(new RoomTalkCore.Peek(newest, RoomTalkCore.Earlier.PAGE,
+                handle(c, OWNER_HANDLE, server), handle(c, PHONE_HANDLE, server))));
+        if (!looked) return;
+        RoomTalkStore.saveSeen(c, server, slug, RoomTalkCore.seenTime(newest));
+        RoomAlertJob.opened(c, server, slug);
+    }
+
+    /**
+     * The last message and "3 new" under the rooms' names. One request for each room, two at a time, for the first
+     * MOST rooms, only while the list is on the screen, and none for a room read in the last 20 seconds.
+     */
+    private final class Peeks {
+        private static final int MOST = 20, AT_ONCE = 2;
+        private final int my;
+        private final RoomTalkStore.Config cfg;
+        private final java.util.ArrayList<Row> rows = new java.util.ArrayList<>();
+        private final java.util.ArrayDeque<Row> wait = new java.util.ArrayDeque<>();
+        private int asking;
+
+        Peeks(int my, RoomTalkStore.Config cfg) {
+            this.my = my;
+            this.cfg = cfg;
+        }
+
+        private final class Row {
+            String slug;
+            TextView fresh, line;
+            boolean asked;
+
+            Kept kept() { return KEPT.get(RoomTalkStore.place(cfg.serverUrl, slug)); }
+
+            void show() {
+                Kept k = kept();
+                if (k == null || k.peek == null) return;
+                line.setText(k.peek.line.isEmpty() ? "No messages yet" : k.peek.line);
+                String n = k.peek.fresh(RoomTalkStore.seen(activity, cfg.serverUrl, slug));
+                fresh.setText(n);
+                fresh.setVisibility(n.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+        }
+
+        View row(String slug, String name) {
+            Row r = new Row();
+            r.slug = slug;
+            LinearLayout item = new LinearLayout(activity);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(dp(16), dp(10), dp(16), dp(10));
+            item.setBackground(box(SURFACE));
+            item.setOnClickListener(v -> openRoomInChat(slug, name));
+            LinearLayout top = new LinearLayout(activity);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = text(name, 17, Color.WHITE, true);
+            title.setSingleLine(true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            r.fresh = text("", 13, LAVENDER, true);
+            r.fresh.setPadding(dp(10), 0, 0, 0);
+            r.fresh.setVisibility(View.GONE);
+            top.addView(r.fresh);
+            item.addView(top);
+            // It has its height from the start, so no row moves under a finger when the words come.
+            r.line = text("", 14, MUTED, false);
+            r.line.setSingleLine(true);
+            r.line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            r.line.setPadding(0, 0, 0, dp(4));
+            item.addView(r.line);
+            rows.add(r);
+            if (rows.size() > MOST && r.kept() == null) r.line.setVisibility(View.GONE);
+            r.show();
+            return item;
+        }
+
+        void start() {
+            if (my != epoch) return;
+            wait.clear();
+            for (Row r : rows.subList(0, Math.min(MOST, rows.size()))) if (!r.asked && (r.kept() == null || !r.kept().fresh())) wait.add(r);
+            next();
+        }
+
+        private void next() {
+            while (my == epoch && asking < AT_ONCE && !wait.isEmpty() && body.getWindowVisibility() == View.VISIBLE) ask(wait.poll());
+        }
+
+        private void ask(Row r) {
+            asking++;
+            r.asked = true;
+            // A room never opened here says nothing about new messages: its last one is enough.
+            final int limit = RoomTalkStore.seen(activity, cfg.serverUrl, r.slug).isEmpty() ? 1 : RoomTalkCore.Earlier.PAGE;
+            final String owner = handle(activity, OWNER_HANDLE, cfg.serverUrl), phone = handle(activity, PHONE_HANDLE, cfg.serverUrl);
+            new Thread(() -> {
+                RoomTalkCore.Peek got = null;
+                boolean down = false;
+                try {
+                    got = new RoomTalkCore.Peek(RoomTalkCore.parseMessages(get(RoomTalkCore.newestUrl(cfg.serverUrl, r.slug, limit), cfg.agentKey)), limit, owner, phone);
+                } catch (java.io.IOException e) {
+                    down = true;
+                } catch (Exception ignored) {
+                    // This room does not tell: its row stays as it is.
+                }
+                final RoomTalkCore.Peek peek = got;
+                final boolean stop = down;
+                main.post(() -> {
+                    asking--;
+                    r.asked = false;
+                    if (my != epoch) return;
+                    if (stop) wait.clear();   // the server does not answer: the other rooms are not asked
+                    else KEPT.put(RoomTalkStore.place(cfg.serverUrl, r.slug), new Kept(peek != null || r.kept() == null ? peek : r.kept().peek));
+                    r.show();
+                    next();
+                });
+            }, "rooms-peek").start();
+        }
     }
 
     /** Where the room opens: the chat screen (ChatActivity.enterRoom). A null slug is the one-to-one model chat. */
@@ -519,6 +881,12 @@ final class RoomsScreen {
     static List<RoomTalkCore.Message> fetchMessages(Context c, String slug) throws Exception {
         RoomTalkStore.Config cfg = RoomTalkStore.load(c);
         return RoomTalkCore.parseMessages(get(RoomTalkCore.messagesUrl(cfg.serverUrl, slug), cfg.agentKey));
+    }
+
+    /** The page before {@code createdAt}, oldest first. */
+    static List<RoomTalkCore.Message> fetchEarlier(Context c, String slug, String createdAt) throws Exception {
+        RoomTalkStore.Config cfg = RoomTalkStore.load(c);
+        return RoomTalkCore.parseMessages(get(RoomTalkCore.earlierUrl(cfg.serverUrl, slug, createdAt), cfg.agentKey));
     }
 
     /**
@@ -577,21 +945,26 @@ final class RoomsScreen {
         return new JSONObject(post(RoomReactions.url(cfg.serverUrl, slug, ask.id), cfg.agentKey, ask.body().toString()));
     }
 
-    private static String handle(Context c, String whose) {
-        RoomTalkStore.Config cfg = RoomTalkStore.load(c);
-        return c.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE).getString(whose + "_" + cfg.serverUrl, null);
+    private static String handle(Context c, String whose) { return handle(c, whose, RoomTalkStore.load(c).serverUrl); }
+
+    static String handle(Context c, String whose, String server) {
+        return c.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE).getString(whose + "_" + server, null);
     }
 
-    static String get(String url, String key) throws Exception {
+    static String get(String url, String key) throws Exception { return read(ask(url, key)); }
+
+    static HttpURLConnection ask(String url, String key) throws java.io.IOException {
+        HostedCore.homeOnly(url, key, BuildConfig.COMMUNITY_URL);
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(15000);
         c.setInstanceFollowRedirects(false);   // the key must never follow a redirect to another host
         c.setRequestProperty("X-API-Key", key);
-        return read(c);
+        return c;
     }
 
     static String post(String url, String key, String json) throws Exception {
+        HostedCore.homeOnly(url, key, BuildConfig.COMMUNITY_URL);
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(15000);
@@ -604,6 +977,11 @@ final class RoomsScreen {
         return read(c);
     }
 
+    /** The server does not take the key: for the install, or for one room. */
+    static final class Refused extends Exception {
+        Refused() { super("this phone's key was refused"); }
+    }
+
     static String read(HttpURLConnection c) throws Exception {
         int code = c.getResponseCode();
         InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
@@ -614,7 +992,7 @@ final class RoomsScreen {
             in.close();
         }
         c.disconnect();
-        if (code == 401 || code == 403) throw new Exception("this phone's key was refused");
+        if (code == 401 || code == 403) throw new Refused();
         if (code == 413) throw new Exception("the file is too large for the server");
         if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
         return out.toString("UTF-8");

@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "family": "sd15",
+  "name": "Stable Diffusion 1.5",
+  "folder": "Stable-Diffusion-1.5",
+  "repo": "second-state/stable-diffusion-v1-5-GGUF",
+  "revision": "031b5f5df991f511b3f5fa8fed6d99048ababb69",
+  "revisionSource": "Hugging Face API, main at 29 Dec 2026 (both repos)",
+  "license": {
+    "id": "creativeml-openrail-m",
+    "name": "CreativeML Open RAIL-M",
+    "url": "https://huggingface.co/spaces/CompVis/stable-diffusion-license"
+  },
+  "attribution": [
+    "Stable Diffusion 1.5 is a model by Robin Rombach, Patrick Esser and contributors, under the CreativeML Open RAIL-M license, whose use restrictions (Attachment A) apply to everyone who uses it; its weights in GGUF Q8_0 are from huggingface.co/second-state/stable-diffusion-v1-5-GGUF.",
+    "Pictures in a few steps: LCM-LoRA for SD 1.5 by Simian Luo, Yiqin Tan, Suraj Patil, Daniel Gu and others (huggingface.co/latent-consistency/lcm-lora-sdv1-5), under the CreativeML Open RAIL++-M license, with the same kind of use restrictions."
+  ],
+  "totalBytes": 1898199732,
+  "files": [
+    {
+      "path": "stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf",
+      "size": 1763578176,
+      "sha256": "d0555243938c62faeefb4ac93f6c7a053ad373a4290c5256bce229aeb193bf94"
+    },
+    {
+      "path": "pytorch_lora_weights.safetensors",
+      "size": 134621556,
+      "sha256": "8f90d840e075ff588a58e22c6586e2ae9a6f7922996ee6649a7f01072333afe4",
+      "repo": "latent-consistency/lcm-lora-sdv1-5",
+      "revision": "cf2fced511dbe7e26c8d1d397e728fbab875db4b"
+    }
+  ],
+  "copies": []
+}

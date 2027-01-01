@@ -8,6 +8,11 @@ final class PremiumText {
     static final String INTRO = "The model still runs on this phone. Chat, voice, Canvas, phone tools and notes stay free. "
             + "Web search with your own key stays free too. Premium is for web search without a key and for Bridges, your own accounts:";
 
+    /** accounts false: this build offers none (Accounts.ANY), so Premium is the web search alone. */
+    static String intro(boolean accounts) {
+        return accounts ? INTRO : INTRO.replace(" and for Bridges, your own accounts:", ":");
+    }
+
     static final String[][] FEATURES = {
             {"Web search", "300 searches a month, no key needed. The search words go through our server to Brave; our server keeps none of them."},
             {"Slack", "Find Slack messages, and send one after you tap Send."},
@@ -26,18 +31,22 @@ final class PremiumText {
         return price == null || price.trim().isEmpty() ? "Subscribe" : "Subscribe for " + price.trim();
     }
 
-    /** What this build can really connect: no Slack without its client id, no Outlook without a built-in one. */
-    static java.util.List<String[]> features(boolean slack, boolean outlook) {
+    /** What this build can really do: Google only where it is offered, no Slack without its client id, no Outlook without a built-in one; slackSearch: not only sending. */
+    static java.util.List<String[]> features(boolean google, boolean slack, boolean outlook, boolean slackSearch) {
         java.util.List<String[]> out = new java.util.ArrayList<>();
         for (String[] f : FEATURES)
-            if ((slack || !f[0].startsWith("Slack")) && (outlook || !f[0].startsWith("Outlook"))) out.add(f);
+            if ((google || !f[0].startsWith("G")) && (slack || !f[0].startsWith("Slack")) && (outlook || !f[0].startsWith("Outlook")))
+                out.add(slackSearch || !f[0].startsWith("Slack") ? f : new String[] {f[0], "Send a Slack message after you tap Send."});
         return out;
     }
 
     /** "Web search. Bridges: Gmail, Calendar, Drive, Slack and Outlook": the same list for the Settings row. */
-    static String row(boolean slack, boolean outlook) {
-        return "Web search. Bridges: " + (slack && outlook ? "Gmail, Calendar, Drive, Slack and Outlook" : slack ? "Gmail, Calendar, Drive and Slack"
-                : outlook ? "Gmail, Calendar, Drive and Outlook" : "Gmail, Calendar and Drive");
+    static String row(boolean google, boolean slack, boolean outlook) {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        if (google) names.addAll(java.util.Arrays.asList("Gmail", "Calendar", "Drive"));
+        if (slack) names.add("Slack");
+        if (outlook) names.add("Outlook");
+        return names.isEmpty() ? "Web search without a key of your own" : "Web search. Bridges: " + GoogleText.names(names);
     }
 
     /** "P3D" → "3 days", "P1W" → "1 week", "P1M" → "1 month". */

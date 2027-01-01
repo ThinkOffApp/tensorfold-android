@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "family": "sa3-small",
+  "name": "Stable Audio 3 Small (Sounds & Music)",
+  "folder": "Stable-Audio-3-Small",
+  "repo": "thepatch/stable-audio-3-small-sfx-GGUF",
+  "revision": "fcbd756cde8f9cc4d0213433d868063593d6ca22",
+  "revisionSource": "Hugging Face API, main at 29 Dec 2026 (all three repos)",
+  "license": {
+    "id": "stabilityai-community",
+    "name": "Stability AI Community License",
+    "url": "https://stability.ai/community-license"
+  },
+  "attribution": [
+    "This Stability AI Model is licensed under the Stability AI Community License, Copyright © Stability AI Ltd. All Rights Reserved. Powered by Stability AI. Commercial use is free under US $1,000,000 annual revenue (registration required at stability.ai/community-license); LICENSE.md is downloaded with the model. Q8_0 GGUF conversions are from huggingface.co/thepatch/stable-audio-3-small-sfx-GGUF and huggingface.co/thepatch/stable-audio-3-small-music-GGUF.",
+    "Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms (NOTICE is downloaded with the model). Shared text encoder T5Gemma B-B UL2 in F16 GGUF is from huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF."
+  ],
+  "totalBytes": 1808346893,
+  "files": [
+    {
+      "path": "stable-audio-3-small-sfx-dit-0.5B-v1.0-Q8_0.gguf",
+      "size": 494224064,
+      "sha256": "cceae541b7241d0fd67b1d0bae036e03d0cd8cbdd7a485db7d5505ddc118943a"
+    },
+    {
+      "path": "stable-audio-3-small-sfx-same-s-v1.0-Q8_0.gguf",
+      "size": 115345696,
+      "sha256": "d1b4e26213df03032eabd72668cd33d06deb5d93cfaa19d1d6d3fba3bcb7adc8"
+    },
+    {
+      "path": "stable-audio-3-small-sfx-conditioner-v1.0-F32.gguf",
+      "size": 793184,
+      "sha256": "c4f253c47d8feadb236619b2fe72a5df9c6a99751382738ed4b96be7ad1bc517"
+    },
+    {
+      "path": "LICENSE.md",
+      "size": 11852,
+      "sha256": "d6f6b1a4dce5c852bd6d7d9482d002baf0ccdb71e662250b73be9eec8764ee8d"
+    },
+    {
+      "path": "stable-audio-3-small-music-dit-0.5B-v1.0-Q8_0.gguf",
+      "size": 504750784,
+      "sha256": "a68cfcd0d4c14aef0bc08a53d58b1ab0402822203e48388e2574d84a999d2042",
+      "repo": "thepatch/stable-audio-3-small-music-GGUF",
+      "revision": "e06bd8e9a23de11207334cb57c0599c9c3e5bc42"
+    },
+    {
+      "path": "stable-audio-3-small-music-same-s-v1.0-Q8_0.gguf",
+      "size": 115345728,
+      "sha256": "7eb3b7d71f9ca6d3131739d224010290c2f83ff3f046cbd2ffb2cc6bb2f08184",
+      "repo": "thepatch/stable-audio-3-small-music-GGUF",
+      "revision": "e06bd8e9a23de11207334cb57c0599c9c3e5bc42"
+    },
+    {
+      "path": "stable-audio-3-small-music-conditioner-v1.0-F32.gguf",
+      "size": 793184,
+      "sha256": "b9c24f2617a9b9a6ef28970b6d70cd6d97f39440c7c8f85720a6ecf8f0703862",
+      "repo": "thepatch/stable-audio-3-small-music-GGUF",
+      "revision": "e06bd8e9a23de11207334cb57c0599c9c3e5bc42"
+    },
+    {
+      "path": "t5gemma-b-b-ul2-encoder-0.3B-v1.0-F16.gguf",
+      "size": 563243808,
+      "sha256": "26d7da5bdbe78b1bd11ac5e4b9b7a20ed43295bdd9eb3c1159b2cee004d9de43",
+      "repo": "thepatch/t5gemma-b-b-ul2-GGUF",
+      "revision": "26caadf5cb1b6523370caff61f6a32337f46625e"
+    },
+    {
+      "path": "t5gemma-b-b-ul2-v1.0-vocab.gguf",
+      "size": 13838496,
+      "sha256": "d58ef75568789d5d394a67231c853803bd24778d136aa0d1990210bcdd485d32",
+      "repo": "thepatch/t5gemma-b-b-ul2-GGUF",
+      "revision": "26caadf5cb1b6523370caff61f6a32337f46625e"
+    },
+    {
+      "path": "NOTICE",
+      "size": 97,
+      "sha256": "66f856d7da72797f528fca46b7c80634ab481f917bfe020960e123d84b19f75f",
+      "repo": "thepatch/t5gemma-b-b-ul2-GGUF",
+      "revision": "26caadf5cb1b6523370caff61f6a32337f46625e"
+    }
+  ],
+  "copies": [],
+  "notes": [
+    "Combined pack: shares the 577 MB T5Gemma B-B UL2 F16 text encoder + vocab between small-sfx and small-music inside one folder, matching sa3.cpp ModelPaths::resolve().",
+    "Every file's size and SHA-256 was verified both against Hugging Face's API at these revisions and against the downloaded files on disk (29 Dec 2026).",
+    "LICENSE.md (Stability AI Community License, identical in both SFX and Music repos) and NOTICE (Gemma Terms of Use) travel with the download as required by both licences."
+  ]
+}

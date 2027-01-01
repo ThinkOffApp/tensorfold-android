@@ -25,8 +25,8 @@ final class DownloadGuide {
 
     static final String[][] STEPS = {
             {"Your chats stay on this phone",
-                    (BuiltInSearch.EDITION ? "Nothing you type or say is sent to us, except search words if you turn on the built-in web search. "
-                            : "Nothing you type or say is sent to us. ") + "No account, no ads, no tracking. The app goes online to download "
+                    (BuiltInSearch.EDITION ? "Nothing you type or say is sent to us, except search words if you turn on the built-in web search, and a report about an answer if you send one. "
+                            : "Nothing you type or say is sent to us, except a report about an answer if you send one. ") + "No account, no ads, no tracking. The app goes online to download "
                             + "models and check the model list, and for things you ask for or turn on, like web search."},
             {"Type or talk",
                     "When the model is ready, type a question, or tap Mic and speak. It answers when you stop talking."},
@@ -37,7 +37,7 @@ final class DownloadGuide {
             {"Check what matters",
                     "It works without internet, and it sometimes gets facts wrong. "},   // and WEB_STEP's last sentence, below
             {"Set it up while you wait",
-                    "In Settings you can choose your voice language and the Canvas avatar, add web search or connect Slack. "
+                    "In Settings you can choose your voice language and the Canvas avatar" + (Accounts.SLACK ? ", add web search or connect Slack. " : ", and add web search. ")
                             + "The download goes on."},
             {"Hear about new versions",
                     "Leave your email on localfrontier.app. It opens in your browser, the app never asks for it."},

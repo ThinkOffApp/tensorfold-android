@@ -13,3 +13,5 @@ s26/dist/
 .grok/
 .vscode/
 continue-*
+# Memory dumps of a build
+*.hprof

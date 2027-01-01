@@ -7,8 +7,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Answers and mentions in Rooms, when switched on: the look every 15 minutes is still there after a restart. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
-    <!-- Scan QR code (LocalFrontier Rooms): asked for the first time it is pressed. No phone is left out for its camera. -->
+    <!-- Scan QR code and Take a photo (LocalFrontier Rooms): asked for the first time one is pressed. No phone is left out for its camera. -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
@@ -34,6 +36,8 @@
         <intent><action android:name="android.intent.action.SET_ALARM"/></intent>
         <intent><action android:name="android.intent.action.INSERT"/><data android:mimeType="vnd.android.cursor.dir/event"/></intent>
         <intent><action android:name="android.intent.action.SENDTO"/><data android:scheme="smsto"/></intent>
+        <!-- "Take a photo" in a room: shown only when the phone has a camera app (RoomAttach.choose). -->
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent>
         <!-- "Open Slack", "open Gmail": the chat opens these apps itself (ChatActivity.openNamedApp). -->
         <package android:name="com.Slack"/>
         <package android:name="com.google.android.gm"/>
@@ -52,6 +56,7 @@
         android:usesCleartextTraffic="true"
         android:allowBackup="false">
         <uses-native-library android:name="libcdsprpc.so" android:required="false"/>
+        <service android:name=".ImageService" android:exported="false" android:process=":imagegen"/>
         <!-- ChatActivity handles these changes itself: a restart would end the answer that is being written. -->
         <activity
             android:name=".ChatActivity"
@@ -116,7 +121,8 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local network server for the on-device language model, turned on by the user in Settings"/>
         </service>
-        <!-- Share on a Canvas page: the page as an .html file for the app picked in the share sheet (read only). -->
+        <!-- Share on a Canvas page: the page as an .html file for the app picked in the share sheet (read only).
+             Take a photo in a room: the file the camera app writes to. -->
         <provider
             android:name=".ShareProvider"
             android:authorities="${applicationId}.share"
@@ -129,5 +135,15 @@
         <receiver
             android:name=".NewTermuxResultReceiver"
             android:exported="false"/>
+        <!-- Off until switched on in Rooms (RoomAlertJob). Android decides when it runs. -->
+        <service
+            android:name=".RoomAlertJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <!-- The same for the community, with its own switch (CommunityAlerts). -->
+        <service
+            android:name=".CommunityAlerts"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
     </application>
 </manifest>

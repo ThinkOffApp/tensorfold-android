@@ -4,6 +4,8 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -46,9 +48,22 @@ final class DeviceSupport {
 
     private static final Pattern ADRENO = Pattern.compile("Adreno[^0-9]*([0-9]{3})");
 
-    static Verdict check(Context c) {
-        return ModelSpec.current(c).isQwen4() ? judge(GpuInfo.describe(), totalRam(c), hasVulkan12(c))
+    static final String TOO_OLD_TITLE = "This phone is probably too old";
+
+    static Verdict check(Context c) { return check(c, ModelSpec.current(c)); }
+
+    static Verdict check(Context c, ModelSpec spec) {
+        return spec.isQwen4() ? judge(GpuInfo.describe(), totalRam(c), hasVulkan12(c))
                 : judgeSmall(GpuInfo.describe(), totalRam(c), hasVulkan12(c));
+    }
+
+    /** The first sentence of the model list: that they run on this phone only when that is known for each of them. */
+    static String listLead(List<Level> models) {
+        int old = Collections.frequency(models, Level.TOO_OLD), likely = Collections.frequency(models, Level.LIKELY);
+        if (likely == models.size()) return "They all run on this phone, with no internet after the download.";
+        String lead = "They need no internet after the download. ";
+        if (old == models.size()) return lead + "This phone is probably too old for them.";
+        return lead + (old > 0 ? "This phone is probably too old for some of them." : "Not all of them were tested on a phone like this one.");
     }
 
     /** MiniCPM5-2B and LFM3-1.7B: run only on a Fold8 and an S26 Ultra so far (Adreno 840, 12 GB; 16 Dec 2026). */

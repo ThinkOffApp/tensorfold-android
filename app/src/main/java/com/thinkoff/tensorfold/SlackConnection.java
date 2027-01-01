@@ -31,9 +31,12 @@ import org.json.JSONObject;
 
 /** The Play edition has both the billing entitlement and the callback activity. */
 final class SlackConnection {
-    static final boolean OFFERED = BuildConfig.FLAVOR.equals("play");
+    static final boolean OFFERED = BuildConfig.FLAVOR.equals("play") && Accounts.SLACK;
     /** This build can really connect to Slack; the Premium screen names Slack only then. */
     static final boolean SET_UP = OFFERED && !BuildConfig.SLACK_CLIENT_ID.isEmpty();
+    /** This build may search and read Slack, not only send. */
+    static final boolean SEARCH = BuildConfig.SLACK_SEARCH;
+    private static final String LIMITED = SEARCH ? "Slack is rate limiting searches. Try again later." : "Slack asks to wait. Try again later.";
     private static final String KEY = "lf-slack-v1";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -48,6 +51,8 @@ final class SlackConnection {
 
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(KEY,Context.MODE_PRIVATE); }
     static boolean connected(Context c) { return OFFERED && !disconnecting && prefs(c).contains("grant"); }
+    /** A connection from an earlier version is still saved, and this build does not offer Slack: only to end it. */
+    static boolean kept(Context c) { return !OFFERED && !disconnecting && prefs(c).contains("grant"); }
     static boolean usable(Context c) { return connected(c) && BridgeAccess.open(c) && !FaceToFaceStore.load(c).enabled; }
     static void clearSearch() { hits = null; }
     private static SecretKey key() throws Exception {
@@ -88,7 +93,7 @@ final class SlackConnection {
         boolean on = connected(a), paid = BridgeAccess.open(a);
         AlertDialog.Builder b = new AlertDialog.Builder(a,android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Slack")
-                .setMessage((BridgeAccess.line(a).isEmpty() ? "" : BridgeAccess.line(a) + "\n\n") + (on ? "Connected. " : "") + "Find Slack messages in a private chat, with Phone tools on. Slack receives your search query. The model runs on this phone. Slack controls access to private channels and direct messages. To post, ask e.g. \u201cTell #team I'm offline on the flight\u201d: the message shows first and goes to Slack, as you, only when you tap Send. It can never edit or delete messages. Answers may remain in chat history. Start a new chat after changing the connection.");
+                .setMessage((BridgeAccess.line(a).isEmpty() ? "" : BridgeAccess.line(a) + "\n\n") + (on ? "Connected. " : "") + SlackCore.about(SEARCH));
         if (on) b.setNegativeButton("Disconnect", (d,w) -> disconnect(a.getApplicationContext()));
         else b.setNegativeButton("Cancel",null);
         if (!paid) b.setPositiveButton("See Premium",(d,w) -> Premium.show(a));
@@ -103,7 +108,7 @@ final class SlackConnection {
         SignInWait login = new SignInWait(SlackCore.random(),SlackCore.random(),BuildConfig.SLACK_CLIENT_ID,System.currentTimeMillis()+SignInWait.KEPT_MS);
         try {
             store(a,"signin",login.line());
-            String url = SlackCore.authorize(BuildConfig.SLACK_CLIENT_ID,login.state,login.verifier);
+            String url = SlackCore.authorize(BuildConfig.SLACK_CLIENT_ID,login.state,login.verifier,SEARCH);
             a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
         } catch (Exception e) {
             forgetSignIn(a);
@@ -112,6 +117,7 @@ final class SlackConnection {
     }
 
     static void callback(Context c, String url) {
+        if (!OFFERED) { forgetSignIn(c); return; }
         SignInWait login = waiting(c);
         if (login == null || !BridgeAccess.open(c)) {
             android.util.Log.i("TensorFold", "Slack sign-in: reply ignored (" + (login == null ? "no sign-in waiting, or too late"
@@ -168,7 +174,7 @@ final class SlackConnection {
             int status = http.getResponseCode();
             if (status == 429) {
                 mayHaveArrived = false;
-                throw new Failure("Slack is rate limiting searches. Try again later.");
+                throw new Failure(LIMITED);
             }
             if (status != 200) throw new Failure("Slack could not be reached. Try again.");
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -186,7 +192,7 @@ final class SlackConnection {
                 switch (reply.optString("error")) {
                     case "invalid_auth": case "token_revoked": case "token_expired":
                     case "invalid_refresh_token": case "invalid_grant": throw new Failure("Reconnect Slack in Settings.");
-                    case "ratelimited": throw new Failure("Slack is rate limiting searches. Try again later.");
+                    case "ratelimited": throw new Failure(LIMITED);
                     case "missing_scope": case "not_allowed_token_type":
                         throw new Failure("Slack has not allowed sending yet. Disconnect and connect Slack again in Settings.");
                     case "channel_not_found": case "not_in_channel": case "is_archived": case "restricted_action":
@@ -214,7 +220,7 @@ final class SlackConnection {
         if (s.getLong("expires") > System.currentTimeMillis()+90000) return s.getString("access");
         return exchange(c,s.getString("client"),true,SlackCore.form("grant_type","refresh_token","refresh_token",s.getString("refresh")));
     }
-    private static void disconnect(Context c) {
+    static void disconnect(Context c) {
         forgetSignIn(c);
         disconnecting = true;
         clearSearch();
@@ -268,6 +274,7 @@ final class SlackConnection {
                 android.util.Log.i("TensorFold", "Slack " + call.name + ": not usable (connected " + connected(c) + ")");
                 return AgentTools.Result.refused("Slack needs a private chat and a connection in Settings, with the free day or Premium.");
             }
+            if (!SEARCH) return AgentTools.Result.refused("Slack cannot be searched or read here, only slack_send works.");
             try {
                 if ("slack_read".equals(call.name)) {
                     SlackCore.Hits saved = hits;

@@ -177,7 +177,7 @@ final class GmailCore {
     static String unescapeHtml(String t) {
         if (t == null) return "";
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]{2,8});").matcher(t);
-        StringBuffer out = new StringBuffer();
+        StringBuffer out = new StringBuffer();   // a Matcher takes a StringBuilder only from Android 14
         while (m.find()) {
             String e = m.group(1), r = null;
             if (e.startsWith("#")) {

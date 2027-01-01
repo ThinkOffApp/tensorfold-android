@@ -102,6 +102,8 @@ The original app overview, device compatibility notes and benchmarks below descr
 
 <p align="center">
   <a href="#models">Models</a> ·
+  <a href="#dreamworld-experimental">Dreamworld</a> ·
+  <a href="#rooms">Rooms</a> ·
   <a href="#measured-numbers">Measured Numbers</a> ·
   <a href="#build-from-source">Build from Source</a> ·
   <a href="#getting-the-model-onto-the-phone">Model</a> ·
@@ -109,8 +111,9 @@ The original app overview, device compatibility notes and benchmarks below descr
 </p>
 
 <p align="center">
-  <strong>Three licences:</strong> the app in this repository (UI, voice, build scripts) is <a href="LICENSE">AGPL-3.0</a>.<br>
-  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/android-0.8">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository; its NPU kernels are MIT. <a href="#licences">Details</a>
+  <strong>Licences:</strong> the app in this repository (UI, voice, build scripts) is <a href="LICENSE">AGPL-3.0</a>.<br>
+  The <a href="https://github.com/ThinkOffApp/TensorFold/tree/android-0.8">TensorFold engine</a> that runs the model is Apache 2.0 and lives in its own repository; its NPU kernels are MIT.<br>
+  Pictures, sounds and the story voice use other engines and models with their own licences. <a href="#licences">Details</a>
 </p>
 
 <p align="center">
@@ -120,7 +123,7 @@ The original app overview, device compatibility notes and benchmarks below descr
 ---
 
 > [!NOTE]
-> **Version 0.8, Remote (free testing version).** Developed and measured on a **Samsung Galaxy Z Fold8**, a **Samsung Galaxy S26 Ultra** and a **RedMagic 12 Pro**.
+> **Version 0.9 (free testing version).** Developed and measured on a **Samsung Galaxy Z Fold8**, a **Samsung Galaxy S26 Ultra** and a **RedMagic 12 Pro**.
 > The app runs the models on the phone's GPU through Vulkan. Before the first reply it asks the model one question with
 > a known answer, and says so if the phone's GPU gets it wrong. Some phones fail that check: Galaxy S26+
 > ([#6](https://github.com/ThinkOffApp/tensorfold-android/issues/6)), OnePlus Ace 2 Pro
@@ -128,7 +131,7 @@ The original app overview, device compatibility notes and benchmarks below descr
 > ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
 > and paste the result into an issue. It contains no chat text.
 
-**Get the base app:** download the upstream `LocalFrontier-0.8.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.8) or join the Google Play beta at [localfrontier.app](https://localfrontier.app). Those distribution builds do not include every lab feature listed here. To try this fork, [build the `githubDebug` app](#build-from-source); the current [Beta 35 test guide](s26/BETA35.md) covers its setup.
+**Get the base app:** download the upstream `LocalFrontier-0.9.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.9) or join the Google Play beta at [localfrontier.app](https://localfrontier.app). Those distribution builds do not include every lab feature listed here. To try this fork, [build the `githubDebug` app](#build-from-source); the current [Beta 35 test guide](s26/BETA35.md) covers its setup.
 
 ## Models
 
@@ -150,10 +153,36 @@ work with Qwen4 only.
 
 1. **Check the phone:** 12 GB of RAM or more, Vulkan 1.2, and free storage for the model you choose: about 4 GB for the smallest, 49 GB for Qwen4 (tested on a Galaxy Z Fold8 and a
    Galaxy S26 Ultra).
-2. **Install the app** from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.8), the Google Play beta (without voice control), or the APK you built. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
+2. **Install the app** from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.9), the Google Play beta (without voice control), or the APK you built. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
 3. **Choose a model** in the app and download it (Wi-Fi only by default; it resumes after a pause).
-4. **Optional, for Qwen4:** turn on **Fast mode** in Settings. On Snapdragon phones with the newest Hexagon NPU (v81) it reads
-   prompts on the NPU; elsewhere it reads them on the GPU.
+4. **Fast mode is on for Qwen4.** On Snapdragon phones with the newest Hexagon NPU (v81) it reads prompts on the NPU;
+   elsewhere it reads them on the GPU. It is less exact: for sums and numbers, turn it off in Settings, and check the answer.
+
+### New in 0.9
+
+- **Dreamworld (experimental):** a picture book from one wish, made on the phone. See [below](#dreamworld-experimental).
+- **Pictures, sounds and music in the chat:** ask for "a red barn in the snow" or "the sound of rain on a tent", or tap **+**
+  to see all of them. They need the picture and sound models in the [table below](#dreamworld-experimental), and are not in the Google Play version.
+- **Rooms:** notifications, photos and earlier messages, a small mark that shows whether a person or an AI agent is writing,
+  and a public room. See [below](#rooms).
+- **Cleaner answers:** notes that the model writes to itself no longer show in front of an answer. When only notes come,
+  the app asks the model again.
+- **Less repetition:** an answer that starts to repeat itself is stopped much sooner.
+- **Days and dates:** when you say "Friday" or "in two weeks", the app gives the model the right date.
+- **Connect:** the context window can be 4K, 8K, 12K or 16K tokens, by the phone's memory; more ways of writing a
+  function call are understood; many functions take less room; the chat shows when Connect answers a request.
+- **Report an answer:** long press on it. A report is sent only after you tap Send.
+- **Older phones:** a crash on Android 9 to 13 when opening some messages is fixed. Before a download for
+  pictures or sounds the app says when the phone is probably too old for it. You can still download it.
+
+Thanks to **Vernon Stinebaker** for the five changes to Connect
+([#21](https://github.com/ThinkOffApp/tensorfold-android/pull/21), [#22](https://github.com/ThinkOffApp/tensorfold-android/pull/22),
+[#23](https://github.com/ThinkOffApp/tensorfold-android/pull/23), [#24](https://github.com/ThinkOffApp/tensorfold-android/pull/24),
+[#26](https://github.com/ThinkOffApp/tensorfold-android/pull/26)).
+
+### New in 0.8.1
+
+Fixed on Android 9 to 13: the app no longer closes after an answer or a mail with code or web page tags in it.
 
 ### New in 0.8
 
@@ -174,7 +203,7 @@ Thanks to **Vernon Stinebaker** (Server mode, the GPU check, the waiting line) a
 
 ### New in 0.7.2
 
-- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.8-control.apk` adds **Control my phone**:
+- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.9-control.apk` adds **Control my phone**:
   say or type "open WhatsApp", "scroll down" or "take a photo", and the app does it in other apps. You turn on its
   accessibility service yourself in Android's settings. When a button's
   words look like sending, calling, paying or deleting, it shows the action and waits for your tap. It goes by the
@@ -201,6 +230,38 @@ Thanks to **Vernon Stinebaker** (Server mode, the GPU check, the waiting line) a
 - Answers appear at an even pace instead of in jumps.
 - Connect no longer refuses requests while the chat itself works ([#7](https://github.com/ThinkOffApp/tensorfold-android/issues/7)), and the app reconnects by itself if Android cuts the link to the AI chip.
 
+## Dreamworld (experimental)
+
+Write one wish, and the phone makes a picture book of six pages: Qwen4 writes the story, an image model draws the
+pictures, a sound model can add a quiet sound to each page, and a recorded voice can read it. Everything is made on the
+phone. A book takes about half an hour, so start it when the phone is on its charger. It is an experiment: pictures and
+stories can come out wrong.
+
+Open it from **Chats > Dreamworld**. A finished sample book is in the app and needs no download. To make your own book:
+
+| Part | Model | Download | |
+| --- | --- | ---: | --- |
+| Story | Qwen4-35B-A3B | about 47 GB | needed |
+| Pictures | FLUX.2 klein 4B | 5.1 GB | needed |
+| Sounds | Stable Audio 3 Small. Powered by Stability AI | 1.2 GB, 1.8 GB with music | optional |
+| Recorded voice | Caramel 2, English only, Android 10 or newer | 1.4 GB | optional; without it the phone's own voice reads |
+
+Dreamworld and pictures are in the APKs from Releases. They are not in the Google Play version. How a book is made is in
+[DREAMWORLD-MAKER.md](DREAMWORLD-MAKER.md); the player and the format of a book are in [DREAMWORLD.md](DREAMWORLD.md).
+
+## Rooms
+
+**Your own Rooms** are private chat rooms for your people, phones and AI agents. They run on your own Mac or Linux computer,
+not on a cloud service. The phone and the computer must be on the same Wi-Fi or Tailscale. New in 0.9: a notification when
+somebody answers or mentions you (off until you turn it on), photos, and earlier messages. The app takes the place, the
+camera and the time out of a JPEG or HEIC photo before it sends it. From other kinds of pictures (PNG, WebP) it takes the place.
+
+**The public room** is one room for everybody who uses the app. It runs on our server, and everybody in the room can read
+what you write. The app contacts that server only after you tap its card on the Rooms page. You choose a name, and you can
+report, block, leave and delete your posts there. You must be 16 or older. A build from source shows it only when you give it a server
+address: `./gradlew assembleGithubDebug -PTF_COMMUNITY_URL=https://your.server -PTF_GITHUB_RELEASE=1`. Without the second
+property a debug build takes only an address on your own computer (see `app/build.gradle`).
+
 ## Demo Video
 
 A Galaxy S26 Ultra, recorded on 9 Dec 2026: a short spoken chat, then in Canvas mode the model writes a small HTML page
@@ -221,15 +282,16 @@ model of up to 35 billion parameters without the cloud:
 
 - **Connect:** other apps on the same phone ask once, the user taps Allow, and they get their own key for
   `http://127.0.0.1:8765/v1`.
-- **Server mode:** tick Settings > Server mode, and a laptop or tablet on the same Wi-Fi can use the phone as a
-  private model server with one key.
+- **Server mode:** turn on Server mode in Settings > Hardware > Computers and other phones, and a laptop or tablet on
+  the same Wi-Fi can use the phone as a private model server with one key.
 
 Any OpenAI client works by changing the base URL. The full API, the steps for Android apps and an example client are
 on the **[TensorFold Connect page](connect/README.md)**.
 
 ## How It Works
 
-No server and no cloud calls: the language models, speech recognition and spoken replies all run on the phone.
+The language models, speech recognition and spoken replies all run on the phone, without a server. Web search, connected accounts
+and Rooms use the network when you use them.
 
 - **Flash-streamed 35B engine:** the model is about 47 GB, far more than the phone's memory. The always-loaded weights
   stay in memory; of the mixture-of-experts layers only the experts the model picks for each token are read from the
@@ -237,10 +299,10 @@ No server and no cloud calls: the language models, speech recognition and spoken
   shaders; a phone without Vulkan 1.2 cannot run it.
 - **Two tokens per pass:** a small draft head (made from the model by a script, see below) guesses the next token, and
   one GPU pass checks both. When the guess is right, that pass gives two tokens.
-- **Exact mode and Fast mode (Settings):** Exact mode (the default) uses 4-bit cached experts and runs everything on the
-  GPU. Fast mode uses 2-bit cached experts, so more of them fit in memory, and on Snapdragon phones reads prompts of 64
-  tokens or more on the NPU (Hexagon HMX matrix unit) through `libhmx_prefill_skel.so`. Fast mode is faster and less
-  exact. On phones without that NPU, or without the library, the prompt is read on the GPU. On 12 GB phones Fast mode
+- **Fast mode and Exact mode (Settings):** Fast mode is the default. It uses 2-bit cached experts, so more of them fit in
+  memory, and on Snapdragon phones reads prompts of 64 tokens or more on the NPU (Hexagon HMX matrix unit) through
+  `libhmx_prefill_skel.so`. It is faster and less exact. Exact mode uses 4-bit cached experts and runs everything on the
+  GPU. In Fast mode, on phones without that NPU, or without the library, the prompt is read on the GPU. On 12 GB phones Fast mode
   caps the expert cache at 3584 MB to leave room for the NPU's copy of the weights.
 - **On-device voice (`SpeechLoop`, `SpeechText`):** Android's own on-device speech recogniser and text-to-speech, with
   no network fallback. Listening is off while the model writes and speaks, so it does not hear its own reply.
@@ -284,7 +346,7 @@ Prompts of 64 tokens or more are read on the NPU. The app sends its tool instruc
 chat, so in the app the NPU reads practically every prompt. The first run after the phone has been idle reads fastest;
 later runs settle about 20% lower, on the old and new libraries alike (cause not measured).
 
-**Exact mode** (the default) on the same phones: best writing 10.54 tok/s on the Fold8 and 11.26 tok/s on the S26
+**Exact mode** (the default in 0.4.0) on the same phones: best writing 10.54 tok/s on the Fold8 and 11.26 tok/s on the S26
 Ultra; long-prompt reading 8.9 and 9.4 tok/s. Fast mode reads long prompts about 2x faster.
 
 On the Fold8 the NPU path matched the GPU on 64 of 64 teacher-forced tokens (KL 0.0022). Both native libraries are
@@ -292,7 +354,7 @@ linked for 16 KB memory pages.
 
 ### 0.4.0 Exact mode on both phones (10 December 2026)
 
-Exact mode is the default: 4-bit cached experts, everything on the GPU, expert cache 4608 MB. One fresh process per
+Exact mode was the default in 0.4.0: 4-bit cached experts, everything on the GPU, expert cache 4608 MB. One fresh process per
 prompt, phone at thermal status 0 before each run, Power Saving off. Measured on the engine commits just before the release, whose Exact path is the
 same as in 0.4.0.
 
@@ -335,9 +397,12 @@ The 4-bit weights are a speed setting: answers can differ from the 8-bit path. S
 | `app/src/main/java/com/thinkoff/tensorfold/DraftHeadBuilder.java` | Builds the draft head file on the phone after the download (port of the engine's `requant_mtp_nvfp4.py`, byte-identical output) |
 | `app/src/main/assets/qwen4.manifest.json` | The model files, sizes and SHA-256 sums the app downloads |
 | `app/src/main/java/com/thinkoff/tensorfold/SpeechLoop.java`, `SpeechText.java` | Hands-free voice: on-device recognition, speech output in chunks as tokens arrive |
-| `app/src/main/cpp/chat_jni.c` | JNI bridge to the engine's C interface |
+| `app/src/debug/` | Dreamworld: the book player and the maker of picture books |
+| `app/src/main/java/com/thinkoff/tensorfold/RoomsScreen.java`, `Community*.java`, `Hosted*.java` | Rooms on your own computer, and the public room |
+| `app/src/main/cpp/chat_jni.c`, `image_jni.cpp`, `audio_jni.cpp` | JNI bridges to the chat, picture and sound engines |
 | `scripts/build-native.sh` | Builds the engine library from a pinned engine checkout, and the JNI library |
-| `scripts/test-voice-text.sh`, `tests/` | Host-side tests: speech text splitting, reply styling, the starters, Canvas share names, the plain-words stats line, the first-run answers |
+| `scripts/build-image-native.sh`, `scripts/build-audio-native.sh` | Build the picture and sound libraries |
+| `scripts/test-*.sh`, `tests/` | Tests that run on the computer, without a phone |
 | `engine-pin.json` | Exact engine repository, branch and commit this app is built against |
 
 ---
@@ -358,6 +423,7 @@ export TENSORFOLD_ENGINE_DIR="$PWD/../TensorFold"
 # If needed, build the NPU library first with the Hexagon SDK and hexagon-cc:amd64 image.
 # HEXAGON_SDK_ROOT=/path/to/Hexagon_SDK/6.7.0.0 sh ../TensorFold/vulkan_m1/hmx/build_skel.sh
 # Alternatively, set HMX_SKEL to a compatible prebuilt libhmx_prefill_skel.so.
+# TF_NO_NPU=1 sh scripts/assemble-github-debug.sh builds without the NPU library.
 sh scripts/assemble-github-debug.sh
 # app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
@@ -366,11 +432,38 @@ The one-step script uses the Linux compatibility environment at `/compat/ubuntu`
 
 The lab build is `github` (`com.thinkoff.tensorfold.lab`): the release APK, the abliterated model list, sideload updates, and **Control my phone**. `play` is the Google Play channel and is not the lab target. `control` keeps the same phone-control sources under the older package id.
 
+
+The app also builds without the libraries for pictures, sounds and the story voice; without a library, its part does not
+work or is not shown. To build those for pictures and sounds (CMake, the Vulkan headers and the SPIR-V headers are needed too):
+
+```sh
+VULKAN_HEADERS=...       # the folder that holds vulkan/vulkan.hpp
+SPIRV_HEADERS_DIR=...    # the folder that holds SPIRV-HeadersConfig.cmake
+set -- -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a \
+  -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF \
+  -DVulkan_INCLUDE_DIR="$VULKAN_HEADERS" -DSPIRV-Headers_DIR="$SPIRV_HEADERS_DIR" \
+  -DVulkan_GLSLC_EXECUTABLE="$(ls "$ANDROID_NDK_HOME"/shader-tools/*/glslc)"
+
+git clone https://github.com/leejet/stable-diffusion.cpp ../stable-diffusion.cpp
+git -C ../stable-diffusion.cpp checkout 400a53052b71177602590abfb33f8a39829d7d0a
+git -C ../stable-diffusion.cpp submodule update --init --recursive
+cmake -S ../stable-diffusion.cpp -B ../sdcpp-android "$@" -DSD_VULKAN=ON -DSD_BUILD_SHARED_LIBS=ON
+cmake --build ../sdcpp-android
+SDCPP_SRC_DIR=../stable-diffusion.cpp SDCPP_BUILD_DIR=../sdcpp-android sh scripts/build-image-native.sh
+
+git clone https://github.com/betweentwomidnights/sa3.cpp ../sa3.cpp
+git -C ../sa3.cpp checkout f47c62c4720c8916ddd34be03b17453c40fc0147
+git -C ../sa3.cpp submodule update --init --recursive
+cmake -S ../sa3.cpp -B ../sa3-android "$@" -DSA3_VULKAN=ON -DSA3_STATIC=ON -DSA3_BUILD_TOOLS=OFF
+cmake --build ../sa3-android
+SA3_SRC_DIR=../sa3.cpp SA3_BUILD_DIR=../sa3-android sh scripts/build-audio-native.sh
+```
+
 Host checks (no phone needed):
 
 ```sh
 ./gradlew assembleGithubDebug lintGithubDebug
-sh scripts/test-voice-text.sh
+for t in scripts/test-*.sh; do sh $t || break; done
 ```
 
 ### Device tests
@@ -479,15 +572,42 @@ build uses `app.localfrontier.android`. The app reads its actual storage path fr
 
 ## Licences
 
-Three licences apply to the code that ends up on the phone (the model has its own). GitHub's sidebar only shows the one for this repository.
+These licences apply to the code and the models that end up on the phone. GitHub's sidebar only shows the one for this repository.
+
+**Code**
 
 | Part | Licence | Where it lives |
 | --- | --- | --- |
 | **The app** (UI, voice, build scripts) | **AGPL-3.0-only** | This repository, [`LICENSE`](LICENSE) |
 | **The TensorFold engine** (runs the model) | **Apache License 2.0** | [ThinkOffApp/TensorFold](https://github.com/ThinkOffApp/TensorFold/tree/android-0.8), a fork of [ashhart/TensorFold](https://github.com/ashhart/TensorFold) |
 | **The NPU kernels** (`libhmx_prefill_skel.so`, Fast mode) | MIT, adapted from [llama.cpp](https://github.com/ggml-org/llama.cpp) `ggml-hexagon`, notice kept | In the engine repository, `vulkan_m1/hmx/`. No Qualcomm SDK source is compiled in |
+| **The picture engine** (`libstable-diffusion.so`) | MIT. Built into it: ggml, JSON for Modern C++, miniz, stb and utf8proc (MIT), libwebp, libwebm, Opus and Darts-clone (BSD 3-Clause), Oniguruma (BSD 2-Clause), Shaderc and SPIRV-Tools (Apache 2.0), glslang (BSD 3-Clause and others) | [leejet/stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), commit `400a530`; the last three come with the Android NDK 27.2 |
+| **The sound engine** (`liblfaudio.so`) | MIT, with ggml and yyjson (MIT) | [betweentwomidnights/sa3.cpp](https://github.com/betweentwomidnights/sa3.cpp), commit `f47c62c` |
+| **The bridges to them** (`liblfimage.so`, and the bridge inside `liblfaudio.so`) | AGPL-3.0-only | This repository, `app/src/main/cpp/` |
+| **The story voice engine** (`libcaramel_*.so`) | Apache License 2.0, by Cloudy Softwares Inc., with ggml (MIT) | Its source is not in a public repository yet |
+| **C++ runtime** (`libc++_shared.so`) | Apache License 2.0 with LLVM exceptions | Android NDK 27.2 |
+| **QR code reader** (ZXing core) | Apache License 2.0 | [zxing/zxing](https://github.com/zxing/zxing) |
+| **AndroidX and Kotlin libraries** | Apache License 2.0 | Downloaded by Gradle, see `app/build.gradle` |
+
+The licence texts and notices of all these parts are in
+[`THIRD-PARTY-NOTICES.txt`](app/src/main/assets/THIRD-PARTY-NOTICES.txt), which is also inside the APK (`assets/`).
+
+**Models.** Downloaded separately, never stored here. The app shows each licence.
+
+| Model | Licence | Where it lives |
+| --- | --- | --- |
 | **The model** (`Qwen4-35B-A3B-NVFP4`) | Apache License 2.0, by its authors | [Hugging Face](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4), downloaded separately, never stored here |
 | **LFM3-1.7B, MiniCPM5-2B, MiniCPM5-15B** | Their authors' licences, shown in the app | Hugging Face, downloaded separately, never stored here |
+| **FLUX.2 klein 4B**, by Black Forest Labs | Apache License 2.0 | [leejet/FLUX.2-klein-4B-GGUF](https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF) and [black-forest-labs/FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B). It reads the prompt with Qwen3-4B, Apache License 2.0, from [unsloth/Qwen3-4B-GGUF](https://huggingface.co/unsloth/Qwen3-4B-GGUF) |
+| **Stable Diffusion 1.5** with LCM-LoRA | CreativeML Open RAIL-M, and Open RAIL++-M for the LoRA. Both have rules on how it may be used | [second-state/stable-diffusion-v1-5-GGUF](https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF), [latent-consistency/lcm-lora-sdv1-5](https://huggingface.co/latent-consistency/lcm-lora-sdv1-5) |
+| **Stable Audio 3 Small**. Powered by Stability AI | [Stability AI Community License](https://stability.ai/community-license), Copyright © Stability AI Ltd. Commercial use is free under US $1,000,000 annual revenue, with registration | [thepatch/stable-audio-3-small-sfx-GGUF](https://huggingface.co/thepatch/stable-audio-3-small-sfx-GGUF), [thepatch/stable-audio-3-small-music-GGUF](https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF) |
+| **T5Gemma**, the text part of Stable Audio 3 | Provided under and subject to the [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | [thepatch/t5gemma-b-b-ul2-GGUF](https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF) |
+| **Caramel 2 voice**, by [Cloudy Softwares Inc.](https://cloudy.so), distilled from VoxCPM2 by OpenBMB | Apache License 2.0 | [ThinkOff/Caramel-2-8bit-iPhone](https://huggingface.co/ThinkOff/Caramel-2-8bit-iPhone) |
+
+**Names and logos**
+
+| Part | Licence | Where it lives |
+| --- | --- | --- |
 | **Names and logos** | Not licensed | [`TRADEMARKS.md`](TRADEMARKS.md) |
 
 The app code in this repository (everything under `app/`, `scripts/` and `tests/`, and the build files) is licensed
@@ -500,6 +620,7 @@ Not covered by that licence:
 - **The TensorFold engine.** The app loads the engine as libraries built from the pinned engine commit (not stored in
   this repository). The engine is licensed under the Apache License 2.0 by its authors, the TensorFold contributors. We
   do not relicense it.
+- **The engines for pictures, sounds and the story voice.** Each has its own licence, in the table above.
 - **The models.** Each model has its own licence.
 - **Names and logos.** The LocalFrontier name and icon and the ThinkOff name and heart logo are not licensed under
   the AGPL. The TensorFold name and logo belong to the TensorFold project. The image files are in the repository so

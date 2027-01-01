@@ -20,7 +20,7 @@ public final class FleetCoreTest {
         Map<String, Object> root = m("derived", m("computed_at", now),
                 "devices", m("mb", m("kind", "mac-laptop", "hw", "Apple M5 Max", "load_pct", 85, "gpu_pct", 100, "gpu_temp_c", 35, "mem_total_gb", 137.4,
                                 "mem_available_gb", 110, "model", "mlx-community/Qwen3.8-27B-8bit", "model_checked_at", "2026-09-23T08:43:10Z", "updated_at", "2026-12-24T16:09:34+00:00"),
-                        "Asus6", m("kind", "gpu-server", "load_pct", 157, "gpu_pct", 1.4, "temp_c", 72.9, "gpu_temp_c", 53, "mem_total_gb", 130.6,
+                        "Box6", m("kind", "gpu-server", "load_pct", 157, "gpu_pct", 1.4, "temp_c", 72.9, "gpu_temp_c", 53, "mem_total_gb", 130.6,
                                 "mem_available_gb", 8.6, "model", "org/DeepSeek-V4.1", "updated_at", "2026-12-24T16:07:00Z"),
                         "odd", m("kind", 7, "load_pct", "x", "gpu_pct", Double.NaN, "mem_total_gb", 8, "mem_available_gb", 9)),
                 "agents", m("clairemb", m("status", "active", "updated_at", now, "host", m("machine", "mb")),
@@ -28,9 +28,9 @@ public final class FleetCoreTest {
                 "stale_device_details", m("old", m("updated_at", "2026-01-01T00:00:00Z"), "mini", m("updated_at", "2026-12-21T16:10:00Z"),
                         "watch", m("updated_at", "2026-12-24T13:00:00Z"), "mb", m("updated_at", "2026-12-24T13:00:00Z")));
         java.util.List<Map<String, Object>> past = java.util.Arrays.asList(m("load_pct", 10, "mem_pct", 94), m("load_pct", 157, "mem_pct", 7), m("mem_pct", "x"));
-        FleetCore.Fleet f = FleetCore.read(root, m2("device:Asus6", past, "device:odd", past.subList(0, 1)), phone);
+        FleetCore.Fleet f = FleetCore.read(root, m2("device:Box6", past, "device:odd", past.subList(0, 1)), phone);
         eq("3 machines and 2 agents online, 2 offline.", f.summary());
-        eq("[Asus6, mb, odd, watch, mini]", names(f.machines));
+        eq("[Box6, mb, odd, watch, mini]", names(f.machines));
         eq("[GPU server, Model: DeepSeek-V4.1]", f.machines.get(0).lines.toString());
         eq("[Apple M5 Max]", f.machines.get(1).lines.toString());
         eq("[CPU 157% 100/3 2, Memory 122 of 131 GB 93/3 2, GPU 1% 1/0, Heat 73 °C 73/1]", f.machines.get(0).meters.toString());
@@ -49,7 +49,7 @@ public final class FleetCoreTest {
         eq("[Heat 80 °C 76/2]", FleetCore.read(m("devices", m("a", m("temp_c", 80, "temp_limit_c", 104.8))), phone).machines.get(0).meters.toString());
         eq("[Heat 80 °C 80/2]", FleetCore.read(m("devices", m("a", m("temp_c", 80, "temp_limit_c", 0))), phone).machines.get(0).meters.toString());
         eq("\u231A \uD83D\uDCF1 \uD83D\uDDA5\uFE0F \uD83D\uDCBB \uD83D\uDCBB", FleetCore.icon("clawwatch", "") + " " + FleetCore.icon("x", "android-phone") + " "
-                + FleetCore.icon("asus1", "gpu-server") + " " + FleetCore.icon("mb", "mac-laptop") + " " + FleetCore.icon("odd", ""));
+                + FleetCore.icon("server1", "gpu-server") + " " + FleetCore.icon("mb", "mac-laptop") + " " + FleetCore.icon("odd", ""));
         eq("http://box3:3005/api/v1/intent/markus/history?hours=6", FleetCore.historyUrl("http://box3:3005/", "@markus"));
         eq(true, FleetCore.read(m(), phone).empty());
         eq("No machines and 1 agent online.", FleetCore.read(m("agents", m("a", m())), phone).summary());

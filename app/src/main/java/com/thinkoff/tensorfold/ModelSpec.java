@@ -38,6 +38,16 @@ final class ModelSpec {
         this.engineReady = engineReady;
     }
 
+    /** A model that draws pictures (ImageModels): downloaded and removed like the others, and in none of the lists here. */
+    static ModelSpec image(String id, String label, String summary, String dirName, String manifestAsset, String goodFor) {
+        return new ModelSpec(id, label, summary, dirName, manifestAsset, true, goodFor);
+    }
+
+    /** A model that generates sounds or music (AudioModels) or a voice (VoiceModels): downloaded and removed like the others, not in ModelSpec.all(). */
+    static ModelSpec audio(String id, String label, String summary, String dirName, String manifestAsset, String goodFor) {
+        return new ModelSpec(id, label, summary, dirName, manifestAsset, true, goodFor);
+    }
+
     static final ModelSpec QWEN4 = new ModelSpec("qwen4", "Qwen4-35B-A3B", "35B MoE · NVFP4", "model", "qwen4.manifest.json", true,
             "Knows and reasons the most. For Canvas, code and hard questions.");
     /** Inkling 2 Mini in EXL3 3.1 bpw (turboderp's sc_3.10bpw): 11.1 GB, experts read from storage into a cache.
@@ -48,11 +58,11 @@ final class ModelSpec {
             "Another strong model, a much smaller download than Qwen4. Slower on this phone.");
 
     /**
-     * A second Qwen4 from the model list the user added in Settings (ModelList.add): the same engine, a folder of its
-     * own, no bundled manifest. It is offered only while that list, or the phone, has one; its label is the list's.
+     * A second Qwen4 from the model list in Settings, the build's own (DefaultList) or one the user added (ModelList.add),
+     * so its texts say neither: the same engine, a folder of its own, no bundled manifest. It is offered only while that list, or the phone, has one; its label is the list's.
      */
     static final ModelSpec QWEN4_ADDED = new ModelSpec("qwen4-listed", "Qwen4 from your list",
-            "35B MoE · NVFP4 · from your model list", "model-listed", null, true, "From the model list you added in Settings.");
+            "35B MoE · NVFP4", "model-listed", null, true, "From a separate model list.");
 
     /**
      * SC117/Qwen4-35B-A3B-abliterated-UD-GGUF (#29): the abliterated Qwen4 UD-GGUF finetune. Its own folder, never
@@ -154,7 +164,11 @@ final class ModelSpec {
 
     static ModelSpec byId(String id) {
         for (ModelSpec s : ALL) if (s.id.equals(id)) return s;
-        return null;
+        ImageModels.Model image = ImageModels.byId(id);
+        if (image != null) return image.spec;
+        AudioModels.Model audio = AudioModels.byId(id);
+        if (audio != null) return audio.spec;
+        return VoiceModels.CARAMEL.id.equals(id) ? VoiceModels.CARAMEL : null;
     }
 
     /** The model chats run on. Falls back to Qwen4 when the saved one is not offered by this build. */

@@ -91,6 +91,13 @@ final class EngineBridge {
             if (h != null) h.stop();
             else if (loaded) stopNative();
         }
+        @Override public boolean unload() {
+            try {
+                return loaded && unloadNative();
+            } catch (UnsatisfiedLinkError oldBridge) {
+                return false;
+            }
+        }
         @Override public void linkLost(String name) {
             android.util.Log.w("TensorFold", "engine link lost (" + name + "), running once more");
         }
@@ -355,9 +362,17 @@ final class EngineBridge {
 
     private static native void generateNative(String model, byte[] prompt, Stream stream);
     private static native void stopNative();
+    static void trimIdle() {
+        if (loaded && !busy()) {
+            try { trimIdleNative(); } catch (UnsatisfiedLinkError oldEngine) { }
+        }
+    }
+
+    private static native void trimIdleNative();
     private static native void resetNative();
     private static native int exportKvNative(String path);
     private static native int queueKvNative(String path);
+    private static native boolean unloadNative();
     private static native boolean canGiveMemoryBackNative();
     private static native void backgroundNative(boolean on);
 }

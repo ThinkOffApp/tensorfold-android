@@ -164,9 +164,11 @@ final class ChatOptions {
         return coder ? (input == 0 ? CODER_PROMPT : input) : (input == 0 ? CHAT_PROMPT : input);
     }
 
-    int repeatedSuffix(String text) {
+    int repeatedSuffix(String text) { return repeatedSuffix(text, null); }
+
+    int repeatedSuffix(String text, java.util.List<String> asked) {
         if (guard == Guard.OFF) return -1;
-        int shortRepeat = BridgesCore.repeatStart(text);
+        int shortRepeat = BridgesCore.repeatStart(text, asked);
         if (shortRepeat >= 0) return text.offsetByCodePoints(0, shortRepeat);
         // Only extend the detection window inside a still-open thought. Long repeated code can be intentional.
         if (!text.startsWith("<think>") || text.contains("</think>")) return -1;

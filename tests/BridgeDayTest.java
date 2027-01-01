@@ -29,6 +29,12 @@ public class BridgeDayTest {
         for (BridgeDay.State s : BridgeDay.State.values())
             check(BridgeDay.line(s, 5, false).equals(BridgeDay.line(s, 5)), "the server said nothing: the line as before");
         check(BridgesCore.dayOverHint("Gmail").contains("Premium") && BridgesCore.dayOverHint("Gmail").contains("Gmail"), "the hint");
+        for (BridgeDay.State s : BridgeDay.State.values()) for (boolean over : new boolean[] {true, false}) {
+            check(BridgeDay.line(s, 5, over, true).equals(BridgeDay.line(s, 5, over)), "with accounts: the line as before");
+            String alone = BridgeDay.line(s, 5, over, false);
+            check(!alone.contains("account") && alone.contains("Premium"), "no accounts in this build: none in the line");
+        }
+        check(BridgeDay.line(BridgeDay.State.NOT_STARTED, 0, true, false).contains("is over"), "the server's word counts there too");
         System.out.println("BridgeDayTest: " + n + " checks passed");
     }
 }

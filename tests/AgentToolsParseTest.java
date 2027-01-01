@@ -66,6 +66,7 @@ public final class AgentToolsParseTest {
         check(AgentTools.parse(two).calls.size() == 2, "two trailing calls");
         String endInline = "To save one, write <function=save_note><parameter=text>milk</parameter></function>";
         check(AgentTools.parse(endInline).calls.isEmpty(), "inline example at the end parsed as a call");
+        check(AgentTools.parse("I'll open `Calculator` now. <function=save_note><parameter=text>milk</parameter></function>").calls.size() == 1, "a call after closed inline code runs");
         String endTick = "Write this:\n`<function=save_note><parameter=text>milk</parameter></function>`";
         check(AgentTools.parse(endTick).calls.isEmpty(), "inline-code example at the end parsed as a call");
         String endLead = "For example:\n<function=save_note>\n<parameter=text>\nmilk\n</parameter>\n</function>";
@@ -293,6 +294,13 @@ public final class AgentToolsParseTest {
         check(!AgentTools.claimsAction("when is my dentist appointment", "Your calendar event is set for 10:00.", true), "asked about the calendar");
         check(!AgentTools.anyAction(java.util.Arrays.asList("web_search|{query=rain}", "gmail_search|{}")), "look-ups do nothing");
         check(AgentTools.anyAction(java.util.Arrays.asList("web_search|{query=rain}", "set_alarm|{time=07:00}")), "an alarm is an action");
+        // SLACK_SEARCH off: the model is offered slack_send alone, also when it is reminded to call a tool.
+        for (boolean search : new boolean[] {true, false}) {
+            String block = AgentTools.systemBlock(new java.util.Date(), false, "", false, false, false, false, true, false, false, search);
+            check(block.contains("\nslack_send: channel") && block.contains("slack_search") == search && block.contains("slack_read") == search, "Slack's tools, search " + search);
+            for (String nudge : new String[] {AgentTools.LOOKUP_NUDGE, BridgesCore.serviceNudge(null)})
+                check(SlackCore.nudge(nudge, search).contains("slack_search") == search && SlackCore.nudge(nudge, search).contains("slack_send"), "the reminder, search " + search);
+        }
         System.out.println("AgentToolsParseTest ok");
         String openTail = "<tool_call>\n<function=slack_send>\n<parameter=channel>\n#team\n</parameter>\n<parameter=text>\nHeads up, I have a flight LF402 to Vienna on Tuesday 22 December. I'll be away that afternoon.\n</tool_call>";
         AgentTools.Parsed o = AgentTools.parse(openTail);

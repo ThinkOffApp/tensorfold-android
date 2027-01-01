@@ -60,7 +60,11 @@ public final class ChatContextTest {
         check(tok <= 1000, "over budget after a move " + tok);
         check(ChatContext.keepFrom(small, 1000, 0) == 1 && ChatContext.from(small, 1) == small, "short chat untrimmed");
         check(ChatContext.keepFrom(huge, 1000, 0) == 1, "a huge last turn is still sent");
-        // A change to a page that no longer fits: the page goes with the request (@glm, 25 Dec 2026).
+        // Asked again after a note, then a long tool result: the question stays, not only the app's line.
+        JSONArray again = new JSONArray(h.toString()).put(m("assistant", "The user is asking about mail.")).put(m("user", Musing.ASK_AGAIN))
+                .put(m("assistant", "<tool_call>")).put(m("tool", "r".repeat(2700)));
+        check(ChatContext.from(again, ChatContext.keepFrom(again, 1000, from)).getJSONObject(1).getString("content").equals("last question"), "the question is left out");
+        // A change to a page that no longer fits: the page goes with the request (25 Dec 2026).
         String page = "<!DOCTYPE html><html><body><canvas></canvas><script>" + "draw();\n".repeat(430) + "</script></body></html>";
         String newer = page.replace("draw", "blue");
         int budget = EngineSetup.promptBudget(EngineSetup.MAX_REPLY), room = EngineSetup.MAX_CTX - 64;

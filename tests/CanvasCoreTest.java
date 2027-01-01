@@ -19,6 +19,15 @@ public final class CanvasCoreTest {
         check(CanvasCore.shareFileName("Make fireworks I can launch by tapping.").equals("Make fireworks I can launch by.html"),
                 CanvasCore.shareFileName("Make fireworks I can launch by tapping."));
         check(CanvasCore.shareFileName("A snow/globe: shake it!").equals("A snow globe shake it.html"), "punctuation");
+        String plan = "Looking at the request, I need to build a round analog clock using HTML5 canvas with vanilla JavaScript, sized to the window, and working with touch events. The clock should show the current time.";
+        check(CanvasCore.plansFirst(plan), "a plan instead of the page");
+        check(!CanvasCore.plansFirst(plan.substring(0, 100)), "too early to tell");
+        check(!CanvasCore.plansFirst(plan + "\n\n```html\n<!DOCTYPE html>"), "the page has begun");
+        check(!CanvasCore.plansFirst("```html\n<!DOCTYPE html>\n<html lang=\"en\">" + " ".repeat(200)), "the page at once");
+        check(CanvasCore.plansFirst("Let me think about how the ball should bounce. It needs a position, a speed and gravity, and the walls have to turn it round. Then the colours: a dark background."), "let me think");
+        check(CanvasCore.plansFirst("Okay, I need to make the clock blue. The face is drawn with a gradient, so both of its colours have to change, and the hands should stay white so that they can be read."), "a plan for a change");
+        check(!CanvasCore.plansFirst("The capital of Finland is Helsinki. It lies on the south coast, on the Gulf of Finland, and has about 680,000 inhabitants, which makes it the largest city of the country."), "an answer in words");
+        check(!CanvasCore.plansFirst("Helsinki is lovely. I need to say that the summer is short there, but the light lasts almost all night, and people swim in the sea between the islands until late August."), "only the opening counts");
         check(CanvasCore.shareFileName("  ?!  ").equals("Canvas page.html"), "nothing left");
         check(CanvasCore.shareFileName("x".repeat(90)).length() <= 45, "long name");
         check(CanvasCore.shareFileName("Piirrä äänitaulu 🎹 nyt").equals("Piirrä äänitaulu nyt.html"), "letters kept, emoji out");
@@ -67,6 +76,7 @@ public final class CanvasCoreTest {
                 "So can you add sound", "Build Tetris", "Simulate an ant farm", "", "it is a page about cats",
                 "How does gravity work"})
             check(!CanvasCore.isRemark(q), "request: " + q);
+        plainTalk();
         // Tetris on the RedMagic, 22 Dec 2026: the list of pieces again and again.
         String pieces = "const pieces=[\n[[1,1,1,1]],\n[[2,2],[2,2]],\n[[3,3,3],[0,0,0]],\n[[0,0,3,3],[3,3,0,0]],\n];\n";
         for (int step : new int[] {1, 3, 7, 40}) {
@@ -180,6 +190,84 @@ public final class CanvasCoreTest {
         check(CanvasCore.pageShown(turkish + "\nEnjoy", ok).equals("✅ Your page is ready: 4 lines\n\nEnjoy"), "İ, words after");
         check(CanvasCore.shared(turkish).contains("</div></body>\n</HTML>"), "İ, footer before </body>");
         System.out.println("CanvasCoreTest ok");
+    }
+
+    /** With Canvas on: words for small talk and ordinary questions, a page for all that asks for one or may be about it. */
+    private static void plainTalk() {
+        String ball = "<!DOCTYPE html><html><body><canvas id=\"c\"></canvas><script>\nlet gravity = 0.4, score = 0;\n"
+                + "function drawBall(x, y) { ctx.arc(x, y, 9, 0, 7); }\n</script></body></html>";
+        // Small talk: words, also with a page on the screen.
+        String[] talk = {"Hi", "Hello!", "Hey there", "Good morning", "Good night!", "I'm hungry", "I\u2019m so tired today", "I am bored.", "Never mind",
+                "Never mind.", "How was your day?", "how are you", "How are you doing today?", "Hey Anna, how are you?", "Hi, how's it going?", "What's up?",
+                "Thank you", "Thanks a lot!", "Thank you so much for your help", "ok thanks", "No thanks", "Sorry about that", "wow", "Nice!", "haha",
+                "That's a special cat", "Okay well that's a pretty special cat", "That's really nice", "What a nice surprise", "Good job!", "I love it",
+                "I love you", "See you tomorrow", "bye bye", "Who are you?", "What's your name?", "What can you do?", "Can you hear me?", "Do you speak Finnish?",
+                "What time is it?", "What day is it today?", "Is it a good day?", "Is it raining?", "What's the weather like today?", "How is the weather in Helsinki?",
+                "What is 17 times 23", "What's 17 * 23?", "12 + 30", "what is 15% of 80?", "How much is 3.5 times 2?", "Tell me a joke", "Tell me a short story, please",
+                "I'm tired, good night", "Hello! I'm hungry. What time is it?", "\uD83D\uDE00 Hi",
+                "Moi", "Hei!", "Hyvää huomenta", "Mitä kuuluu?", "Miten menee?", "Miten päiväsi meni?", "Minulla on nälkä", "Mulla on tylsää", "Olen väsynyt", "Kiitos paljon!",
+                "Ei kiitos", "Unohda se", "Paljonko kello on?", "Mikä päivä tänään on?", "Kuka sinä olet?", "Onko tänään hyvä päivä?", "Kerro vitsi", "Mitä on 17 kertaa 23?", "Hyvää yötä",
+                "Hallo", "Guten Morgen!", "Wie geht es dir?", "Wie geht's?", "Wie war dein Tag?", "Ich habe Hunger", "Ich bin müde", "Mir ist langweilig", "Danke schön", "Nein danke",
+                "Schon gut", "Vergiss es", "Wie spät ist es?", "Wer bist du?", "Was ist 17 mal 23?", "Ist heute ein guter Tag?", "Erzähl mir einen Witz", "Gute Nacht"};
+        // Ordinary questions: words, unless a page on the screen has something to do with them.
+        String[] questions = {"What is the capital of France?", "what is the capital of france", "Who wrote Hamlet?", "Why is the sky blue?", "How far is the moon?",
+                "How many legs does a spider have?", "When did the second world war end?", "Where is Paris?", "Which planet is the biggest?", "Do you like cats?",
+                "Can dogs eat chocolate?", "Is there life on Mars?", "Does coffee keep you awake?", "Who was Napoleon?", "What does photosynthesis mean?", "How does gravity work",
+                "ok, and what is the population of Finland?", "Should I bring an umbrella?", "What happens when water freezes?", "Does a penguin have knees?",
+                "Mikä on Ranskan pääkaupunki?", "Kuka kirjoitti Kalevalan", "Miksi taivas on sininen?", "Missä Pariisi sijaitsee?", "Onko Marsissa elämää?",
+                "Was ist die Hauptstadt von Frankreich?", "Wer schrieb Faust?", "Warum ist der Himmel blau?", "Wie hoch ist der Mount Everest?", "Gibt es Leben auf dem Mars?",
+                "Mikä on maailman paras elokuva?", "Was ist ein Beispiel für ein Säugetier?", "Onko sinulla nälkä?"};
+        for (String s : talk) {
+            check(CanvasCore.isPlainTalk(s, null), "talk: " + s);
+            check(CanvasCore.isPlainTalk(s, ball), "talk, page on screen: " + s);
+        }
+        for (String s : questions) check(CanvasCore.isPlainTalk(s, null), "question: " + s);
+        for (String s : new String[]{"What is the capital of France?", "ok, and what is the population of Finland?", "Who wrote Hamlet?", "Do you like cats?",
+                "Kuka kirjoitti Kalevalan", "Mikä on Ranskan pääkaupunki?", "Wer schrieb Faust?", "Was ist die Hauptstadt von Frankreich?"})
+            check(CanvasCore.isPlainTalk(s, ball), "question, page on screen: " + s);
+        // A page is asked for, or it is not plain: the page turn, with and without a page on the screen.
+        String[] pages = {"Make a game", "make it blue", "Make it a game", "Add sound", "Make it harder", "Change colours", "add a score", "Add a high score, please", "Draw a cat", "draw a solar system",
+                "Build Tetris", "Show me a clock", "Create a page about cats", "Animate a bouncing ball", "a bouncing ball", "Tetris", "ok tetris", "hey pong", "Hello world", "Snake with two players",
+                "A chart of my sales: 3, 5, 9", "Pie chart of 30, 40 and 30", "Can you make a quiz?", "Can you do pong?", "Could you do a solar system", "How about a snake clone?", "What about pong?",
+                "What if it was blue?", "Why not a dark background?", "I'm bored, make me a game", "I'm bored. Tetris!", "Hi, can you draw a dog", "How are you, can you do pong", "Thanks, now add sound",
+                "That's nice, now make it a game", "That's nice but too slow", "it's too fast", "It's pretty dark", "no, blue", "bigger", "faster please", "again", "yes", "Yes please", "ok", "go on",
+                "I want a timer", "I'd like a calculator", "Let's play chess", "Give me something fun to look at", "What does a black hole look like?", "Explain gravity", "Simulate an ant farm",
+                "When I tap the screen a firework explodes", "where balls fall down and bounce", "What is gravity? Show it.", "What's pong? I need one.", "Is that a game?", "Is it possible to have a snake?", "Is there a way to have cats fall down?", "Do you have chess?", "Can birds fly across the screen?", "How do I make a page?",
+                "The page does not run. The browser reports: x is not defined at line 3.", "fix it", "it does not work", "", "  ?!  ", "\uD83C\uDFAE", "what is <b>?", "https://example.com",
+                "Tee peli", "Tee siitä sininen", "Piirrä kissa", "Lisää ääni", "Lisää pisteet", "Näytä kello", "Voitko tehdä pelin?", "Voisitko piirtää talon?", "Muuta väriä", "Entä sininen?", "Miten olisi matopeli?",
+                "Haluan laskimen", "Moi, tee kello", "Mitä jos se olisi punainen?", "pomppiva pallo", "nopeammin",
+                "Mach ein Spiel", "Mach es blau", "Zeichne eine Katze", "Füge Ton hinzu", "Zeig mir eine Uhr", "Kannst du Pong?", "Kannst du ein Spiel machen?", "Erstelle eine Seite über Katzen", "Wie wäre es mit Tetris?",
+                "Ich möchte eine Uhr", "Hallo, bau ein Haus", "Ändere die Farbe", "wie ein Ball der springt", "was mit Dinos", "schneller", "ein springender Ball",
+                // Requests in the form of a question, and the word for a game or a page at the end of a longer one.
+                "Voiko pallo olla isompi?", "Voiko siihen saada ääntä?", "Voiko tausta olla musta?", "Voiko käärme liikkua nopeammin?", "Voiko vihollisia olla enemmän?", "Saako pallon punaiseksi?",
+                "Saako matopelin?", "Saako tähän matopelin?", "Voiko matopelin saada?", "Onko sinulla muistipeliä?", "Onko sinulla ristinollaa?", "Onko tässä muistipeli?", "Onko mahdollista saada kello?", "Mikä on hyvä kotisivu?",
+                "Was ist mit einem Kartenspiel?", "Ist ein Kartenspiel möglich?", "Gibt es ein Kartenspiel?", "Gibt es ein Memoryspiel?", "Gibt es eine Startseite?", "Was ist mit Schnee?", "Und was ist mit Dinos?", "Was ist mit Wänden?",
+                "Was ist mit einem Sonnensystem?", "Wie sieht ein schwarzes Loch aus?", "Wie sehen Dinos aus?"};
+        for (String s : pages) {
+            check(!CanvasCore.isPlainTalk(s, null), "page: " + s);
+            check(!CanvasCore.isPlainTalk(s, ball), "page, page on screen: " + s);
+        }
+        // Questions that may be about the page on the screen stay with it.
+        for (String s : new String[]{"How do I win?", "What is the score?", "Why is it so fast?", "Why is nothing moving?", "How does it work?", "What are the controls?", "How does gravity work?",
+                "Is red better?", "Where is the button?", "Do you like it?", "Can cats jump over the ball?", "Does this run on touch?", "What is the goal?", "Is there sound?", "Miksi se on nopea?", "Miten tämä toimii?",
+                "Wie funktioniert das?", "Warum ist es so schnell?",
+                "Can birds be added?", "Can enemies shoot?", "Can walls be brown?", "Can stars twinkle?", "Can clouds float past?", "Can balls collide?", "Can two people take turns?", "Can more birds fly?", "Can the snake be blue?",
+                "Do you think walls would help?", "What's wrong?", "What is missing?", "Why are walls missing?", "How do you jump?", "How do you steer?", "How many lives are left?", "Why is jumping broken?",
+                "Miten ohjataan?", "Miten voitan?", "Miksi pallo ei putoa?", "Missä käärme on?", "Miksi kaikki on mustaa?", "Onko seiniä?", "Tuleeko ääntä?", "Warum so langsam?", "Warum schwarz?", "Warum kein Schnee?", "Wie wird gelenkt?",
+                "Who wrote this?", "Who wrote the text?", "Do you like blue?", "Do you like gravity?", "Do you like it better with walls?", "What is the capital of France and why are walls missing?", "Kuka keksi säännöt?", "Wer schrieb den Text?",
+                // Not about the page, but no word says so: the page turn, as before.
+                "Where is Paris?", "Can dogs eat chocolate?"})
+            check(!CanvasCore.isPlainTalk(s, ball), "about the page: " + s);
+        // Every starter for Canvas and every chip under a page makes a page.
+        for (Starters.Daily d : Starters.ALL) if (d.canvas) check(!CanvasCore.isPlainTalk(d.prompt, null), "starter: " + d.prompt);
+        for (Starters.Starter s : Starters.FIXED) if (s.action == Starters.Action.CANVAS) check(!CanvasCore.isPlainTalk(s.prompt, null), "starter: " + s.prompt);
+        for (String s : CanvasCore.REMIXES) check(!CanvasCore.isPlainTalk(s, ball), "chip: " + s);
+        // The longest message is read in no time, also one that nearly fits.
+        long t0 = System.nanoTime();
+        for (String s : new String[]{"so very really ".repeat(13), "what is the a b c d e ".repeat(9), "1 + ".repeat(49) + "x", "thanks so very much ".repeat(9) + "x", "ok, ".repeat(49)})
+            CanvasCore.isPlainTalk(s, ball);
+        check(System.nanoTime() - t0 < 1_000_000_000L, "slow");
+        System.out.println("plain talk: " + talk.length + " small talk, " + questions.length + " questions, " + pages.length + " pages ok");
     }
 
     /** The starts of ChatActivity.canvasFixPrompt's two kinds of message (that class needs Android to compile). */

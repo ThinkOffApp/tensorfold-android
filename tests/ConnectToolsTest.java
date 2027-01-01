@@ -785,6 +785,45 @@ public final class ConnectToolsTest {
         check(v17Tools.parse("<tool_call>\n<function=wake>\n<\nnot_a_param\n</function>", false) == null,
                 "reject stray '<' not followed by <parameter/<param");
 
+        // Additional Qwen4 variants seen in long-context (4K-8K) runs
+        ConnectTools bdTools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"inventory","description":"List inventory","parameters":{"type":"object","properties":{}}}},
+                  {"type":"function","function":{"name":"return_home","description":"Return home","parameters":{"type":"object","properties":{}}}}
+                ]}"""));
+        JSONObject fnUnder = bdTools.parse("<function_inventory>\n\n</function_inventory>", false);
+        check(fnUnder != null
+                && "inventory".equals(fnUnder.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(fnUnder.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "<function_inventory>\\n\\n</function_inventory>");
+        JSONObject fnBody = bdTools.parse("<function>inventory</function>", false);
+        check(fnBody != null
+                && "inventory".equals(fnBody.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(fnBody.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "<function>inventory</function>");
+        JSONObject camelCalls = bdTools.parse("{\"toolCalls\": [{\"type\": \"toolCall\", \"id\": \"call_1\", \"name\": \"inventory\", \"arguments\": {}}]}", false);
+        check(camelCalls != null
+                && "inventory".equals(camelCalls.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(camelCalls.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "camelCase toolCalls wrapper");
+        // Adversarial negative cases
+        check(bdTools.parse("<function_unknown>\n</function_unknown>", false) == null, "reject undeclared <function_unknown>");
+        check(bdTools.parse("<function>unknown</function>", false) == null, "reject undeclared <function>unknown</function>");
+        check(bdTools.parse("{\"toolCalls\": [{\"name\": \"inventory\", \"arguments\": {}}, {\"name\": \"return_home\", \"arguments\": {}}]}", false) == null,
+                "reject multi-item camelCase toolCalls array");
+        check(bdTools.parse("{\"toolCalls\": [{\"name\": \"inventory\", \"tool\": \"return_home\", \"arguments\": {}}]}", false) == null,
+                "reject contradictory names inside toolCalls");
+        check(bdTools.parse("{\"tool_calls\": [{\"name\": \"inventory\", \"arguments\": {}}], \"toolCalls\": [{\"name\": \"return_home\", \"arguments\": {}}]}", false) == null,
+                "reject both tool_calls and toolCalls keys");
+        JSONObject trailingAngle = bdTools.parse("<tool_call>\ninventory>\n\n</tool_call>", false);
+        check(trailingAngle != null
+                && "inventory".equals(trailingAngle.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(trailingAngle.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "<tool_call>\\ninventory>\\n\\n</tool_call>");
+        check(bdTools.parse("inventory>", false) == null, "reject bare inventory> without <tool_call>");
+        check(bdTools.parse("Let me open the example:\n<tool_call>\ninventory>\n</tool_call>", false) == null,
+                "reject inventory> after LEAD example phrase");
+
         System.out.println("ConnectToolsTest ok");
     }
 }

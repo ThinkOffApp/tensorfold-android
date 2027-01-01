@@ -28,6 +28,197 @@ final class CanvasCore {
         return REMARK.matcher(p).find() && !MAKE.matcher(p).find();
     }
 
+    /** A page is asked for and the reply opens by thinking aloud ("Looking at the request, I need to ..."). */
+    private static final Pattern PLANS = Pattern.compile("(?i)^\\s*(?:(?:ok(?:ay)?|alright|so|sure|well|hmm+)[,.!]?\\s+)?(?:looking at (?:the|this|your) request"
+            + "|(?:first,? )?let me (?:think|plan|design|build|create|make|write|start|work|figure|analy[sz]e|consider|break)\\b|the (?:user|request|task|person)\\b|user\\b"
+            + "|(?:first,? )?(?:i|we) (?:need|have|want) to\\b|(?:first,? )?(?:i'll|i will|i should|i'm going to|i am going to)\\b|thinking\\b|(?:my |the )?plan:|here(?:'s| is) my (?:plan|approach|thinking))");
+    /** About two sentences: "I'll make it blue:" and then the page is fine. */
+    private static final int PLAN_CHARS = 150;
+    /** Goes with the request when it is sent again after such an opening. */
+    static final String START_WITH_PAGE = "\n\n(Do not plan in words. Begin the reply with ```html and write the page once.)";
+
+    /**
+     * Whether the reply so far is a plan in words instead of the page. The model then often writes the page two or three
+     * times, until the reply limit (a clock on the RedMagic, 31 Dec 2026: 3,072 tokens, four minutes, no whole page).
+     */
+    static boolean plansFirst(String reply) {
+        return reply.length() >= PLAN_CHARS && !reply.contains("```") && !lower(reply).contains("<!doctype") && !lower(reply).contains("<html")
+                && PLANS.matcher(reply).find();
+    }
+
+    // Plain talk with Canvas on. Every pattern below reads the words in lower case with one space between them.
+
+    /** Words of a request for something to look at or of a change to it (English, Finnish, German): never plain talk. */
+    private static final Pattern WANTED = Pattern.compile("(?<![\\p{L}\\p{N}'])(?:"
+            + "make|making|build|building|creat\\p{L}*|draw\\p{L}*|sketch\\p{L}*|paint|painting|design\\p{L}*|write|cod(?:e|es|ing)|program\\p{L}*"
+            + "|generat\\p{L}*|animat\\p{L}*|simulat\\p{L}*|render\\p{L}*|visual\\p{L}*|plot\\p{L}*|add|chang\\p{L}*|turn|put|show|display|give"
+            + "|remix|play\\p{L}*|games?|pages?|web ?pages?|web ?sites?|site|apps?|charts?|graph\\p{L}*|diagram\\p{L}*|pictures?|images?|photos?"
+            + "|canvas|html|css|javascript|js|svg|python|scripts?|dashboards?|posters?|quiz|maps?|calculator|sliders?|interactive|demo|3d|fix"
+            + "|looks?|explain|try|instead|colou?r\\p{L}*|want|wanna|would like|i'd like|let's|lets|let us|possible|a way to|do you have"
+            + "|screens?|background|buttons?|tap|tapping|swip\\p{L}*|joystick|bounc\\p{L}*|spin\\p{L}*|clocks?|timer|stopwatch|countdown|clone|tetris|pong|pac-?man|sudoku|fireworks"
+            + "|tee|teet|tehdä|tekisi\\p{L}*|piirr\\p{L}*|piirt\\p{L}*|piirust\\p{L}*|luo|loisit\\p{L}*|rakenn\\p{L}*|näyt\\p{L}*|lisä\\p{L}*|muut\\p{L}*"
+            + "|vaih\\p{L}*|laita|pane|anna (?:minulle|mulle)|animo\\p{L}*|animaati\\p{L}*|pel\\p{L}*|kuvio\\p{L}*|mahdolli\\p{L}*|tausta\\p{L}*|ruu[dt]u\\p{L}*|ristinolla\\p{L}*|sha(?:kki|kin)\\p{L}*|laski(?:n|me)\\p{L}*"
+            // Also as the last part of a longer word: "matopeli", "Kartenspiel"; not "elokuva" (a film) or "Beispiel" (an example).
+            + "|\\p{L}*(?:pel(?:i|ei|ej)|sivu|(?<!elo)kuva|kaavio|ohjelm|sovellu|väri|(?<!bei)spiel|grafik|farb)\\p{L}*|\\p{L}*(?:seiten?|bild(?:er|ern|es|s)?)"
+            + "|kood\\p{L}*|simulo\\p{L}*|halua\\p{L}*|haluu\\p{L}*"
+            + "|mach|mache|machen|zeichn\\p{L}*|male|malen|erstell\\p{L}*|bau|baue|bauen|zeig\\p{L}*|füg\\p{L}*|hinzu\\p{L}*|änder\\p{L}*|möglich|hintergrund\\p{L}*|bildschirm\\p{L}*|schach|taschenrechner"
+            + "|sieht|aussieht|aussehen|wie sehen|animier\\p{L}*|schreib\\p{L}*|simulier\\p{L}*|gib|möchte|will ich|ich will"
+            + ")(?![\\p{L}\\p{N}])");
+
+    private static final String NICE = "(?:nice|cool|great|good|lovely|beautiful|cute|wonderful|amazing|awesome|fantastic|perfect|excellent|brilliant"
+            + "|funny|hilarious|interesting|special|sweet|impressive|neat|adorable|gorgeous|incredible|super|fun)";
+    private static final String VERY = "(?:(?:so|very|really|pretty|quite|just|such|absolutely|truly) )*";
+    private static final String FEELING = "(?:hungry|thirsty|tired|exhausted|sleepy|bored|sad|happy|lonely|excited|stressed|anxious|nervous|angry|sick"
+            + "|ill|cold|hot|busy|home|back|fine|good|great|ok|okay|well|alright)";
+    private static final String NUMBER = "[-(]*\\d[\\d.,]*%?\\)*";
+
+    /** A whole sentence of small talk, or a question about the day, the time or the assistant itself. */
+    private static final Pattern SMALL_TALK = Pattern.compile("(?:"
+            // Greetings and goodbyes.
+            + "(?:hi+|hey+|hello+|hiya|howdy|yo)(?: (?:there|again|everyone|everybody|friend|my friend))?"
+            + "|good (?:morning|afternoon|evening|night|day)(?: to you)?|(?:nice|good) to (?:meet|see) you|welcome back"
+            + "|happy (?:new year|birthday)|merry christmas|(?:good ?)?bye(?: bye| for now)?|see (?:you|ya)(?: later| soon| tomorrow| around)?"
+            + "|talk to you (?:later|soon|tomorrow)|take care|sleep well|sweet dreams|have a " + NICE + " (?:day|evening|night|weekend|one)"
+            // How are you.
+            + "|how (?:are|r) (?:you|u|things)(?: (?:doing|feeling|today|tonight|this morning|this evening|now))*|how have you been|how do you (?:do|feel)(?: today)?"
+            + "|how(?:'s| is| was| has) (?:it going|life|everything|your (?:day|morning|afternoon|evening|night|weekend|week)(?: (?:going|been|so far|today))*)"
+            + "|what(?:'s| is) (?:up|new)|whats up|what are you (?:up to|doing)(?: today| now)?|(?:how|what) about you|and you"
+            // Thanks, sorry, never mind.
+            + "|(?:many )?(?:thanks|thank you|thx|cheers)(?: (?:so|very|much|a lot|a bunch|again|you|for (?:that|everything|asking|(?:the|your) help|helping(?: me)?)))*"
+            + "|you(?:'re| are) welcome|(?:(?:i'm|i am|so|very) )*sorry(?: about that| for that)?|my bad|excuse me"
+            + "|never ?mind(?: that| it| then)?|forget (?:it|that|about it)|no (?:thanks|thank you|worries|problem)|(?:it's|it is|that's|that is) (?:ok|okay|fine|alright|all right)"
+            + "|that's all(?: for now)?|not now|(?:i was |i'm )?(?:just|only) (?:kidding|joking|testing)"
+            // How the user is.
+            + "|(?:i'm|i am|im|i feel|i'm feeling|i am feeling) (?:(?:so|very|really|a bit|a little|kind of|quite|still|just|feeling|also|pretty|too|not|all) )*"
+            + FEELING + "(?: (?:today|now|again|right now|tonight|too))?|i have a (?:headache|cold)|i(?:'ve)? (?:had|have had) a " + VERY + "(?:long|bad|good|great|rough|nice|busy|hard) (?:day|night|week)"
+            + "|i (?:can't|cannot|can not) sleep|i just woke up|i(?:'m| am) going to (?:bed|sleep|work)|i (?:love|miss|like) you"
+            // Praise.
+            + "|" + VERY + NICE + "(?: (?:job|work|one))?|well done|bravo|wow+|whoa|(?:ha){2,}h?|lol|yay|oops|hmm+"
+            + "|(?:that|this|it)(?:'s| is| was) " + VERY + "(?:an? " + VERY + NICE + "(?: \\p{L}+)?|" + NICE + ")|what an? " + NICE + "(?: \\p{L}+)?|what a (?:day|week|surprise|pity|shame)"
+            + "|how " + NICE + "|i (?:really |just )?(?:love|like) (?:it|this|that)(?: so much| a lot| very much)?|you(?:'re| are) " + VERY + "(?:" + NICE + "|right|smart|kind|the best)"
+            // The assistant, the time and the weather.
+            + "|(?:who|what) are you|what(?:'s| is) your name|how old are you|what can you do(?: for me)?"
+            + "|are you (?:there|ok|okay|awake|real|human|a robot|a person|an ai|listening|sure|tired|happy|hungry|busy)"
+            + "|can you (?:hear|understand) me(?: now)?|(?:can|do) you (?:speak|understand) \\p{L}+"
+            + "|what time is it(?: now| in \\p{L}+(?: \\p{L}+)?)?|what(?:'s| is) the (?:time|date)(?: now| today)?|what day is (?:it|today|tomorrow)(?: today)?"
+            + "|(?:what's|what is|how's|how is|what will) the weather(?: (?:like|be|today|tomorrow|outside|now|in \\p{L}+))*"
+            + "|is it (?:raining|snowing|(?:an? )?" + VERY + NICE + " (?:day|morning|evening))(?: today| now| outside)?|will it (?:rain|snow)(?: today| tomorrow)?"
+            + "|(?:(?:can|could) you )?tell me (?:(?:an?|another|some) (?:\\p{L}+ )?(?:jokes?|story|riddle|poem|fact)|something(?: \\p{L}+)?|about yourself)"
+            // Sums.
+            + "|(?:what's |what is |whats |how much is |calculate |paljonko on |mitä on |was ist |wie viel ist |wieviel ist )?" + NUMBER
+            + "(?: ?(?:times|plus|minus|divided by|multiplied by|over|percent of|to the power of|kertaa|miinus|jaettuna|mal|geteilt durch|x|of|[-+*/×÷^]) ?" + NUMBER + ")+ ?=?"
+            // Finnish.
+            + "|moi|moikka|moi moi|terve|hei|hei hei|heippa|huomenta|päivää|iltaa|hyvää (?:huomenta|päivää|iltaa|yötä|joulua|uutta vuotta)|nähdään(?: huomenna)?|näkemiin"
+            + "|mitä (?:sinulle |sulle )?kuuluu|miten (?:menee|voit)|(?:miten|millainen|kuinka) (?:sinun |sun )?päiväsi (?:meni|on mennyt|oli)|millainen päivä (?:sinulla|sulla) (?:oli|on ollut)"
+            + "|(?:ei )?kiitos(?: (?:paljon|kovasti|avusta|samoin|kysymästä|sinulle))*|kiitti|anteeksi|ei se mitään|ei mitään|ei haittaa|antaa olla|unohda(?: se| koko juttu)?"
+            + "|(?:minulla|mulla) on (?:(?:kova|vähän|tosi) )?(?:nälkä|jano|kylmä|kuuma|tylsää|ikävä|päänsärkyä)|(?:minä |mä )?(?:olen|oon) (?:(?:tosi|vähän|aika|todella|niin) )*"
+            + "(?:nälkäinen|väsynyt|surullinen|iloinen|kipeä|yksinäinen|onnellinen|kunnossa|kotona)|(?:minua|mua) väsyttää"
+            + "|(?:tosi |todella |aika )?(?:hyvä|hienoa?|kiva|mahtavaa?|upeaa?|ihanaa?|hauskaa?)(?: juttu)?|(?:se|tämä|tuo) (?:on|oli) (?:tosi |todella |aika )?(?:hyvä|hieno|kiva|mahtava|upea|ihana|hauska)"
+            + "|kuka (?:sinä |sä )?(?:olet|oot)|mikä (?:sinun |sun )?nimesi on|mikä on (?:sinun )?nimesi|mitä (?:sinä )?osaat|mitä (?:sinä |sä )?teet"
+            + "|(?:paljonko|mitä) kello on|mikä päivä (?:tänään on|on tänään|nyt on)|(?:millainen|minkälainen) (?:sää|ilma)(?: (?:on|tänään|huomenna|ulkona))*|sataako(?: siellä| tänään| huomenna)?"
+            + "|onko (?:sinulla|sulla) (?:nälkä|jano|kylmä|kuuma|tylsää|ikävä)|onko (?:tänään )?(?:hyvä|kaunis|kiva) päivä(?: tänään)?|kerro (?:minulle |mulle )?(?:joku |jokin )?(?:hyvä |uusi )?(?:vitsi|tarina|arvoitus|jotain(?: \\p{L}+)?|itsestäsi)"
+            // German.
+            + "|hallo|moin|servus|grüß gott|guten? (?:morgen|tag|abend|nacht)|tschüss|tschüß|auf wiedersehen|bis (?:später|bald|morgen)|schlaf gut"
+            + "|wie geht(?:'s| es| s)?(?: (?:dir|ihnen|euch|so|heute))*|wie war (?:dein|ihr) (?:tag|morgen|abend|wochenende)|was machst du(?: so| gerade| heute)*|was gibt(?:'s| es) neues|und dir"
+            + "|(?:vielen |nein |herzlichen )?dank(?:e)?(?: (?:schön|sehr|dir|ihnen|vielmals|für (?:die|deine) hilfe|gut))*|bitte schön|entschuldigung|tut mir leid|schon gut|egal|vergiss es|macht nichts|kein problem"
+            + "|ich bin (?:(?:so|sehr|ein bisschen|etwas|noch|gerade) )*(?:müde|hungrig|durstig|traurig|glücklich|krank|einsam|zu hause|gestresst)|ich habe? (?:(?:so|großen|keinen) )?(?:hunger|durst|langeweile|kopfschmerzen)"
+            + "|mir ist (?:(?:so|sehr) )?(?:langweilig|kalt|heiß|warm|schlecht)|(?:sehr )?(?:schön|toll|prima|klasse|wunderbar|gut gemacht)|(?:das|es) (?:ist|war) (?:sehr |so |wirklich )?(?:schön|toll|gut|super|lustig|wunderbar)"
+            + "|wer bist du|wie heißt du|was kannst du(?: alles)?|bist du (?:da|ein mensch|ein roboter|müde)|wie spät ist es(?: jetzt)?|wie viel uhr ist es|welcher tag ist (?:heute|morgen)"
+            + "|wie (?:ist|wird) das wetter(?: (?:heute|morgen|draußen))?|regnet es(?: heute| gerade| draußen)?|ist (?:heute|es) ein (?:guter|schöner) tag(?: heute)?"
+            + "|erzähl(?:e)? (?:mir )?(?:bitte )?(?:einen witz|noch einen witz|eine geschichte|etwas(?: \\p{L}+)?|was(?: \\p{L}+)?|von dir)"
+            + ")");
+
+    private static final String IS = "(?:is|are|was|were|do|does|did|has|have|had|can|could|will|should)(?:n't)?";
+    /**
+     * A question by its form: a question word with its verb close behind ("what is", "how many people are", not "when I tap
+     * it ..."), or a verb that asks. Never one that asks for something ("can you", "how about", "voiko", "saako", "was ist mit").
+     */
+    private static final Pattern PLAIN_QUESTION = Pattern.compile("(?!(?:what|how|why) (?:about|if|not|an?|i|we)\\b|why (?:don't|can't|do not) (?:you|we|i)\\b"
+            + "|mitä jos |miten olisi |miksi et |was wenn |was wäre |wie wäre |warum nicht |wie ein|was (?:ist (?:denn |dann )?)?mit |onko (?:sinulla|sulla) )(?:"
+            + "(?:what|who|when|where|how|why)'s .+|(?:who|when|where|why) " + IS + " .+|who (?!(?:can|could|will) (?:do|you))\\p{L}+(?:ed|te|t|n|s) .+"
+            + "|(?:what|which|whose) (?:\\p{L}+ ){0,3}?" + IS + " .+|what (?:happens|happened|causes|caused|makes|comes|came) .+"
+            + "|how (?:(?:many|much|long|old|far|tall|big|high|deep|fast|often|hot|cold|heavy|large) (?:\\p{L}+ ){0,3}?)?" + IS + " .+"
+            + "|(?:is|are|was|were|does|did|has|will)(?:n't)? (?!you )\\p{L}.* .+|do (?:you|people|they|we) .+|can (?!(?:you|we|i|it|this|that|there|the|an?) )\\p{L}+ .+|should i .+"
+            + "|(?:mikä|mitä|mitkä|kuka|ketkä|kenen|milloin|missä|mistä|miksi|miten|kuinka|paljonko|millainen) (?:\\p{L}+ ){0,2}?(?:on|ovat|oli|olivat|asuu|maksaa|tarkoittaa|keksi|kirjoitti|voitti|tapahtui)(?: .+)?"
+            + "|(?:onko|oliko|ovatko|pitääkö|tuleeko) .+"
+            + "|(?:was|wer|wann|wo|warum|wieso|weshalb|wie|woher|wieviel|welche[rsnm]?) (?:\\p{L}+ ){0,2}?(?:ist|sind|war|waren|hat|haben|wurde|heißt|bedeutet|kostet|liegt|wohnt|kommt|erfand|schrieb|gewann|passiert)(?: .+)?"
+            + "|(?:ist|sind|war|waren|gibt es|hat|haben|soll ich) .+"
+            + ")");
+    /** With a question mark, any verb behind a Finnish or German question word; not "wie ein Ball" (like a ball). */
+    private static final Pattern ASKED = Pattern.compile("(?:mikä|mitä|mitkä|kuka|ketkä|kenen|milloin|missä|mistä|mihin|minne|miksi|miten|kuinka|paljonko|montako) (?!jos |olisi |et |sinä voit ).+"
+            + "|(?:was|wer|wann|wo|warum|wieso|weshalb|wie|woher|wohin|wem|wen|wieviel|welche[rsnm]?) (?!(?:mit|ist (?:denn |dann )?mit|mal|zum|zur|für|wäre|wär's|wärs|wenn|nicht|ein|eine|einen|kannst|könntest|würdest|machst) ).+");
+    /** Somewhere in a question: it goes on with a request ("how are you, can you do pong"). */
+    private static final Pattern ASKS_TOO = Pattern.compile("(?:, ?|\\b(?:and|then|but|or|so|also|ja|und) )(?:(?:can|could|would|will) you|(?:can|could|may) (?:i|we)|i need|how about|what about|voitko|voisitko|kannst du|könntest du)\\b");
+
+    private static final String FACT = "(?:capital|population|president|prime minister|currency|hauptstadt|einwohnerzahl|präsident(?:in)?|währung)";
+    /**
+     * With a page on the screen, the only questions that are plain: their subject is clearly outside it. All others may be
+     * about the page ("what is missing", "how do you jump", "can birds be added"), and it is not in what plain talk reads.
+     */
+    private static final Pattern OUTSIDE = Pattern.compile("(?:(?:what|who)(?:'s| is| was) the " + FACT + " of|who (?:wrote|invented|composed|founded)|do you (?:like|love|eat)(?= \\p{L}+$)"
+            + "|(?:mikä|kuka) on(?= \\p{L}+ (?:pääkaupunki|väkiluku|presidentti|pääministeri|valuutta)$)|kuka (?:kirjoitti|keksi|sävelsi|perusti)"
+            + "|(?:was ist|wer ist|wie heißt) (?:die|der) " + FACT + " von|wer (?:schrieb|erfand|komponierte|gründete)) \\p{L}+(?: \\p{L}+){0,3}");
+    /** Words that point at the page also in such a question: "who wrote this", "do you like blue". */
+    private static final Pattern ABOUT_PAGE = Pattern.compile("(?<![\\p{L}\\p{N}'])(?:its?|this|that|these|those|they|them|here|there|ones?|my|our|your|(?:the|die|der)(?! " + FACT + " )"
+            + "|text|sounds?|music|colou?rs?|red|blue|green|yellow|orange|purple|pink|black|white"
+            + "|se|sen|sitä|tämä\\p{L}*|tätä|tuo\\p{L}*|nämä|näiden|ne|niitä|niiden|minun|mun|maan|tekst\\p{L}*|säännö\\p{L}*"
+            + "|es|das|den|dem|dies\\p{L}*|hier|dort|mein\\p{L}*"
+            + ")(?![\\p{L}\\p{N}])");
+    /** Words of such a question that say nothing about what it is about. */
+    private static final java.util.Set<String> COMMON = new java.util.HashSet<>(java.util.Arrays.asList(
+            "what what's who who's was the you like love eat and mikä kuka wer wie ist die der von und".split(" ")));
+    /** What may stand in front of small talk or a question: "ok so", "oh", "hey Anna,". */
+    private static final Pattern LEAD = Pattern.compile("(?:(?:hi|hey|hello|moi|hei|hallo) \\p{L}+, ?|(?:ok|okay|well|so|oh|ah|hey|hi|hello|yes|yeah|yep|no|nope|hmm+|haha|and|but|also|by the way|btw|now|thanks|thank you"
+            + "|moi|hei|no niin|joo|kyllä|ei|kiitos|entä|hallo|ja|nein|na|und|ach|danke|sag mal)(?:, ?| ))");
+    private static final Pattern TAIL = Pattern.compile(",? (?:please|bitte|kiitos|anyway|my friend)$");
+
+    /**
+     * Small talk or an ordinary question, in English, Finnish or German: "I'm hungry", "How was your day?", "What is the
+     * capital of France?". With Canvas on such a message is an ordinary turn, with the tools and an answer in words; 10 of
+     * 12 short messages had started a web page. Only what is plainly that: every sentence must be known, and any word of a
+     * request for a page keeps the page turn, so that a page asked for is never lost. {@code page} is the page on the
+     * screen, or null: then only a question that is clearly about something else is plain.
+     */
+    static boolean isPlainTalk(String prompt, String page) {
+        if (prompt == null || prompt.length() > 200 || prompt.matches("(?s).*(?:[<>\\{\\}`\\[\\]|]|://).*")) return false;
+        String p = prompt.toLowerCase(java.util.Locale.ROOT).replace('\u2019', '\'').replaceAll("[\\uFE0E\\uFE0F\\u200D]", "")
+                .replaceAll("[^\\p{L}\\p{M}\\p{N}\\s'.,!?;:+*/×÷%^=()-]", " ");
+        if (WANTED.matcher(p).find()) return false;
+        boolean any = false, asked = p.contains("?");
+        for (String sentence : p.split("[!?;:]+|\\.+(?=\\s|$)|\\n+")) {
+            String s = sentence.trim().replaceAll("\\s+", " ").replaceAll("^[,. -]+|[, ]+$", "");
+            if (s.isEmpty()) continue;
+            if (!isPlainSentence(s, asked, page == null ? null : lower(page))) return false;
+            any = true;
+        }
+        return any;
+    }
+
+    private static boolean isPlainSentence(String s, boolean asked, String page) {
+        while (true) {
+            String core = TAIL.matcher(s).replaceFirst("");
+            if (SMALL_TALK.matcher(s).matches() || SMALL_TALK.matcher(core).matches()) return true;
+            if (page != null ? OUTSIDE.matcher(core).matches() && !maybeAbout(core, page)
+                    : (PLAIN_QUESTION.matcher(core).matches() || asked && ASKED.matcher(core).matches()) && !ASKS_TOO.matcher(core).find()) return true;
+            Matcher lead = LEAD.matcher(s);
+            if (lead.lookingAt() && lead.end() < s.length()) { s = s.substring(lead.end()); continue; }
+            // "I'm tired, good night": each part by itself.
+            int comma = s.indexOf(", ");
+            if (comma < 0 || !SMALL_TALK.matcher(s.substring(0, comma)).matches()) return false;
+            s = s.substring(comma + 2);
+        }
+    }
+
+    /** The question may be about the page on the screen: it points at something, or the page has one of its words. */
+    private static boolean maybeAbout(String question, String page) {
+        if (ABOUT_PAGE.matcher(question).find()) return true;
+        for (String w : question.split("[^\\p{L}\\p{N}']+")) {
+            if (w.length() < 3 || COMMON.contains(w)) continue;
+            if (page.contains(w.length() > 5 ? w.substring(0, 5) : w)) return true;
+        }
+        return false;
+    }
+
     private CanvasCore() {}
 
     /** One-tap changes offered under a reply with a page: each is sent as the next message, as if typed. */

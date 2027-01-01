@@ -16,7 +16,7 @@ public class SlackCoreTest {
     }
     public static void main(String[] args) throws Exception {
         String verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-        String auth = SlackCore.authorize("123.456","ok",verifier);
+        String auth = SlackCore.authorize("123.456","ok",verifier,true);
         check(auth.startsWith("https://slack.com/oauth/v2/authorize?"));
         check(auth.contains("code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"));
         check(auth.contains("user_scope=search%3Aread.public") && auth.contains("&scope=&"));
@@ -33,7 +33,7 @@ public class SlackCoreTest {
         check(SlackCore.sendText(new String(new char[5000]).replace('\0','a')).length()==3000);
         check("{\"channel\":\"#team\",\"text\":\"hi\"}".equals(SlackCore.sendBody("#team","hi").toString()));
         check(SlackCore.handles("slack_send"));
-        rejected(() -> SlackCore.authorize("","ok",verifier));
+        rejected(() -> SlackCore.authorize("","ok",verifier,true));
         check("a+b".equals(SlackCore.code("localfrontier://slack?code=a%2Bb&state=ok","ok")));
         for (String bad : new String[]{"localfrontier://other?code=a&state=ok","localfrontier://slack/path?code=a&state=ok",
                 "localfrontier://slack?code=a&state=x","localfrontier://slack?code=a&state=ok&state=ok",
@@ -76,6 +76,37 @@ public class SlackCoreTest {
         check(SlackCore.sendProblem(false,"Slack could not be reached. Try again.").equals("Not sent to Slack: Slack could not be reached. Try again."));
         String unclear = SlackCore.sendProblem(true,"Slack could not be reached. Try again.");
         check(unclear.contains("may have been sent") && !unclear.contains("Not sent") && !unclear.contains("ry again"));
+        // A build without Slack's search: sending only, in the sign-in, the model's tools and every text.
+        String send = SlackCore.authorize("123.456","ok",verifier,false);
+        check(send.contains("&user_scope=chat%3Awrite&scope=&") && !send.contains("search"));
+        check(SlackCore.scopes(true).equals("search:read.public,search:read.private,search:read.im,search:read.mpim,chat:write"));
+        check(SlackCore.scopes(false).equals("chat:write"));
+        check(SlackCore.tools(true).contains("\nslack_search: ") && SlackCore.tools(true).contains("\nslack_read: ") && SlackCore.tools(true).contains("\nslack_send: "));
+        check(SlackCore.tools(false).startsWith("\nslack_send: ") && !SlackCore.tools(false).contains("slack_search") && !SlackCore.tools(false).contains("slack_read"));
+        check(SlackCore.row(true).startsWith("Search messages") && !SlackCore.row(false).toLowerCase().contains("search"));
+        check(SlackCore.about(true).startsWith("Find Slack messages") && SlackCore.about(false).startsWith("Send Slack messages")
+                && SlackCore.about(false).contains("cannot search or read") && !SlackCore.about(false).contains("Find"));
+        for (boolean search : new boolean[]{true,false}) check(SlackCore.about(search).contains("only when you tap Send"));
+        String nudge = "a search tool (gmail_search, slack_search, calendar_events); slack_send";
+        check(SlackCore.nudge(nudge,true).equals(nudge) && SlackCore.nudge(nudge,false).equals("a search tool (gmail_search, calendar_events); slack_send"));
+        java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 29);
+        String[][] days = {   // the model's text, the user's request, what goes on the card
+            {"I'm flying to China on Thursday 12 March 2027 at 10:40.", "Tell my team on Slack when I fly", "I'm flying to China on Friday 12 March 2027 at 10:40."},
+            {"Flight LF718, Friday, 12 March 2027.", "tell my team", "Flight LF718, Friday, 12 March 2027."},
+            {"Thu, March 12th, 2027 and Mon 15 March", "tell my team", "Fri, March 12th, 2027 and Mon 15 March"},
+            {"On Sunday the 1st of January", "tell my team", "On Friday the 1st of January"},
+            {"It was Monday 1 December.", "tell my team", "It was Tuesday 1 December."},
+            {"See you Thursday 12 March.", "Tell my team I fly on Thursday 12 March", "See you Thursday 12 March."},
+            {"Monday 31 June 2027, Monday 29 February", "tell my team", "Monday 31 June 2027, Monday 29 February"},
+            {"Monday at 10, then 12 March. Sunday may be fine.", "tell my team", "Monday at 10, then 12 March. Sunday may be fine."},
+            {"Costs $5 on Thursday 12 March 2027 \\o/", "tell my team", "Costs $5 on Friday 12 March 2027 \\o/"},
+        };
+        for (String[] d : days) {
+            String got = SlackCore.rightWeekdays(d[0], d[1], today);
+            if (!d[2].equals(got)) System.out.println("got: " + got + "\nnot: " + d[2]);
+            check(d[2].equals(got));
+        }
+        check(SlackCore.rightWeekdays(null, "x", today) == null);
         System.out.println("SlackCoreTest: "+n+" checks passed");
     }
 }

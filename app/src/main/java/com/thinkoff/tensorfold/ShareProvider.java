@@ -20,6 +20,9 @@ import java.util.UUID;
  * cache/prompt-edit/. Access is limited to the URI granted by the launching intent; the provider is not exported.
  * The same job as androidx FileProvider, without adding a library to an app that has none.
  * URIs look like content://<package>.share/<folder>/<name>.html.
+ *
+ * The other way round for "Take a photo" in a room: the camera app writes its photo into a file that this app made in
+ * the cache folder room-photo/, and only that one it was granted.
  */
 public final class ShareProvider extends ContentProvider {
     static String authority(Context c) {
@@ -58,6 +61,26 @@ public final class ShareProvider extends ContentProvider {
         try { promptFile(c, uri).delete(); } catch (Exception ignored) {}
     }
 
+    /** The folder the camera app's photos come to. */
+    static File photos(Context c) {
+        return new File(c.getCacheDir(), PHOTOS);
+    }
+
+    private static final String PHOTOS = "room-photo";
+
+    static void clearOld(File root) {
+        File[] old = root.listFiles();
+        if (old != null) {   // files shared more than a day ago are no longer needed
+            long cutoff = System.currentTimeMillis() - 24L * 3600 * 1000;
+            for (File dir : old) {
+                if (dir.lastModified() >= cutoff) continue;
+                File[] inside = dir.listFiles();
+                if (inside != null) for (File f : inside) f.delete();
+                dir.delete();
+            }
+        }
+    }
+
     static Uri uriFor(Context c, File file) {
         File dir = file.getParentFile();
         return new Uri.Builder().scheme("content").authority(authority(c))
@@ -72,6 +95,10 @@ public final class ShareProvider extends ContentProvider {
         if (parts.size() != 2) return null;
         for (String p : parts) if (p.isEmpty() || p.equals(".") || p.equals("..") || p.contains("/")) return null;
         try {
+            if (parts.get(0).equals(PHOTOS)) {
+                File dir = photos(c).getCanonicalFile(), f = new File(dir, parts.get(1)).getCanonicalFile();
+                return dir.equals(f.getParentFile()) && f.isFile() ? f : null;
+            }
             File root = ("prompt-edit".equals(parts.get(0)) ? c.getCacheDir() : folder(c)).getCanonicalFile();
             File f = new File(new File(root, parts.get(0)), parts.get(1)).getCanonicalFile();
             File parent = f.getParentFile();
@@ -93,6 +120,8 @@ public final class ShareProvider extends ContentProvider {
         if (path == null) return "text/html";
         if (path.endsWith(".apk")) return "application/vnd.android.package-archive";
         if (path.endsWith(".jpg")) return "image/jpeg";
+        if (path.endsWith(".png")) return "image/png";
+        if (path.endsWith(".wav")) return "audio/x-wav";
         if (path.endsWith(".zip")) return "application/zip";
         return path.endsWith(".txt") ? "text/plain" : "text/html";
     }
@@ -102,6 +131,8 @@ public final class ShareProvider extends ContentProvider {
         File f = fileFor(uri);
         if (f == null) throw new FileNotFoundException(uri.toString());
         if ("r".equals(mode)) return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        if (!uri.getPathSegments().isEmpty() && PHOTOS.equals(uri.getPathSegments().get(0)))
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.parseMode(mode));
         if (!"prompt-edit".equals(uri.getPathSegments().get(0)))
             throw new FileNotFoundException("read only");
         int flags;

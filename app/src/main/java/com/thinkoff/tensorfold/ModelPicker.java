@@ -47,7 +47,7 @@ final class ModelPicker {
         body.setBackground(sheet);
 
         body.addView(text(a, "Choose a model", 19, Color.WHITE, true));
-        TextView lead = text(a, "Models run locally after download. Shared files count once in storage. Each card shows the files available to that model.", 12.5f, MUTED, false);
+        TextView lead = text(a, lead(a, models) + " Shared files count once in storage. Each card shows the files available to that model.", 12.5f, MUTED, false);
         lead.setPadding(0, dp(a, 4), 0, dp(a, 10));
         body.addView(lead);
         long free = ModelStore.storageFree(a);
@@ -80,6 +80,12 @@ final class ModelPicker {
             w.setLayout(Math.min(screen - dp(a, 24), dp(a, 520)), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         d.show();
+    }
+
+    private static String lead(Activity a, List<ModelSpec> models) {
+        List<DeviceSupport.Level> levels = new java.util.ArrayList<>();
+        for (ModelSpec m : models) levels.add(DeviceSupport.check(a, m).level);
+        return DeviceSupport.listLead(levels);
     }
 
     private static View card(Activity a, ModelSpec m, boolean current, View.OnClickListener tap) {

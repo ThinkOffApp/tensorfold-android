@@ -13,6 +13,9 @@ public final class EngineRunsTest {
     private static final class Fake implements EngineRuns.Native {
         final List<String> began = new ArrayList<>();
         volatile boolean stop;
+        int unloads;
+        boolean unloadOk = true;
+        @Override public boolean unload() { unloads++; return unloadOk; }
         /** Fails this many times, before a word, as Android does when it cuts the link. */
         int linkFails;
         int lost, words = 5;
@@ -89,9 +92,48 @@ public final class EngineRunsTest {
         check(!runs.busy() && runs.inLine() == 0, "both callers drained");
     }
 
+    private static void pictures() throws Exception {
+        Fake imageEngine = new Fake();
+        EngineRuns images = new EngineRuns(imageEngine);
+        EngineRuns.Exclusive fresh = images.tryExclusive();
+        check(fresh.unload() && imageEngine.unloads == 0, "fresh process needs no unload");
+        fresh.close();
+        go(images, new EngineRuns.Run(), true, "first", new ArrayList<>(),
+                () -> check(images.tryExclusive() == null, "never steal a chat"));
+        EngineRuns.Exclusive picture = images.tryExclusive();
+        check(picture != null && images.tryExclusive() == null, "single picture owner");
+        check(picture.generate("m", "translate".getBytes(), t -> {}), "translate before unload");
+        check(images.deletedWhileOpen("m", 812), "translation has its model open");
+        imageEngine.unloadOk = false;
+        check(!picture.unload() && images.heldBytes() == 812, "unload failure does not claim free memory");
+        imageEngine.unloadOk = true;
+        check(picture.unload() && images.heldBytes() == 0 && imageEngine.unloads == 2, "model released");
+        check(!go(images, new EngineRuns.Run(), false, "short", new ArrayList<>(), () -> {}), "no reload mid-picture");
+        List<String> after = new ArrayList<>();
+        Thread blocked = waiting(images, new EngineRuns.Run(), after);
+        check(after.isEmpty(), "chat waits for picture");
+        picture.close();
+        join(blocked);
+        check(after.size() == 5 && !images.busy(), "chat resumes when child ends");
+        EngineRuns.Exclusive next = images.tryExclusive();
+        picture.close();
+        check(images.busy() && !picture.unload(), "late completion cannot release next picture");
+        next.abort();
+        check(!next.generate("m", new byte[0], t -> {}), "stop before translation");
+        next.close();
+        try (EngineRuns.Exclusive docs = images.tryExclusive()) {
+            check(docs.prefill("docs", () -> images.tryExclusive() == null), "document prefill has the queue");
+            check(images.deletedWhileOpen("docs", 900), "document prefill owns its model");
+            docs.abort();
+            check(!docs.prefill("docs", () -> true), "aborted read cannot resume");
+        }
+        check(!images.busy(), "queue released after stopping read");
+    }
+
     public static void main(String[] args) throws Exception {
         twoCallers(false);
         twoCallers(true);
+        pictures();
 
         // A whole run.
         Fake f = new Fake();
