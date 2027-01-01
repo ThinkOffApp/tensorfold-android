@@ -20,7 +20,10 @@ final class SystemText {
             UnaryOperator<String> alternateStandard) {
         if (saved == null) return standard.apply(label);
         for (String l : labels) {
-            if (saved.equals(standard.apply(l)) || saved.equals(alternateStandard.apply(l))) return standard.apply(label);
+            if (saved.equals(standard.apply(l)) || saved.equals(alternateStandard.apply(l))
+                    || saved.equals("You are " + l + ", a coding assistant. Complete the requested work; "
+                        + "use available tools when useful. Report changes and verification clearly."))
+                return standard.apply(label);
         }
         // A text saved while another model was in use (older versions wrote the default out) names that model.
         for (String l : labels) {
@@ -54,11 +57,18 @@ final class SystemText {
         return body + saved.substring(old.length());
     }
 
+    /** Shared by the built-in local template and Connect. Never include local preferences in API requests. */
+    static String coderInstruction(String model, boolean tools) {
+        String base = "You are " + model + ", a coding assistant. Complete the requested work. "
+                + "Before returning code, briefly check your implementation against the supplied examples "
+                + "and one edge case. Check syntax, imports, function calls and loop termination. "
+                + "Correct any mistakes before answering. Follow the requested output format. "
+                + "Report changes and verification clearly.";
+        return tools ? base + " Use available tools when useful." : base;
+    }
+
     static String defaultInstruction(String model, String device, boolean coder) {
-        if (coder) {
-            return "You are " + model + ", a coding assistant. Complete the requested work; use available tools when useful. "
-                    + "Report changes and verification clearly.";
-        }
+        if (coder) return coderInstruction(model, false);
         return "You are " + model + " running fully offline on " + device
                 + " on its own GPU with the TensorFold engine. No internet and no cloud are used. Keep replies to one or two short sentences.";
     }

@@ -8,6 +8,14 @@ Open **System prompt** in an empty chat to see the complete prompt assembled for
 
 The discovery table prints the complete JSON Schema for each discovery tool, including every field, type, optional field, default, and description. Tool declarations and schemas for other MCP tools are passed separately by the model interface; those tools are loaded from the catalog when requested.
 
+## Coder requests over Connect
+
+An explicit `qwen4-coder` request without a `system` or `developer` message gets the built-in Coder instructions. They ask for a brief check of examples, edge cases and code construction before returning code. This check does not execute tests. The endpoint uses the public model name and leaves personal templates, local tools and project details on the phone.
+
+Supply your own system or developer message to replace the default. An empty system message also counts. To send only user messages without the fallback, set `"use_default_system_prompt": false` on each request. The model's own effort header still applies. Look for `"default_system_prompt": "coder_if_missing"` on the Coder entry in `/v1/models`. Chat and older model aliases keep their existing behavior.
+
+Connect adds tool guidance only for callable client functions. Omit `tools`, pass an empty array or set `"tool_choice": "none"` to disable them. Tool instructions written by the client remain part of its messages.
+
 ## Edit a template
 
 ![The composed system prompt template editor on Android](img/prompt-editor/01-template-editor.png)

@@ -3216,7 +3216,9 @@ public final class ChatActivity extends Activity implements FaceStage {
     }
 
     private boolean promptRisk(boolean tools, McpSettings.Selected suite) {
-        return ModelSpec.current(this) == ModelSpec.QWEN4_ADDED || ModelSpec.current(this) == ModelSpec.QWEN4_SC117 || tools && (
+        ModelSpec model = ModelSpec.current(this);
+        return model == ModelSpec.QWEN4_ADDED || model == ModelSpec.QWEN4_SC117
+                || model == ModelSpec.QWEN4_SC117_V35 || tools && (
                 (suite != null && !suite.bindings.isEmpty()) || PhoneControl.enabled(this)
                 || WebSearch.key(this) != null || GmailTools.usable(this) || CalendarTools.usable(this)
                 || DriveTools.usable(this) || OutlookTools.usable(this) || SlackConnection.usable(this));
@@ -7194,7 +7196,14 @@ public final class ChatActivity extends Activity implements FaceStage {
         String system = SystemText.compose(base, coder,
                 coder ? null : PersonalStartSheet.systemLine(this),
                 canvasPrompt || coder ? "" : ModelList.instructions(this, ModelSpec.current(this)));
-        if (tools) system = withToolInstructions(system, suite);
+        if (tools) {
+            if (coder && !canvasPrompt) {
+                String label = ModelSpec.current(this).label;
+                if (system.equals(SystemText.coderInstruction(label, false)))
+                    system = SystemText.coderInstruction(label, true);
+            }
+            system = withToolInstructions(system, suite);
+        }
         if (!canvasPrompt && promptRisk(tools, suite)) system = template.finish(system, true);
         return system;
     }
@@ -10533,7 +10542,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                 options.expandTools, true).setOnCheckedChangeListener((v, checked) -> options.expandTools = checked);
         String[] effortLabels = efforts();
         int effortIndex = Math.max(0, java.util.Arrays.asList(effortLabels).indexOf(pendingEffort[0]));
-        TextView effortValue = optionRow(panel, "Effort", "Default follows the model. Qwen4 starts at High. Off turns thinking off.",
+        TextView effortValue = optionRow(panel, "Effort", "Default follows the mode. Qwen4 Coder starts at Low and Chat starts at High. Off turns thinking off.",
                 effortLabels, effortIndex, i -> pendingEffort[0] = effortLabels[i]);
         optionRow(panel, "Thinking trace", "Hidden only changes the display. Qwen4 reasoning stays in chat history and exported chats.",
                 new String[]{"Hidden", "Collapsed initially", "Expanded initially"},

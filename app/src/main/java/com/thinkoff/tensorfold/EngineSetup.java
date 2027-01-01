@@ -265,7 +265,7 @@ final class EngineSetup {
         return ModelSpec.current(c).isQwen4() && prefs(c).getBoolean("coder_mode", false);
     }
 
-    /** Qwen4's template defaults to high. Other models stay off until the user turns thinking on. */
+    /** Qwen4 Coder starts at Low, while Qwen4 Chat keeps its higher reasoning default. */
     static String defaultEffort(Context c) {
         if (ModelSpec.current(c) == ModelSpec.INKLING2_EXL3) return "Off";
         return ModelSpec.current(c).isQwen4() ? "High" : "Off";
@@ -276,7 +276,7 @@ final class EngineSetup {
     }
 
     static String effort(Context c, boolean coder) {
-        String fallback = defaultEffort(c);
+        String fallback = coder && ModelSpec.current(c).isQwen4() ? "Low" : defaultEffort(c);
         String key = "reasoning." + ModelSpec.current(c).id + (coder ? ".coder" : ".chat");
         String value = prefs(c).getString(key, fallback);
         if ("Off".equals(value) || "Low".equals(value) || "High".equals(value) || "XHigh".equals(value)
@@ -511,10 +511,11 @@ final class EngineSetup {
                 env.put("TF_VK_Q2_PACK", null);
                 env.put("TF_VK_Q2_PACK_DIR", null);
             }
-            // Poll for the GPU instead of sleeping until it is done. The same answers to the last bit (6 questions of 256
-            // tokens on the RedMagic, 27 Dec 2026) and no warmer there: 45.2 C at the peak with and without, together with
-            // the short word list below. Heat is not measured on other phones, so their release builds sleep as before.
-            if (BuildConfig.DEBUG || FrontMemory.needed(android.os.Build.MANUFACTURER)) env.put("TF_VK_SPIN", "1");
+            // Use release fence waits for Qwen4 even in debug builds. The driver reads this
+            // at Vulkan context creation. Retain the existing RedMagic polling policy.
+            boolean poll = FrontMemory.needed(android.os.Build.MANUFACTURER)
+                    || (BuildConfig.DEBUG && !current.isQwen4());
+            env.put("TF_VK_SPIN", poll ? "1" : "0");
             // The guesses search the word list with a short list first; every written word is still chosen from the full list.
             // On the RedMagic (28 Dec 2026, 6 questions of 256 tokens, on/off/off/on order): the same answers to the
             // last bit, 13.6 instead of 12.4 tok/s, no warmer. 1 would use the short list for the written words too, and
