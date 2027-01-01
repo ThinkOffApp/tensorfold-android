@@ -61,6 +61,17 @@ final class ChatContext {
         return out;
     }
 
+    /** Opt-in Qwen4 prompt framing; copied onto this request only, never saved in chat history. */
+    static JSONArray withThinkNewline(JSONArray messages) throws org.json.JSONException {
+        if (messages.length() == 0) return messages;
+        JSONArray out = new JSONArray();
+        JSONObject first = new JSONObject(messages.getJSONObject(0).toString());
+        first.put("lab_think_newline", true);
+        out.put(first);
+        for (int i = 1; i < messages.length(); i++) out.put(messages.get(i));
+        return out;
+    }
+
     // On an exact native count failure, drop only whole older turns. Carry the
     // request options along when the first message itself was a user turn.
     static JSONArray trimOldest(JSONArray messages) throws org.json.JSONException {

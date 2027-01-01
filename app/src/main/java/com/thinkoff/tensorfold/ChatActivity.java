@@ -7409,7 +7409,6 @@ public final class ChatActivity extends Activity implements FaceStage {
         } catch (JSONException invalid) {
             throw new IllegalStateException("Invalid chat request", invalid);
         }
-        final String formatted = sent.toString();
         final String modelIdForCache = lastRequestModelId;
         final String cacheChat = chatId;
         final ChatCheckpoint pending = pendingCheckpoint;
@@ -7434,6 +7433,16 @@ public final class ChatActivity extends Activity implements FaceStage {
         final int quickPolicy=!extracted.isEmpty()?LiveAnswer.RESULT:
                 quick || candidate==LiveAnswer.LOCAL || candidate==LiveAnswer.PATCH?candidate:CalloTurn.MAIN;
         final boolean literal=quickPolicy==LiveAnswer.LOCAL || quickPolicy==LiveAnswer.RESULT;
+        if (quickPolicy == CalloTurn.MAIN && ModelSpec.current(this).isQwen4()
+                && ChatOptions.read(getPreferences(0)).qwenThinkNewline) {
+            try {
+                sent = ChatContext.withThinkNewline(sent);
+                lastRequestContext = new JSONArray(sent.toString());
+            } catch (JSONException invalid) {
+                throw new IllegalStateException("Invalid Qwen4 think-newline request", invalid);
+            }
+        }
+        final String formatted = sent.toString();
 
         // Where the time goes before the first word (21 Dec 2026: the Fold8 took 30 s where the Duo took 3).
         // The engine reuses what it read last run only up to the first message that differs, so the log names that
@@ -10549,6 +10558,13 @@ public final class ChatActivity extends Activity implements FaceStage {
                 options.thinkingDisplay.ordinal(), i -> options.thinkingDisplay = ChatOptions.ThinkingDisplay.values()[i]);
         numberRow(panel, "Thinking safety limit", "Stop a thought that runs on too long, then retry once with thinking disabled.",
                 ChatOptions.THINKING_LIMITS, options.thinkingLimit, true, n -> options.thinkingLimit = n);
+        android.widget.Switch thinkNewlineSwitch = null;
+        if (ModelSpec.current(this).isQwen4()) {
+            thinkNewlineSwitch = addSettingsSwitchRow(panel, "Newline after <think>",
+                    "Experimental Qwen4 prompt framing. Adds one newline after an open thinking marker; off by default.",
+                    options.qwenThinkNewline, true);
+            thinkNewlineSwitch.setOnCheckedChangeListener((v, checked) -> options.qwenThinkNewline = checked);
+        }
         addSettingsSwitchRow(panel, "Continue after a thinking stop",
                 "After stopping repeated or overlong reasoning, send one fresh turn with thinking disabled.",
                 options.continueAfterLoop, true).setOnCheckedChangeListener((v, checked) -> options.continueAfterLoop = checked);
@@ -10564,6 +10580,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         // Keep the inactive mode's draft while the user compares the two.
         ChatOptions other = ChatOptions.read(getPreferences(0), !options.coder);
         String[] otherEffort = {EngineSetup.effort(this, !options.coder)};
+        final android.widget.Switch newlineSwitch = thinkNewlineSwitch;
         coder.setOnCheckedChangeListener((v, checked) -> {
             if (checked == options.coder) return;
             options.swapLimits(other);
@@ -10572,6 +10589,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     ? otherEffort[0] : EngineSetup.defaultEffort(this);
             otherEffort[0] = previous;
             effortValue.setText(pendingEffort[0]);
+            if (newlineSwitch != null) newlineSwitch.setChecked(options.qwenThinkNewline);
             fillLimitRows(limits, options);
             updateNotice.run();
         });
