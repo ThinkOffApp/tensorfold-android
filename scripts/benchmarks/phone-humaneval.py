@@ -28,7 +28,7 @@ CHECK = Path(__file__).with_name("humaneval_check.py").read_text()
 
 def request_body(model, prompt, effort, max_tokens):
     body = dict(model=model, messages=[dict(role="user", content=INSTRUCTION + prompt)])
-    if effort != "default":
+    if effort not in ("default", "omit"):  # omit: send no reasoning_effort (non-Qwen4 models reject it)
         body["reasoning_effort"] = effort
     if max_tokens:
         body["max_tokens"] = max_tokens
@@ -58,7 +58,7 @@ def main():
     parser.add_argument("--run-dir", type=Path, help="Persistent run directory, resumed if it exists")
     parser.add_argument("--dataset", type=Path, help="Cached HumanEval.jsonl.gz")
     parser.add_argument("--port", type=int, default=18765)
-    parser.add_argument("--effort", choices=["default", "off", "low", "high", "xhigh"], default="off")
+    parser.add_argument("--effort", choices=["default", "omit", "off", "low", "high", "xhigh"], default="off")
     parser.add_argument("--max-tokens", type=int, default=1536,
                         help="Reply cap; use 0 to omit the field and use the server default")
     parser.add_argument("--timeout", type=int, default=600, help="HTTP request timeout in seconds")
