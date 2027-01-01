@@ -3,7 +3,9 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
-serial=${ANDROID_SERIAL}
+serial=${ANDROID_SERIAL:-}
+# Keep an empty selector valid and fail before collecting evidence if ADB sees multiple devices.
+if [[ -z "$serial" ]]; then adb -s "$serial" get-state >/dev/null; fi
 key=${S26_KEY_FILE:-/tmp/qwen-benchmark-key}
 dataset=${HUMANEVAL_DATA:-/tmp/emmanuel-humaneval.jsonl.gz}
 checkout=${HUMANEVAL_CHECKOUT:-/tmp/localfrontier-official-humaneval}

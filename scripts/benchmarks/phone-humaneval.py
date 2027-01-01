@@ -194,7 +194,7 @@ def main():
             elif (case / "answer.txt").exists():
                 raise ValueError("Untracked answer on disk. Review it before resuming.")
             else:
-                if args.sample_device:
+                if args.sample_device is not None:
                     row["device_before"] = phone_sample(args.sample_device)
                 body = request_body(model, task["prompt"], args.effort, args.max_tokens,
                                     args.prompt_profile, system_prompt)
@@ -225,7 +225,7 @@ def main():
                            finish=choice.get("finish_reason"))
                 source = choice["message"].get("content") or ""
                 # Commit the sample before grading so a grader retry cannot resample.
-                if args.sample_device:
+                if args.sample_device is not None:
                     row["device_after"] = phone_sample(args.sample_device)
                 pending = saved.with_suffix(".tmp")
                 pending.write_text(json.dumps(dict(metrics=row, answer=source)))

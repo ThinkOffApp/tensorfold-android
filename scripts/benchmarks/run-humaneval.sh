@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-  printf '%s\n' 'Usage: ANDROID_SERIAL=<serial> scripts/benchmarks/run-humaneval.sh [options]' \
-    '  --serial <serial>       ADB serial, also accepted through ANDROID_SERIAL' \
+  printf '%s\n' 'Usage: scripts/benchmarks/run-humaneval.sh [options]' \
+    '  --serial <serial>       ADB serial or ANDROID_SERIAL. Empty lets ADB select a single device.' \
     '  --model <id>            Advertised model ID, default qwen4-coder' \
     '  --effort <level>        low (default), off, high, xhigh, default (server), omit (no effort field)' \
     '  --prompt-file <path>    System prompt text, /dev/null means none' \
@@ -32,7 +32,6 @@ while (($#)); do
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
-[[ -n "$serial" ]] || { echo "Specify --serial or ANDROID_SERIAL" >&2; exit 2; }
 export ANDROID_SERIAL=$serial S26_REASONING_EFFORT=$effort S26_MODEL=$model
 export S26_PROMPT_FILE=$prompt_file S26_SUBSET=$subset
 [[ -n "$run_dir" ]] && export S26_RUN_DIR=$run_dir
