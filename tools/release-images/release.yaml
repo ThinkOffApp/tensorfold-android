@@ -30,7 +30,7 @@ hero:
   headline: "Your phone.<br><span class=\"accent\">Your coder.</span>"
   tagline: "Qwen4-35B-A3B codes in real NewTermux projects on the phone, calls local MCP tools, and serves coding agents like Hermes through an OpenAI-compatible API."
   metrics:
-    # docs/benchmarks/s26-humaneval-20261231T194129Z-qwen4-coder-low-null.md on branch codex/issue-rollup-debug-testing (ce237ae)
+    # docs/benchmarks/s26-humaneval-20261231T194129Z-qwen4-coder-low-null.md
     - {value: "145/164", label: "HumanEval pass@1 on the Galaxy S26+, qwen4-coder at Low effort", gain: "88.41% · one sample per task"}
     # README.md "Performance figures", Galaxy S26+ 26 December 2026
     - {from: "235.4", value: "99.2", unit: "s", label: "48 short answers, full agent → our Beta 31 arm", gain: "57.9% less time"}
@@ -58,11 +58,14 @@ cards:
     title: "Measured<br>on the phone"
     subtitle: "Galaxy S26+ runs. Single runs, one sample per task, full-program chat prompt."
     metrics:
+      # docs/benchmarks/s26-humaneval-20261231T194129Z-qwen4-coder-low-null.md
       - {value: "145/164", label: "HumanEval pass@1, qwen4-coder, Low effort, SC117 abliterated v3.5", gain: "88.41%"}
       - {from: "235.4", value: "99.2", unit: "s", label: "48 short answers: full agent → Beta 31 arm", gain: "57.9% less time"}
     bullets:
       - "<b>More right, too:</b> the Beta 31 arm answered 46/48 correctly, the full agent 28/48"
       - "<b>Coding tasks:</b> Hybrid + compact code used <b>48.1% less time</b> than the agent (189.5 s vs 365.5 s)"
+      # docs/benchmarks/s26-humaneval-20261230T224534Z-coder-default.md
+      # docs/benchmarks/s26-humaneval-2026-12-30.md (120/164)
       - "<b>Earlier runs:</b> 137/164 (83.54%) at High Coder defaults, 120/164 (73.17%) with reasoning off"
     source: "docs/benchmarks · README.md#performance-figures"
 
@@ -188,5 +191,6 @@ banner:
     - "Connect for Hermes"
     - "Qwen4 v3.5"
   metrics:
+    # docs/benchmarks/s26-humaneval-20261231T194129Z-qwen4-coder-low-null.md
     - {value: "145/164", label: "HumanEval pass@1, S26+ qwen4-coder, Low", gain: "88.41% · one sample"}
     - {from: "235.4", value: "99.2", unit: "s", label: "48 short answers, agent → Beta 31", gain: "57.9% less time"}
