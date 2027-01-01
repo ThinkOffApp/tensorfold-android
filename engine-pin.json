@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/ThinkOffApp/TensorFold",
-  "branch": "android-0.8",
-  "commit": "e7908ac74d9bdcb4ae12d3e23958e5ddadb84677",
+  "branch": "mali-test",
+  "commit": "fa46e59c6469b15b49ce8e3b6efc3890e99654a5",
   "zig_version": "0.17.0",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_android_lib.sh)",
@@ -12,6 +12,6 @@
     "tf_chat_stop"
   ],
   "npu_library": "libhmx_prefill_skel.so (vulkan_m1/hmx/build_skel.sh: MIT kernels adapted from llama.cpp ggml-hexagon, no Qualcomm SDK source compiled in; built with Hexagon SDK 6.7 tools, v81)",
-  "library_sha256": "caac54be1855a09b14b457f368edbcaee28626f21168a510c7b3269306018420",
+  "library_sha256": "f3e89ca3f6516bc961f115e00bb5dadc2e20204d6db35378122c73d024001230",
   "note": "One library, five models: Qwen4 (engine and shaders of 0.5), MiniCPM5-2B and LFM3-1.7B in 8 bits (vk_dense.zig), MiniCPM5-15B-A2.5B with NVFP4 experts (vk_minicpm5.zig) and Inkling 2 Mini in EXL3 (vk_inkling2.zig)."
 }
