@@ -12,7 +12,7 @@ stamp=${S26_REPORT_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}
 effort=${S26_REASONING_EFFORT:-low}
 model=${S26_MODEL:-qwen4-coder}
 prompt_file=${S26_PROMPT_FILE:-}
-case "$effort" in default|off|low|high|xhigh) ;; *) echo "Invalid effort: $effort" >&2; exit 1 ;; esac
+case "$effort" in default|omit|off|low|high|xhigh) ;; *) echo "Invalid effort: $effort" >&2; exit 1 ;; esac
 label=${model//\//_}-$effort
 if [[ -n "$prompt_file" ]]; then
   label="$label-$(basename "$prompt_file" .txt)"

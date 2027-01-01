@@ -6,14 +6,14 @@ if [[ ${1:-} == --help || ${1:-} == -h ]]; then
   printf '%s\n' 'Usage: ANDROID_SERIAL=<serial> scripts/benchmarks/run-humaneval.sh [options]' \
     '  --serial <serial>       ADB serial, also accepted through ANDROID_SERIAL' \
     '  --model <id>            Advertised model ID, default qwen4-coder' \
-    '  --effort <level>        low, off, high or xhigh, default low' \
+    '  --effort <level>        low (default), off, high, xhigh, default (server), omit (no effort field)' \
     '  --prompt-file <path>    System prompt text, /dev/null means none' \
     '  --subset <name>         pilot, reserve or slow, default all' \
     '  --run-dir <path>        Persistent evidence directory' \
     '  --apk <path>            APK to verify against the installed package'
   exit 0
 fi
-serial=${ANDROID_SERIAL}
+serial=${ANDROID_SERIAL:-}
 effort=${S26_REASONING_EFFORT:-low}
 model=${S26_MODEL:-qwen4-coder}
 prompt_file=${S26_PROMPT_FILE:-scripts/benchmarks/prompts/coder-short.txt}
@@ -32,6 +32,7 @@ while (($#)); do
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
+[[ -n "$serial" ]] || { echo "Specify --serial or ANDROID_SERIAL" >&2; exit 2; }
 export ANDROID_SERIAL=$serial S26_REASONING_EFFORT=$effort S26_MODEL=$model
 export S26_PROMPT_FILE=$prompt_file S26_SUBSET=$subset
 [[ -n "$run_dir" ]] && export S26_RUN_DIR=$run_dir

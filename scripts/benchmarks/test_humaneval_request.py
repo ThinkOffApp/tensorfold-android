@@ -84,6 +84,12 @@ class HumanEvalRequestTest(unittest.TestCase):
             self.assertEqual(coder_trials.phone_sample("device"),
                              dict(battery_c=37.1, thermal=2, app_cpu_pct=86.5))
 
+    def test_omit_effort_with_custom_prompt_for_other_models(self):
+        body = module.request_body("lfm3-1.7b", "task", "omit", 0, system_prompt="Check the result.")
+        self.assertNotIn("reasoning_effort", body)
+        self.assertEqual(body["messages"][0], {"role": "system", "content": "Check the result."})
+        self.assertFalse(body["use_default_system_prompt"])
+
     def test_default_profile_does_not_override_reasoning_or_budget(self):
         body = module.request_body("qwen4-coder", "task", "default", 0)
         self.assertNotIn("reasoning_effort", body)
