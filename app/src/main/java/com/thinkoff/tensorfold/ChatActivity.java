@@ -879,6 +879,11 @@ public final class ChatActivity extends Activity implements FaceStage {
     private boolean sketchLoopStopped;
     /** What the last turn drew ("a whale"), for "make it blue"; null when the last turn was no drawing. */
     private String lastSketch = null;
+    /** The line that asks for this turn's drawing as a picture; and the same once it is drawn, until the reply is saved. */
+    private String turnPicture = null;
+    /** A picture was asked for by its name, and this phone cannot make any: the pen drew, and the answer says so. */
+    private boolean turnForcedPen;
+    private String turnDrew = null;
     // What the chat last drew, kept for this turn: the name for strokes the model sends unasked.
     private String turnSketchBefore = null;
     /** Canvas was opened for a drawing, not by the user: the chat goes on as a chat, not as HTML pages (a tester, Fold8,
@@ -2456,17 +2461,17 @@ public final class ChatActivity extends Activity implements FaceStage {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(0xEB08080C);
-        bar.setPadding(dp(12), dp(12), dp(12), dp(10));
+        bar.setPadding(0, dp(6), dp(12), dp(4));
 
-        // Far left: a small arrow that opens LocalFrontier Rooms (19 Dec 2026), or how to install them.
-        TextView roomsBtn = new TextView(this);
-        roomsBtn.setText("\u2039");
-        roomsBtn.setTextSize(26);
-        roomsBtn.setTextColor(LAVENDER);
-        roomsBtn.setPadding(dp(4), 0, dp(10), dp(3));
+        // Far left: two speech bubbles, as on the iPhone. They open LocalFrontier Rooms, or how to install them.
+        // The whole corner takes the tap, 48 dp wide and high.
+        ImageView roomsBtn = new ImageView(this);
+        roomsBtn.setImageResource(R.drawable.room_bubbles);
+        roomsBtn.setColorFilter(LAVENDER);
+        roomsBtn.setPadding(dp(12), dp(11), dp(10), dp(11));
         roomsBtn.setContentDescription("Rooms");
         roomsBtn.setOnClickListener(v -> RoomsScreen.open(this, roomOpener));
-        bar.addView(roomsBtn);
+        bar.addView(roomsBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         // Left: New chat pill
         newChatBtn = new TextView(this);
@@ -2498,7 +2503,7 @@ public final class ChatActivity extends Activity implements FaceStage {
         titleCol.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        centerLp.setMargins(dp(8), 0, dp(8), 0);
+        centerLp.setMargins(dp(6), 0, dp(4), 0);
 
         TextView title = new TextView(this);
         topTitle = title;
@@ -3846,7 +3851,16 @@ public final class ChatActivity extends Activity implements FaceStage {
 
     private void updateActionButton() {
         actionBtn.setContentDescription(making instanceof ImageTurn ? "Stop drawing" : making != null ? "Stop" : answeringFiles != null ? "Stop answer" : busy ? "Stop generation" : null);
-        for (View row : remixRows) row.setVisibility(busy ? View.GONE : View.VISIBLE);
+        boolean atEnd = scroll != null && isNearBottom(), grew = false;
+        for (View row : remixRows) {
+            if (!busy) {
+                grew |= row.getVisibility() == View.GONE;
+                row.setVisibility(View.VISIBLE);
+            } else if (row.getVisibility() == View.VISIBLE) {
+                row.setVisibility(View.INVISIBLE);   // keeps its place: nothing jumps when it comes back
+            }
+        }
+        if (grew && atEnd) scroll.post(() -> scrollToBottom(true));   // after the new row has its height
         if (busy) {
             actionBtn.setText("■");
             actionBtn.setTextColor(Color.WHITE);
@@ -3865,7 +3879,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             actionBtn.setEnabled(true);
             return;
         }
-        boolean draw = BuildConfig.DEBUG && hasText && !EngineBridge.ready() && (ImagePrompt.parse(input.getText().toString().trim()) != null
+        boolean draw = BuildConfig.DEBUG && hasText && !EngineBridge.ready() && (ImagePrompt.parse(input.getText().toString().trim()) != null && !penTakes(input.getText().toString().trim())
                 || SoundTurn.available(this) && AudioPrompt.parse(input.getText().toString().trim()) != null);
         boolean canSend = (EngineBridge.ready() || roomSlug != null || draw) && (hasText || roomSlug != null && roomAttach.any() && !roomSending && !roomAttach.copying());
         actionBtn.setContentDescription(canSend ? "Send message" : "Send message unavailable");
@@ -4730,7 +4744,9 @@ public final class ChatActivity extends Activity implements FaceStage {
             return;
         }
         String text = b.optString("text");
-        addFinishedAssistantBubble(text, b.optBoolean("page", canvas && extractHtml(text) != null), canvas).model = b.optString("model");
+        AssistantBubble reply = addFinishedAssistantBubble(text, b.optBoolean("page", canvas && extractHtml(text) != null) && !b.has("raw"), canvas);   // "raw": a drawing, no page to play with
+        reply.model = b.optString("model");
+        if (b.has("drew")) addPictureButton(reply, b.optString("drew"));
     }
 
     private void addFinishedAssistantBubble(String text, boolean page) {
@@ -4893,7 +4909,67 @@ public final class ChatActivity extends Activity implements FaceStage {
         if (voice.active()) voice.listenAgain();
     }
 
-    private boolean drawPicture(String line) {
+    /** What this phone can do about pictures now. */
+    private DrawWay.Pictures pictures() {
+        try {
+            boolean able = false;
+            for (ImageModels.Model m : ImageModels.all()) {
+                able |= MediaSupport.problem(m.spec, DeviceSupport.totalRam(this), DeviceSupport.hasVulkan12(this), android.os.Build.VERSION.SDK_INT) == null;
+            }
+            // A model that somebody downloaded anyway counts, but not before Android 10: there the engine closes its process.
+            if (android.os.Build.VERSION.SDK_INT >= MediaSupport.MIN_SDK && ImageModelPicker.selected(this) != null) return DrawWay.Pictures.READY;
+            return able ? DrawWay.Pictures.MISSING : DrawWay.Pictures.NEVER;
+        } catch (Exception e) {
+            return DrawWay.Pictures.MISSING;
+        }
+    }
+
+    /** Is a line that asks for a picture drawn with the pen? The pen needs the chat model; without one, a picture model that is here draws. */
+    private boolean penTakes(String line) {
+        DrawWay.Pictures pictures = pictures();
+        if (ownPage() && DrawWay.forPage(line)) return true;   // and penSubject leaves it to the page
+        return DrawWay.pen(line, pictures, lastSketch) && !(pictures == DrawWay.Pictures.READY && checkModelFiles() != null);
+    }
+
+    /** A page of the person's own is open on the Canvas, not a drawing. */
+    private boolean ownPage() { return canvasMode && !sketchCanvas && lastCanvasHtml != null; }
+
+    /** What the pen is to draw, or null. A line for the picture model that the pen takes over may be in other words or languages. */
+    private String penSubject(String line) {
+        String what = Sketch.subject(line);
+        if (ownPage() && DrawWay.forPage(line)) return null;
+        boolean chat = BuildConfig.DEBUG && roomSlug == null && (faceToFace == null || !faceToFace.isOn()) && !Sketch.inOtherApp(line) && !Sketch.toStory(line);
+        return chat && ImagePrompt.parse(line) != null ? DrawWay.subject(line) : what;
+    }
+
+    /** The button under a picture or a drawing that makes it the other way, as if its line had been typed. */
+    private void sendLine(String line) {
+        if (busy || roomSlug != null || faceToFace != null && faceToFace.isOn()) return;
+        String draft = input.getText().toString();
+        messageTo = null;   // "What should I write to Anna?" waits for words, not for a button
+        byUser = true;
+        input.setText(line);
+        submit();
+        if (input.length() == 0 || line.contentEquals(input.getText())) input.setText(draft);
+    }
+
+    private void addPenButton(FlowRow row, String line) {
+        String again = DrawWay.penLine(line);
+        if (again != null) row.addView(pictureButton("Draw with pen", v -> sendLine(again)));
+    }
+
+    /** Under a drawing made with the pen, on a phone that can make pictures. {@code line} asks for the same as a picture. */
+    private void addPictureButton(AssistantBubble reply, String line) {
+        if (!BuildConfig.DEBUG || line == null || line.isEmpty() || pictures() == DrawWay.Pictures.NEVER) return;
+        chipRow(reply).addView(pictureButton("Make a picture", v -> {
+            if (busy) return;
+            if (pictures() == DrawWay.Pictures.READY) drawPicture(line, true);
+            else ImageModelPicker.choose(this);
+        }));
+    }
+
+    /** {@code surely}: from the button under a picture, which stays a picture. */
+    private boolean drawPicture(String line, boolean surely) {
         if (!mayMake(line)) return false;
         ImageRequest request = ImageRequest.parse(line);
         if (request == null) return false;
@@ -4901,12 +4977,13 @@ public final class ChatActivity extends Activity implements FaceStage {
             refuse(request.refusal);
             return true;
         }
+        if (!surely && penTakes(line)) return false;   // submit() draws it on the Canvas
         Making bubble = new Making(line, BuildConfig.IMAGE_JNI ? "Picture" : "Test picture · preview only") {
             @Override void show(AssistantBubble reply, File file, String kind) { showPicture(reply, file, kind, line); }
             @Override void save(JSONObject answer, File file, String kind) throws JSONException {
                 answer.put("text", pictureLabel(kind)).put("picture", file.getName()).put("pictureModel", kind).put("drawLine", line);
             }
-            @Override void again() { drawPicture(line); }
+            @Override void again() { drawPicture(line, true); }
             @Override void download() { ImageModelPicker.choose(ChatActivity.this); }
         };
         bubble.start(new ImageTurn(this, chatId, request, bubble), "Picture ready");
@@ -5020,6 +5097,7 @@ public final class ChatActivity extends Activity implements FaceStage {
                     FlowRow row = chipRow(reply);
                     row.addView(pictureButton("Download", v -> download()));
                     row.addView(pictureButton("Try again", v -> again()));
+                    if (turn instanceof ImageTurn) addPenButton(row, asked);
                 }
             } else {
                 show(reply, file, kind);
@@ -5138,7 +5216,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         FlowRow actions = chipRow(reply);
         actions.addView(pictureButton("Save", v -> pictureActions.save(file)));
         actions.addView(pictureButton("Share", v -> pictureActions.share(file)));
-        if (BuildConfig.DEBUG) actions.addView(pictureButton("Again", v -> drawPicture(line)));
+        if (BuildConfig.DEBUG) actions.addView(pictureButton("Again", v -> drawPicture(line, true)));
+        if (BuildConfig.DEBUG) addPenButton(actions, line);
         actions.addView(pictureButton("Report", v -> pictureActions.report(file, pictureLabel(kind))));
         int screen = epoch;
         worker.execute(() -> {
@@ -5785,7 +5864,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         }
         boolean chosen = begun != null && prompt.startsWith(begun);
         begun = null;
-        if (fromUser && !forModel && !phoneTurn && waitingTo == null && (makeSound(prompt, chosen) || drawPicture(prompt))) {
+        if (fromUser && !forModel && !phoneTurn && waitingTo == null && (makeSound(prompt, chosen)
+                || drawPicture(prompt, chosen && pictures() == DrawWay.Pictures.MISSING && !DrawWay.pen(prompt, DrawWay.Pictures.READY, lastSketch)))) {
             input.setText("");
             return;
         }
@@ -5867,7 +5947,8 @@ public final class ChatActivity extends Activity implements FaceStage {
         // "draw a whale": the model writes pen strokes and the Canvas draws them as they come (Sketch). Canvas opens
         // for it; the turn has no tools, so the strokes are the whole answer.
         turnSketchBefore = lastSketch;
-        sketchWhat = Sketch.subject(prompt);
+        final boolean redraw = !phoneTurn && DrawWay.change(prompt, lastSketch);   // "paint it blue"
+        sketchWhat = redraw ? lastSketch : penSubject(prompt);
         // In another app ("in an Instagram story"): phone control draws there with its draw step.
         // "draw a cat in my Instagram story": drawn here first, then traced into a story with the model's memory
         // freed (StoryCopy). Other apps: phone control draws there with its draw step.
@@ -5880,7 +5961,9 @@ public final class ChatActivity extends Activity implements FaceStage {
         // Never for a line said over another app: "add a sticker" in Instagram is no change to our cat.
         if (sketchWhat == null && lastSketch != null && !phoneTurn && Sketch.isChange(prompt)) sketchWhat = lastSketch;
         // "draw whiskers on it": the cat again, with whiskers, not whiskers alone.
-        if (sketchWhat != null && lastSketch != null && !drawElsewhere && Sketch.isPartOnto(prompt)) sketchWhat = lastSketch;
+        if (sketchWhat != null && lastSketch != null && !drawElsewhere && redraw) sketchWhat = lastSketch;
+        turnPicture = BuildConfig.DEBUG && sketchWhat != null ? DrawWay.pictureLine(prompt, sketchWhat, sketchWhat.equals(lastSketch) ? lastSketch : null) : null;
+        turnForcedPen = sketchWhat != null && DrawWay.asksPicture(prompt) && pictures() == DrawWay.Pictures.NEVER;
         // A remark in between ("that's a special cat") leaves the drawing on the Canvas, so "add whiskers" after it
         // still changes the drawing (MiniCPM5-15B wrote a page instead, 19 Dec 2026).
         if (sketchWhat != null || !CanvasCore.isRemark(prompt)) lastSketch = null;
@@ -6014,7 +6097,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             turnNow = (tools || environmentAsk || gmailWords != null) && turnHistoryMark > 0
                     ? BridgesCore.nowLine(new java.util.Date(), java.util.TimeZone.getDefault()) : "";
             if (!turnNow.isEmpty() && turnNotesAt < 0) turnNotesAt = history.length();
-            history.put(new JSONObject().put("role", "user").put("content", sketchWhat != null ? prompt + Sketch.rulesFor(ModelSpec.current(this).id)
+            history.put(new JSONObject().put("role", "user").put("content", sketchWhat != null ? (BuildConfig.DEBUG && !redraw && !Sketch.isChange(prompt) ? DrawWay.withoutPen(prompt) : prompt) + Sketch.rulesFor(ModelSpec.current(this).id)
                     : htmlCanvas && !canvasChat && !environmentAsk && gmailWords == null && (!CanvasCore.isRemark(prompt) || beganInTalk())
                     ? prompt + CANVAS_TURN : prompt));
             JSONObject line = new JSONObject().put("role", "user").put("text", prompt);
@@ -6770,8 +6853,11 @@ public final class ChatActivity extends Activity implements FaceStage {
                             // with those in its memory the next ordinary message got code back (MiniCPM, a tester 19 Dec
                             // 2026). A change ("add whiskers") sends the rules again and the drawing is made anew.
                             forgetStrokes(Sketch.memory(sketchWhat, strokes.size()));
+                            if (page && turnForcedPen) display += " This phone can't make pictures, so I used the pen.";
                             settleText();
                             reply.body.setText(styled(display));
+                            turnDrew = page ? turnPicture : null;
+                            addPictureButton(reply, turnDrew);
                             sketchWhat = null;
                         } else if (nothing) {
                             showStopped(reply);
@@ -6831,6 +6917,9 @@ public final class ChatActivity extends Activity implements FaceStage {
                             if (page || turnHtmlCanvas) saved.put("page", page);
                             // What was drawn, so "add whiskers" still changes it after the app restarts.
                             if (lastSketch != null) saved.put("sketch", lastSketch);
+                            // For its button "Make a picture"; "sketch" also stands on the remarks after a drawing.
+                            if (turnDrew != null) saved.put("drew", turnDrew);
+                            turnDrew = null;
                             // The model's own strokes, kept in the chat file on the phone, to see why a drawing failed.
                             if (turnDrawRaw != null)
                                 saved.put("raw", turnDrawRaw.length() > 6000 ? turnDrawRaw.substring(0, 6000) : turnDrawRaw);

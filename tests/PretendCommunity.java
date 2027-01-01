@@ -32,7 +32,7 @@ import java.util.concurrent.Executors;
  * {"do":"post","as":"Margit","body":"..."}, hide, restore, remove, silence, suspend, open, pause, go, close, door, terms, message, expire.
  */
 public final class PretendCommunity {
-    static final String ROOM = "r-abcdefgh2345", TERMS = "2027-01";
+    static final String ROOM = "r-abcdefgh2345", TERMS = "2027-02";
 
     static final class Person {
         final String id = UUID.randomUUID().toString();

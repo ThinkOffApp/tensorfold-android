@@ -1,6 +1,6 @@
 {
-  "version": "0.9",
-  "title": "What's new in LocalFrontier 0.9",
+  "version": "0.9.1",
+  "title": "What's new in LocalFrontier 0.9.1",
   "items": [
     {
       "title": "Remote: use your phone by voice",
@@ -16,6 +16,11 @@
       "title": "Pictures, sounds and music in any chat",
       "needsCreate": true,
       "text": "Ask for \"a red barn in the snow\" or \"the sound of rain on a tent\". Tap + and Create to see all of them."
+    },
+    {
+      "title": "Draw with the pen",
+      "needsCreate": true,
+      "text": "Say \"draw a cat with a pen\" and watch it being drawn. On a phone without a picture model, \"draw a cat\" does the same."
     },
     {
       "title": "Cleaner answers",
