@@ -508,7 +508,7 @@ final class CommunityPages {
         p.begin(m.who());
         p.big(m.who());
         p.words(m.handle + (m.left ? ", " + CommunityText.LEFT : ""));
-        p.words(m.team() ? "This person is from the team. Only the team has this badge." : m.ai() ? "This is an AI helper of the team, not a person. It can be wrong." : m.you ? "This is you."
+        p.words(m.team() ? "This person is from the team. Only the team has this badge." : m.ai() ? "This is an AI agent, not a person. It can be wrong." : m.you ? "This is you."
                 : "The name with @ never changes and belongs to one person only.");
         p.lineHere();
         if (m.you) return;

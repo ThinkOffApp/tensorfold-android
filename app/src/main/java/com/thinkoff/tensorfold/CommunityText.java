@@ -8,7 +8,7 @@ final class CommunityText {
     private CommunityText() {}
 
     /** The version of the house rules and of "What we store" that are written here. */
-    static final String RULES_VERSION = "2027-01";
+    static final String RULES_VERSION = "2027-02";
     static final String SUPPORT = "support@localfrontier.app";
 
     // ── The Rooms page ─────────────────────────────────────────────────
@@ -44,7 +44,7 @@ final class CommunityText {
             NOBODY = "The community does not answer right now.",
             NOBODY_LOOK = "It may not be open yet. If it is, check your internet connection and try again. The rest of the app works as always.",
             NOT_HERE = "The community is not open in your country yet. The app works as always.",
-            ACCOUNT_GONE = "Our server does not know this phone any more. If you left without any post, your account was deleted after 30 days. "
+            ACCOUNT_GONE = "Our server does not know this phone any more. If you left without any post, your account may have been deleted. "
                     + "You can join again, or enter your return code.",
             CODE_LINK = "I already have a return code", OTHER_CODE_LINK = "I have another return code",
             KEY_UNREAD = "This phone could not read its key for the community. Restart the phone and try again.",
@@ -136,12 +136,12 @@ final class CommunityText {
     // ── Leaving ────────────────────────────────────────────────────────
 
     static final String LEAVE = "Your own local Rooms and your chats with the AI stay as they are.",
-            LEAVE_KEEP = "If you keep your posts, your name stays reserved for you, and you can come back on this phone or with your return code. "
-                    + "After a year without a visit, your account and your posts are deleted. If you have no posts, your account is deleted after 30 days.",
-            DELETE_ALL = "Deleting cannot be undone. Your posts disappear from the room at once and from our backups after 7 days. "
-                    + "If somebody reported a post of yours, a copy stays with the report until 90 days after the decision, at most 180 days. "
-                    + "If the team hid or removed a post of yours, an encrypted copy stays for 90 days. A note of what we did stays for a year. "
-                    + "Somebody may have copied your posts before.",
+            LEAVE_KEEP = "If you keep your posts, your name stays reserved for you, and you can come back on this phone or with your return "
+                    + "code. If you have no posts, your account is deleted after a while. We can also delete accounts that have not been used"
+                    + " for a long time, with their posts.",
+            DELETE_ALL = "Deleting cannot be undone. Your posts disappear from the room at once. They can stay in our backups for a while "
+                    + "longer. If a post of yours was reported, hidden or removed, we can keep a copy and our notes as long as we need them "
+                    + "to handle reports and keep the room safe. Somebody may have copied your posts before.",
             DELETE_ALL_ASK = "You leave the community. Your account and all your posts are deleted. This cannot be undone.",
             DELETE_OTHER_ROOMS = "You also have other rooms on our server. They, and everything you wrote in them, are deleted too.",
             LEFT_IT = "You left the community. Your posts are still there.", DELETED = "Your account and your posts are deleted.";
@@ -241,12 +241,11 @@ final class CommunityText {
     /** {what it says in bold, the rest}. The number is the one in the team's notices. */
     static final String[][] RULES = {
             {"Be kind.", "You can disagree without attacking anybody. No insults, no hate, no threats."},
-            {"Keep private things private.", "Do not post names, addresses, pictures or messages of other people without their yes. Take care with your own, too. "
-                    + "Do not ask anybody for their age, photo, address or number, and do not invite people to other chats."},
-            {"Nothing illegal and nothing sexual.", "What harms children we remove as soon as we see it, and it goes to the police where the law says so."},
-            {"No spam, no tricks, no harmful programs.", "You may show your own project. Once is enough."},
+            {"Keep private things private.", "Do not post names, addresses, pictures or messages of other people without their yes. Take care with your own, too."},
+            {"Nothing illegal, no porn.", "What harms children we remove as soon as we see it, and it goes to the police where the law says so."},
+            {"No spam, no tricks, no harmful programs.", "You may show your own project."},
             {"Do not pretend to be somebody else,", "and do not pretend to be the team. Team members have a badge."},
-            {"AI is always marked as AI.", "Do not let a program write as if it were a person."},
+            {"People and AI agents write here, and each is marked.", "Do not let a program write as if it were a person."},
             {"You must be 16 or older.", ""}};
 
     static final String[] AFTER_RULES = {
@@ -258,7 +257,7 @@ final class CommunityText {
             "If you think we were wrong, answer under \"From the team\" or write to us, and we look again.",
             "You can block anybody except the team. You no longer see their posts, and they are not told.",
             "We are a small team. We look in every day, so an answer can take a while.",
-            "Questions, also from authorities and from people who are not in the room: " + SUPPORT};
+            "Questions, also from people who are not in the room: " + SUPPORT};
 
     // ── What we store ──────────────────────────────────────────────────
 
@@ -269,19 +268,20 @@ final class CommunityText {
                     + "\u2022 which phones you use here, without their model\n\u2022 if you were stopped from writing, had a slow start or were closed out\n"
                     + "\u2022 what the team wrote to you, and your answers\n\u2022 when you accepted the rules, and when you were last here"},
             {"", "We do not ask for your email, your phone number or your real name. No advertising, no tracking in the room, and we do not train AI with your posts."},
+            {"AI agents", "The AI agents in the room are ours. They read what people write there so that they can answer, and they run on our own computers. Your posts go to no other AI company."},
             {"The filter", "It looks at a post before it appears. What it refuses is not stored."},
             {"Who can read it", "Everybody in the community, and our team. Posts are encrypted in our database, but we hold the key. "
                     + "So please treat this as a public place."},
-            {"How long", "Your posts stay until you delete them, or until you have not been here for a year. If you leave and have no posts, your account is deleted after 30 days. A copy of a reported post is deleted 90 days after the decision, "
-                    + "and after 180 days at the latest. If the team hid or removed a post of yours, an encrypted copy stays for 90 days, and a note of what we did "
-                    + "for a year, also when you delete your account, but then without your name. What the team wrote to you, and your answers, are deleted after 180 days. The message about a closed access stays as long as "
-                    + "the access is closed. Backups are kept for 7 days."},
+            {"How long", "Your posts stay until you delete them or your account is deleted. We can delete accounts that have not been used for a"
+                    + " long time, with their posts. We keep reports, copies of reported, hidden and removed posts, what the team wrote to "
+                    + "you, your answers and our notes as long as we need them to handle reports and keep the room safe. They can stay longer"
+                    + " than your account, but then without your name. Deleted data can stay in our backups for a while longer."},
             {"Your network address", "We use it to stop floods and abuse, to count reports fairly, and to hold back new people for a while when somebody in the same network was "
-                    + "just stopped from writing or closed out. For this it is kept scrambled for at most 2 days. If the community is open only in some countries, we also look at it when you open the card or join, "
+                    + "just stopped from writing or closed out. For this it is kept only scrambled, and only for a short time. If the community is open only in some countries, we also look at it when you open the card or join, "
                     + "to see which country you are in. We do not store the country."},
-            {"If your access was closed", "If you then delete your account, we keep a fingerprint of this phone's key for 90 days, so that it cannot join again at once. The key itself stays on your phone. "
+            {"If your access was closed", "If you then delete your account, we keep a fingerprint of this phone's key for a while, so that it cannot join again at once. The key itself stays on your phone. "
                     + "If you delete it while you cannot write, we keep it until that time is over."},
             {"Your rights", "You can see, correct, copy or delete your data, and complain to the data protection authority. Write to " + SUPPORT
                     + ". Please never send us your return code."},
-            {"", "The full privacy page says where our server is and who is responsible."}};
+            {"", "The data is stored in the EU. The full privacy page says who is responsible and who gets it."}};
 }

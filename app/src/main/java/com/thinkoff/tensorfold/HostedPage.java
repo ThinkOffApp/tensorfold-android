@@ -19,6 +19,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -289,6 +290,29 @@ final class HostedPage {
     LinearLayout row(String name, String about, Runnable tap) {
         LinearLayout r = row(activity, name, about, tap);
         addWide(r, 8);
+        return r;
+    }
+
+    /** Two bubbles for a room, one for the private chat (room_bubbles, room_bubble). The words beside it say the same. */
+    static ImageView sign(Activity a, int drawable) {
+        ImageView v = new ImageView(a);
+        v.setImageResource(drawable);
+        v.setColorFilter(LAVENDER);
+        v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return v;
+    }
+
+    /** A row of the Rooms page: the sign, then the words, which bring their own space above and below. */
+    static LinearLayout signed(Activity a, int drawable, View words) {
+        float d = a.getResources().getDisplayMetrics().density;
+        LinearLayout r = new LinearLayout(a);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Math.round(16 * d), 0, Math.round(16 * d), 0);
+        r.setBackground(box(a, SURFACE));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Math.round(24 * d), Math.round(24 * d));
+        lp.setMarginEnd(Math.round(14 * d));
+        r.addView(sign(a, drawable), lp);
+        r.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return r;
     }
 

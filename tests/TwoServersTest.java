@@ -64,7 +64,7 @@ public final class TwoServersTest {
 
         String key = HostedCore.phoneKey(new SecureRandom()), room = PretendCommunity.ROOM;
         HostedApi api = new HostedApiTest.Api(BuildConfig.COMMUNITY_URL, key);
-        String member = api.joinPublic(room, "Anna", "2027-01", HostedCore.returnCode(new SecureRandom())).member;
+        String member = api.joinPublic(room, "Anna", "2027-02", HostedCore.returnCode(new SecureRandom())).member;
         File file = File.createTempFile("note", ".txt");
         Files.writeString(file.toPath(), "shopping list");
 

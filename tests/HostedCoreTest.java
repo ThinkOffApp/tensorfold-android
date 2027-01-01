@@ -140,10 +140,12 @@ public final class HostedCoreTest {
         }
         check(!all.toString().contains("\u2014") && !all.toString().contains("\u2013") && !all.toString().contains("[ ") && !all.toString().contains("TODO"), "no dashes and no open places in the texts");
         String stored = Arrays.deepToString(CommunityText.STORED);
-        for (String must : new String[]{"which country you are in. We do not store the country", "deleted after 180 days", "account is deleted after 30 days", "at most 2 days", "What it refuses is not stored"}) check(stored.contains(must), "What we store says: " + must);
+        for (String must : new String[]{"which country you are in. We do not store the country", "as long as we need them to handle reports", "have not been used for a long time", "only for a short time", "stored in the EU", "What it refuses is not stored"}) check(stored.contains(must), "What we store says: " + must);
+        for (String page : new String[]{stored, Arrays.toString(CommunityText.AFTER_RULES), CommunityText.LEAVE_KEEP, CommunityText.DELETE_ALL, CommunityText.ACCOUNT_GONE})
+            check(!page.matches("(?s).*(\\d+ (more )?days|\\d+ year|(a|one) year|uthorities).*"), "no exact time that we would have to keep: " + page);
         check(stored.contains("stopped from writing or closed out") && stored.contains("if you were stopped from writing"), "What we store names a silence and a closed access");
         for (String[] page : new String[][]{{"House rules", Arrays.toString(CommunityText.AFTER_RULES)}, {"What we store", stored}}) check(!page[1].contains("AI helper"), page[0] + ": no AI at the start, as the terms say");
-        check(CommunityText.LEAVE_KEEP.contains("If you have no posts, your account is deleted after 30 days."), "and so does the page for leaving");
+        check(CommunityText.LEAVE_KEEP.contains("If you have no posts, your account is deleted after a while."), "and so does the page for leaving");
         System.out.println("HostedCoreTest: " + n + " checks passed");
     }
 }

@@ -8,7 +8,6 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -86,12 +85,7 @@ final class CommunityCard {
         g.setCornerRadius(dp(16));
         g.setStroke(1, 0x66C71585);
         card.setBackground(g);
-        if (!small) {
-            ImageView icon = new ImageView(activity);
-            icon.setImageResource(R.drawable.community_bubbles);
-            icon.setColorFilter(HostedPage.LAVENDER);
-            card.addView(icon, new LinearLayout.LayoutParams(dp(34), dp(28)));
-        }
+        if (!small) card.addView(HostedPage.sign(activity, R.drawable.room_bubbles), new LinearLayout.LayoutParams(dp(36), dp(36)));
         TextView title = HostedPage.text(activity, CommunityText.CARD_TITLE, small ? 17 : 20, Color.WHITE, true);
         card.addView(title);
         card.addView(HostedPage.text(activity, CommunityText.CARD, small ? 14 : 15, HostedPage.SOFT, false));
@@ -107,9 +101,7 @@ final class CommunityCard {
     private void room(HostedStore.Place p, int my) {
         LinearLayout item = new LinearLayout(activity);
         item.setOrientation(LinearLayout.VERTICAL);
-        item.setPadding(dp(16), dp(10), dp(16), dp(10));
-        item.setBackground(HostedPage.box(activity, HostedPage.SURFACE));
-        item.setOnClickListener(v -> CommunityRoom.open(activity, p.slug, p.name));
+        item.setPadding(0, dp(10), 0, dp(10));
         LinearLayout top = new LinearLayout(activity);
         top.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = HostedPage.text(activity, p.name, 17, Color.WHITE, true);
@@ -130,7 +122,9 @@ final class CommunityCard {
         wrote.setGravity(Gravity.CENTER_VERTICAL);
         wrote.setOnClickListener(v -> CommunityPages.team(activity));
         item.addView(wrote);
-        into.addView(item, wide(6));
+        LinearLayout row = HostedPage.signed(activity, R.drawable.room_bubbles, item);
+        row.setOnClickListener(v -> CommunityRoom.open(activity, p.slug, p.name));
+        into.addView(row, wide(6));
         Runnable draw = () -> {
             Peek k = PEEKS.get(p.slug);
             if (k != null) line.setText(k.line);

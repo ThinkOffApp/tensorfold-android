@@ -44,7 +44,7 @@ public final class WhatsNewTextTest {
             check(!item.toString().toLowerCase(Locale.ROOT).matches("(?s).*(dreamworld|picture|sound|music|book|create).*"), "not in a release: " + item.getString("title"));
         }
         String screen = read("app/src/main/java/com/thinkoff/tensorfold/ChatActivity.java");
-        check(here > 0 && here == every.length() - 2, "a release leaves out the two notes on making things and keeps the rest");
+        check(here > 0 && here == every.length() - 3, "a release leaves out the three notes on making things and keeps the rest");
         check(screen.contains("WhatsNew.maybeShow(this, BuildConfig.DEBUG)") && screen.contains("boolean pictures = BuildConfig.DEBUG &&"), "the notes ask the same as the Create menu");
         check(voices == 1, "the voice is told where there is one");
         // The same time on the screen that makes the book.
