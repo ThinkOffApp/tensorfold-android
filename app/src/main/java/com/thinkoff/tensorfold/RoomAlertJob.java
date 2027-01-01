@@ -403,8 +403,8 @@ public final class RoomAlertJob extends JobService {
     }
 
     private static Notification.Builder builder(Context c, String title, String text, PendingIntent tap) {
-        Notification.Builder hidden = new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.room_reply).setContentTitle("New in Rooms");
-        return new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.room_reply)
+        Notification.Builder hidden = new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.room_bubbles).setContentTitle("New in Rooms");
+        return new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.room_bubbles)
                 .setContentTitle(title).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text))
                 .setCategory(Notification.CATEGORY_MESSAGE)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden.build())

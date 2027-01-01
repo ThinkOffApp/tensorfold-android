@@ -135,8 +135,8 @@ public final class CommunityAlerts extends JobService {
         channel(c);
         String title = CommunityText.alertTitle(l.count), text = CommunityText.alertText(l.newest);
         Intent i = new Intent(c, ChatActivity.class).setAction(X_ALERT + " " + p.slug).putExtra(X_ALERT, true).putExtra(X_SLUG, p.slug).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        Notification hidden = new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.room_reply).setContentTitle("New in the community").build();
-        Notification.Builder b = new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.room_reply).setContentTitle(title).setContentText(text)
+        Notification hidden = new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.room_bubbles).setContentTitle("New in the community").build();
+        Notification.Builder b = new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.room_bubbles).setContentTitle(title).setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text)).setCategory(Notification.CATEGORY_MESSAGE)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden)
                 .setContentIntent(PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true);

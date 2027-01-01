@@ -18,7 +18,7 @@ if [ ! -f "$jar" ]; then
   exit 1
 fi
 android=${ANDROID_JAR:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/platforms/android-*/android.jar | sort -V | tail -1)}
-tests="BridgesCoreTest AgentToolsParseTest WebSearchTest BuiltInSearchCoreTest RoomTalkCoreTest RoomAlertCoreTest RoomReactionsTest RoomPhotoCoreTest ConnectToolsTest ConnectAnswerTest TrialSwitchesTest ReportAnswerTest ImagePromptTest ImageSafetyTest ChatStoreTest StoryBookTest BookPlaybackTest DocumentStoreTest ImageNativeTest EngineRunsTest AudioPromptTest AudioSafetyTest AudioLoopTest AudioWorkerTest StoryRulesTest StoryPlanTest StoryDraftTest StorySoundTest StoryVoiceTest StoryChatTest StoryMakerTest MusingTest CreateMenuTest"
+tests="BridgesCoreTest AgentToolsParseTest WebSearchTest BuiltInSearchCoreTest RoomTalkCoreTest RoomAlertCoreTest RoomReactionsTest RoomPhotoCoreTest ConnectToolsTest ConnectAnswerTest TrialSwitchesTest ReportAnswerTest ImagePromptTest DrawWayTest ImageSafetyTest ChatStoreTest StoryBookTest BookPlaybackTest DocumentStoreTest ImageNativeTest EngineRunsTest AudioPromptTest AudioSafetyTest AudioLoopTest AudioWorkerTest StoryRulesTest StoryPlanTest StoryDraftTest StorySoundTest StoryVoiceTest StoryChatTest StoryMakerTest MusingTest CreateMenuTest"
 # These run with tests/host in front: a few of Android's and the app's own classes that need no phone.
 host_tests="EngineRunsTest EngineBridgeQueueTest ConnectServerTest"
 # Use the same bridge, Callo and storage classes the debug APK uses.

@@ -123,7 +123,7 @@ The original app overview, device compatibility notes and benchmarks below descr
 ---
 
 > [!NOTE]
-> **Version 0.9 (free testing version).** Developed and measured on a **Samsung Galaxy Z Fold8**, a **Samsung Galaxy S26 Ultra** and a **RedMagic 12 Pro**.
+> **Version 0.9.1 (free testing version).** Developed and measured on a **Samsung Galaxy Z Fold8**, a **Samsung Galaxy S26 Ultra** and a **RedMagic 12 Pro**.
 > The app runs the models on the phone's GPU through Vulkan. Before the first reply it asks the model one question with
 > a known answer, and says so if the phone's GPU gets it wrong. Some phones fail that check: Galaxy S26+
 > ([#6](https://github.com/ThinkOffApp/tensorfold-android/issues/6)), OnePlus Ace 2 Pro
@@ -131,7 +131,9 @@ The original app overview, device compatibility notes and benchmarks below descr
 > ([#3](https://github.com/ThinkOffApp/tensorfold-android/issues/3)). If yours does too, open **Settings > Copy diagnostics**
 > and paste the result into an issue. It contains no chat text.
 
-**Get the base app:** download the upstream `LocalFrontier-0.9.apk` from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.9) or join the Google Play beta at [localfrontier.app](https://localfrontier.app). Those distribution builds do not include every lab feature listed here. To try this fork, [build the `githubDebug` app](#build-from-source); the current [Beta 35 test guide](s26/BETA35.md) covers its setup.
+Download the upstream [LocalFrontier 0.9.1 release](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.9.1) or join the Google Play beta at [localfrontier.app](https://localfrontier.app). For Remote voice control, choose `LocalFrontier-0.9.1-control.apk` from the same release.
+
+For this fork’s lab features, [build the `githubDebug` app](#build-from-source) and follow the [test setup guide](s26/BETA35.md).
 
 ## Models
 
@@ -153,10 +155,16 @@ work with Qwen4 only.
 
 1. **Check the phone:** 12 GB of RAM or more, Vulkan 1.2, and free storage for the model you choose: about 4 GB for the smallest, 49 GB for Qwen4 (tested on a Galaxy Z Fold8 and a
    Galaxy S26 Ultra).
-2. **Install the app** from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.9), the Google Play beta (without voice control), or the APK you built. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
+2. **Install the app** from [Releases](https://github.com/ThinkOffApp/tensorfold-android/releases/tag/v0.9.1), the Google Play beta (without voice control), or the APK you built. It shows up on the phone as **LocalFrontier** (powered by TensorFold).
 3. **Choose a model** in the app and download it (Wi-Fi only by default; it resumes after a pause).
 4. **Fast mode is on for Qwen4.** On Snapdragon phones with the newest Hexagon NPU (v81) it reads prompts on the NPU;
    elsewhere it reads them on the GPU. It is less exact: for sums and numbers, turn it off in Settings, and check the answer.
+
+### New in 0.9.1
+
+- **Draw with the pen:** say "draw a cat with a pen" and watch it being drawn. On a phone without a picture model,
+  "draw a cat" does the same. Buttons below the result switch between the pen and a picture.
+- **Rooms:** the button at the top of the chat now shows two speech bubbles instead of an arrow.
 
 ### New in 0.9
 
@@ -203,7 +211,7 @@ Thanks to **Vernon Stinebaker** (Server mode, the GPU check, the waiting line) a
 
 ### New in 0.7.2
 
-- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.9-control.apk` adds **Control my phone**:
+- **Voice control of the phone (preview, its own download).** `LocalFrontier-0.9.1-control.apk` adds **Control my phone**:
   say or type "open WhatsApp", "scroll down" or "take a photo", and the app does it in other apps. You turn on its
   accessibility service yourself in Android's settings. When a button's
   words look like sending, calling, paying or deleting, it shows the action and waits for your tap. It goes by the
