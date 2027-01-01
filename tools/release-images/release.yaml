@@ -1,0 +1,196 @@
+# LocalFrontier Emmanuel Edition: release announcement image spec.
+# Render:  python3 tools/release-images/render.py tools/release-images/release.yaml --out /workspace/lf-emmanuel-promo
+# Refill for the next release: see README.md in this folder.
+# Every number below is recorded in the repo; the source is in each card's "source" field
+# or in the comment next to the number.
+
+release:
+  brand: LocalFrontier
+  brand_tagline: Emmanuel Edition · coding on your phone
+  name: Emmanuel Edition
+  version: "0.9"
+  kicker: "Emmanuel Edition · Android"
+  url: github.com/brianreborn/tensorfold-android
+
+theme:
+  bg: "#15112A"
+  text: "#F3F0FF"
+  muted: "#A49CC4"
+  accent: "#B9A3FF"
+  accent_soft: "#CFBFFF"
+  mint: "#76E8C4"
+  mint_soft: "#A6F2DA"
+  font_display: Outfit
+  font_body: Inter
+  font_mono: Geist Mono
+  logo: assets/emmanuel.svg
+  background: assets/background.svg
+
+hero:
+  headline: "Your phone.<br><span class=\"accent\">Your coder.</span>"
+  tagline: "Qwen4-35B-A3B codes in real NewTermux projects on the phone, calls local MCP tools, and serves coding agents like Hermes through an OpenAI-compatible API."
+  metrics:
+    # docs/benchmarks/s26-humaneval-20261231T194129Z-qwen4-coder-low-null.md
+    - {value: "145/164", label: "HumanEval pass@1 on the Galaxy S26+, qwen4-coder at Low effort", gain: "88.41% · one sample per task"}
+    # README.md "Performance figures", Galaxy S26+ 26 December 2026
+    - {from: "235.4", value: "99.2", unit: "s", label: "48 short answers, full agent → our Beta 31 arm", gain: "57.9% less time"}
+  terminal:
+    title: "Coder mode · project tools"
+    lines:
+      - "{p:+} Working directory   {dim:a NewTermux project}"
+      - "{tool:search_tools}         {dim:find a tool on demand}"
+      - "{tool:read_file}            {dim:open a file, referenced with @}"
+      - "{tool:edit_file}            {dim:change it in place}"
+      - "{tool:apply_patch}          {dim:apply a unified diff}"
+      - "{tool:exec_shell_command}   {dim:run the tests in NewTermux}"
+      - "{dim:approvals:} Allow once · Always allow · Always deny"
+  chips:
+    - "Coder mode"
+    - "On-device MCP"
+    - "NewTermux projects"
+    - "Connect for Hermes"
+    - "Qwen4 v3.5 checkpoints"
+    - "KV cache snapshots"
+
+cards:
+  - id: performance
+    eyebrow: Performance and results
+    title: "Measured<br>on the phone"
+    subtitle: "Galaxy S26+ runs. Single runs, one sample per task, full-program chat prompt."
+    metrics:
+      # docs/benchmarks/s26-humaneval-20261231T194129Z-qwen4-coder-low-null.md
+      - {value: "145/164", label: "HumanEval pass@1, qwen4-coder, Low effort, SC117 abliterated v3.5", gain: "88.41%"}
+      - {from: "235.4", value: "99.2", unit: "s", label: "48 short answers: full agent → Beta 31 arm", gain: "57.9% less time"}
+    bullets:
+      - "<b>More right, too:</b> the Beta 31 arm answered 46/48 correctly, the full agent 28/48"
+      - "<b>Coding tasks:</b> Hybrid + compact code used <b>48.1% less time</b> than the agent (189.5 s vs 365.5 s)"
+      # docs/benchmarks/s26-humaneval-20261230T224534Z-coder-default.md
+      # docs/benchmarks/s26-humaneval-2026-12-30.md (120/164)
+      - "<b>Earlier runs:</b> 137/164 (83.54%) at High Coder defaults, 120/164 (73.17%) with reasoning off"
+    source: "docs/benchmarks · README.md#performance-figures"
+
+  - id: coder-mode
+    eyebrow: Coder mode
+    title: "A coding agent<br>in your pocket"
+    subtitle: "Coder mode gives Qwen4 a shorter coding prompt, its own budgets and a real project directory."
+    terminal:
+      title: "+ → Working directory"
+      lines:
+        - "{tool:search_tools}   {dim:find a tool by name or description}"
+        - "{tool:read_file}      {dim:open a project file, referenced with @}"
+        - "{tool:edit_file}      {dim:change it in the working directory}"
+        - "{tool:exec_shell_command} {dim:run the check in the same directory}"
+    bullets:
+      - "<b>Reasoning effort:</b> Off, Low, High or XHigh, remembered per model and mode"
+      - "<b>64K Coder window:</b> 48,896 tokens for input after a 16,384-token reply reserve"
+      - "<b>Directory rules:</b> allow one operation on a pattern like <b>src/**/*.kt</b>, revocable per chat"
+    source: "README.md#code-with-qwen4 · RELEASE_NOTES.md"
+
+  - id: mcp-tools
+    eyebrow: On-device MCP
+    title: "Tools on the phone,<br>found on demand"
+    subtitle: "Local MCP servers run in NewTermux. The model starts with discovery calls and loads tool schemas only when it needs them."
+    bullets:
+      - "<b>Five providers:</b> built-in app tools, Termux, adbmcp, zword and mcp-socket"
+      - "<b>Discovery:</b> <b>list_tool_providers</b>, <b>list_tools</b> and <b>search_tools</b> with glob patterns"
+      - "<b>Grouped calls:</b> independent calls run as a group with one live completion counter"
+      - "<b>Approvals:</b> Allow once, Always allow or Always deny, per tool and per chat"
+      - "<b>Compact results:</b> one lookup of 298 tools returned 7,370 characters instead of 400,834, <b>98.2% less text</b>"
+    source: "docs/local-dev-mcp.md · README.md"
+
+  - id: connect-hermes
+    eyebrow: Connect and Server mode
+    title: "Your phone,<br>a coding backend"
+    subtitle: "Point an OpenAI-compatible client at the phone on port 8765. The phone runs the model; the client runs its own tools."
+    terminal:
+      title: "Hermes over ADB forward"
+      lines:
+        - "{p:$} adb forward tcp:18765 tcp:8765"
+        - "{p:$} OPENAI_BASE_URL=http://127.0.0.1:18765/v1 hermes"
+        - "{dim:  models:} {tool:qwen4-chat} · {tool:qwen4-coder}"
+        - "{dim:  A57s:  } {tool:lfm3-coder} · {tool:minicpm5-coder}"
+    bullets:
+      - "<b>Parallel calls:</b> independent function calls in one response, matched back by call ID"
+      - "<b>Separate budgets:</b> each request picks the Chat or Coder context budget"
+      - "<b>Reasoning kept apart:</b> <b>reasoning_content</b> stays separate from the answer and tool calls"
+    source: "connect/ · scripts/benchmarks/SPRINT.md"
+
+  - id: models-engine
+    eyebrow: Models and engine
+    title: "Pick your Qwen4,<br>keep your cache"
+    subtitle: "Switch checkpoints from the model name above the chat, and carry a chat's KV cache with it."
+    bullets:
+      - "<b>Qwen4 v3.5 checkpoints:</b> SC117 Abliterated v3.5 and UD v3.5, pinned NVFP4 <span class=\"badge\">experimental</span>"
+      - "<b>Shared storage:</b> the v3.5 pair shares 7 of 11 shards (27.10 GB of 46.92 GB)"
+      - "<b>KV snapshots:</b> an exported chat can carry its attention cache; import checks model, revision and cache format"
+      - "<b>Prompt checkpoints:</b> shared in-memory prefixes, up to eight entries in a 512 MiB pool"
+      - "<b>Our engine fork:</b> 64K context, Low and XHigh reasoning, KV archive ABI, MiniCPM fixes for Xclipse GPUs"
+    source: "README.md · engine-pin.json · BETA24–25"
+
+minor:
+  id: minor-features
+  eyebrow: Also in Emmanuel Edition
+  title: "And a lot more"
+  groups:
+    - title: Coding controls
+      items:
+        - "Prompt templates with separate Chat and Coder defaults"
+        - "External prompt editor: Markor, Vim, Neovim, Nano"
+        - "Raw tool output with full names and arguments"
+        - "Thinking shown, collapsed or hidden"
+    - title: Chats and server
+      items:
+        - "Export and import a chat as a ZIP"
+        - "Server mode viewer for recent requests"
+        - "Llama Chat served on loopback"
+    - title: Callo and lab
+      items:
+        - "Callo quick answers for eligible questions <span class=\"badge\">experimental</span>"
+        - "On-device lab comparing three strategies"
+        - "HumanEval and Terminal-Bench harness via Harbor"
+    - title: Reliability
+      kind: reliability
+      items:
+        - "Mapped model shards protected during cleanup"
+        - "User stops no longer shown as engine failures"
+        - "Managed servers checked by process identity"
+  source: "README.md · RELEASE_NOTES.md"
+
+credits:
+  line: "Built on ThinkOffApp LocalFrontier · TensorFold · llama.cpp ggml-hexagon"
+  eyebrow: Credits
+  title: "Our coding fork,<br>built on great work"
+  subtitle: "Emmanuel Edition adds coding, tools and benchmarks on top of these projects. Thank you to everyone behind them."
+  ours:
+    - "Coder mode and NewTermux projects"
+    - "On-device MCP discovery"
+    - "Connect tool calls for Hermes"
+    - "Qwen4 v3.5 checkpoint switching"
+    - "KV cache snapshots"
+    - "Phone benchmark harness"
+    - "Callo quick answers"
+  built_on_title: "Built on, with thanks"
+  items:
+    - {name: "ThinkOffApp LocalFrontier", note: "the Android app we forked"}
+    - {name: "TensorFold", note: "ashhart, and ThinkOffApp's Android engine"}
+    - {name: "llama.cpp ggml-hexagon", note: "ggml-org, MIT NPU kernels"}
+    - {name: "Qwen4-35B-A3B", note: "Qwen"}
+    - {name: "MiniCPM5", note: "OpenBMB"}
+    - {name: "LFM3-1.7B", note: "Liquid AI"}
+    - {name: "Hermes Agent", note: "Nous Research"}
+    - {name: "Callosum (Callo)", note: "peculiar-ragdoll"}
+    - {name: "Termux MCP, adbmcp, mcp-socket", note: "local MCP servers"}
+    - {name: "NewTermux", note: "on-phone Linux tools"}
+
+banner:
+  headline: "Your phone. <span class=\"accent\">Your coder.</span>"
+  tagline: "LocalFrontier Emmanuel Edition: Qwen4 coding, MCP tools and an API for agents."
+  chips:
+    - "Coder mode"
+    - "On-device MCP"
+    - "Connect for Hermes"
+    - "Qwen4 v3.5"
+  metrics:
+    # docs/benchmarks/s26-humaneval-20261231T194129Z-qwen4-coder-low-null.md
+    - {value: "145/164", label: "HumanEval pass@1, S26+ qwen4-coder, Low", gain: "88.41% · one sample"}
+    - {from: "235.4", value: "99.2", unit: "s", label: "48 short answers, agent → Beta 31", gain: "57.9% less time"}

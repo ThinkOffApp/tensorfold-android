@@ -15,3 +15,5 @@ s26/dist/
 continue-*
 # Memory dumps of a build
 *.hprof
+
+tools/release-images/out/
