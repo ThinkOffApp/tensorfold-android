@@ -434,6 +434,8 @@ final class ConnectServer {
                 throw new IllegalArgumentException("Select Qwen4 in LocalFrontier first.");
             options = EngineSetup.connectOptions(app, coder);
             responseModel = qwen ? profileId(coder) : modelId(app);
+            // Match the advertised single-call default on small engines while respecting an explicit opt-in.
+            if (!qwen && body.isNull("parallel_tool_calls")) body.put("parallel_tool_calls", false);
             rpc = new AgentRpc(body, profileId(true).equals(body.optString("model")));
             int asked = ConnectHttp.replyTokens(body, DEFAULT_REPLY_TOKENS, MAX_REPLY_TOKENS);
             maxTokens = qwen ? Math.max(1, Math.min(asked, options.replyLimit())) : EngineSetup.replyLimit(app, asked);
