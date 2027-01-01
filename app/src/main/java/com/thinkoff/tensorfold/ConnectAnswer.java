@@ -98,7 +98,8 @@ final class ConnectAnswer {
         }
         a.call = tools.parse(reply.text, stream);
         if (a.call != null) a.finish = "tool_calls";
-        else if (tools.required || tools.hasMarkup(reply.text))
+        // Plain prose with no tool markup in call mode returns 200 stop (JSON and SSE); broken/ambiguous markup and select-mode fill stay 500.
+        else if (tools.fill || tools.hasMarkup(reply.text))
             return a.fail(500, "The model did not produce a valid single function call.");
         return a;
     }
