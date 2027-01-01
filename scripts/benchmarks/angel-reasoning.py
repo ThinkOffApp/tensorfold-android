@@ -14,6 +14,11 @@ def localfrontier_request(kwargs, base_url, config):
     if not binary and url != "http://192.168.4.26:8765/v1":
         return kwargs
     alias = kwargs.get("model", "")
+    if not binary and alias == "qwen4-coder":
+        selected = _localfrontier_model(url)
+        if selected:
+            kwargs["model"] = selected
+            binary = selected not in ("qwen4-chat", "qwen4-coder")
     if alias in ("lfm3-coder","lfm3-chat","minicpm5-coder","minicpm5-chat"):
         kwargs["model"] = "lfm3-1.7b" if alias.startswith("lfm3-") else "minicpm5-15b"
     extra = dict(kwargs.get("extra_body") or {})
@@ -23,7 +28,7 @@ def localfrontier_request(kwargs, base_url, config):
     cfg = config or nested or {}
     if isinstance(cfg, dict):
         level = "off" if cfg.get("enabled") is False else cfg.get("effort", level)
-    if binary and alias.endswith("-coder") and kwargs.get("tools"):
+    if binary and alias in ("lfm3-coder", "minicpm5-coder") and kwargs.get("tools"):
         messages = list(kwargs.get("messages", []))
         rule = "Inspect relevant code first, preserve user edits, and verify changes. Report failures."
         if messages and messages[0].get("role") in ("system", "developer") and isinstance(messages[0].get("content"), str):
@@ -32,7 +37,7 @@ def localfrontier_request(kwargs, base_url, config):
             messages.insert(0, dict(role="system", content=rule))
         kwargs["messages"] = messages
     if binary:
-        if level:
+        if level and alias != "qwen4-coder":
             extra["enable_thinking"] = level not in ("none", "off")
     elif level:
         if level == "none":
@@ -45,6 +50,43 @@ def localfrontier_request(kwargs, base_url, config):
     else:
         kwargs.pop("extra_body", None)
     return kwargs
+
+
+def _localfrontier_model(url):
+    """Follow the selected S26+ model at request time, including tool follow-ups."""
+    import os
+    import requests
+    from dotenv import dotenv_values
+    from hermes_cli.config import load_config_readonly
+    from hermes_constants import get_hermes_home
+
+    providers = load_config_readonly().get("custom_providers") or []
+    route = next((p for p in providers if isinstance(p, dict)
+                  and str(p.get("base_url", "")).rstrip("/") == url), None)
+    if not route or not route.get("key_env"):
+        return None  # Isolated clients may supply their own endpoint credentials.
+    name = route["key_env"]
+    key = os.environ.get(name) or dotenv_values(get_hermes_home() / ".env").get(name)
+    if not key:
+        raise ValueError("Missing LocalFrontier discovery credential for " + name)
+    with requests.Session() as session:
+        session.trust_env = False
+        response = session.get(url + "/models", headers={"Authorization": "Bearer " + key},
+                               timeout=(3, 5), allow_redirects=False)
+        response.raise_for_status()
+        if response.status_code != 200:
+            raise ValueError("Unexpected LocalFrontier discovery response")
+        return _localfrontier_select(response.json()["data"])
+
+
+def _localfrontier_select(models):
+    ids = {entry["id"] for entry in models if isinstance(entry.get("id"), str) and entry["id"]}
+    for preferred in ("qwen4-coder", "qwen4-chat"):
+        if preferred in ids:
+            return preferred
+    if len(ids) == 1:
+        return ids.pop()
+    raise ValueError("Select one model in LocalFrontier or choose an explicit Hermes model.")
 '''
 files = {
     agent/"reasoning_effort.py": ("", helper),
