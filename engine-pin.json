@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/brianreborn/TensorFold",
-  "branch": "feature/qwen4-think-newline",
-  "commit": "7c89644ae5734fdeb3c61c62f93503fc9195d4d9",
+  "branch": "main",
+  "commit": "ab1ee7d03b69c686c6737932e886107160493806",
   "zig_version": "0.17.1",
   "ndk_version": "27.2",
   "library": "libtensorfold_vulkan.so (vulkan_m1/build_lab.sh, debug symbols stripped)",
@@ -16,6 +16,6 @@
     "tf_vk_chat_background"
   ],
   "npu_library": "libhmx_prefill_skel.so (vulkan_m1/hmx/build_skel.sh: MIT kernels adapted from llama.cpp ggml-hexagon, no Qualcomm SDK source compiled in; built with Hexagon SDK 6.7 tools, v81)",
-  "library_sha256": "b4b9d3ccb8dcf98f74323f1d8811332de75922a0055854b580ef9538e9cf288b",
+  "library_sha256": "e0da724dedbfd7c44aa2d09b04b90d7949f1b3b2388a387cf6d7706997546331",
   "note": "One library, five models: Qwen4 (engine and shaders of 0.5), MiniCPM5-2B and LFM3-1.7B in 8 bits (vk_dense.zig), MiniCPM5-15B-A2.5B with NVFP4 experts (vk_minicpm5.zig) and Inkling 2 Mini in EXL3 (vk_inkling2.zig)."
 }
