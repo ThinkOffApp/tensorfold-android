@@ -1122,7 +1122,6 @@ final class ConnectTools {
         return start < 0 ? reply : reply.substring(0, start).trim();
     }
 
-    /** Validate the entire discovery batch before allowing the first lookup. */
     // Split only a contiguous suffix. Never skip prose or a malformed member to salvage later calls.
     private static java.util.List<String> frames(String text, int start, boolean allowFinalCloseMissing) {
         java.util.List<String> frames = new java.util.ArrayList<>();
@@ -1147,8 +1146,16 @@ final class ConnectTools {
     /** Parses a complete group and keeps the call order used by the model. */
     JSONObject parseCalls(String reply, boolean stream) {
         reply = normalizeOpening(reply);
+        // The second select-mode reply supplies values for one known function.
+        if (fill) return parse(reply, stream);
         int start = markupStart(reply, false, true);
         if (start < 0) return null;
+        // The single-call parser also understands JSON, keyword arguments and
+        // dropped function tags. Never salvage one member of a damaged batch.
+        if (reply.indexOf("<function=", start) < 0) {
+            if (reply.indexOf("<tool_call>", start + 1) >= 0) return null;
+            return parse(reply, stream);
+        }
         java.util.List<String> blocks = frames(reply, start, true);
         // Native calls must be structurally complete. The template parser also accepts
         // informal answers, which cannot safely be used to recover a broken batch.

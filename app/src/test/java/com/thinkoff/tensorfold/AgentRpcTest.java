@@ -132,6 +132,28 @@ public class AgentRpcTest {
         assertNotNull(calls);
         assertEquals("test-1",calls.getJSONObject(0).getJSONObject("function").getString("name"));
     }
+    @Test public void singleCallVariantsReachTheClientWithoutRescuingBrokenBatches() throws Exception {
+        AgentRpc rpc = new AgentRpc(request());
+        String python = "<tool_call>\ntest-1(limit=3)</tool_call>";
+        String dropped = "<tool_call>\ntest-1>\n<parameter=limit>3</parameter></tool_call>";
+        String wrapped = "{\"function_call\":{\"name\":\"test-1\",\"arguments\":{\"limit\":3}}}";
+        for (String reply : new String[]{python, dropped, wrapped}) {
+            for (boolean stream : new boolean[]{false, true}) {
+                JSONObject message = rpc.response(reply, stream, false);
+                JSONArray calls = message.getJSONArray("tool_calls");
+                assertEquals(1, calls.length());
+                JSONObject call = calls.getJSONObject(0);
+                assertEquals(stream, call.has("index"));
+                JSONObject fn = call.getJSONObject("function");
+                assertEquals("test-1", fn.getString("name"));
+                assertEquals(3, new JSONObject(fn.getString("arguments")).getInt("limit"));
+            }
+            assertNull(rpc.calls(CALL + reply, false));
+            assertNull(rpc.calls(reply + CALL, false));
+            assertNull(rpc.calls(reply + python, false));
+        }
+    }
+
     @Test public void rejectUnsafe()throws Exception{
         AgentRpc rpc=new AgentRpc(request());
         for(String bad:new String[]{"Example: `"+CALL+"`",CALL.replace("test-1","other"),CALL.replace("3","abc"),CALL.replace("</function>","")})
