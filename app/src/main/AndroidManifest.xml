@@ -36,7 +36,7 @@
         </intent>
     </queries>
     <application
-        android:label="LocalFrontier"
+        android:label="LF Xclipse test"
         android:icon="@mipmap/ic_launcher"
         android:hasFragileUserData="true"
         android:theme="@android:style/Theme.Material.NoActionBar"

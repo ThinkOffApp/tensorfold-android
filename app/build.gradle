@@ -82,7 +82,7 @@ android {
         targetSdk 36
         versionCode 92
         // The mark shows in Settings and in Play Console: such a build must never be promoted to production.
-        versionName '0.9.1' + (bridgesFree == '1' ? '-test' : '')
+        versionName '0.9.1-xclipse-test' + (bridgesFree == '1' ? '-test' : '')
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -137,7 +137,8 @@ android {
         github {
             dimension 'channel'
             buildConfigField 'boolean', 'PENDANT_REMOTE', 'true'
-            applicationId 'com.thinkoff.tensorfold'
+            // Test build of Brian's two Xclipse fixes: its own id, so it installs next to LocalFrontier.
+            applicationId 'com.thinkoff.tensorfold.xclipsetest'
         }
         play {
             dimension 'channel'

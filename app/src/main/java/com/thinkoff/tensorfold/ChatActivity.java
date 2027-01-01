@@ -233,7 +233,7 @@ public final class ChatActivity extends Activity implements FaceStage {
             version = info.versionName + " (" + info.getLongVersionCode() + ")";
         } catch (Exception ignored) {
         }
-        String channel = "com.thinkoff.tensorfold".equals(getPackageName()) ? "GitHub build" : "Google Play";
+        String channel = "com.thinkoff.tensorfold".equals(getPackageName()) ? "GitHub build" : "Xclipse test build";
         return "LocalFrontier " + version + " · " + channel;
     }
 
