@@ -875,6 +875,10 @@ public final class ConnectToolsTest {
                 && "imcp_maps_search".equals(fnCallWrap.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
                 && new JSONObject(fnCallWrap.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("limit") == 5,
                 "{\"function_call\": {...}} wrapper");
+        String lookup = "<tool_call>\nimcp_maps_search(query='coffee', limit=";
+        check(mcpTools.parse(lookup + "5)", false) != null, "keyword integer keeps its type");
+        check(mcpTools.parse(lookup + "5.5)", false) == null, "reject fractional integer argument");
+        check(mcpTools.parse(lookup + "1e500)", false) == null, "reject non-finite keyword argument");
         // Negative/adversarial cases for MCP parser additions
         check(mcpTools.parse("imcp_maps_search(query=\"coffee\")", false) == null, "reject python-style call without <tool_call>");
         check(mcpTools.parse("<tool_call>\nimcp_maps_search(\"coffee\")", false) == null, "reject positional argument");

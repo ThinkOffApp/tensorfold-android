@@ -1657,8 +1657,14 @@ final class ConnectTools {
                 else if ("null".equals(lit) || "None".equals(lit)) val = JSONObject.NULL;
                 else if (PY_NUMBER.matcher(lit).matches()) {
                     try {
-                        val = lit.indexOf('.') >= 0 || lit.indexOf('e') >= 0 || lit.indexOf('E') >= 0
-                                ? Double.valueOf(lit) : Long.valueOf(lit);
+                        // A numeric conditional would promote Long to Double before schema validation.
+                        if (lit.indexOf('.') >= 0 || lit.indexOf('e') >= 0 || lit.indexOf('E') >= 0) {
+                            double number = Double.parseDouble(lit);
+                            if (!Double.isFinite(number)) return null;
+                            val = number;
+                        } else {
+                            val = Long.valueOf(lit);
+                        }
                     } catch (NumberFormatException e) {
                         return null;
                     }
