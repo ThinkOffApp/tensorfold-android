@@ -41,19 +41,19 @@ for t in $host_tests; do
   "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/host:$tmp/app:$classes:$jar:$android" "com.thinkoff.tensorfold.$t"
 done
 # The picture and audio models and their manifests, with the app's own ModelSpec: only EngineSetup is the stand-in, since the real one needs the whole app.
-"${JAVA_HOME:+$JAVA_HOME/bin/}javac" -encoding UTF-8 -cp "$jar:$android" -d "$tmp/models" \
+"${JAVA_HOME:+$JAVA_HOME/bin/}javac" -encoding UTF-8 -cp "$classes:$jar:$android" -d "$tmp/models" \
   -sourcepath app/src/main/java:app/src/nogroup/java:app/src/github/java:app/src/nocontrol/java \
   tests/host/com/thinkoff/tensorfold/EngineSetup.java tests/ImageModelsTest.java tests/AudioModelsTest.java tests/VoiceModelsTest.java tests/StoryDownloadsTest.java tests/MediaSupportTest.java tests/WhatsNewTextTest.java
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$jar:$android" com.thinkoff.tensorfold.ImageModelsTest
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$jar:$android" com.thinkoff.tensorfold.AudioModelsTest
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$jar:$android" com.thinkoff.tensorfold.VoiceModelsTest
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$jar:$android" com.thinkoff.tensorfold.StoryDownloadsTest
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$jar:$android" com.thinkoff.tensorfold.MediaSupportTest
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$jar:$android" com.thinkoff.tensorfold.WhatsNewTextTest
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$classes:$jar:$android" com.thinkoff.tensorfold.ImageModelsTest
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$classes:$jar:$android" com.thinkoff.tensorfold.AudioModelsTest
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$classes:$jar:$android" com.thinkoff.tensorfold.VoiceModelsTest
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$classes:$jar:$android" com.thinkoff.tensorfold.StoryDownloadsTest
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$classes:$jar:$android" com.thinkoff.tensorfold.MediaSupportTest
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/models:$classes:$jar:$android" com.thinkoff.tensorfold.WhatsNewTextTest
 
 # Run the image worker against a deterministic fake without shadowing the real JNI class in other tests.
 mkdir "$tmp/picture"
-"${JAVA_HOME:+$JAVA_HOME/bin/}javac" -encoding UTF-8 -cp "$tmp/app:$jar:$android" -d "$tmp/picture" \
+"${JAVA_HOME:+$JAVA_HOME/bin/}javac" -encoding UTF-8 -cp "$tmp/app:$classes:$jar:$android" -d "$tmp/picture" \
   tests/host-image/com/thinkoff/tensorfold/ImageNative.java app/src/main/java/com/thinkoff/tensorfold/ImageJob.java \
   app/src/main/java/com/thinkoff/tensorfold/ImageRequest.java tests/ImageJobTest.java
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/picture:$tmp/app:$jar:$android" com.thinkoff.tensorfold.ImageJobTest
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$tmp/picture:$tmp/app:$classes:$jar:$android" com.thinkoff.tensorfold.ImageJobTest
