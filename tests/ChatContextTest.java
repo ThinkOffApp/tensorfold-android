@@ -2,6 +2,7 @@ package com.thinkoff.tensorfold;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import android.content.SharedPreferences;
 
 /** A long chat keeps its system message and newest whole turns; a short one is sent as it is. */
 public final class ChatContextTest {
@@ -34,6 +35,18 @@ public final class ChatContextTest {
         check(thinking.getJSONObject(0).getBoolean("enable_thinking"), "thinking request enabled");
         check(!thinkingOff.getJSONObject(0).getBoolean("enable_thinking"), "recovery overrides thinking off");
         check(!small.getJSONObject(0).has("enable_thinking"), "per-turn option does not mutate history");
+        JSONArray newline = ChatContext.withThinkNewline(thinking);
+        check(newline.getJSONObject(0).getBoolean("lab_think_newline"), "think newline request marker");
+        check(!thinking.getJSONObject(0).has("lab_think_newline"), "think newline does not mutate request source");
+        SharedPreferences prefs = (SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(
+                SharedPreferences.class.getClassLoader(), new Class<?>[]{SharedPreferences.class},
+                (proxy, method, args1) -> {
+                    if (method.getName().equals("getBoolean") && "coder_qwen4_think_newline".equals(args1[0])) return true;
+                    if ((method.getName().equals("getBoolean") || method.getName().equals("getInt") || method.getName().equals("getString")) && args1 != null) return args1[1];
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        check(!ChatOptions.read(prefs, false).qwenThinkNewline, "Chat newline default is off");
+        check(ChatOptions.read(prefs, true).qwenThinkNewline, "Coder newline preference is independent");
 
         JSONArray huge = new JSONArray().put(m("system", "a")).put(m("user", "z".repeat(9000)));
         check(ChatContext.fit(huge, 1000).length() == 2, "last turn dropped");

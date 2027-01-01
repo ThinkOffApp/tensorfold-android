@@ -5,6 +5,45 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class AgentRpcTest {
+    @Test public void coderPromptFollowsEffectiveToolsAndDoesNotMutateHistory() throws Exception {
+        for (String mode : new String[]{"missing", "empty", "none", "auto", "required"}) {
+            JSONObject body = request();
+            if (mode.equals("missing")) body.remove("tools");
+            else if (mode.equals("empty")) body.put("tools", new JSONArray());
+            else body.put("tool_choice", mode);
+            boolean enabled = mode.equals("auto") || mode.equals("required");
+            AgentRpc rpc = new AgentRpc(body, true);
+            for (boolean thinking : new boolean[]{true, false}) {
+                JSONArray sent = rpc.request(8192, thinking);
+                assertEquals(2, sent.length());
+                JSONObject first = sent.getJSONObject(0);
+                assertEquals("system", first.getString("role"));
+                assertEquals(enabled, first.has("lab_tools"));
+                assertEquals(enabled, first.getString("content").contains("tools"));
+                assertTrue(first.getString("content").startsWith(SystemText.coderInstruction("Qwen4", enabled)));
+            }
+            assertEquals(1, body.getJSONArray("messages").length());
+        }
+    }
+
+    @Test public void clientOwnsSystemTextAndMayOptOutOfDefaults() throws Exception {
+        for (String role : new String[]{"system", "developer"}) {
+            for (String text : new String[]{"", "Only JSON"}) {
+                JSONObject body = request();
+                body.put("messages", new JSONArray().put(new JSONObject().put("role", role).put("content", text))
+                        .put(body.getJSONArray("messages").get(0)));
+                JSONArray sent = new AgentRpc(body, true).request(8192, true);
+                assertEquals(2, sent.length());
+                assertEquals(text, sent.getJSONObject(0).getString("content"));
+                assertTrue(sent.getJSONObject(0).has("lab_tools"));
+            }
+        }
+        assertEquals(1, new AgentRpc(request(), false).messages.length());
+        assertEquals(1, new AgentRpc(request().put("use_default_system_prompt", false), true).messages.length());
+        assertThrows(IllegalArgumentException.class, () ->
+                new AgentRpc(request().put("use_default_system_prompt", "false"), true));
+    }
+
     static JSONObject request()throws Exception{
         return new JSONObject("{\"messages\":[{\"role\":\"user\",\"content\":\"Run tests and return only the failed count.\"}],"+
             "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"test-1\",\"parameters\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"}},\"required\":[\"limit\"]}}}]}");
@@ -93,6 +132,28 @@ public class AgentRpcTest {
         assertNotNull(calls);
         assertEquals("test-1",calls.getJSONObject(0).getJSONObject("function").getString("name"));
     }
+    @Test public void singleCallVariantsReachTheClientWithoutRescuingBrokenBatches() throws Exception {
+        AgentRpc rpc = new AgentRpc(request());
+        String python = "<tool_call>\ntest-1(limit=3)</tool_call>";
+        String dropped = "<tool_call>\ntest-1>\n<parameter=limit>3</parameter></tool_call>";
+        String wrapped = "{\"function_call\":{\"name\":\"test-1\",\"arguments\":{\"limit\":3}}}";
+        for (String reply : new String[]{python, dropped, wrapped}) {
+            for (boolean stream : new boolean[]{false, true}) {
+                JSONObject message = rpc.response(reply, stream, false);
+                JSONArray calls = message.getJSONArray("tool_calls");
+                assertEquals(1, calls.length());
+                JSONObject call = calls.getJSONObject(0);
+                assertEquals(stream, call.has("index"));
+                JSONObject fn = call.getJSONObject("function");
+                assertEquals("test-1", fn.getString("name"));
+                assertEquals(3, new JSONObject(fn.getString("arguments")).getInt("limit"));
+            }
+            assertNull(rpc.calls(CALL + reply, false));
+            assertNull(rpc.calls(reply + CALL, false));
+            assertNull(rpc.calls(reply + python, false));
+        }
+    }
+
     @Test public void rejectUnsafe()throws Exception{
         AgentRpc rpc=new AgentRpc(request());
         for(String bad:new String[]{"Example: `"+CALL+"`",CALL.replace("test-1","other"),CALL.replace("3","abc"),CALL.replace("</function>","")})
@@ -150,6 +211,7 @@ public class AgentRpcTest {
         body.remove("tools");
         body.getJSONArray("messages").getJSONObject(0).put("content","Is 11 prime? Reply yes or no.");
         assertEquals(QuickAnswer.YESNO,new AgentRpc(body).policy());
+        assertEquals(QuickAnswer.YESNO,new AgentRpc(body, true).policy());
         body.getJSONArray("messages").put(new JSONObject().put("role","user").put("content","What is 4?"));
         assertEquals(CalloTurn.MAIN,new AgentRpc(body).policy());
     }

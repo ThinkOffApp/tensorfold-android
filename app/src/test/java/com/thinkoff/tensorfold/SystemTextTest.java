@@ -13,7 +13,9 @@ public class SystemTextTest {
         Assert.assertTrue(chat.contains("one or two short sentences"));
         Assert.assertFalse(coder.contains("offline"));
         Assert.assertFalse(coder.contains("short sentences"));
-        Assert.assertTrue(coder.length() < chat.length());
+        Assert.assertTrue(coder.contains("one edge case"));
+        Assert.assertFalse(coder.contains("tools"));
+        Assert.assertEquals(coder + " Use available tools when useful.", SystemText.coderInstruction("Qwen4", true));
     }
 
     @Test public void operatorTemplateStaysSeparateFromModelAndProfile() {
@@ -40,6 +42,10 @@ public class SystemTextTest {
                 model -> SystemText.defaultInstruction(model, "this phone", true),
                 model -> SystemText.defaultInstruction(model, "this phone", false));
         String coderDefault = SystemText.defaultInstruction("Qwen4", "this phone", true);
+        String previous = "You are Qwen4, a coding assistant. Complete the requested work; "
+                + "use available tools when useful. Report changes and verification clearly.";
+        Assert.assertEquals(coderDefault, SystemText.resolve(previous, "Qwen4", labels,
+                model -> SystemText.defaultInstruction(model, "this phone", true)));
         Assert.assertEquals(coderDefault, coder);
         String chatAgain = SystemText.resolve(coder, "Qwen4", labels,
                 model -> SystemText.defaultInstruction(model, "this phone", false),

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rooms, or one room: two speech bubbles, our own drawing. room_bubble.xml is the private chat. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M16,6.5 V5.8 A2.8,2.8 0 0 0 13.2,3 H4.4 A2.8,2.8 0 0 0 1.6,5.8 V9.8 A2.8,2.8 0 0 0 4.4,12.6 V15.9 L6.8,13.8"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M12,9.1 H19.6 A2.8,2.8 0 0 1 22.4,11.9 V15.2 A2.8,2.8 0 0 1 19.6,18 V21.3 L15.8,18 H12 A2.8,2.8 0 0 1 9.2,15.2 V11.9 A2.8,2.8 0 0 1 12,9.1 Z"/>
+</vector>

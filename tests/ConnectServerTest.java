@@ -154,6 +154,7 @@ public final class ConnectServerTest {
         final int status;
         final String raw;
         String role = "", content, name, arguments, finish, error, type, selection;
+        int callCount;
 
         Answer(String http) {
             raw = http;
@@ -180,6 +181,7 @@ public final class ConnectServerTest {
             role += m.optString("role");
             if (!m.isNull("content")) content = (content == null ? "" : content) + m.getString("content");
             if (m.has("tool_calls")) {
+                callCount += m.getJSONArray("tool_calls").length();
                 JSONObject fn = m.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function");
                 name = fn.getString("name");
                 arguments = fn.getString("arguments");
@@ -245,6 +247,10 @@ public final class ConnectServerTest {
         Answer a = new Call(tools("find it", stream)).answer();
         check("find".equals(a.name) && a.arguments.equals("{\"path\":\"a b\"}") && "tool_calls".equals(a.finish) && a.role.equals("assistant"), "a call: " + a.raw);
         check(e.runs.size() == 1 && e.runs.get(0).stopped, "the engine is stopped after a whole call");
+        check(a.callCount == 1, "small engine default returns one call");
+        e = engine().says("find it", CALL + "\n" + CALL);
+        a = new Call(tools("find it", stream).put("parallel_tool_calls", true)).answer();
+        check(a.callCount == 2 && !e.runs.get(0).stopped, "explicit batches drain before returning: " + a.raw);
         // The same when the outer tags are special tokens, which are not in the text.
         String hidden = "\u0001" + CALL.replace("<tool_call>", "").replace("</tool_call>", "") + "\u0001\nMore words";
         e = engine().says("find it", hidden);

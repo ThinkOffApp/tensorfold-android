@@ -43,11 +43,11 @@ public final class HostedStepsTest {
         String room = PretendCommunity.ROOM, code = HostedCore.returnCode(r);
         HostedApi anna = new HostedApiTest.Api(c.base, HostedCore.phoneKey(r));
         no(() -> anna.account(), "key");
-        no(() -> anna.joinPublic(room, "Team", "2027-01", code), "name_reserved");
-        check(no(() -> anna.joinPublic(room, "margit!", "2027-01", code), "name_taken").field("suggestion").equals("margit! K"), "a suggestion");
+        no(() -> anna.joinPublic(room, "Team", "2027-02", code), "name_reserved");
+        check(no(() -> anna.joinPublic(room, "margit!", "2027-02", code), "name_taken").field("suggestion").equals("margit! K"), "a suggestion");
         c.lose = 1;
-        no(() -> anna.joinPublic(room, "Anna", "2027-01", code), "offline");
-        HostedCore.Joined j = anna.joinPublic(room, "Anna", "2027-01", code);
+        no(() -> anna.joinPublic(room, "Anna", "2027-02", code), "offline");
+        HostedCore.Joined j = anna.joinPublic(room, "Anna", "2027-02", code);
         check(j.name.equals("Anna") && j.handle.startsWith("@anna_") && c.people.stream().filter(p -> p.name.equals("Anna")).count() == 1, "a lost answer: joined once");
         check(HostedSteps.publicOnes(anna.rooms()).size() == 1, "in the room");
 
@@ -115,7 +115,7 @@ public final class HostedStepsTest {
         check(anna.messages(room, a.cursor, 0, null).paused(), "paused");
         no(() -> anna.post(room, "Hi", "x5", null, ""), "paused");
         c.test(new org.json.JSONObject("{\"do\":\"go\"}"));
-        c.test(new org.json.JSONObject("{\"do\":\"terms\",\"now\":\"2027-02\"}"));
+        c.test(new org.json.JSONObject("{\"do\":\"terms\",\"now\":\"2027-03\"}"));
         no(() -> anna.post(room, "Hi", "x6", null, ""), "terms");
         anna.acceptTerms(anna.account().termsNow);
         anna.post(room, "Hi", "x6", null, "");
@@ -152,8 +152,8 @@ public final class HostedStepsTest {
         no(() -> HostedSteps.delete(anna, false), "key");
         no(() -> phone2.recover(second), "code");
         HostedApi stranger = new HostedApiTest.Api(c.base, HostedCore.phoneKey(r));
-        c.test(new org.json.JSONObject("{\"do\":\"terms\",\"now\":\"2027-01\"}"));
-        stranger.joinPublic(room, "Anna", "2027-01", code);
+        c.test(new org.json.JSONObject("{\"do\":\"terms\",\"now\":\"2027-02\"}"));
+        stranger.joinPublic(room, "Anna", "2027-02", code);
         check(!HostedSteps.keepsKey(stranger.account()), "everybody else gets a new key after deleting");
         c.test(new org.json.JSONObject("{\"do\":\"silence\",\"as\":\"Anna\",\"hours\":24,\"reason\":\"A break.\"}"));
         check(HostedSteps.keepsKey(stranger.account()), "somebody who cannot write keeps the key");
@@ -167,7 +167,7 @@ public final class HostedStepsTest {
         c.test(new org.json.JSONObject("{\"do\":\"door\",\"is\":\"not_here\"}"));
         check(stranger.publicRooms().rooms.get(0).door.equals("not_here"), "the list says it");
         HostedApi nobody = new HostedApiTest.Api(c.base, HostedCore.phoneKey(r));
-        no(() -> nobody.joinPublic(room, "Greta", "2027-01", HostedCore.returnCode(r)), "not_here");
+        no(() -> nobody.joinPublic(room, "Greta", "2027-02", HostedCore.returnCode(r)), "not_here");
         check(HostedSteps.again(stranger, room).member.equals(first.member), "back from another country, as the same person");
         HostedSteps.leave(stranger, room);
         HostedApi journey = new HostedApiTest.Api(c.base, HostedCore.phoneKey(r));
@@ -181,7 +181,7 @@ public final class HostedStepsTest {
         // Left without a post: after 30 days the account is gone, and the way back says so instead of asking for new terms.
         String gretas = HostedCore.returnCode(r);
         HostedApi greta = new HostedApiTest.Api(c.base, HostedCore.phoneKey(r));
-        greta.joinPublic(room, "Greta", "2027-01", gretas);
+        greta.joinPublic(room, "Greta", "2027-02", gretas);
         HostedSteps.leave(greta, room);
         HostedSteps.again(greta, room);
         HostedSteps.leave(greta, room);
@@ -194,11 +194,11 @@ public final class HostedStepsTest {
         }
         c.test(new org.json.JSONObject("{\"do\":\"door\",\"is\":\"open\"}"));
         String newCode = HostedCore.returnCode(r);
-        check(greta.joinPublic(room, "Greta", "2027-01", newCode).name.equals("Greta"), "with the same phone and the old name as somebody new");
+        check(greta.joinPublic(room, "Greta", "2027-02", newCode).name.equals("Greta"), "with the same phone and the old name as somebody new");
 
         // The old code, entered on a phone with an account of its own: the two become one.
         HostedApi second2 = new HostedApiTest.Api(c.base, HostedCore.phoneKey(r));
-        second2.joinPublic(room, "Greta K", "2027-01", HostedCore.returnCode(r));
+        second2.joinPublic(room, "Greta K", "2027-02", HostedCore.returnCode(r));
         second2.post(room, "From the new phone", "z2", null, "");
         check(second2.recover(newCode).name.equals("Greta") && HostedSteps.back(second2, room).size() == 1 && c.called("Greta K") == null, "the name of the code");
         HostedCore.Message moved = second2.messages(room, -1, 0, null).messages.get(0);

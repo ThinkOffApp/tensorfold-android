@@ -34,9 +34,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * LocalFrontier Rooms on the phone (19 Dec 2026): the small arrow at the top left opens the list of rooms;
- * tap a room and it opens in the chat screen itself (ChatActivity.enterRoom), with the same bubbles and message box. With no Rooms install connected, the arrow shows how to install one and takes
- * the phone link pasted from the install's "Add a phone" page (localfrontier-rooms://v1?base=&room=&key=).
+ * LocalFrontier Rooms on the phone: the two bubbles at the top left open the list of rooms; tap a room and it opens in
+ * the chat screen itself (ChatActivity.enterRoom), with the same messages and message box. With no Rooms install
+ * connected, the page shows how to install one and takes the phone link pasted from the install's "Add a phone" page (localfrontier-rooms://v1?base=&room=&key=).
  * The key is the one Room talk already keeps, encrypted with this phone's Keystore; it is never shown or logged.
  */
 final class RoomsScreen {
@@ -178,7 +178,7 @@ final class RoomsScreen {
         if (shown != null && shown.activity == of) shown.dialog.dismiss();
     }
 
-    /** The arrow's action: the rooms list, or how to install Rooms when none is connected. */
+    /** What the two bubbles at the top left do: the rooms list, or how to install Rooms when none is connected. */
     static void open(Activity activity, RoomOpener opener) {
         RoomsScreen s = new RoomsScreen(activity, opener);
         s.showHome();
@@ -779,9 +779,7 @@ final class RoomsScreen {
             r.slug = slug;
             LinearLayout item = new LinearLayout(activity);
             item.setOrientation(LinearLayout.VERTICAL);
-            item.setPadding(dp(16), dp(10), dp(16), dp(10));
-            item.setBackground(box(SURFACE));
-            item.setOnClickListener(v -> openRoomInChat(slug, name));
+            item.setPadding(0, dp(10), 0, dp(10));
             LinearLayout top = new LinearLayout(activity);
             top.setGravity(Gravity.CENTER_VERTICAL);
             TextView title = text(name, 17, Color.WHITE, true);
@@ -802,7 +800,9 @@ final class RoomsScreen {
             rows.add(r);
             if (rows.size() > MOST && r.kept() == null) r.line.setVisibility(View.GONE);
             r.show();
-            return item;
+            LinearLayout row = HostedPage.signed(activity, R.drawable.room_bubbles, item);
+            row.setOnClickListener(v -> openRoomInChat(slug, name));
+            return row;
         }
 
         void start() {
@@ -856,12 +856,12 @@ final class RoomsScreen {
     }
 
     /** First in the list: back to the one-to-one chat with the model on this phone (19 Dec 2026). */
-    private TextView chatItem() {
+    private View chatItem() {
         TextView item = text("Chat with " + ModelSpec.current(activity).label, 17, Color.WHITE, true);
-        item.setPadding(dp(16), dp(14), dp(16), dp(14));
-        item.setBackground(box(SURFACE));
-        item.setOnClickListener(v -> openRoomInChat(null, null));
-        return item;
+        item.setPadding(0, dp(14), 0, dp(14));
+        LinearLayout row = HostedPage.signed(activity, R.drawable.room_bubble, item);
+        row.setOnClickListener(v -> openRoomInChat(null, null));
+        return row;
     }
 
     private LinearLayout.LayoutParams itemParams() {

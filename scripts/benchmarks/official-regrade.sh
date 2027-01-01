@@ -8,6 +8,10 @@ fi
 dataset=$1
 run_dir=$2
 checkout=$3
+if [[ -e "$run_dir/no-regrade" ]]; then
+  echo 'Regrade disabled for this run.' >&2
+  exit 1
+fi
 host=${HUMANEVAL_GRADER_HOST:-miryam}
 image=${HUMANEVAL_GRADER_IMAGE:-localhost/localfrontier-humaneval-eval:1}
 expected=b9453e8f1865df0a0057a1383767caa400acfbcf

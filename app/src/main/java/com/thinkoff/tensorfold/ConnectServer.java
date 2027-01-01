@@ -78,6 +78,7 @@ final class ConnectServer {
                 .put("max_request_bytes", ConnectHttp.MAX_BODY)
                 .put("max_header_bytes", ConnectHttp.MAX_HEAD)
                 .put("supports_tools", true).put("supports_parallel_tool_calls", qwen);
+        if (qwen && coder) info.put("default_system_prompt", "coder_if_missing");
         if (binaryThinking(ModelSpec.current(context)))
             info.put("supports_enable_thinking", true).put("default_enable_thinking", false);
         if (qwen) info.put("reasoning_efforts", new JSONArray(AgentRpc.EFFORTS))
@@ -259,8 +260,9 @@ final class ConnectServer {
 
     private void systemOne(ConnectHttp.Request req,OutputStream out)throws IOException{
         String model=EngineSetup.modelPath(app);
+        if (ServerMode.tooHot(app)) { out.write(ConnectHttp.thermalError()); return; }
         if(PhoneLab.active.get() || ModelSpec.current(app)!=ModelSpec.QWEN4 || model==null ||
-                !new java.io.File(model).isDirectory() || ServerMode.tooHot(app) || !EngineSetup.gpuChecked(app)){
+                !new java.io.File(model).isDirectory() || !EngineSetup.gpuChecked(app)){
             out.write(ConnectHttp.error(503,"server_error","Qwen4 is unavailable or busy."));
             return;
         }
@@ -304,7 +306,9 @@ final class ConnectServer {
     private static final class Refusal {
         final int status;
         final String type, message;
-        Refusal(int status, String type, String message) { this.status = status; this.type = type; this.message = message; }
+        final boolean thermal;
+        Refusal(int status, String type, String message) { this(status, type, message, false); }
+        Refusal(int status, String type, String message, boolean thermal) { this.status = status; this.type = type; this.message = message; this.thermal = thermal; }
     }
 
     private Refusal refusal(String bearer, String remoteHost) {
@@ -315,7 +319,7 @@ final class ConnectServer {
         if (!EngineBridge.ready() || model == null || !new java.io.File(model).isDirectory())
             return new Refusal(503, "server_error", "The model is not installed in LocalFrontier yet.");
         if (ServerMode.tooHot(app))
-            return new Refusal(503, "server_error", "The phone is too hot. Try again when it has cooled down.");
+            return new Refusal(503, "server_error", "The phone is too hot. Try again when it has cooled down.", true);
         // With Server mode on, the chat screen checks the GPU by itself when it opens (maybeAutoGpuSelfCheck).
         if (!EngineSetup.gpuChecked(app)) return new Refusal(503, "server_error", EngineSetup.gpuGateMessage(app));
         return null;
@@ -399,8 +403,10 @@ final class ConnectServer {
             if (gone.get()) { error("Disconnected"); return true; }
             if (refused == null) return false;
             error(refused.message);
-            if (events != null) events.fail(refused.status, refused.type, refused.message);
-            else out.write(ConnectHttp.error(refused.status, refused.type, refused.message));
+            if (events != null) {
+                if (refused.thermal) events.failThermal();
+                else events.fail(refused.status, refused.type, refused.message);
+            } else out.write(refused.thermal ? ConnectHttp.thermalError() : ConnectHttp.error(refused.status, refused.type, refused.message));
             return true;
         }
 
@@ -428,7 +434,9 @@ final class ConnectServer {
                 throw new IllegalArgumentException("Select Qwen4 in LocalFrontier first.");
             options = EngineSetup.connectOptions(app, coder);
             responseModel = qwen ? profileId(coder) : modelId(app);
-            rpc=new AgentRpc(body);
+            // Match the advertised single-call default on small engines while respecting an explicit opt-in.
+            if (!qwen && body.isNull("parallel_tool_calls")) body.put("parallel_tool_calls", false);
+            rpc = new AgentRpc(body, profileId(true).equals(body.optString("model")));
             int asked = ConnectHttp.replyTokens(body, DEFAULT_REPLY_TOKENS, MAX_REPLY_TOKENS);
             maxTokens = qwen ? Math.max(1, Math.min(asked, options.replyLimit())) : EngineSetup.replyLimit(app, asked);
             stream = body.optBoolean("stream", false);
@@ -446,7 +454,8 @@ final class ConnectServer {
             return;
         }
         if (ServerMode.tooHot(app)) {
-            chatError(transcript, out, 503, "server_error", "The phone is too hot. Try again when it has cooled down.");
+            if (transcript != null) transcript.response = "Error · The phone is too hot. Try again when it has cooled down.";
+            out.write(ConnectHttp.thermalError());
             return;
         }
         if (!EngineSetup.gpuChecked(app)) {

@@ -824,6 +824,74 @@ public final class ConnectToolsTest {
         check(bdTools.parse("Let me open the example:\n<tool_call>\ninventory>\n</tool_call>", false) == null,
                 "reject inventory> after LEAD example phrase");
 
+        // MCP suite parser gaps: dropped <function= before <parameter=, Python-style call inside <tool_call>, {"function_call":...}
+        ConnectTools mcpTools = new ConnectTools(new JSONObject("""
+                {"tools":[
+                  {"type":"function","function":{"name":"get_sleep","description":"Get sleep",
+                   "parameters":{"type":"object","properties":{"start":{"type":"string"},"end":{"type":"string"}},"required":["start","end"]}}},
+                  {"type":"function","function":{"name":"webdav_write","description":"Write file",
+                   "parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"create_parents":{"type":"boolean"}},"required":["path","content"]}}},
+                  {"type":"function","function":{"name":"imcp_maps_directions","description":"Directions",
+                   "parameters":{"type":"object","properties":{"destinationCoordinates":{"type":"object"},"originCoordinates":{"type":"object"},"transportType":{"type":"string"},"notes":{"type":["string","null"]},"tags":{"type":"array"}},"required":["destinationCoordinates","transportType"]}}},
+                  {"type":"function","function":{"name":"imcp_maps_search","description":"Search maps",
+                   "parameters":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}}},
+                  {"type":"function","function":{"name":"ping","description":"Ping",
+                   "parameters":{"type":"object","properties":{}}}}
+                ]}"""));
+        JSONObject droppedFn = mcpTools.parse("<tool_call>\nget_sleep>\n<parameter=end>\n2026-12-22\n</parameter>\n<parameter=start>\n2026-12-01\n</parameter>\n</function>", false);
+        check(droppedFn != null
+                && "get_sleep".equals(droppedFn.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && new JSONObject(droppedFn.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments"))
+                        .similar(new JSONObject("{\"start\":\"2026-12-01\",\"end\":\"2026-12-22\"}")),
+                "dropped <function= before <parameter=");
+        JSONObject droppedFnStray = mcpTools.parse("<tool_call>\nwebdav_write\n</parameter>\n<parameter=content>\nhello\n</parameter>\n<parameter=path>\n/notes/a.md\n</parameter>\n<parameter=create_parents>\ntrue\n</parameter>\n</function>", false);
+        check(droppedFnStray != null
+                && "webdav_write".equals(droppedFnStray.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && new JSONObject(droppedFnStray.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getBoolean("create_parents"),
+                "dropped <function= with stray </parameter> before <parameter=");
+        JSONObject pyCall = mcpTools.parse("<tool_call>\nimcp_maps_directions(destinationCoordinates={\"latitude\": 37.7849}, transportType=\"walking\")", false);
+        check(pyCall != null
+                && "imcp_maps_directions".equals(pyCall.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "walking".equals(new JSONObject(pyCall.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getString("transportType")),
+                "python-style call with JSON object and double quotes");
+        JSONObject pyLiterals = mcpTools.parse("<tool_call>\nimcp_maps_directions(destinationCoordinates={\"latitude\": 1.0}, transportType='transit', notes=None, tags=[\"a\", \"b\"])\n</tool_call>", false);
+        check(pyLiterals != null
+                && "transit".equals(new JSONObject(pyLiterals.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getString("transportType"))
+                && new JSONObject(pyLiterals.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).isNull("notes")
+                && new JSONObject(pyLiterals.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getJSONArray("tags").length() == 2,
+                "python-style call with single quotes, None, and array");
+        JSONObject pyBool = mcpTools.parse("<tool_call>\nwebdav_write(path='/a', content='it\\'s ok', create_parents=True)", false);
+        check(pyBool != null
+                && "it's ok".equals(new JSONObject(pyBool.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getString("content"))
+                && new JSONObject(pyBool.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getBoolean("create_parents"),
+                "python-style call with escaped single quote and True");
+        JSONObject pyZero = mcpTools.parse("<tool_call>\nping()\n</tool_call>", false);
+        check(pyZero != null
+                && "ping".equals(pyZero.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && "{}".equals(pyZero.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")),
+                "python-style zero-arg call");
+        JSONObject fnCallWrap = mcpTools.parse("{\"function_call\": {\"name\": \"imcp_maps_search\", \"arguments\": {\"query\": \"coffee\", \"limit\": 5}}}", false);
+        check(fnCallWrap != null
+                && "imcp_maps_search".equals(fnCallWrap.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("name"))
+                && new JSONObject(fnCallWrap.getJSONArray("tool_calls").getJSONObject(0).getJSONObject("function").getString("arguments")).getInt("limit") == 5,
+                "{\"function_call\": {...}} wrapper");
+        String lookup = "<tool_call>\nimcp_maps_search(query='coffee', limit=";
+        check(mcpTools.parse(lookup + "5)", false) != null, "keyword integer keeps its type");
+        check(mcpTools.parse(lookup + "5.5)", false) == null, "reject fractional integer argument");
+        check(mcpTools.parse(lookup + "1e500)", false) == null, "reject non-finite keyword argument");
+        // Negative/adversarial cases for MCP parser additions
+        check(mcpTools.parse("imcp_maps_search(query=\"coffee\")", false) == null, "reject python-style call without <tool_call>");
+        check(mcpTools.parse("<tool_call>\nimcp_maps_search(\"coffee\")", false) == null, "reject positional argument");
+        check(mcpTools.parse("<tool_call>\nimcp_maps_search(query=coffee)", false) == null, "reject unquoted string argument");
+        check(mcpTools.parse("<tool_call>\nimcp_maps_search(query=\"coffee\", unknown=1)", false) == null, "reject unknown parameter");
+        check(mcpTools.parse("<tool_call>\nimcp_maps_search(query=\"coffee\",)", false) == null, "reject trailing comma");
+        check(mcpTools.parse("<tool_call>\nimcp_maps_search(query=\"coffee\") extra prose", false) == null, "reject trailing prose after )");
+        check(mcpTools.parse("<tool_call>\nget_sleep>\n<parameter=end>\n2026-12-22\n</parameter>", false) == null, "reject dropped <function= missing required param");
+        check(mcpTools.parse("{\"function_call\": {\"name\": \"imcp_maps_search\", \"arguments\": {\"query\": \"coffee\"}}, \"tool_call\": {\"name\": \"ping\", \"arguments\": {}}}", false) == null,
+                "reject conflicting function_call and tool_call wrappers");
+        check(mcpTools.parse("{\"function_call\": {\"name\": \"imcp_maps_search\", \"tool\": \"ping\", \"arguments\": {\"query\": \"coffee\"}}}", false) == null,
+                "reject contradictory name keys inside function_call");
+
         System.out.println("ConnectToolsTest ok");
     }
 }

@@ -31,9 +31,28 @@ final class AgentRpc {
     static final List<String> EFFORTS = Collections.unmodifiableList(Arrays.asList("off","low","high","xhigh"));
     final String effort;
     final Boolean enableThinking;
+    private final boolean addedCoderPrompt;
     private ConnectTools discovery;
 
-    AgentRpc(JSONObject body)throws Exception{
+    AgentRpc(JSONObject body) throws Exception {
+        this(body, false);
+    }
+
+    /** Explicit caller instructions, including an empty system message, own the prompt. */
+    private static boolean needsCoderPrompt(JSONObject body, JSONArray raw) throws JSONException {
+        if (body.has("use_default_system_prompt")) {
+            require(body.get("use_default_system_prompt") instanceof Boolean,
+                    "use_default_system_prompt must be boolean.");
+            if (!body.getBoolean("use_default_system_prompt")) return false;
+        }
+        for (int i = 0; i < raw.length(); i++) {
+            String role = raw.getJSONObject(i).getString("role");
+            if ("system".equals(role) || "developer".equals(role)) return false;
+        }
+        return true;
+    }
+
+    AgentRpc(JSONObject body, boolean coder) throws Exception {
         client = new ConnectTools(body);
         String requested = body.isNull("reasoning_effort") ? null : body.getString("reasoning_effort");
         if (requested != null && !EFFORTS.contains(requested))
@@ -61,6 +80,11 @@ final class AgentRpc {
         }
         Set<String> pending=new HashSet<>();
         JSONArray raw=body.getJSONArray("messages");
+        addedCoderPrompt = coder && needsCoderPrompt(body, raw);
+        if (addedCoderPrompt) {
+            messages.put(new JSONObject().put("role", "system")
+                    .put("content", SystemText.coderInstruction("Qwen4", client.enabled())));
+        }
         boolean singleResult=false;
         Map<String, Integer> positions = new LinkedHashMap<>();
         for(int i=0;i<raw.length();i++){
@@ -124,7 +148,8 @@ final class AgentRpc {
     int policy(){
         if (client.required || effort != null) return CalloTurn.MAIN;
         if(!literal.isEmpty())return LiveAnswer.RESULT;
-        if(messages.length()!=1)return CalloTurn.MAIN;
+        // Route based on the client's turn count, independent of the built-in prompt.
+        if (messages.length() != (addedCoderPrompt ? 2 : 1)) return CalloTurn.MAIN;
         int p=LiveAnswer.policy(prompt);
         if(tools.length()>0 && p!=LiveAnswer.LOCAL && p!=LiveAnswer.PATCH && p!=CalloTurn.CALLO)return CalloTurn.MAIN;
         return p;

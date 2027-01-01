@@ -96,7 +96,7 @@ public class StorageContractTest {
 
     @Test public void additionalVariantsProtectInstalledAndPendingObjects() throws Exception {
         File base = tmp.newFolder(ModelSpec.QWEN4_V35.dirName);
-        File sc = tmp.newFolder(ModelSpec.QWEN4_SC117.dirName);
+        File sc = tmp.newFolder(ModelSpec.QWEN4_SC117_V35.dirName);
         ModelStore.writeMapFromManifest(base, manifest(first));
         ModelStore.reserveDownload(sc, manifest(orphan));
         assertEquals(0, orphans().bytes);

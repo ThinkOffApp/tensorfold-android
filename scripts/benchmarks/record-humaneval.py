@@ -66,6 +66,7 @@ def main():
         match = re.search(r'^TEST_ERROR (\w+)', log.read_text(), re.M) if log.exists() else None
         errors[match.group(1) if match else 'unavailable'] += 1
     error_summary = ', '.join(f'{k}: {v}' for k, v in sorted(errors.items())) or 'none'
+    evaluator = manifest.get('evaluator', 'custom isolated grader')
     ledger = [{'task': r['task'], 'status': r['status'], 'seconds': r.get('seconds'),
                'finish': r.get('finish'), 'usage': r.get('usage')} for r in rows]
     ledger_path = args.output.with_suffix('.json')
@@ -80,7 +81,7 @@ One sample per task, graded against the HumanEval tests: **{counts['passed']}/16
 - APK SHA-256: `{args.apk_sha256}`.
 - Installed packaged native library SHA-256: `{args.engine_sha256}`.
 - Pre-packaging source native library SHA-256: `{args.source_engine_sha256}`. The packaged and source library hashes are recorded separately.
-- Harness: `scripts/benchmarks/phone-humaneval.py`; Python 3.12 isolated rootless Podman grading, with tests from the hashed dataset. A whole-response Python Markdown fence is stripped before grading.
+- Harness: `scripts/benchmarks/phone-humaneval.py`; evaluator: {evaluator}, isolated in rootless Podman, with tests from the hashed dataset. A whole-response Python Markdown fence is stripped before grading.
 - Prompt asks for a complete Python program, rather than the original completion-only HumanEval protocol. Sampling parameters were not specified in the request, so this score is not directly comparable to results using different prompting or sampling.
 - Finish reasons: {finishes}.
 - Grader failure categories: {error_summary}. These describe the first observed exception for each failed case, not necessarily its underlying cause.
