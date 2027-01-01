@@ -47,8 +47,8 @@ final class EngineRuns {
     }
 
     /**
-     * One caller's place in line. A request that may write twice (tool_mode "select") keeps it: between its runs the
-     * app's own can go first, but no other caller, and a full line cannot turn the second run away.
+     * One caller's place in line. A request that may write twice (tool_mode "select") keeps admission for its second
+     * run even with a full queue. Waiting callers go first, then the continuation, then later arrivals.
      */
     static final class Place { }
 
@@ -178,6 +178,7 @@ final class EngineRuns {
 
     /** Never touches the next run: this one stays current until it has given the engine back. */
     void cancel(Run run) {
+        if (run == null) return;
         lock.lock();
         try {
             run.cancelled = true;
@@ -189,23 +190,65 @@ final class EngineRuns {
     }
 
     /** With the lock held. */
+    private final ThreadLocal<Run> local = new ThreadLocal<>();
+
+    /** End only the current callback's generation. A GPU check can stop after
+     * receiving its expected text without cancelling the user's next step. */
+    void finishOutput() {
+        Run run = local.get();
+        if (run == null) return;
+        lock.lock();
+        try {
+            if (current == run) engine.stop();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Model cleanup, memory pressure and KV snapshots share the generation gate. */
+    final class Maintenance implements AutoCloseable {
+        private final Run owner = new Run();
+        private Maintenance() { take(owner); }
+        void reset() { closed(); }
+        public void close() {
+            if (local.get() != owner) throw new IllegalStateException("Invalid engine owner");
+            give(owner, null);
+        }
+    }
+
+    Maintenance maintenance(boolean wait) {
+        lock.lock();
+        try {
+            if (local.get() != null) throw new IllegalStateException("Nested engine access");
+            while (taken) {
+                if (!wait) return null;
+                turn.awaitUninterruptibly();
+            }
+            return new Maintenance();
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private void take(Run run) {
+        local.set(run);
         taken = true;
         current = run;
         run.writing = true;
     }
 
-    /** {@code kept}: a place that stays first in line. */
+    /** {@code kept}: a continuation that yields to waiting callers. */
     private void give(Run run, Place kept) {
         lock.lock();
         try {
+            local.remove();
             current = null;
             run.writing = false;
             if (!run.caller) {
                 ownRan = true;
                 ownEndedNs = System.nanoTime();
             }
-            if (kept != null) line.addFirst(kept);
+            if (kept != null) line.addLast(kept);
             taken = false;
             turn.signalAll();
         } finally {
@@ -247,13 +290,24 @@ final class EngineRuns {
         } finally {
             lock.unlock();
         }
+        Throwable generationFailure = null;
         try {
             if (setup != null) setup.run();
             write(run, asked, model, messages, stream);
             run.cut = ended(run, asked);
+        } catch (RuntimeException | Error failure) {
+            generationFailure = failure;
+            throw failure;
         } finally {
             try {
-                if (cleanup != null) cleanup.run();
+                if (cleanup != null) {
+                    try {
+                        cleanup.run();
+                    } catch (RuntimeException | Error cleanupFailure) {
+                        if (generationFailure != null) generationFailure.addSuppressed(cleanupFailure);
+                        else throw cleanupFailure;
+                    }
+                }
             } finally {
                 give(run, null);
             }
@@ -288,7 +342,7 @@ final class EngineRuns {
 
     /**
      * A Connect caller's run: waits in line behind the app's own. {@code before} runs only once the turn has come;
-     * {@code keep}: after this run the place stays at the head of the line until the next run with it, or leave().
+     * {@code keep}: after this run the place moves to the back of the line until the next run with it, or leave().
      * False when the line is full, the caller has left or {@code before} gave the turn back.
      */
     boolean generateQueued(Place place, boolean keep, Run run, byte[] messages, PreRun before, EngineBridge.Stream stream,

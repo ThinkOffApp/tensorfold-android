@@ -6,7 +6,7 @@ import java.util.Map;
 /**
  * Control edition, plain Java: the screen dump (pruning, ids, length cap), the confirm gate (true and false cases in
  * English, Finnish and German, by label, resource id, page title and app), the password-field refusal, and the step
- * cap and Stop. Sources: app/src/control/java (ScreenNode, ScreenDump, SensitiveAction, PhonePlan, PhoneLoop).
+ * cap and Stop. Sources: app/src/phonecontrol/java (ScreenNode, ScreenDump, SensitiveAction, PhonePlan, PhoneLoop).
  */
 public final class PhoneControlTest {
     private static int checks = 0;

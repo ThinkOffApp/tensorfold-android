@@ -77,8 +77,18 @@ final class ServerMode {
 
     static void setOn(Context c, boolean on) {
         prefs(c).edit().putBoolean("on", on).apply();
-        Intent i = new Intent(c, ServerModeService.class).setAction(on ? ACTION_START : ACTION_STOP);
-        if (on && Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+        if (!on) ConnectTranscript.clear();
+        startService(c, on);
+    }
+
+    /** Restore the foreground listener after Android or a package update stopped the process. */
+    static void ensureStarted(Context c) {
+        if (on(c)) startService(c, true);
+    }
+
+    private static void startService(Context c, boolean start) {
+        Intent i = new Intent(c, ServerModeService.class).setAction(start ? ACTION_START : ACTION_STOP);
+        if (start && Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
         else c.startService(i);
     }
 
@@ -105,6 +115,7 @@ final class ServerMode {
         new SecureRandom().nextBytes(b);
         String k = "lfs_" + Base64.encodeToString(b, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
         prefs(c).edit().putString("key", k).apply();
+        ConnectTranscript.clear();
         return k;
     }
 
@@ -144,6 +155,7 @@ final class ServerMode {
         return false;
     }
 
+    // Keep this gate independent of agent rules. See https://github.com/brianreborn/tensorfold-android/issues/4
     /** Android's thermal status is severe (3) or worse: stop answering until the phone cools down. */
     static boolean tooHot(Context c) {
         if (Build.VERSION.SDK_INT < 29) return false;

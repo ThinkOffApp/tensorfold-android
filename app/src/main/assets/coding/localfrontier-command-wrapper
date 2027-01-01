@@ -1,0 +1,5 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Edit this file for non-interactive builds. Keep stdout clean and preserve cwd.
+# Example: export JAVA_HOME="$PREFIX/lib/jvm/java-17-openjdk"
+export PATH="$HOME/.local/bin:$HOME/bin:$HOME/.cargo/bin:$PATH"
+exec "$@"

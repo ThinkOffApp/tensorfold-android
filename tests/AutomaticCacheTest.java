@@ -61,10 +61,8 @@ public final class AutomaticCacheTest {
             throw new AssertionError("16 GB Qwen4 allowed contexts");
         if (!java.util.Arrays.equals(EngineSetup.allowedConnectContexts(16000, false), new int[]{4096}))
             throw new AssertionError("non-Qwen4 allowed contexts");
-        if (EngineSetup.defaultConnectMaxCtx(8000, true) != 4096) throw new AssertionError("8 GB default");
-        if (EngineSetup.defaultConnectMaxCtx(12000, true) != 4096) throw new AssertionError("12 GB default");
-        if (EngineSetup.defaultConnectMaxCtx(16000, true) != 4096) throw new AssertionError("16 GB default");
-        if (EngineSetup.defaultConnectMaxCtx(16000, false) != 4096) throw new AssertionError("non-Qwen4 default");
-        System.out.println("AutomaticCacheTest: 39 checks passed");
+        if (ChatOptions.defaultContext(false) != 4096 || ChatOptions.defaultContext(true) != 65536)
+            throw new AssertionError("Connect defaults follow the selected profile");
+        System.out.println("AutomaticCacheTest: 36 checks passed");
     }
 }

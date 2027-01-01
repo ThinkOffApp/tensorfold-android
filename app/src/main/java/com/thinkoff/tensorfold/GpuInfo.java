@@ -10,7 +10,7 @@ import android.opengl.GLES20;
 /**
  * The GPU's name and driver build, read once from a throwaway 1x1 OpenGL ES context. On Adreno the GL version string
  * carries the driver build (for example "OpenGL ES 3.2 V@0800.42"), which is what tells two phones with the same chip
- * apart. Used only for the log line of the GPU self-check, so a tester's logcat shows which driver gave which answer.
+ * apart. Used for diagnostics and to invalidate saved GPU checks when the driver changes.
  */
 final class GpuInfo {
     private GpuInfo() {}

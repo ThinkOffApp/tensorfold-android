@@ -17,6 +17,20 @@ import java.util.Set;
 final class EngineSetup {
     private EngineSetup() {}
 
+    static final String MODE_KEY = "qwen4_decode_mode";
+    static final String[] MODE_NAMES = {"Adaptive", "Performance", "Maximum fidelity"};
+    static final String[] MODE_VALUES = {"adaptive", "performance", "fidelity"};
+
+    static int modeIndex(String value, boolean previousBeta) {
+        for (int i=0; i<MODE_VALUES.length; i++) if (MODE_VALUES[i].equals(value)) return i;
+        return previousBeta ? 0 : 2;
+    }
+
+    static int mode(Context c) {
+        SharedPreferences settings = prefs(c);
+        return modeIndex(settings.getString(MODE_KEY,null), settings.getBoolean("beta_optimizations",true));
+    }
+
     private static final String CHAT_PREFS = "ChatActivity", MERGED = "merged_chat_prefs";
 
     /**
@@ -52,37 +66,52 @@ final class EngineSetup {
         return p.getBoolean("fast_mode_q2", true);
     }
 
-    /** True when this install passed the chat's GPU check (or the user chose Try anyway in the chat). */
+    private static final String PROCESS_ID = java.util.UUID.randomUUID().toString();
+
     static boolean gpuChecked(Context c) {
+        String key = gpuCheckKey(c);
         SharedPreferences p = prefs(c);
-        return "ok".equals(p.getString(gpuCheckKey(c), null)) || p.getBoolean(gpuOverrideKey(c), false);
+        return "ok".equals(p.getString(key, null)) || p.getBoolean(overrideFor(key), false);
     }
 
-    /** Where this install's GPU verdict for the current model is kept. */
-    static String gpuCheckKey(Context c) {
-        return "gpu_check@" + installed(c) + checkedEngine(c);
-    }
-
-    /**
-     * "Try anyway", for the current model and this install only. It used to outlive updates, so a later version whose
-     * check failed wrote garbage without a word (S24 Ultra, 26 Dec 2026).
-     */
-    static String gpuOverrideKey(Context c) {
-        return "gpu_check_override@" + installed(c) + checkedEngine(c);
-    }
-
-    private static long installed(Context c) {
+    // Bump when the test input, expected answer or validation algorithm changes.
+    static String validationKey(String runtime, String firmware, String driver, String model,
+                                boolean fast, boolean npu, int mode, String process) {
+        boolean known = runtime.matches("[a-f0-9]{64}") && firmware != null && !firmware.trim().isEmpty()
+                && !"unknown".equalsIgnoreCase(firmware) && driver != null
+                && driver.contains(", OpenGL ES ") && !driver.contains("null");
+        String identity = String.join("\n", runtime, firmware, driver, model, Boolean.toString(fast),
+                Boolean.toString(npu), Integer.toString(mode), known ? "" : process);
         try {
-            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
-        } catch (Exception ignored) {
-            return 0;   // one verdict for an install whose time cannot be read
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return "gpu_check_v2@" + new java.math.BigInteger(1, hash).toString(16);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
         }
     }
 
-    /** The small models run other GPU code than Qwen4, so each of them has a verdict of its own. */
-    private static String checkedEngine(Context c) {
-        ModelSpec m = ModelSpec.current(c);
-        return m.isQwen4() ? "" : "@" + m.id;
+    static String gpuCheckKey(Context c) {
+        boolean fast = fastModeOn(c);
+        return validationKey(BuildConfig.GPU_RUNTIME_ID, android.os.Build.FINGERPRINT, GpuInfo.describe(),
+                ModelSpec.current(c).id, fast, fast && npuChipKnown(), mode(c), PROCESS_ID);
+    }
+
+    static String overrideFor(String key) {
+        return key + "_override";
+    }
+
+    static String gpuOverrideKey(Context c) {
+        return overrideFor(gpuCheckKey(c));
+    }
+
+    static String gpuGateMessage(Context c) {
+        String result = prefs(c).getString(gpuCheckKey(c), null);
+        if ("fail".equals(result) || "crash".equals(result))
+            return "GPU validation failed for the selected model. Open LocalFrontier to review the result or select another model.";
+        if (ServerMode.on(c))
+            return "Open LocalFrontier and wait for automatic GPU validation. If interrupted, retry in chat.";
+        return "GPU validation is required for this model and runtime. Ask one question in LocalFrontier first.";
     }
 
     static String modelPath(Context c) {
@@ -107,7 +136,7 @@ final class EngineSetup {
         if (new java.io.File(dir, PACK_FILE).exists()) return true;
         java.io.File inside = packDir(c, ModelSpec.current(c));
         if (new java.io.File(inside, PACK_FILE).exists()) return true;
-        return new java.io.File(dir).getUsableSpace() >= PACK_FREE_BYTES;
+        return c.getNoBackupFilesDir().getUsableSpace() >= PACK_FREE_BYTES;
     }
 
     static final String PACK_FILE = "experts_q2.bin";
@@ -180,11 +209,20 @@ final class EngineSetup {
         if (!old.exists()) return;
         boolean done = oldPackDone(isOpen(inside), inside.length(), old.length());
         android.util.Log.i("TensorFold", done ? "the new packed file is in use: the old one goes" : "the new packed file is not in use: the old one stays");
-        if (done) old.delete();
+        if (done && ModelDownloader.acquireStore()) {
+            try {
+                if (!ModelStore.referencedByVariant(c, old) && !isOpen(old)) old.delete();
+            } catch (java.io.IOException unavailable) {
+                android.util.Log.w("TensorFold", "Keeping legacy pack until model maps are readable");
+            } finally {
+                ModelDownloader.releaseStore();
+            }
+        }
     }
 
     /** Deletes a model's packed experts, in both places. */
     static void deletePack(Context c, ModelSpec m) {
+        if (m.isQwen4()) return; // ModelStore previews and revalidates both locations.
         for (java.io.File d : new java.io.File[] {packDir(c, m), m.dir(c)}) {
             if (d == null) continue;
             new java.io.File(d, PACK_FILE).delete();
@@ -201,55 +239,88 @@ final class EngineSetup {
      * 5,415,595 KB with a 4096-token session against 5,488,030 KB with 2048 (13 Dec 2026, logs read). Speed with the
      * larger session is not measured yet.
      */
-    // The engine refuses a reply limit over 2048 (VK_CHAT_ERROR InvalidSteps), so Canvas asks for 2048: with 4096 every
-    // Canvas message failed with "Engine error" on the Fold8 (16 Dec 2026, CLI run with the same settings).
-    // Since then the engine takes any limit up to the session (vk_android_chat.zig) and stops when the session is full.
-    // 3072: Qwen4's Tetris in Exact mode was cut at 2048 inside its last touch handler (RedMagic, 22 Dec 2026).
-    static final int MAX_CTX = 4096, REPLY_ROOM = 2048, MAX_REPLY = 3072;
-    static final String PREF_CONNECT_MAX_CTX = "connect_max_ctx";
-    /** The longest prompt the app sends, whatever the session has room for: a longer one only makes the wait longer. */
-    private static final int PROMPT_CAP = 1792;
+    // Chat defaults stay on the old 4K session. Coder mode uses the full 64K session unless Settings override it.
+    // The native Android entry point accepts reply limits up to this 16K room.
+    static final int MAX_CTX = 65536, REPLY_ROOM = 16384, MAX_REPLY = 16384;
+    /** The longest coder prompt the app sends, whatever the session has room for. */
+    static final int PROMPT_CAP = ChatOptions.CODER_PROMPT;
 
-    static int[] allowedConnectContexts(long totalMb, boolean isQwen4) {
-        if (!isQwen4 || totalMb < 10_000) return new int[]{4096};
-        if (totalMb < 14_000) return new int[]{4096, 8192};
-        return new int[]{4096, 8192, 12288, 16384};
+    static final String DENSE_CONTEXT_PREF = "dense_context_tokens";
+    static final int DEFAULT_DENSE_CONTEXT = 4096;
+    static final int[] DENSE_CONTEXT_CHOICES = {DEFAULT_DENSE_CONTEXT};
+    static final String[] DENSE_CONTEXT_LABELS = {"4K"};
+
+    static int denseContextIndex(int tokens) {
+        for (int i = 0; i < DENSE_CONTEXT_CHOICES.length; i++)
+            if (DENSE_CONTEXT_CHOICES[i] == tokens) return i;
+        return 0;
     }
 
-    static int defaultConnectMaxCtx(long totalMb, boolean isQwen4) {
-        return MAX_CTX;
+    static int denseContextTokens(Context c) {
+        int saved = prefs(c).getInt(DENSE_CONTEXT_PREF, DEFAULT_DENSE_CONTEXT);
+        return DENSE_CONTEXT_CHOICES[denseContextIndex(saved)];
     }
 
-    private static long totalRamMb(Context c) {
-        android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
-        ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
-        return mem.totalMem >> 20;
+    static boolean coderMode(Context c) {
+        return ModelSpec.current(c).isQwen4() && prefs(c).getBoolean("coder_mode", false);
     }
 
-    static int[] allowedConnectContexts(Context c) {
-        return allowedConnectContexts(totalRamMb(c), ModelSpec.current(c).isQwen4());
+    /** Qwen4's template defaults to high. Other models stay off until the user turns thinking on. */
+    static String defaultEffort(Context c) {
+        if (ModelSpec.current(c) == ModelSpec.INKLING2_EXL3) return "Off";
+        return ModelSpec.current(c).isQwen4() ? "High" : "Off";
     }
 
-    static String formatContextLabel(int ctx) {
-        return (ctx / 1024) + "K";
+    static String effort(Context c) {
+        return effort(c, coderMode(c));
     }
 
-    static int connectMaxCtx(Context c) {
-        boolean qwen4 = ModelSpec.current(c).isQwen4();
-        long totalMb = totalRamMb(c);
-        int[] allowed = allowedConnectContexts(totalMb, qwen4);
-        int saved = prefs(c).getInt(PREF_CONNECT_MAX_CTX, 0);
-        for (int v : allowed) if (v == saved) return v;
-        return defaultConnectMaxCtx(totalMb, qwen4);
+    static String effort(Context c, boolean coder) {
+        String fallback = defaultEffort(c);
+        String key = "reasoning." + ModelSpec.current(c).id + (coder ? ".coder" : ".chat");
+        String value = prefs(c).getString(key, fallback);
+        if ("Off".equals(value) || "Low".equals(value) || "High".equals(value) || "XHigh".equals(value)
+                || "On".equals(value)) return value;
+        return fallback;
     }
 
-    static void setConnectMaxCtx(Context c, int ctx) {
-        prefs(c).edit().putInt(PREF_CONNECT_MAX_CTX, ctx).apply();
+    static int contextTokens(Context c) {
+        if (ModelSpec.current(c).usesDenseContext()) return denseContextTokens(c);
+        return ChatOptions.read(prefs(c), coderMode(c)).context;
     }
 
-    /** Prompt tokens that fit next to a reply of this length (at most REPLY_ROOM counted); 64 spare for the template. */
-    static int promptBudget(int replyTokens) {
-        return Math.min(PROMPT_CAP, MAX_CTX - Math.min(replyTokens, REPLY_ROOM)) - 64;
+    /** Dense trials reserve one quarter of their selected context for the answer, capped by the normal reply limit. */
+    static int replyLimit(Context c, int requested) {
+        if (ModelSpec.current(c).usesDenseContext())
+            return replyLimitFor(true, contextTokens(c), requested);
+        return Math.max(1, Math.min(requested, ChatOptions.read(prefs(c), coderMode(c)).replyLimit()));
+    }
+
+    /** Canvas keeps the old 2K page room when chat reply is the short default. */
+    static int canvasReplyLimit(Context c) {
+        int configured = replyLimit(c, MAX_REPLY);
+        if (coderMode(c) || ModelSpec.current(c).usesDenseContext()) return configured;
+        return Math.max(configured, Math.min(2048, Math.max(1, contextTokens(c) - ChatOptions.CHAT_MARGIN)));
+    }
+
+    static int replyLimitFor(boolean dense, int context, int requested) {
+        int ceiling = dense ? Math.min(MAX_REPLY, Math.max(256, context / 4)) : MAX_REPLY;
+        return Math.max(1, Math.min(requested, ceiling));
+    }
+
+    /** Prompt tokens fit beside the reserved reply; keep 256 tokens for template expansion. */
+    static int promptBudget(Context c, int replyTokens) {
+        if (ModelSpec.current(c).usesDenseContext()) {
+            int context = contextTokens(c);
+            int replyRoom = Math.min(MAX_REPLY, Math.max(256, context / 4));
+            return promptBudgetFor(context, replyTokens, replyRoom);
+        }
+        return ChatOptions.read(prefs(c), coderMode(c)).promptBudget(replyTokens);
+    }
+
+    static int promptBudgetFor(int context, int replyTokens, int replyRoom) {
+        int requested = Math.max(1, Math.min(replyTokens, replyRoom));
+        return Math.max(0, Math.min(PROMPT_CAP, context - requested) - ChatOptions.MARGIN);
     }
 
     /**
@@ -270,6 +341,13 @@ final class EngineSetup {
 
     private static final int[] automaticCache = {-1, -1};
 
+    static synchronized void reduceAutomaticCache() {
+        for (int i = 0; i < automaticCache.length; i++) {
+            int mb = automaticCache[i];
+            automaticCache[i] = mb <= 0 ? 1024 : Math.max(512, mb / 2);
+        }
+    }
+
     /**
      * Once per run, for both kinds (givesBack or not) from the same look at the free memory: a changed value makes the
      * engine load again, and measured later, with an engine loaded, the other kind got the smallest cache.
@@ -279,11 +357,20 @@ final class EngineSetup {
         if (automaticCache[kind] < 0) {
             android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
             ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
-            for (int k = 0; k < 2; k++)
+            for (int k = 0; k < 2; k++) {
+                if (automaticCache[k] >= 0) continue;
                 automaticCache[k] = automaticCacheMb(android.os.Build.MANUFACTURER, mem.totalMem >> 20, mem.availMem >> 20, k == 1);
+                if (npuChipKnown() && k == 0) automaticCache[k] = Math.min(1024, automaticCache[k]);
+            }
             android.util.Log.i("LF-F2F", "expert cache " + automaticCache[kind] + " MB, free " + (mem.availMem >> 20) + " MB");
         }
         return automaticCache[kind];
+    }
+
+    static final int HOT_MIB = 512;
+    static int expertBudget(int setting, boolean sharedModel, int automatic) {
+        if (setting != 0) return setting;
+        return sharedModel ? HOT_MIB : automatic;
     }
 
     /**
@@ -333,11 +420,47 @@ final class EngineSetup {
         return savingStarts = savedStarts(android.os.Build.MANUFACTURER, mem.availMem >> 20, mem.lowMemory, savingStarts);
     }
 
-    static synchronized void apply(Context c, boolean fastMode, int maxTokens) {
-        apply(c, fastMode, maxTokens, MAX_CTX);
+    static final String PREF_CONNECT_MAX_CTX = "connect_max_ctx";
+
+    static int[] allowedConnectContexts(long totalMb, boolean isQwen4) {
+        if (!isQwen4 || totalMb < 10_000) return new int[]{4096};
+        if (totalMb < 14_000) return new int[]{4096, 8192};
+        return new int[]{4096, 8192, 12288, 16384};
     }
 
-    static synchronized void apply(Context c, boolean fastMode, int maxTokens, int maxCtx) {
+    private static long totalRamMb(Context c) {
+        android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+        return mem.totalMem >> 20;
+    }
+
+    static int[] allowedConnectContexts(Context c) {
+        return allowedConnectContexts(totalRamMb(c), ModelSpec.current(c).isQwen4());
+    }
+
+    /** Connect Chat can opt into a RAM-sized window without changing local Chat or Coder. */
+    static ChatOptions connectOptions(Context c, boolean coder) {
+        ChatOptions options = ChatOptions.read(prefs(c), coder);
+        if (coder || !ModelSpec.current(c).isQwen4()) return options;
+        int saved = prefs(c).getInt(PREF_CONNECT_MAX_CTX, 0);
+        if (saved != 0) options.applyServerWindow(saved, allowedConnectContexts(c));
+        return options;
+    }
+
+    static void apply(Context c, boolean fastMode, int maxTokens) {
+        apply(c, fastMode, maxTokens, null);
+    }
+
+    /** An explicit window for document reading; everything else uses the same configuration path. */
+    static void apply(Context c, boolean fastMode, int maxTokens, int maxCtx) {
+        apply(c, fastMode, maxTokens, null, Integer.valueOf(maxCtx));
+    }
+
+    static synchronized void apply(Context c, boolean fastMode, int maxTokens, ChatOptions profile) {
+        apply(c, fastMode, maxTokens, profile, null);
+    }
+
+    private static synchronized void apply(Context c, boolean fastMode, int maxTokens, ChatOptions profile, Integer explicitContext) {
         android.content.Context app = c.getApplicationContext();
         if (app instanceof android.app.Application) FrontMemory.install((android.app.Application) app, true);
         boolean givesBack = givesBack(FrontMemory.works(), ModelSpec.current(c).isQwen4(), fastMode);
@@ -348,10 +471,18 @@ final class EngineSetup {
         // Null: unset, which leaves the engine's default.
         Map<String, String> env = new LinkedHashMap<>();
         try {
-            env.put("TF_VK_MAX_CTX", String.valueOf(maxCtx));
-            env.put("TF_VK_CHAT_MAX_TOKENS", String.valueOf(maxTokens));
+            EngineBridge.diagnostics(c, prefs(c).getBoolean("diagnostics", false));
+            env.put("TF_LF_BETA", MODE_VALUES[mode(c)]);
+            env.put("TF_VK_MAX_CTX", String.valueOf(explicitContext != null ? explicitContext : profile == null ? contextTokens(c) : profile.context));
+            ModelSpec current = ModelSpec.current(c);
+            if (current.usesDenseContext())
+                env.put("TF_VK_DENSE_MAX_CTX", String.valueOf(denseContextTokens(c)));
+            else
+                env.put("TF_VK_DENSE_MAX_CTX", null);
+            env.put("TF_VK_CHAT_MAX_TOKENS", String.valueOf(explicitContext != null ? maxTokens : profile == null ? replyLimit(c, maxTokens) : Math.min(maxTokens, profile.replyLimit())));
             env.put("TF_VK_EXP_Q2", fastMode ? "1" : "0");
             env.put("TF_VK_HMX_PREFILL", npu ? "1" : "0");
+            env.put("TF_VK_DEV_ZERO_PLE_NAN", BuildConfig.DEBUG && prefs(c).getBoolean("dev_zero_ple_nan", false) ? "1" : null);
             // 512-token chunks (the engine's cap). S26 Ultra bench, engine 9e9809a24, 551-token prompt, three
             // alternating pairs on 13 Dec 2026: 61.74, 63.22, 63.52 tok/s against 54.74, 59.15, 57.95 with 256-token
             // chunks, the same tokens, the same peak memory (5.24 to 5.33 GB); writing after it 13.71 against 11.27
@@ -391,15 +522,19 @@ final class EngineSetup {
             if (BuildConfig.DEBUG || FrontMemory.needed(android.os.Build.MANUFACTURER)) env.put("TF_VK_HEAD1B", "2");
             // Expert cache size from Settings (0 = the engine picks from free memory). Changing it reloads the engine
             // on the next turn. From olekslev's PR #1.
+            boolean sharedModel = npu && ModelSpec.current(c).isQwen4();
+            boolean competing = sharedModel && !PhoneLab.active.get() &&
+                    (ServerMode.on(c) || !ConnectGrants.packages(c).isEmpty());
+            Os.setenv("TF_LF_SLICE", competing ? "1" : "0", true);
+            Os.setenv("TF_LF_SHARED", sharedModel ? "on" : "single", true);
             int cacheMb = prefs(c).getInt("expert_cache_mb", 0);
             // Automatic leaves 1.2 GB: with the face on screen and speech running too, a 12 GB Fold8 ran out and Android
             // closed the app in the middle of a talk (16 Dec 2026, LOW_MEMORY).
-            if (cacheMb == 0) {
-                int ctxReserveMb = maxCtx > MAX_CTX ? 110 * ((maxCtx - MAX_CTX) / 4096) : 0;
-                cacheMb = Math.max(512, automaticCacheMb(c, givesBack) - ctxReserveMb);
-            } else {
-                cacheMb = typedCacheMb(android.os.Build.MANUFACTURER, cacheMb, givesBack);
-            }
+            int automatic = cacheMb == 0 && !sharedModel ? automaticCacheMb(c, givesBack) : 0;
+            if (cacheMb == 0 && prefs(c).getBoolean("expert_cache_memory_saver", false) && automatic > 0)
+                automatic = Math.max(512, automatic - 1024);
+            cacheMb = expertBudget(cacheMb, sharedModel, automatic);
+            cacheMb = typedCacheMb(android.os.Build.MANUFACTURER, cacheMb, givesBack);
             if (cacheMb >= 256) env.put("TF_VK_CACHE_MB", String.valueOf(cacheMb));
             else env.put("TF_VK_CACHE_MB", null);
             // The cache in four parts, so three can be given back. Only there: other phones keep the shaders they were tested with.
@@ -418,8 +553,9 @@ final class EngineSetup {
             // The NPU looks for its kernel library in the app's own native library folder first.
             Os.setenv("ADSP_LIBRARY_PATH", c.getApplicationInfo().nativeLibraryDir
                     + ";/vendor/lib/rfsa/dsp/sdk;/vendor/lib/rfsa/adsp", true);
-        } catch (Exception ignored) {
-            // A switch that cannot be set leaves the engine's default.
+        } catch (Exception failure) {
+            // A switch that cannot be set leaves the engine's default. Keep the cause visible when diagnosing a run.
+            android.util.Log.e("TensorFold", "Could not apply native engine settings; engine defaults may be active", failure);
         }
     }
 
@@ -435,7 +571,7 @@ final class EngineSetup {
             if (f.length() > 8192) leftOut.add("the whole file: more than 8 KB");
             else tried = TrialSwitches.parse(new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8), leftOut);
         } catch (java.io.IOException | SecurityException e) {
-            android.util.Log.w("TensorFold", "engine.env not read: " + e.getClass().getSimpleName());
+            android.util.Log.w("TensorFold", "engine.env not read", e);
         }
         for (Map.Entry<String, String> e : tried.entrySet())
             android.util.Log.i("TensorFold", "trial switch " + e.getKey() + "=" + e.getValue());

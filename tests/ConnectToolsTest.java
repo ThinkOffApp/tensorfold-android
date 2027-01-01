@@ -331,9 +331,9 @@ public final class ConnectToolsTest {
                  "required":["path"]}}}]}""");
         ConnectTools tools = new ConnectTools(body);
         JSONArray h = new JSONArray().put(message("user").put("content", "find it"));
-        JSONArray prepared = tools.prepare(h, 1728);
-        check(prepared.length() == 2 && prepared.getJSONObject(0).getString("content").contains("Find a file"),
-                "tool description reaches the system message");
+        JSONArray prepared = tools.prepare(h, 1728, tools.definitions(), false);
+        check(prepared.length() == 1 && prepared.getJSONObject(0).getJSONArray("lab_tools").toString().contains("Find a file"),
+                "tool description reaches the native template");
         check(!tools.required && tools.enabled(), "auto");
         String block = "<function=find-2>\n<parameter=path>\na \"file\"\n</parameter>\n"
                 + "<parameter=limit>2</parameter>\n</function>";
@@ -462,7 +462,7 @@ public final class ConnectToolsTest {
         Set<String> pending = new HashSet<>();
         JSONObject assistant = message("assistant");
         try {
-            tools.prepare(new JSONArray().put(message("user").put("content", "y".repeat(2000))), 300);
+            tools.prepare(new JSONArray().put(message("user").put("content", "y".repeat(2000))), 300, tools.definitions(), false);
             throw new AssertionError("oversized turn accepted");
         } catch (IllegalArgumentException expected) {}
         ConnectTools.history(message("assistant").put("tool_calls", new JSONArray().put(call)), assistant, pending);

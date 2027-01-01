@@ -308,7 +308,7 @@ public final class ConnectServerTest {
         }
     }
 
-    /** Between the two replies the app's chat can go first, other callers can't, and a full queue is no refusal. */
+    /** The continuation yields to waiting callers without losing admission to a full queue. */
     private static void turns(boolean stream) throws Exception {
         for (boolean chatting : new boolean[]{false, true}) {
             Engine e = engine().says("find it", "find", "{\"path\": \"a b\"}");
@@ -317,13 +317,14 @@ public final class ConnectServerTest {
             Call choosing = new Call(select("find it", stream));
             until(() -> e.runs.size() == 1, "the choice runs");
             List<Call> others = new ArrayList<>();
-            StringBuilder expected = new StringBuilder("find it").append(chatting ? " chat" : "").append(" find it");
+            StringBuilder expected = new StringBuilder("find it").append(chatting ? " chat" : "");
             for (int i = 0; i < EngineRuns.MAX_QUEUE; i++) {
                 others.add(new Call(body("other" + i, stream)));
                 int now = i + 1;
                 until(() -> waiting() == now, "in line");
                 expected.append(" other").append(i);
             }
+            expected.append(" find it");
             Answer full = new Call(body("late", false)).answer();
             check(full.status == 503 && full.error.contains("queue is full"), "the queue is full: " + full.raw);
             Thread chat = new Thread(() -> EngineBridge.generate("m", "chat", null, x -> { }));

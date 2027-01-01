@@ -1,0 +1,1 @@
+$ZIG run -lc --dep template --dep tokenizer -Mroot=tooltokens.zig --dep sys -Mtemplate=../TensorFold/zig/src/core/template/template.zig --dep checkpoint_eos -Mtokenizer=../TensorFold/zig/src/core/tokenizer/tokenizer.zig -Mcheckpoint_eos=../TensorFold/zig/src/core/tokenizer/eos.zig -Msys=../TensorFold/zig/src/platform/sys.zig

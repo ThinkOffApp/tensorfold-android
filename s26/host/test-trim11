@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+inc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/${NDK_HOST_TAG:-linux-x86_64}/sysroot/usr/include"
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp"/vulkan "$tmp"/vk_video "$tmp"/test; rmdir "$tmp"' EXIT
+ln -s "$inc/vulkan" "$tmp/vulkan"
+ln -s "$inc/vk_video" "$tmp/vk_video"
+cc -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$tmp" -I"$root/TensorFold/vulkan_m1" \
+    -I"$TENSORFOLD_ENGINE_DIR/vulkan_m1" "$root/host/trim11.c" -o "$tmp/test"
+"$tmp/test"
+"$ZIG" test "$root/TensorFold/vulkan_m1/labshrink.zig"

@@ -70,6 +70,25 @@ final class ChatStore {
     /** drawingOnly: Canvas is open for a drawing, not because the user turned it on. */
     static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, boolean drawingOnly,
                      String canvasHtml) {
+        save(dir, id, history, bubbles, canvas, canvasHtml, null, 0, 0, "", "", null, drawingOnly);
+    }
+
+    static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml,
+            JSONArray requestContext, int requestBudget, int replyLimit, String requestModel, String requestModelId) {
+        save(dir, id, history, bubbles, canvas, canvasHtml, requestContext, requestBudget,
+                replyLimit, requestModel, requestModelId, null, false);
+    }
+
+    static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml,
+            JSONArray requestContext, int requestBudget, int replyLimit, String requestModel, String requestModelId,
+            CodingWorkspace workspace) {
+        save(dir, id, history, bubbles, canvas, canvasHtml, requestContext, requestBudget,
+                replyLimit, requestModel, requestModelId, workspace, false);
+    }
+
+    static void save(File dir, String id, JSONArray history, JSONArray bubbles, boolean canvas, String canvasHtml,
+            JSONArray requestContext, int requestBudget, int replyLimit, String requestModel, String requestModelId,
+            CodingWorkspace workspace, boolean drawingOnly) {
         if (!validId(id)) return;
         try {
             File f = new File(chatsDir(dir), id + ".json");
@@ -83,7 +102,19 @@ final class ChatStore {
                     .put("history", history)
                     .put("bubbles", bubbles)
                     .put("canvas", canvas)
-                    .put("canvasDrawing", canvas && drawingOnly);
+                    .put("canvasDrawing", canvas && drawingOnly)
+                    .put("request_context", requestContext == null ? new JSONArray() : requestContext)
+                    .put("request_budget", requestBudget)
+                    .put("reply_limit", replyLimit)
+                    .put("request_model", requestModel == null ? "" : requestModel)
+                    .put("request_model_id", requestModelId == null ? "" : requestModelId);
+            if (workspace != null) o.put("workspace", workspace.location());
+            JSONObject previous = read(f);
+            if (previous != null) {
+                for (String key : new String[]{"context_override_enabled", "context_override_percent", "kv_model_id",
+                        "kv_model_revision", "kv_format", "imported_from"})
+                    if (previous.has(key)) o.put(key, previous.get(key));
+            }
             if (canvasHtml != null) o.put("canvasHtml", canvasHtml);
             writeWhole(f, o.toString());
             setCurrent(dir, id);
@@ -170,9 +201,59 @@ final class ChatStore {
     static void delete(File dir, String id) {
         if (!validId(id)) return;
         new File(chatsDir(dir), id + ".json").delete();
+        cacheFile(dir, id).delete();
         ImageFiles.delete(dir, id);
         AudioFiles.delete(dir, id);
         if (id.equals(current(dir))) setCurrent(dir, null);
+    }
+
+    static File cacheFile(File dir, String id) {
+        return new File(chatsDir(dir), id + ".kv");
+    }
+
+    /** Imports a new independent thread ID and stores the optional raw KV checkpoint beside it. */
+    static String importChat(File dir, JSONObject chat, File kv, String modelId, String revision, int kvFormat)
+            throws IOException, JSONException {
+        chat.remove("workspace"); // Imported chats cannot select a local project.
+        String oldId = chat.optString("id", "");
+        String id = newId();
+        while (new File(chatsDir(dir), id + ".json").exists()) id = String.valueOf(Long.parseLong(id) + 1);
+        long now = System.currentTimeMillis();
+        chat.put("imported_from", oldId)
+                .put("id", id)
+                .put("title", titleOf(chat.optJSONArray("bubbles")))
+                .put("created", now)
+                .put("updated", now)
+                .put("kv_model_id", modelId == null ? "" : modelId)
+                .put("kv_model_revision", revision == null ? "" : revision)
+                .put("kv_format", kvFormat);
+        if (kv != null && kv.isFile()) {
+            File target = cacheFile(dir, id);
+            try (java.io.FileInputStream in = new java.io.FileInputStream(kv);
+                 FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[1024 * 1024];
+                int n;
+                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                out.getFD().sync();
+            }
+        }
+        File destination = new File(chatsDir(dir), id + ".json");
+        writeWhole(destination, chat.toString());
+        setCurrent(dir, id);
+        return id;
+    }
+
+    /** Persist the per-chat context window choice without rewriting transcript contents. */
+    static void setContextOverride(File dir, String id, boolean enabled, int percent) {
+        JSONObject chat = load(dir, id);
+        if (chat == null) return;
+        try {
+            chat.put("context_override_enabled", enabled)
+                    .put("context_override_percent", Math.max(10, Math.min(100, percent)));
+            writeWhole(new File(chatsDir(dir), id + ".json"), chat.toString());
+        } catch (IOException | JSONException e) {
+            android.util.Log.w("TensorFold", "Chat context window could not be saved: " + e);
+        }
     }
 
     private static JSONObject read(File f) {

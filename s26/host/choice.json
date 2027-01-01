@@ -1,0 +1,1 @@
+[{"lab_choice": true, "cut": 58, "role": "system", "content": "Decide the sentiment of the input. Reply with one letter only. A = positive, B = negative, C = neutral. Use C for a statement without sentiment."}, {"role": "user", "content": "Input:\nThe parcel arrived two weeks late."}]

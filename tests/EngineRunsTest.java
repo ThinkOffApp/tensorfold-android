@@ -65,6 +65,33 @@ public final class EngineRunsTest {
         check(!t.isAlive(), "a waiting run comes to its end");
     }
 
+    private static void twoCallers(boolean disconnect) throws Exception {
+        Fake engine = new Fake();
+        EngineRuns runs = new EngineRuns(engine);
+        EngineRuns.Place a = new EngineRuns.Place(), b = new EngineRuns.Place();
+        EngineRuns.Run first = new EngineRuns.Run(), second = new EngineRuns.Run();
+        List<String> left = new ArrayList<>(), right = new ArrayList<>();
+        Thread other = new Thread(() -> runs.generateQueued(b, false, second, "B".getBytes(),
+                () -> "model", bytes -> right.add(new String(bytes)), null, null));
+        runs.generateQueued(a, !disconnect, first, "A".getBytes(), () -> "model", bytes -> {
+            left.add(new String(bytes));
+            if (left.size() != 1) return;
+            other.start();
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (runs.inLine() == 0 && System.nanoTime() < until) {
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+            }
+            check(runs.inLine() == 1, "B queued behind A");
+            if (disconnect) runs.cancel(first);
+        }, null, null);
+        if (!disconnect) runs.generateQueued(a, false, new EngineRuns.Run(), "A2".getBytes(),
+                () -> "model", bytes -> left.add(new String(bytes)), null, null);
+        join(other);
+        check(engine.began.equals(disconnect ? List.of("A", "B") : List.of("A", "B", "A2")), "fair turns");
+        check(left.size() == (disconnect ? 1 : 10) && right.size() == 5 && !second.cut(), "isolated output");
+        check(!runs.busy() && runs.inLine() == 0, "both callers drained");
+    }
+
     private static void pictures() throws Exception {
         Fake imageEngine = new Fake();
         EngineRuns images = new EngineRuns(imageEngine);
@@ -104,6 +131,8 @@ public final class EngineRunsTest {
     }
 
     public static void main(String[] args) throws Exception {
+        twoCallers(false);
+        twoCallers(true);
         pictures();
 
         // A whole run.

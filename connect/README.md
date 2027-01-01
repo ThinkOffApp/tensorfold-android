@@ -167,7 +167,7 @@ Content-Type: application/json
  "stream": true}
 ```
 
-A plain-Kotlin client with no libraries is in [examples/android](examples/android/ConnectClient.kt).
+A plain-Kotlin client with no libraries is in [examples/android](examples/android/ConnectClient.kt). For a desktop coding agent, try the [Hermes configuration and ADB setup](examples/hermes/README.md).
 
 ## API reference
 
@@ -242,9 +242,10 @@ the generated call ID. Here is an example of the next request with a locally gen
 }
 ```
 
-- One function per generation. When the reply is one complete call, the model stops there: it writes no second one, so
-  ask for further calls in the next turn. (If words come before the call, it writes to the end first, except with
-  `required` or a named function.) Use `auto` (default), `none`, `required`, or
+- On this Android fork, use either Qwen4 variant. The app passes function definitions to the native chat template once. Small automatic catalogs go directly to the model. Large automatic catalogs use internal list and search calls, with up to four lookups. Those calls only inspect the definitions in the request. Required or named selection bypasses lazy loading and quick replies.
+- The optional `reasoning_content` field is separate from assistant text and tool calls. Keep it separate when returning history. The composer’s effort preference is local to the app. Connect follows Coder mode for thinking.
+- Independent functions can share one assistant response. Every entry in `tool_calls` has a distinct ID and a zero-based `index` when streaming. Wait for the complete response before executing. Return one tool message per ID, including failures, before requesting the next turn. The client controls execution order and concurrency. Use `parallel_tool_calls: false` for at most one call. A named choice requests exactly one.
+- Use `auto` (default), `none`, `required`, or
   `{"type":"function","function":{"name":"get_test_code"}}` for a specific function. For the next
   turn omit `tools` for a text answer, or send the definitions again with `auto` to allow another call.
 - Use small object schemas with named properties. Names use letters, digits, underscores and hyphens
@@ -265,12 +266,12 @@ the generated call ID. Here is an example of the next request with a locally gen
   a value without its closing tag, or a call without any closing tag that leaves out a parameter makes the reply an error.
 - At the token limit, Connect returns `finish_reason: "length"` even for required calls. It keeps the
   preceding text and omits the unfinished call. Retry with more room. Otherwise, missing required calls,
-  malformed function blocks and a reply with several calls produce an error. Never execute reply text.
+  malformed groups and disallowed multiple calls produce an error after one correction attempt. Never execute reply text.
 - With `stream: true` and functions enabled, Connect buffers the reply until it can distinguish a complete
   call from text. It goes on sending the comment (`: waiting`) about once a second until then, including before
   the first token. Ignore comments. A failed write stops generation for that request. Read
-  `delta.tool_calls[0]` (index 0), then the finish reason and `[DONE]`. Ordinary chat still streams incrementally.
-- Tool definitions share the 4096-token context. Connect reserves space for the requested answer and
+  every entry in `delta.tool_calls` by index, then the finish reason and `[DONE]`. Ordinary chat still streams incrementally.
+- Tool definitions share the configured context. Connect reserves space for the requested answer and
   fits recent whole turns. If the estimated system prompt, definitions and latest turn are too large,
   reduce the tool list, result size or requested reply length. A missing or unmatched result ID gets HTTP 400.
 - The model reads each function as a short list of its parameters where that says everything: plain types, descriptions,
@@ -380,13 +381,15 @@ which Connect tells whether a reply was cut: only what the log shows was set.
 The engine's switches are in its
 [README](https://github.com/ThinkOffApp/TensorFold/blob/android-0.6/vulkan_m1/README.md#environment-variables).
 
+Run `python3 scripts/test-connect-tools.py BASE MODEL --multi` with `OPENAI_API_KEY` set to test streamed calls and reversed results. Use a trusted base URL ending in `/v1`.
+
 **Limits**
 
 | | Android | iPhone |
 | --- | --- | --- |
 | Port | `8765` | `8080` |
-| `max_tokens` | default 768, at most 2048 | default 768, at most 2048 |
-| Long conversations | prompt and reply share 4096 tokens; the oldest turns are left out | each request is answered as a fresh conversation, with the earlier turns quoted |
+| `max_tokens` | up to 16,384 by default, subject to the model and Coder reply limits | default 768, at most 2048 |
+| Long conversations | Qwen4 shares up to 65,536 tokens across prompt and reply. Older turns drop out first | each request is answered as a fresh conversation, with the earlier turns quoted |
 | Images | not yet (`400`) | not yet (`400`) |
 | `temperature` | accepted, not used yet | used |
 

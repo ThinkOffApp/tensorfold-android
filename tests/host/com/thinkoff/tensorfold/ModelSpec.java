@@ -1,8 +1,10 @@
 package com.thinkoff.tensorfold;
 
-/** ConnectServerTest's stand-in: always Qwen4. */
+/** ConnectServerTest's stand-in: use the small-model template path. */
 final class ModelSpec {
     static final ModelSpec QWEN4 = new ModelSpec();
-    final String id = "qwen4";
-    static ModelSpec current(android.content.Context c) { return QWEN4; }
+    static final ModelSpec SMALL = new ModelSpec();
+    final String id = "lfm3-1.7b";
+    boolean isQwen4() { return false; }
+    static ModelSpec current(android.content.Context c) { return SMALL; }
 }

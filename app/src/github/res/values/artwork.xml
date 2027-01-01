@@ -1,0 +1,6 @@
+<resources>
+    <!-- Override upstream artwork in the downloadable lab build. -->
+    <item type="drawable" name="tensorfold_logo">@drawable/emmanuel</item>
+    <item type="drawable" name="thinkoff_heart">@drawable/emmanuel_star</item>
+    <item type="drawable" name="christmas_lobster">@drawable/emmanuel_star</item>
+</resources>

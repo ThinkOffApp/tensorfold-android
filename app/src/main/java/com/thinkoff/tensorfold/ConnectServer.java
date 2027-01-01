@@ -13,8 +13,6 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.RejectedExecutionException;
@@ -29,16 +27,78 @@ import java.util.concurrent.TimeUnit;
  * EngineRuns.MAX_QUEUE requests wait in line, one more gets 503.
  */
 final class ConnectServer {
+    static volatile boolean serving;
+    static volatile Runnable onServingChanged;
+
+    private static void setServing(boolean active) {
+        if (serving == active) return;
+        serving = active;
+        Runnable r = onServingChanged;
+        if (r != null) r.run();
+    }
+
     static final int PORT = 8765;
     private static final String QWEN4_ID = "qwen4-35b-a3b";
 
     /** The model that answers, by the name other apps see. */
-    static String modelId(Context c) {
-        ModelSpec m = ModelSpec.current(c);
-        return m == ModelSpec.QWEN4 ? QWEN4_ID : m.id;
+    private static boolean binaryThinking(ModelSpec spec) {
+        return spec == ModelSpec.LFM3_1_7B || spec == ModelSpec.MINICPM5_15B;
     }
+
+    static String modelId(Context c) {
+        return ModelSpec.current(c).isQwen4() ? profileId(EngineSetup.coderMode(c)) : ModelSpec.current(c).id;
+    }
+
+    static String profileId(boolean coder) { return coder ? "qwen4-coder" : "qwen4-chat"; }
+
+    static boolean selectCoder(String id, boolean enabled) {
+        if (id.equals(profileId(false))) return false;
+        if (id.equals(profileId(true)) && !enabled)
+            throw new IllegalArgumentException("Enable Coder in LocalFrontier to use qwen4-coder.");
+        if (id.isEmpty() || id.equals(profileId(true)) || id.equals(QWEN4_ID)
+                || id.equals("qwen4") || id.equals("qwen4-listed")) return enabled;
+        throw new IllegalArgumentException("Unknown model. Select a model from /v1/models.");
+    }
+
+    static JSONObject modelInfo(Context context) throws org.json.JSONException {
+        return modelInfo(context, EngineSetup.coderMode(context));
+    }
+
+    private static JSONObject modelInfo(Context context, boolean coder) throws org.json.JSONException {
+        boolean qwen = ModelSpec.current(context).isQwen4();
+        ChatOptions options = EngineSetup.connectOptions(context, coder);
+        int reply = qwen ? options.replyLimit() : EngineSetup.replyLimit(context, MAX_REPLY_TOKENS);
+        JSONObject info = new JSONObject().put("id", qwen ? profileId(coder) : modelId(context))
+                .put("context_length", qwen ? options.context : EngineSetup.contextTokens(context))
+                .put("max_output_tokens", reply)
+                .put("default_prompt_tokens", qwen ? options.promptBudget(reply) : EngineSetup.promptBudget(context, reply))
+                .put("max_input_tokens", qwen ? options.promptBudget(1) : EngineSetup.promptBudget(context, 1))
+                .put("profile", coder ? "coder" : "chat")
+                .put("default_max_tokens", reply)
+                .put("max_request_bytes", ConnectHttp.MAX_BODY)
+                .put("max_header_bytes", ConnectHttp.MAX_HEAD)
+                .put("supports_tools", true).put("supports_parallel_tool_calls", qwen);
+        if (binaryThinking(ModelSpec.current(context)))
+            info.put("supports_enable_thinking", true).put("default_enable_thinking", false);
+        if (qwen) info.put("reasoning_efforts", new JSONArray(AgentRpc.EFFORTS))
+                .put("default_reasoning_effort", defaultEffort(context, coder))
+                .put("max_discovery_calls", DISCOVERY_LIMIT);
+        int contextLength = info.getInt("context_length");
+        info.put("max_model_len", contextLength).put("capabilities", new JSONObject()
+                .put("text_generation", true).put("tools", true)
+                .put("limits", new JSONObject().put("context_window", contextLength)
+                        .put("max_prompt_tokens", info.getInt("default_prompt_tokens"))));
+        return info;
+    }
+
+    private static String defaultEffort(Context context, boolean coder) {
+        String effort = EngineSetup.effort(context, coder).toLowerCase(java.util.Locale.ROOT);
+        return AgentRpc.EFFORTS.contains(effort) ? effort : "high";
+    }
+
     /** A caller may ask for replies up to the engine's limit; the prompt is fitted next to it (EngineSetup). */
-    static final int DEFAULT_REPLY_TOKENS = 768, MAX_REPLY_TOKENS = EngineSetup.REPLY_ROOM;
+    static final int DEFAULT_REPLY_TOKENS = EngineSetup.MAX_REPLY, MAX_REPLY_TOKENS = EngineSetup.MAX_REPLY;
+    private static final int DISCOVERY_LIMIT = 4;
     private static final String TAG = "TFConnect";
 
     private final Context app;
@@ -49,18 +109,8 @@ final class ConnectServer {
     /** Answers given and the speed of the last one, for Server mode's notification. */
     static volatile int served;
     static volatile double lastTokensPerSecond;
-    static volatile boolean serving;
     /** Called after each answer (Server mode updates its notification). */
     volatile Runnable onServed;
-    /** Called whenever Connect starts or finishes an engine turn (ChatActivity status bar). */
-    static volatile Runnable onServingChanged;
-
-    private static void setServing(boolean active) {
-        if (serving == active) return;
-        serving = active;
-        Runnable r = onServingChanged;
-        if (r != null) r.run();
-    }
 
     // Service lifecycle calls are serialized on the main thread. Both services share one port.
     private static ConnectServer instance;
@@ -113,7 +163,7 @@ final class ConnectServer {
                         }
                     }
                 } catch (IOException e) {
-                    if (!s.isClosed()) Log.w(TAG, "accept: " + e.getMessage());
+                    if (!s.isClosed()) Log.w(TAG, "accept failed", e);
                 }
             }
         }, "tf-connect");
@@ -154,7 +204,7 @@ final class ConnectServer {
             handle(req, c, out, remote ? c.getInetAddress().getHostAddress() : null);
             out.flush();
         } catch (IOException | RuntimeException e) {   // one bad call never closes the app
-            Log.w(TAG, "call: " + e);
+            Log.w(TAG, "Connect call failed", e);
         }
     }
 
@@ -180,15 +230,23 @@ final class ConnectServer {
         long created = System.currentTimeMillis() / 1000;
         if (req.path.equals("/v1/models")) {
             if (!req.method.equals("GET")) { out.write(ConnectHttp.error(405, "invalid_request_error", "Method not allowed.")); return; }
-            // Without functions a prompt is cut to less than the context leaves: Qwen4 reads a digit as a whole token, and the
-            // engine refuses what is over its limit. promptBudget is the same for every reply Connect allows.
-            int maxCtx = EngineSetup.connectMaxCtx(app), maxPrompt = EngineSetup.promptBudget(MAX_REPLY_TOKENS);
-            out.write(ConnectHttp.response(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + modelId(app)
-                    + "\",\"object\":\"model\",\"created\":" + created + ",\"owned_by\":\"localfrontier\""
-                    + ",\"context_length\":" + maxCtx + ",\"max_model_len\":" + maxCtx
-                    + ",\"capabilities\":{\"text_generation\":true,\"tools\":true,\"limits\":{\"context_window\":" + maxCtx
-                    + ",\"max_prompt_tokens\":" + maxPrompt
-                    + "}}}]}"));
+            try {
+                JSONArray models = new JSONArray();
+                if (EngineSetup.coderMode(app)) models.put(modelInfo(app, true));
+                models.put(modelInfo(app, false));
+                for (int i = 0; i < models.length(); i++)
+                    models.getJSONObject(i).put("object", "model").put("created", created)
+                            .put("owned_by", "localfrontier");
+                out.write(ConnectHttp.response(200, new JSONObject().put("object", "list")
+                        .put("data", models).toString()));
+            } catch (org.json.JSONException invalid) {
+                throw new IOException(invalid);
+            }
+            return;
+        }
+        if (req.path.equals("/v1/systemone")) {
+            if (!req.method.equals("POST")) { out.write(ConnectHttp.error(405,"invalid_request_error","POST required.")); return; }
+            systemOne(req,out);
             return;
         }
         if (req.path.equals("/v1/chat/completions")) {
@@ -197,6 +255,49 @@ final class ConnectServer {
             return;
         }
         out.write(ConnectHttp.error(404, "invalid_request_error", "Not found. TensorFold Connect has GET /v1/models and POST /v1/chat/completions."));
+    }
+
+    private void systemOne(ConnectHttp.Request req,OutputStream out)throws IOException{
+        String model=EngineSetup.modelPath(app);
+        if(PhoneLab.active.get() || ModelSpec.current(app)!=ModelSpec.QWEN4 || model==null ||
+                !new java.io.File(model).isDirectory() || ServerMode.tooHot(app) || !EngineSetup.gpuChecked(app)){
+            out.write(ConnectHttp.error(503,"server_error","Qwen4 is unavailable or busy."));
+            return;
+        }
+        String state,instructions,criteria;
+        int budget;
+        try{
+            JSONObject body=new JSONObject(req.bodyText());
+            JSONObject questions=body.getJSONObject("questions"),q=questions.getJSONObject("decision");
+            JSONObject options=q.getJSONObject("criteria");
+            state=body.getString("state");
+            instructions=q.optString("instructions","");
+            budget=body.optInt("think_budget",0);
+            if(body.length()!=(body.has("think_budget")?3:2) || !(body.get("state") instanceof String)
+                    || body.has("think_budget") && !(body.get("think_budget") instanceof Integer)
+                    || budget<0 || budget>32 || questions.length()!=1 || !q.getString("type").equals("choice")
+                    || q.length()!=(q.has("instructions")?3:2) || q.has("instructions") && !(q.get("instructions") instanceof String)
+                    || options.length()!=3 || !(options.get("A") instanceof String) || !(options.get("B") instanceof String)
+                    || !(options.get("C") instanceof String) || body.toString().length()>2048)throw new IllegalArgumentException();
+            criteria=options.toString();
+        }catch(Exception invalid){
+            out.write(ConnectHttp.error(400,"invalid_request_error","Use state, one decision choice with A/B/C criteria and optional think_budget 0..32."));
+            return;
+        }
+        String response;
+        try{
+            CalloTurn turn=new CalloTurn(app,96,(request,capture)->{
+                if(!EngineBridge.tryGenerate(model,request,()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),96),capture))
+                    throw new IllegalStateException("busy");
+            },PhoneLab.active::get);
+            turn.budget=budget;
+            turn.allowInterrupt=ModelSpec.current(app)==ModelSpec.QWEN4 && EngineSetup.fastModeOn(app);
+            response=new JSONObject(turn.scorer.read(state,instructions,criteria)).getJSONObject("response").toString();
+        }catch(Exception | LinkageError unavailable){
+            out.write(ConnectHttp.error(503,"server_error","Decision unavailable. Check engine and prompt length."));
+            return;
+        }
+        out.write(ConnectHttp.response(200,response));
     }
 
     /** Why nothing can be answered for this caller now, or null. Asked again when its turn comes: it may have waited long. */
@@ -216,233 +317,383 @@ final class ConnectServer {
         if (ServerMode.tooHot(app))
             return new Refusal(503, "server_error", "The phone is too hot. Try again when it has cooled down.");
         // With Server mode on, the chat screen checks the GPU by itself when it opens (maybeAutoGpuSelfCheck).
-        if (!EngineSetup.gpuChecked(app)) return new Refusal(503, "server_error", ServerMode.on(app)
-                ? "Open LocalFrontier once and wait for its GPU check to finish. If this message stays, ask one question there."
-                : "Open LocalFrontier and ask one question first, so it can check this phone's GPU.");
+        if (!EngineSetup.gpuChecked(app)) return new Refusal(503, "server_error", EngineSetup.gpuGateMessage(app));
         return null;
     }
 
-    private void chat(ConnectHttp.Request req, Socket client, OutputStream out, String pkg, String remoteHost, long created) throws IOException {
-        JSONArray messages = new JSONArray();
-        JSONArray sent;
-        int maxTokens, budget, maxCtx;
-        boolean stream;
-        ConnectTools tools;
-        try {
-            JSONObject body = new JSONObject(req.bodyText());
-            tools = new ConnectTools(body);
-            Set<String> pending = new HashSet<>();
-            JSONArray raw = body.getJSONArray("messages");
-            if (raw.length() == 0) throw new IllegalArgumentException("messages must be a non-empty array.");
-            for (int i = 0; i < raw.length(); i++) {
-                JSONObject m = raw.getJSONObject(i);
-                String role = m.getString("role");
-                if (role.equals("developer")) role = "system";
-                if (!role.equals("system") && !role.equals("user") && !role.equals("assistant") && !role.equals("tool")) continue;
-                Object content = m.opt("content");
-                String text;
-                if (content instanceof String) {
-                    text = (String) content;
-                } else if (content instanceof JSONArray) {
-                    StringBuilder b = new StringBuilder();
-                    JSONArray parts = (JSONArray) content;
-                    for (int k = 0; k < parts.length(); k++) {
-                        JSONObject p = parts.getJSONObject(k);
-                        if ("text".equals(p.optString("type"))) b.append(p.optString("text"));
-                        else if ("image_url".equals(p.optString("type")))
-                            throw new IllegalArgumentException("Images are not supported by TensorFold Connect yet.");
-                    }
-                    text = b.toString();
-                } else {
-                    text = "";
-                }
-                JSONObject message = new JSONObject().put("role", role).put("content", text);
-                ConnectTools.history(m, message, pending);
-                messages.put(message);
-            }
-            String last = messages.length() == 0 ? "" : messages.getJSONObject(messages.length() - 1).getString("role");
-            if (!pending.isEmpty()) throw new IllegalArgumentException("Missing tool results.");
-            if (!"user".equals(last) && !"tool".equals(last))
-                throw new IllegalArgumentException("The last message must be from the user or a tool result.");
-            maxTokens = ConnectHttp.replyTokens(body, DEFAULT_REPLY_TOKENS, MAX_REPLY_TOKENS);
-            stream = body.optBoolean("stream", false);
-            // The short-chat cap would discard much of the room needed for function schemas.
-            // For tool requests reserve the requested reply and the usual 64 template tokens.
-            maxCtx = EngineSetup.connectMaxCtx(app);
-            budget = tools.enabled() ? maxCtx - maxTokens - 64 : EngineSetup.promptBudget(maxTokens);
-            sent = tools.prepare(messages, budget);
-        } catch (Exception e) {
-            out.write(ConnectHttp.error(400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage()));
-            return;
+    /** One socket owns a queue position and a succession of individually cancellable runs. */
+    private final class RequestTurn implements AutoCloseable {
+        final EngineRuns.Place place = new EngineRuns.Place();
+        final AtomicBoolean gone = new AtomicBoolean();
+        final ConnectHttp.StreamReply events;
+        final String bearer, remoteHost, model;
+        ConnectTranscript transcript;
+        void progress(String full) {
+            if (transcript != null) transcript.response = "Generating · " + full.length() + " characters";
         }
-        Refusal now = refusal(req.bearer(), remoteHost);
-        if (now != null) {
-            out.write(ConnectHttp.error(now.status, now.type, now.message));
-            return;
+        void error(String message) {
+            if (transcript != null) transcript.response = "Error · " + message;
         }
-        String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
-        AtomicBoolean gone = new AtomicBoolean(false);
-        ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
-        final EngineRuns.Run run = new EngineRuns.Run();
-        Runnable disconnect = () -> {
+        final Thread watch;
+        volatile EngineRuns.Run active;
+        Refusal refused;
+        long lastComment;
+
+        RequestTurn(Socket socket, String bearer, String remoteHost, String model, ConnectHttp.StreamReply events) {
+            this.bearer = bearer;
+            this.remoteHost = remoteHost;
+            this.model = model;
+            this.events = events;
+            watch = whenGone(socket, this::disconnect);
+        }
+
+        void disconnect() {
             gone.set(true);
-            EngineBridge.cancel(run);   // this answer only: a chat message may be waiting for the engine
-        };
-        Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
-        Thread watch = whenGone(client, disconnect);
-        final byte[] waitingComment = ": waiting\n\n".getBytes(StandardCharsets.UTF_8);
-        final long[] lastCommentNs = {0};
-        final boolean[] waited = {false};
-        EngineRuns.WaitPoll waitPoll = () -> {
-            waited[0] = true;
+            EngineBridge.cancel(active);
+        }
+
+        boolean waiting() {
             if (hungUp(watch, gone)) return false;
-            long t = System.nanoTime();
-            if (stream && (lastCommentNs[0] == 0 || t - lastCommentNs[0] >= 1_000_000_000L)) {
-                lastCommentNs[0] = t;
+            long now = System.nanoTime();
+            if (events != null && (lastComment == 0 || now - lastComment >= 1_000_000_000L)) {
+                lastComment = now;
                 try {
-                    events.comment(waitingComment);
-                } catch (IOException e) {
-                    gone.set(true);
+                    events.comment(": waiting\n\n".getBytes(StandardCharsets.UTF_8));
+                } catch (IOException closed) {
+                    disconnect();
                     return false;
                 }
             }
             return true;
-        };
-        final Refusal[] refused = {null};
-        final String[] answering = {modelId(app)};
-        ConnectAnswer answer = null;
-        boolean[] asked = {false}, roleSent = {false};
-        EngineRuns.Place place = new EngineRuns.Place();
-        try {
-            // Select mode writes twice. The app's own chat may go in between, but no other caller.
-            answer = ConnectAnswer.of(tools, messages, sent, budget, maxTokens, stream, (prompt, limit) -> {
-                boolean again = asked[0];
-                asked[0] = true;
-                StringBuilder text = new StringBuilder();
-                int[] pieces = {0}, read = {-1};
-                long[] firstPieceNs = {0};
-                AtomicBoolean earlyStopped = new AtomicBoolean(false);
-                // One for each run: it may stop the engine only while this request has it.
-                ConnectHttp.Heartbeat heartbeat = stream && tools.enabled() ? new ConnectHttp.Heartbeat(events, disconnect) : null;
-                boolean ran;
-                try {
-                    ran = EngineBridge.generateQueued(place, tools.select && !again, run, prompt.toString(),
-                        () -> {
-                            // Nothing is generated for a caller that left in the last moment of its wait, or while the
-                            // model chose the function.
-                            if ((waited[0] || again) && !waitPoll.alive()) return null;
-                            refused[0] = refusal(req.bearer(), remoteHost);
-                            if (refused[0] != null) return null;
-                            answering[0] = modelId(app);
-                            EngineSetup.apply(app, EngineSetup.fastModeOn(app), limit, maxCtx);
-                            setServing(true);
-                            if (heartbeat != null) heartbeat.start();
-                            return EngineSetup.modelPath(app);
-                        }, delta -> {
-                            if (gone.get() || earlyStopped.get()) return;
-                            // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
-                            // only the part after what was already sent is new.
-                            // A half-written emoji at the end waits for its other bytes: sent now, the caller would keep the broken character.
-                            String full = SpeechText.streamed(delta);
-                            // A token that is not in the text, such as Qwen4's own </tool_call>.
-                            boolean hidden = delta.length == read[0];
-                            read[0] = delta.length;
-                            String piece = full.startsWith(text.toString()) ? full.substring(text.length()) : "";
-                            text.setLength(0);
-                            text.append(full);
-                            if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
-                            if (tools.enabled() && tools.shouldStopEarly(full, hidden)) {
-                                earlyStopped.set(true);
-                                EngineBridge.cancel(run);   // never in select mode, which may write once more
-                                return;
-                            }
-                            // A half-written function call is not safe to run or show: with tools the reply waits until it is whole.
-                            if (stream && !tools.enabled() && !piece.isEmpty()) {
-                                try {
-                                    events.start();
-                                    boolean includeRole = !roleSent[0];
-                                    roleSent[0] = true;
-                                    out.write(ConnectHttp.event(chunk(id, created, piece, null, includeRole)));
-                                    out.flush();
-                                } catch (IOException e) {
-                                    disconnect.run();   // the caller closed the connection: stop answering
-                                    return;
-                                }
-                            }
-                        }, () -> {
-                            setServing(false);
-                            if (heartbeat != null) heartbeat.finish();
-                        }, waitPoll);
-                } finally {
-                    if (heartbeat != null) awaitWriter(heartbeat);
-                }
-                if (!ran) return null;
-                // A chosen name is a word or two, too short to measure.
-                if (pieces[0] > 1 && (again || !tools.select))
-                    lastTokensPerSecond = (pieces[0] - 1) / ((System.nanoTime() - firstPieceNs[0]) / 1e9);
-                return new ConnectAnswer.Reply(text.toString(), pieces[0], !earlyStopped.get() && run.cut(), earlyStopped.get());
-            });
-        } catch (UncheckedIOException e) {
-            throw e.getCause();
-        } catch (Exception e) {   // also a JSONException, which is checked on Android only
-            // Not enough memory, or a model file missing or damaged: this call fails, the app stays open.
-            Log.w(TAG, "engine: " + e.getMessage());
-        } finally {
-            EngineBridge.leave(place);
         }
-        if (gone.get()) return;
-        if (refused[0] != null) {
-            if (stream) events.fail(refused[0].status, refused[0].type, refused[0].message);
-            else out.write(ConnectHttp.error(refused[0].status, refused[0].type, refused[0].message));
+
+        boolean generate(String input, Runnable setup, EngineBridge.Stream sink, boolean buffered, boolean keep)
+                throws IOException {
+            EngineRuns.Run run = new EngineRuns.Run();
+            active = run;
+            ConnectHttp.Heartbeat heartbeat = events != null && buffered
+                    ? new ConnectHttp.Heartbeat(events, this::disconnect) : null;
+            try {
+                if (gone.get()) return false;
+                return EngineBridge.generateQueued(place, keep, run, input, () -> {
+                    if (hungUp(watch, gone)) return null;
+                    refused = refusal(bearer, remoteHost);
+                    if (refused == null && !model.equals(EngineSetup.modelPath(app)))
+                        refused = new Refusal(503, "server_error", "The selected model changed while waiting. Retry.");
+                    if (refused != null) return null;
+                    setup.run();
+                    setServing(true);
+                    if (heartbeat != null) heartbeat.start();
+                    return model;
+                }, sink, () -> {
+                    setServing(false);
+                    if (heartbeat != null) heartbeat.finish();
+                }, this::waiting);
+            } finally {
+                active = null;
+                if (heartbeat != null) heartbeat.awaitWriter();
+            }
+        }
+
+        boolean unavailable(OutputStream out) throws IOException {
+            if (gone.get()) { error("Disconnected"); return true; }
+            if (refused == null) return false;
+            error(refused.message);
+            if (events != null) events.fail(refused.status, refused.type, refused.message);
+            else out.write(ConnectHttp.error(refused.status, refused.type, refused.message));
+            return true;
+        }
+
+        public void close() { EngineBridge.leave(place); }
+    }
+
+    private static void chatError(ConnectTranscript transcript, OutputStream out, int status, String type, String message) throws IOException {
+        if (transcript != null) transcript.response = "Error · " + message;
+        out.write(ConnectHttp.error(status, type, message));
+    }
+
+    private void chat(ConnectHttp.Request req, Socket client, OutputStream out, String pkg, String remoteHost, long created) throws IOException {
+        AgentRpc rpc;
+        ConnectTranscript transcript = null;
+        final boolean qwen = ModelSpec.current(app).isQwen4();
+        final ChatOptions options;
+        final String responseModel;
+        int maxTokens;
+        boolean stream;
+        try {
+            JSONObject body = new JSONObject(req.bodyText());
+            if (pkg.startsWith("server ") && ServerMode.on(app)) transcript = ConnectTranscript.begin(body);
+            boolean coder = qwen && selectCoder(body.optString("model", ""), EngineSetup.coderMode(app));
+            if (!qwen && (profileId(true).equals(body.optString("model")) || profileId(false).equals(body.optString("model"))))
+                throw new IllegalArgumentException("Select Qwen4 in LocalFrontier first.");
+            options = EngineSetup.connectOptions(app, coder);
+            responseModel = qwen ? profileId(coder) : modelId(app);
+            rpc=new AgentRpc(body);
+            int asked = ConnectHttp.replyTokens(body, DEFAULT_REPLY_TOKENS, MAX_REPLY_TOKENS);
+            maxTokens = qwen ? Math.max(1, Math.min(asked, options.replyLimit())) : EngineSetup.replyLimit(app, asked);
+            stream = body.optBoolean("stream", false);
+        } catch (Exception e) {
+            chatError(transcript, out, 400, "invalid_request_error", e.getMessage() == null ? "Bad request body." : e.getMessage());
             return;
         }
-        if (answer == null || answer.status == 503) {
-            String message = answer != null ? answer.error
-                    : "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
+        String model = EngineSetup.modelPath(app);
+        if (!EngineBridge.ready()) {
+            chatError(transcript, out, 503, "server_error", "The native engine failed to load. Check the APK and native libraries.");
+            return;
+        }
+        if (model == null || !new java.io.File(model).isDirectory()) {
+            chatError(transcript, out, 503, "server_error", "The model is not installed in LocalFrontier yet.");
+            return;
+        }
+        if (ServerMode.tooHot(app)) {
+            chatError(transcript, out, 503, "server_error", "The phone is too hot. Try again when it has cooled down.");
+            return;
+        }
+        if (!EngineSetup.gpuChecked(app)) {
+            chatError(transcript, out, 503, "server_error", EngineSetup.gpuGateMessage(app));
+            return;
+        }
+        String defaultLevel = qwen ? defaultEffort(app, options.coder) : "off";
+        boolean thinking = !"off".equals(defaultLevel);
+        if (!qwen && rpc.effort != null) {
+            chatError(transcript, out, 400, "invalid_request_error", "reasoning_effort requires Qwen4.");
+            return;
+        }
+        if (rpc.enableThinking != null && !qwen && !binaryThinking(ModelSpec.current(app))) {
+            chatError(transcript, out, 400, "invalid_request_error", "Unsupported enable_thinking.");
+            return;
+        }
+        boolean mayThink = rpc.enableThinking != null ? rpc.enableThinking
+                : rpc.effort == null ? thinking : !"off".equals(rpc.effort);
+        boolean buffered=rpc.tools.length()>0 || mayThink;
+        int room = qwen ? options.promptBudget(maxTokens) : EngineSetup.promptBudget(app,maxTokens);
+        ConnectHttp.StreamReply events = stream ? new ConnectHttp.StreamReply(out) : null;
+        try (RequestTurn turn = new RequestTurn(client, req.bearer(), remoteHost, model, events)) {
+            turn.transcript = transcript;
+            if (rpc.client.select || (!qwen && (rpc.client.enabled() || rpc.history))) {
+                templateChat(turn, rpc, out, created, maxTokens, room, responseModel, qwen ? options : null, mayThink);
+                return;
+            }
+            nativeChat(turn, rpc, out, created, maxTokens, room, responseModel, options, qwen, mayThink,
+                    buffered, defaultLevel, pkg);
+        } catch (IOException | RuntimeException failure) {
+            if (transcript != null) transcript.response = "Interrupted · " + failure.getClass().getSimpleName();
+            throw failure;
+        }
+    }
+
+    private void nativeChat(RequestTurn turn, AgentRpc rpc, OutputStream out, long created,
+                            int maxTokens, int room, String responseModel, ChatOptions options, boolean qwen,
+                            boolean mayThink, boolean buffered, String defaultLevel, String pkg) throws IOException {
+        ConnectHttp.StreamReply events = turn.events;
+        boolean stream = events != null;
+        AtomicBoolean gone = turn.gone;
+        JSONArray sent;
+        try {
+            sent = rpc.request(room, defaultLevel);
+            if (qwen) sent = ChatContext.withBudget(ChatContext.withThinking(sent, mayThink), room);
+        }
+        catch (Exception invalid) {
+            chatError(turn.transcript, out, 400, "invalid_request_error", "No room for tools.");
+            return;
+        }
+        String id = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
+        StringBuilder text = new StringBuilder();
+        int[] pieces = {0};
+        int[] totalPieces = {0};
+        int[] remainingTokens = {maxTokens};
+        boolean[] retriedWithoutThinking = {false};
+        ConnectThinkingGuard[] thoughtGuard = {new ConnectThinkingGuard(options)};
+        long[] firstPieceNs = {0};
+        Log.i(TAG, "request from " + pkg + ", " + sent.length() + " messages, max " + maxTokens + " tokens");
+        final int replyTokens = maxTokens;
+        boolean ran = false;
+        String failed = null;
+        ConnectReply reply = new ConnectReply();
+        EngineBridge.Stream sink=delta -> {
+            if (gone.get()) return;
+            // The engine calls back with the whole answer so far (the chat screen replaces its text each time), so
+            // only the part after what was already sent is new.
+            String full = SpeechText.streamed(delta);
+            text.setLength(0);
+            text.append(full);
+            turn.progress(full);
+            if (pieces[0]++ == 0) firstPieceNs[0] = System.nanoTime();
+            totalPieces[0]++;
+            if (qwen && thoughtGuard[0].observe(full, pieces[0])) {
+                EngineBridge.finishOutput();
+                return;
+            }
+            if (stream && !buffered) {
+                String piece = reply.delta(full, false);
+                if (piece == null) return;
+                try {
+                    events.start();
+                    out.write(ConnectHttp.event(chunk(responseModel, id, created, piece, null)));
+                    out.flush();
+                } catch (IOException e) {
+                    gone.set(true);   // the caller closed the connection: stop answering
+                    EngineBridge.finishOutput();
+                    return;
+                }
+            }
+        };
+        try {
+            int policy=qwen && mayThink ? CalloTurn.MAIN
+                    : qwen && EngineSetup.prefs(app).getBoolean(CalloTurn.PREF,true) ? rpc.policy() : CalloTurn.MAIN;
+            Runnable setup=()->EngineSetup.apply(app,EngineSetup.fastModeOn(app),remainingTokens[0], qwen ? options : null);
+            if(policy!=CalloTurn.MAIN){
+                CalloTurn t=new CalloTurn(app,replyTokens,(input,capture)->{
+                    if(!turn.generate(input, setup, capture, buffered, false))throw new IllegalStateException("busy");
+                },()->gone.get() || PhoneLab.active.get());
+                t.allowInterrupt=EngineSetup.fastModeOn(app);
+                t.adaptive=EngineSetup.prefs(app).getBoolean(CalloTurn.REASON,true);
+                t.execute(policy==LiveAnswer.RESULT?rpc.literal:rpc.prompt,sent.toString(),policy,sink,false);
+                ran=true;
+            }else{
+                try(CalloTurn.Agent lease=qwen?new CalloTurn.Agent(app,sent.toString()):null){
+                    boolean corrected = false;
+                    int remaining = DISCOVERY_LIMIT;
+                    while (true) {
+                        text.setLength(0);pieces[0]=0;firstPieceNs[0]=0;
+                        thoughtGuard[0] = new ConnectThinkingGuard(options);
+                        ran = turn.generate(sent.toString(), setup, sink, buffered, false);
+                        if (!ran || gone.get()) break;
+                        remainingTokens[0] -= pieces[0];
+                        if (thoughtGuard[0].cut) {
+                            if (!retriedWithoutThinking[0] && thoughtGuard[0].options.continueAfterLoop
+                                    && remainingTokens[0] > 0) {
+                                retriedWithoutThinking[0] = true;
+                                String stoppedWhy = thoughtGuard[0].limit
+                                        ? "reasoning reached a safety limit" : "reasoning entered a repetition loop";
+                                rpc.messages.put(ChatContext.continuation("The previous response was stopped because its "
+                                        + stoppedWhy + ". Continue the original request now with "
+                                        + "thinking disabled. Do not repeat or discuss the stopped reasoning. "
+                                        + "If a tool is needed, make that tool call now. Otherwise give the requested answer."));
+                                sent = ChatContext.withBudget(ChatContext.withThinking(rpc.request(room, false), false), room);
+                                continue;
+                            }
+                            String stoppedWhy = thoughtGuard[0].limit ? "Thinking reached its safety limit"
+                                    : "Thinking repeated the same passage";
+                            failed = remainingTokens[0] <= 0
+                                    ? stoppedWhy + "; no completion tokens remain for recovery."
+                                    : stoppedWhy + "; the thinking-off recovery did not complete.";
+                            ran = false;
+                            break;
+                        }
+                        if (remainingTokens[0] <= 0) break;
+                        JSONArray generated=rpc.calls(text.toString(),false);
+                        String visible = Thoughts.answerContent(text.toString());
+                        if (buffered && generated == null && pieces[0] < maxTokens
+                                && (rpc.client.required || rpc.client.hasMarkup(visible))) {
+                            if (corrected) break;
+                            corrected = true;
+                            rpc.appendCorrection();
+                            sent = ChatContext.withBudget(rpc.request(room, defaultLevel), room);
+                            continue;
+                        }
+                        if(!rpc.internalDiscovery(generated))break;
+                        JSONArray lookups = new JSONArray();
+                        for (int i = 0; i < generated.length(); i++) {
+                            JSONObject call = generated.getJSONObject(i);
+                            JSONObject fn = call.getJSONObject("function");
+                            if (!rpc.lookup(fn.getString("name"))) continue;
+                            fn.put("arguments", new JSONObject(fn.getString("arguments")));
+                            lookups.put(call);
+                        }
+                        if (lookups.length() > remaining) {
+                            text.setLength(0);
+                            text.append("Tool discovery limit reached. Please ask a narrower question.");
+                            pieces[0] = 0;
+                            break;
+                        }
+                        remaining -= lookups.length();
+                        String reasoning=Thoughts.reasoning(text.toString());
+                        // Wire calls use JSON strings. Qwen's template requires a JSON object.
+
+                        JSONObject assistantTurn=new JSONObject().put("role","assistant").put("content","").put("tool_calls",lookups);
+                        if(!reasoning.isEmpty())assistantTurn.put("reasoning_content",reasoning);
+                        rpc.messages.put(assistantTurn);
+                        for (int i = 0; i < lookups.length(); i++) {
+                            JSONObject call = lookups.getJSONObject(i);
+                            JSONObject fn = call.getJSONObject("function");
+                            String result = rpc.runDiscovery(fn.getString("name"), fn.getJSONObject("arguments"), room);
+                            rpc.messages.put(new JSONObject().put("role","tool")
+                                    .put("tool_call_id",call.getString("id")).put("content",result));
+                        }
+                        sent = ChatContext.withBudget(rpc.request(room, defaultLevel), room);
+                    }
+                }
+            }
+        } catch (EngineBridge.PromptTooLong overflow) {
+            turn.error(overflow.getMessage());
+            if (stream && buffered) events.fail(overflow.getMessage());
+            else out.write(ConnectHttp.error(400, "invalid_request_error", overflow.getMessage()));
+            return;
+        } catch (Exception | LinkageError e) {
+            // Keep protocol failures actionable for the authenticated caller. Native failures retain the
+            // existing stable message because their details are device-specific and often not recoverable.
+            ran = false;
+            Log.w(TAG, "engine: " + e.getClass().getSimpleName(), e);
+            failed = toolFailureMessage(e);
+        }
+        if (turn.unavailable(out)) return;
+        if (!ran) {
+            String message = failed != null ? failed : "The queue is full. Try again in a moment.";
+            turn.error(message);
             if (stream) events.fail(message);
             else out.write(ConnectHttp.error(503, "server_error", message));
             return;
         }
+        if (pieces[0] > 1) lastTokensPerSecond = (pieces[0] - 1) / ((System.nanoTime() - firstPieceNs[0]) / 1e9);
         served++;
         Runnable r = onServed;
         if (r != null) r.run();
-        if (answer.status != 200) {
+        String finish = remainingTokens[0] <= 0 || pieces[0] >= maxTokens ? "length" : "stop";
+        String message;
+        try {
+            JSONObject result = rpc.response(text.toString(), stream, finish.equals("length"));
+            if (result.has("tool_calls")) finish = "tool_calls";
+            message = result.toString();
+        } catch (org.json.JSONException | IllegalArgumentException invalid) {
+            String reason = "The model did not produce valid tool calls for this request.";
+            turn.error(reason);
             if (stream) {
                 events.start();
-                events.fail(answer.error);
-            } else {
-                out.write(ConnectHttp.error(answer.status, "server_error", answer.error));
-            }
+                events.fail(reason);
+            } else out.write(ConnectHttp.error(500, "server_error", reason));
             return;
         }
-        JSONObject call = answer.call;
-        String reply = answer.content, finish = answer.finish;
-        // Not an OpenAI field: select mode's word that no function fits.
-        String skipped = answer.skipped ? "\"tool_selection\":\"" + ConnectTools.SKIP + "\"," : "";
         if (stream) {
             events.start();
-            if (call != null) {
-                // call already carries "role":"assistant"; emit it once.
-                out.write(ConnectHttp.event(event(id, created, call.toString(), null)));
-            } else if (tools.enabled()) {
-                boolean includeRole = !roleSent[0];
-                roleSent[0] = true;
-                out.write(ConnectHttp.event(chunk(id, created, reply, null, includeRole)));
-            }
-            String end = chunk(id, created, null, finish, false);
-            out.write(ConnectHttp.event("{" + skipped + end.substring(1)));
+            String delta = buffered ? message : reply.delta(text.toString(), true);
+            if (delta != null) out.write(ConnectHttp.event(chunk(responseModel, id, created, delta, null)));
+            out.write(ConnectHttp.event(chunk(responseModel, id, created, null, finish)));
             out.write(ConnectHttp.DONE);
         } else {
-            String message = call != null ? call.toString()
-                    : "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(reply) + "}";
-            String json = "{" + skipped + "\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + answering[0]
-                    + "\",\"choices\":[{\"index\":0,\"message\":" + message + ",\"finish_reason\":\"" + finish
-                    + "\"}],\"usage\":{\"completion_tokens\":" + answer.tokens + "}}";
+            String json = "{\"id\":\"" + id + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + responseModel
+                    + "\",\"choices\":[{\"index\":0,\"message\":" + message
+                    + ",\"finish_reason\":\"" + finish + "\"}],\"usage\":{\"completion_tokens\":" + totalPieces[0] + "}}";
             out.write(ConnectHttp.response(200, json));
         }
-        Log.i(TAG, "answered " + pkg + ", " + answer.tokens + " pieces, " + finish);
+        if (turn.transcript != null) turn.transcript.finish(message, finish);
+        Log.i(TAG, "answered " + pkg + ", " + pieces[0] + " pieces, " + finish);
     }
 
+    static String toolFailureMessage(Throwable failure) {
+        if (failure instanceof IllegalArgumentException || failure instanceof org.json.JSONException) {
+            String detail = failure.getMessage();
+            return "Tool request failed: " + (detail == null || detail.trim().isEmpty()
+                    ? "the generated tool call was invalid." : detail);
+        }
+        return "LocalFrontier could not answer: the model did not run. Close other apps and try again, or open LocalFrontier to check the model.";
+    }
+
+    private String chunk(String responseModel, String id, long created, String delta, String finish) {
+        return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + responseModel
+                + "\",\"choices\":[{\"index\":0,\"delta\":" + (delta == null ? "{}" : delta)
+                + ",\"finish_reason\":" + (finish == null ? "null" : "\"" + finish + "\"") + "}]}";
+    }
     /**
      * Runs once the caller has closed the connection. A caller that wants the whole answer at once is written to only
      * at the end: without this the phone wrote the rest for nobody, and the chat waited for it (142 s, 24 Dec 2026).
@@ -473,26 +724,86 @@ final class ConnectServer {
         return gone.get();
     }
 
-    /** Until the last waiting line is written, so that nothing else is written into the middle of it. */
-    private static void awaitWriter(ConnectHttp.Heartbeat heartbeat) {
+
+    /** Text instructions for smaller engines and opt-in two-pass function selection. */
+    private void templateChat(RequestTurn turn, AgentRpc rpc, OutputStream out, long created, int limit,
+                              int budget, String model, ChatOptions options, boolean mayThink) throws IOException {
+        ConnectTools tools = rpc.client;
+        ConnectHttp.StreamReply events = turn.events;
+        boolean stream = events != null;
+        String id = "chatcmpl-" + UUID.randomUUID();
+        ConnectAnswer answer;
+        boolean[] first = {true};
         try {
-            heartbeat.awaitWriter();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+            JSONArray sent = tools.prepare(rpc.messages, budget);
+            answer = ConnectAnswer.of(tools, rpc.messages, sent, budget, limit, stream, (messages, tokens) -> {
+                StringBuilder text = new StringBuilder();
+                int[] pieces = {0}, read = {-1};
+                boolean[] whole = {false};
+                boolean keep = first[0] && tools.select;
+                first[0] = false;
+                try {
+                    JSONArray prepared = ChatContext.withThinking(messages, mayThink);
+                    if ("low".equals(rpc.effort) || "xhigh".equals(rpc.effort))
+                        prepared.getJSONObject(0).put("lab_reasoning_effort", rpc.effort);
+                    boolean ran = turn.generate(prepared.toString(),
+                            () -> EngineSetup.apply(app, EngineSetup.fastModeOn(app), tokens, options), delta -> {
+                        if (turn.gone.get() || whole[0]) return;
+                        String full = SpeechText.streamed(delta);
+                        boolean hidden = read[0] == delta.length;
+                        read[0] = delta.length;
+                        text.setLength(0);
+                        text.append(full);
+                        turn.progress(full);
+                        pieces[0]++;
+                        if (tools.enabled() && !tools.parallel && tools.shouldStopEarly(full, hidden)) {
+                            whole[0] = true;
+                            EngineBridge.finishOutput();
+                        }
+                    }, true, keep);
+                    return ran ? new ConnectAnswer.Reply(text.toString(), pieces[0], false, whole[0]) : null;
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        } catch (org.json.JSONException | IllegalArgumentException bad) {
+            turn.error(bad.getMessage());
+            if (stream) events.fail(400, "invalid_request_error", bad.getMessage());
+            else out.write(ConnectHttp.error(400, "invalid_request_error", bad.getMessage()));
+            return;
+        } catch (RuntimeException | LinkageError failure) {
+            Log.w(TAG, "Connect engine operation failed", failure);
+            turn.error(toolFailureMessage(failure));
+            if (stream) events.fail(toolFailureMessage(failure));
+            else out.write(ConnectHttp.error(503, "server_error", toolFailureMessage(failure)));
+            return;
         }
-    }
-
-    private String chunk(String id, long created, String delta, String finish, boolean includeRole) {
-        if (delta == null) return event(id, created, "{}", finish);
-        String body = includeRole
-                ? "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(delta) + "}"
-                : "{\"content\":" + ConnectHttp.quote(delta) + "}";
-        return event(id, created, body, finish);
-    }
-
-    private String event(String id, long created, String delta, String finish) {
-        return "{\"id\":\"" + id + "\",\"object\":\"chat.completion.chunk\",\"created\":" + created + ",\"model\":\"" + modelId(app)
-                + "\",\"choices\":[{\"index\":0,\"delta\":" + delta
-                + ",\"finish_reason\":" + (finish == null ? "null" : "\"" + finish + "\"") + "}]}";
+        if (turn.unavailable(out)) return;
+        if (answer.status != 200) {
+            turn.error(answer.error);
+            if (stream) events.fail(answer.status, "server_error", answer.error);
+            else out.write(ConnectHttp.error(answer.status, "server_error", answer.error));
+            return;
+        }
+        served++;
+        Runnable listener = onServed;
+        if (listener != null) listener.run();
+        String skipped = answer.skipped ? "\"tool_selection\":\"skip\"," : "";
+        String message = answer.call != null ? answer.call.toString()
+                : "{\"role\":\"assistant\",\"content\":" + ConnectHttp.quote(answer.content) + "}";
+        if (turn.transcript != null) turn.transcript.finish(message, answer.finish);
+        if (stream) {
+            events.start();
+            out.write(ConnectHttp.event(chunk(model, id, created, message, null)));
+            out.write(ConnectHttp.event("{" + skipped + chunk(model, id, created, null, answer.finish).substring(1)));
+            out.write(ConnectHttp.DONE);
+        } else {
+            out.write(ConnectHttp.response(200, "{" + skipped + "\"id\":\"" + id
+                    + "\",\"object\":\"chat.completion\",\"created\":" + created + ",\"model\":\"" + model
+                    + "\",\"choices\":[{\"index\":0,\"message\":" + message + ",\"finish_reason\":\"" + answer.finish
+                    + "\"}],\"usage\":{\"completion_tokens\":" + answer.tokens + "}}"));
+        }
     }
 }

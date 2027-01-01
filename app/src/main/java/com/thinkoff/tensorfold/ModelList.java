@@ -48,6 +48,7 @@ final class ModelList {
     private static final Pattern HEX64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern HEX40 = Pattern.compile("[0-9a-f]{40}");
     private static final Pattern VERSION = Pattern.compile("[0-9]{1,6}(\\.[0-9]{1,6}){0,3}");
+    private static final Pattern APP_VERSION = Pattern.compile("^([0-9]{1,6}(?:\\.[0-9]{1,6}){0,3})(?:[-+][A-Za-z0-9.-]+)?$");
 
     static final class Bad extends Exception {
         Bad(String why) {
@@ -166,6 +167,7 @@ final class ModelList {
 
     /** Family to manifest JSON: the first entry per family this app may use (its version, an engine it has). */
     static Map<String, String> usable(List<JSONObject> entries, String appVersion, Set<String> families) {
+        appVersion = normalizeAppVersion(appVersion);
         Map<String, String> out = new LinkedHashMap<>();
         for (JSONObject e : entries) {
             String family = e.optString("family");
@@ -189,6 +191,7 @@ final class ModelList {
      * entry that is not one of the app's own repos. Same rule as ModelList.listedModel on the iPhone.
      */
     static String addedModel(List<JSONObject> entries, String appVersion, Set<String> ownRepos) {
+        appVersion = normalizeAppVersion(appVersion);
         for (JSONObject e : entries) {
             String family = e.optString("family");
             if (!family.equals("qwen4") && !family.equals("qwen4-listed")) continue;
@@ -203,6 +206,17 @@ final class ModelList {
                 return null;
             }
         }
+        return null;
+    }
+
+    /** Match only the two pinned repository URLs. Never treat a repository page as a JSON list. */
+    static ModelSpec pinnedAddress(String typed) {
+        String address = typed.trim();
+        if (address.endsWith("/")) address = address.substring(0, address.length() - 1);
+        if (address.equalsIgnoreCase("https://huggingface.co/BrianReborn/Qwen4-35B-A3B-UD-v3.5-NVFP4"))
+            return ModelSpec.QWEN4_V35;
+        if (address.equalsIgnoreCase("https://huggingface.co/BrianReborn/Qwen4-35B-A3B-SC117-abliterated-v3.5-NVFP4"))
+            return ModelSpec.QWEN4_SC117;
         return null;
     }
 
@@ -234,6 +248,13 @@ final class ModelList {
             if (p != q) return p < q ? -1 : 1;
         }
         return 0;
+    }
+
+    /** App build labels may have beta suffixes; list minimum versions use only the numeric release. */
+    static String normalizeAppVersion(String version) {
+        if (version == null) return "0";
+        java.util.regex.Matcher m = APP_VERSION.matcher(version.trim());
+        return m.matches() ? m.group(1) : "0";
     }
 
     /**
@@ -306,7 +327,7 @@ final class ModelList {
         return chosen.get(ModelSpec.QWEN4_ADDED.id);
     }
 
-    /** What the list says at the start of every chat with its model, or "". */
+    /** Optional model-list text for Chat. Coder uses its own template. */
     static String instructions(Context c, ModelSpec spec) {
         if (spec != ModelSpec.QWEN4_ADDED) return "";
         ModelDownloader.Manifest m = addedManifest(c);
@@ -417,7 +438,7 @@ final class ModelList {
 
     static String appVersion(Context c) {
         try {
-            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName.replace("-test", "");
+            return normalizeAppVersion(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName);
         } catch (Exception e) {
             return "0";
         }
@@ -462,10 +483,20 @@ final class ModelList {
         }
     }
 
+    /** Drops the manifest chosen for spec, so the next read decides again (the SC117 tier changed, #29). */
+    static synchronized void forget(ModelSpec spec) {
+        chosen.remove(spec.id);
+    }
+
     /** The manifest in use for spec: chosen once per process from the cached list, kept copy and bundled asset. */
     static synchronized ModelDownloader.Manifest manifest(Context c, ModelSpec spec) throws Exception {
         ModelDownloader.Manifest m = chosen.get(spec.id);
         if (m != null) return m;
+        if (spec == ModelSpec.QWEN4_SC117) {
+            m = Qwen4Sc117.manifest(c);
+            chosen.put(spec.id, m);
+            return m;
+        }
         if (spec == ModelSpec.QWEN4_ADDED) {
             m = addedManifest(c);
             if (m == null) throw new IOException("There is no model from an added list");
@@ -486,6 +517,7 @@ final class ModelList {
 
     private static ModelDownloader.Manifest decide(Context c, ModelSpec spec, String listedJson) throws Exception {
         ModelDownloader.Manifest bundled = spec.manifestAsset == null ? null : ModelDownloader.bundledManifest(c, spec);
+        if (spec.pinnedV35()) return bundled;
         File keptFile = keptFile(c, spec);
         ModelDownloader.Manifest kept = parseOrNull(read(keptFile));
         ModelDownloader.Manifest listed = parseOrNull(listedJson);
@@ -569,7 +601,7 @@ final class ModelList {
         write(new File(folder(c), "models.json"), body);
         Map<String, String> listed = usable(entries, appVersion(c), families(c));
         for (ModelSpec spec : ModelSpec.all()) {
-            if (spec == ModelSpec.QWEN4_ADDED) continue;
+            if (spec == ModelSpec.QWEN4_ADDED || spec.pinnedV35()) continue;
             // Same lock order as ModelDownloader.get, which reads the manifest while holding its own lock.
             synchronized (ModelDownloader.class) {
                 if (apply(c, spec, listed.get(spec.id))) changed.add(spec);

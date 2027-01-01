@@ -65,6 +65,15 @@ final class ModelSpec {
             "35B MoE · NVFP4", "model-listed", null, true, "From a separate model list.");
 
     /**
+     * SC117/Qwen4-35B-A3B-abliterated-UD-GGUF (#29): the abliterated Qwen4 UD-GGUF finetune. Its own folder, never
+     * "model" (base Qwen4) or "model-listed" (the Qwen4 from an added model list). Offered once the user enters
+     * its URL in Settings, or while its files are on the phone. See Qwen4Sc117.
+     */
+    static final ModelSpec QWEN4_SC117 = new ModelSpec("qwen4-sc117", "Qwen4 Abliterated UD-GGUF (UD-Q4_K_M)",
+            "35B MoE · UD-GGUF · SC117 abliterated", "model-sc117-qwen4-abliterated-ud", "qwen4-sc117.manifest.json", true,
+            "The SC117 abliterated Qwen4 in GGUF. Download only in this build: the phone engine reads NVFP4.");
+
+    /**
      * MiniCPM5-2B (OpenBMB, Apache 2.0): a dense 2B model, published as LlamaForCausalLM in BF16 (5.0 GB). The Vulkan
      * engine keeps every weight on the GPU and quantizes it to 8 bits while loading (about 2.4 GB).
      */
@@ -89,12 +98,29 @@ final class ModelSpec {
     /** Its converted files are on Hugging Face since 17 Dec 2026. false: it shows only on a phone that has them. */
     private static final boolean MINICPM5_15B_PUBLISHED = true;
 
+    static final ModelSpec QWEN4_V35 = new ModelSpec("qwen4-v35-nvfp4", "Qwen4 UD v3.5",
+            "35B MoE · NVFP4 · experimental", "model-qwen4-v35-nvfp4", "qwen4-v35-nvfp4.manifest.json", true,
+            "Unsloth Dynamic v3.5 base. Use this for comparison with SC117.");
+    static final ModelSpec QWEN4_SC117_V35 = new ModelSpec("qwen4-sc117-v35-nvfp4", "Qwen4 SC117 Abliterated v3.5",
+            "35B MoE · NVFP4 · experimental", "model-sc117-qwen4-v35-nvfp4", "qwen4-sc117-v35-nvfp4.manifest.json", true,
+            "SC117 on the Unsloth Dynamic v3.5 base. Separate from your earlier model list.");
+
+    static final List<ModelSpec> QWEN_VARIANTS = Collections.unmodifiableList(
+            Arrays.asList(QWEN4, QWEN4_ADDED, QWEN4_V35, QWEN4_SC117_V35));
+
     private static final List<ModelSpec> ALL = Collections.unmodifiableList(
-            Arrays.asList(LFM3_1_7B, MINICPM5_2B, MINICPM5_15B, INKLING2_EXL3, QWEN4, QWEN4_ADDED));
+            Arrays.asList(LFM3_1_7B, MINICPM5_2B, MINICPM5_15B, INKLING2_EXL3, QWEN4, QWEN4_ADDED, QWEN4_V35, QWEN4_SC117, QWEN4_SC117_V35));
 
     /** Runs on the Qwen4 engine, with its modes, packed experts and draft head. */
     boolean isQwen4() {
-        return this == QWEN4 || this == QWEN4_ADDED;
+        return QWEN_VARIANTS.contains(this);
+    }
+
+    boolean pinnedV35() { return this == QWEN4_V35 || this == QWEN4_SC117_V35; }
+
+    /** The dense Vulkan runner owns a model-specific KV/RoPE context budget. */
+    boolean usesDenseContext() {
+        return this == MINICPM5_2B || this == LFM3_1_7B;
     }
 
     /**
@@ -119,6 +145,7 @@ final class ModelSpec {
     static List<ModelSpec> offered(Context c) {
         List<ModelSpec> out = own(c);
         if (ModelList.addedManifest(c) != null) out.add(QWEN4_ADDED);
+        if (Qwen4Sc117.offered(c)) out.add(QWEN4_SC117);
         return out;
     }
 
@@ -128,7 +155,7 @@ final class ModelSpec {
                 && c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_SHOW_UNREADY, false);
         java.util.ArrayList<ModelSpec> out = new java.util.ArrayList<>();
         for (ModelSpec s : ALL) {
-            if (s == QWEN4_ADDED || !(s.engineReady || all)) continue;
+            if (s == QWEN4_ADDED || s == QWEN4_SC117 || !(s.engineReady || all)) continue;
             if (s == MINICPM5_15B && !MINICPM5_15B_PUBLISHED && s.bytesOnPhone(c) == 0) continue;
             out.add(s);
         }
@@ -151,14 +178,18 @@ final class ModelSpec {
         return QWEN4;
     }
 
-    /** Bytes of this model's files already in its folder (complete or not), for the menu. */
+    /** Physical files attributable to this installation, separate from logical readiness. */
     long bytesOnPhone(Context c) {
-        File d = dir(c);
-        if (d == null || !d.isDirectory()) return 0;
-        long n = 0;
-        File[] files = d.listFiles();
-        if (files != null) for (File f : files) if (f.isFile()) n += f.length();
-        return n;
+        File folder = dir(c);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        long bytes = ModelStore.diskBytes(folder, seen);
+        if (folder != null && isQwen4()) {
+            try {
+                for (ModelStore.Mapping row : ModelStore.readMap(folder).values())
+                    if (row.file.isFile()) bytes += ModelStore.diskBytes(row.file, seen);
+            } catch (java.io.IOException ignored) { }
+        }
+        return bytes;
     }
 
     static void select(Context c, ModelSpec s) {
@@ -167,6 +198,7 @@ final class ModelSpec {
 
     /** Deletes the model's files, those in its subfolders too. */
     void deleteFiles(Context c) {
+        if (isQwen4()) throw new IllegalStateException("Shared weights require ModelStore cleanup");
         File d = dir(c);
         if (d != null) deleteInside(d);
         EngineSetup.deletePack(c, this);

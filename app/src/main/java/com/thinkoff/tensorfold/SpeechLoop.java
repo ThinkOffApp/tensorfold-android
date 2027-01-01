@@ -146,7 +146,7 @@ final class SpeechLoop {
     /** When the current run of quiet tries began (elapsedRealtime), or -1 when nothing quiet has happened yet. */
     private long quietSince = -1;
 
-    SpeechLoop(Activity activity, Host host) { this.activity = activity; this.host = host; 
+    SpeechLoop(Activity activity, Host host) { this.activity = activity; this.host = host;
         // A question may have a pause in it; a phone command is over with its last word.
         ear = new Ear(activity, 0, words -> PhoneControl.settleMs(activity, words) > 0 ? 0 : 1100); }
     boolean active() { return active; }

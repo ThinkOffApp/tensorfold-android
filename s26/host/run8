@@ -1,0 +1,10 @@
+#!/bin/sh
+# Supply QWEN_META pointing to the tokenizer metadata and template directory.
+set -eu
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ENGINE=${TENSORFOLD_ENGINE_DIR:?use the engine checkout with the lab overlay}
+TMP=$(mktemp -d)
+trap 'rm -f "$TMP"/*.zig "$TMP"/*.json "$TMP"/*.jsonl; rmdir "$TMP"' EXIT
+cp "$HERE"/*.json "$HERE"/matrix8.jsonl "$HERE"/check8.zig "$ENGINE"/vulkan_m1/chat_prompt.zig "$TMP/"
+cd "${QWEN_META:?set QWEN_META to the Qwen4 tokenizer folder}"
+"$ZIG" run -lc --dep template --dep tokenizer -Mroot="$TMP"/check8.zig --dep sys -Mtemplate="$ENGINE"/zig/src/core/template/template.zig --dep checkpoint_eos -Mtokenizer="$ENGINE"/zig/src/core/tokenizer/tokenizer.zig -Mcheckpoint_eos="$ENGINE"/zig/src/core/tokenizer/eos.zig -Msys="$ENGINE"/zig/src/platform/sys.zig

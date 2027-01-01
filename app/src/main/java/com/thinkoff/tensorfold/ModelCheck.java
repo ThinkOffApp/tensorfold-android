@@ -24,12 +24,18 @@ final class ModelCheck {
         final String path;
         final State state;
         final long expectedSize, actualSize;
+        final String detail;
 
         FileResult(String path, State state, long expectedSize, long actualSize) {
+            this(path, state, expectedSize, actualSize, null);
+        }
+
+        FileResult(String path, State state, long expectedSize, long actualSize, String detail) {
             this.path = path;
             this.state = state;
             this.expectedSize = expectedSize;
             this.actualSize = actualSize;
+            this.detail = detail;
         }
     }
 
@@ -91,6 +97,7 @@ final class ModelCheck {
                     case DAMAGED: sb.append("\nDamaged: ").append(f.path); break;
                     default: break;
                 }
+                if (f.detail != null) sb.append("\nResolution error: ").append(f.path).append(" — ").append(f.detail);
             }
             return sb.toString();
         }
@@ -105,12 +112,27 @@ final class ModelCheck {
     static Report sizes(File dir, List<ModelDownloader.ManifestFile> manifest) {
         List<FileResult> out = new ArrayList<>();
         for (ModelDownloader.ManifestFile m : manifest) {
-            File f = new File(dir, m.path);
+            File f;
+            try { f = ModelStore.resolveFile(dir, m); }
+            catch (Exception failure) {
+                out.add(new FileResult(m.path, State.MISSING, m.size, 0, failureDetail(failure)));
+                continue;
+            }
             if (!f.isFile()) out.add(new FileResult(m.path, State.MISSING, m.size, 0));
             else if (f.length() != m.size) out.add(new FileResult(m.path, State.WRONG_SIZE, m.size, f.length()));
             else out.add(new FileResult(m.path, State.NOT_CHECKED, m.size, m.size));
         }
         return new Report(out, false, false, 0);
+    }
+
+    private static String failureDetail(Throwable failure) {
+        StringBuilder detail = new StringBuilder();
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (detail.length() > 0) detail.append(" <- ");
+            detail.append(current.getClass().getSimpleName());
+            if (current.getMessage() != null && !current.getMessage().isEmpty()) detail.append(": ").append(current.getMessage());
+        }
+        return detail.toString();
     }
 
     /** Sizes first; when all match, every file's SHA-256. stop ends it between 1 MB pieces. */
@@ -134,7 +156,7 @@ final class ModelCheck {
             }
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             boolean cut = false;
-            try (InputStream in = new FileInputStream(new File(dir, m.path))) {
+            try (InputStream in = new FileInputStream(ModelStore.resolveFile(dir, m))) {
                 int n;
                 while ((n = in.read(buf)) != -1) {
                     md.update(buf, 0, n);

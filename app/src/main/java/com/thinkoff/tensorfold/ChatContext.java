@@ -11,17 +11,100 @@ import org.json.JSONObject;
 final class ChatContext {
     private ChatContext() {}
 
+    /** Qwen4 replays its own reasoning through the template, independently of disclosure settings.
+     * An absent trace stays absent, including on a turn generated with thinking disabled. */
+    static JSONObject assistant(String raw, boolean framed) throws org.json.JSONException {
+        JSONObject message = new JSONObject().put("role", "assistant");
+        if (!framed) return message.put("content", raw);
+        Thoughts.Frame frame = new Thoughts.Frame(raw, true);
+        if (!frame.thought.isEmpty()) message.put("reasoning_content", frame.thought);
+        return message.put("content", frame.answer);
+    }
+
+    /** Options belong to this generation only. Never persist them or edit the chat's first message in place. */
+    static JSONArray request(JSONArray messages, JSONArray tools, boolean thinking) throws org.json.JSONException {
+        if (messages.length() == 0 || (!thinking && (tools == null || tools.length() == 0))) return messages;
+        JSONObject first = new JSONObject(messages.getJSONObject(0).toString());
+        if (thinking) first.put("enable_thinking", true);
+        if (tools != null && tools.length() > 0) first.put("lab_tools", tools);
+        JSONArray out = new JSONArray().put(first);
+        for (int i = 1; i < messages.length(); i++) out.put(messages.get(i));
+        return out;
+    }
+
+    static JSONArray request(JSONArray messages, JSONArray tools, String effort) throws org.json.JSONException {
+        JSONArray out = request(messages, tools, !"Off".equals(effort));
+        if (out.length() > 0 && ("Low".equals(effort) || "XHigh".equals(effort))) {
+            out.getJSONObject(0).put("lab_reasoning_effort", effort.toLowerCase(java.util.Locale.ROOT));
+        }
+        return out;
+    }
+
+    /** Per-turn override applied to a copied request; it never changes the saved system message. */
+    static JSONArray withThinking(JSONArray messages, boolean thinking) throws org.json.JSONException {
+        if (messages.length() == 0) return messages;
+        JSONArray out = new JSONArray();
+        JSONObject first = new JSONObject(messages.getJSONObject(0).toString());
+        first.put("enable_thinking", thinking);
+        if (!thinking) first.remove("lab_reasoning_effort");
+        out.put(first);
+        for (int i = 1; i < messages.length(); i++) out.put(messages.get(i));
+        return out;
+    }
+
+    static JSONArray withBudget(JSONArray messages, int budget) throws org.json.JSONException {
+        if (messages.length() == 0) return messages;
+        JSONObject first = new JSONObject(messages.getJSONObject(0).toString());
+        first.put("lab_input_limit", budget);
+        JSONArray out = new JSONArray().put(first);
+        for (int i = 1; i < messages.length(); i++) out.put(messages.get(i));
+        return out;
+    }
+
+    // On an exact native count failure, drop only whole older turns. Carry the
+    // request options along when the first message itself was a user turn.
+    static JSONArray trimOldest(JSONArray messages) throws org.json.JSONException {
+        int start = -1;
+        for (int i = 0; i < messages.length(); i++) {
+            if (!startsTurn(messages.getJSONObject(i))) continue;
+            if (start >= 0) {
+                JSONArray next = from(messages, i);
+                if (next.get(0) != messages.get(0)) {
+                    JSONObject first = new JSONObject(next.getJSONObject(0).toString());
+                    for (String key : new String[]{"lab_input_limit","enable_thinking","lab_reasoning_effort","lab_tools"})
+                        if (messages.getJSONObject(0).has(key)) first.put(key, messages.getJSONObject(0).get(key));
+                    next.put(0, first);
+                }
+                return next;
+            }
+            start = i;
+        }
+        return null;
+    }
+
+    static boolean startsTurn(JSONObject m) {
+        return m != null && "user".equals(m.optString("role")) && !m.optBoolean("lab_continuation")
+                && !Musing.ASK_AGAIN.equals(m.optString("content"));
+    }
+
+    static JSONObject continuation(String text) throws org.json.JSONException {
+        return new JSONObject().put("role", "user").put("content", text).put("lab_continuation", true);
+    }
+
     static int estimate(JSONObject m) {
         String text = m.optString("content");
+        if (m.has("reasoning_content")) text += m.optString("reasoning_content");
         JSONArray calls = m.optJSONArray("tool_calls");
         if (calls != null) text += calls.toString();
+        JSONArray tools = m.optJSONArray("lab_tools");
+        if (tools != null) text += tools.toString();
         return tokens(text) + 8;
     }
 
     /**
      * Estimated tokens: a third of a token per Latin character, but a whole one per CJK, kana, hangul or other wide
      * script character and per emoji, which the tokenizer rarely merges. An estimate, not a count: the engine's own
-     * limit still stands, and two failures in a row start the chat fresh (ChatActivity).
+     * limit still stands, and the native count is authoritative.
      */
     static int tokens(String s) {
         int narrow = 0, wide = 0;
@@ -50,13 +133,12 @@ final class ChatContext {
         int[] tail = new int[history.length() + 1];
         for (int i = history.length() - 1; i >= first; i--) tail[i] = tail[i + 1] + estimate(history.optJSONObject(i));
         if (from <= first && sysTokens + tail[first] <= budget) return first;
-        if (from > first && from < history.length() && "user".equals(history.optJSONObject(from).optString("role"))
+        if (from > first && from < history.length() && startsTurn(history.optJSONObject(from))
                 && sysTokens + tail[from] <= budget) return from;
         int target = budget * 3 / 5;
         int start = history.length();
         for (int i = history.length() - 1; i >= first; i--) {
-            JSONObject m = history.optJSONObject(i);
-            if (!"user".equals(m.optString("role")) || Musing.ASK_AGAIN.equals(m.optString("content"))) continue;
+            if (!startsTurn(history.optJSONObject(i))) continue;
             if (sysTokens + tail[i] > target && start < history.length()) break;
             start = i;
             if (sysTokens + tail[i] > target) break;
@@ -148,7 +230,7 @@ final class ChatContext {
         for (int i = history.length() - 1; i >= first; i--) {
             JSONObject m = history.optJSONObject(i);
             run += estimate(m);
-            if ("user".equals(m.optString("role"))) {
+            if (startsTurn(m)) {
                 if (used + run > budget && start < history.length()) break;
                 used += run;
                 run = 0;
