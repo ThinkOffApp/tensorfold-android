@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
-serial=${ANDROID_SERIAL:-192.168.4.26:42153}
+serial=${ANDROID_SERIAL}
 key=${S26_KEY_FILE:-/tmp/qwen-benchmark-key}
 dataset=${HUMANEVAL_DATA:-/tmp/emmanuel-humaneval.jsonl.gz}
 checkout=${HUMANEVAL_CHECKOUT:-/tmp/localfrontier-official-humaneval}

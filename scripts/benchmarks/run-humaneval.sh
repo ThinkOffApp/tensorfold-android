@@ -13,7 +13,7 @@ if [[ ${1:-} == --help || ${1:-} == -h ]]; then
     '  --apk <path>            APK to verify against the installed package'
   exit 0
 fi
-serial=${ANDROID_SERIAL:?Set ANDROID_SERIAL to the installed phone}
+serial=${ANDROID_SERIAL}
 effort=${S26_REASONING_EFFORT:-low}
 model=${S26_MODEL:-qwen4-coder}
 prompt_file=${S26_PROMPT_FILE:-scripts/benchmarks/prompts/coder-short.txt}
