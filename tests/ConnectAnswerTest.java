@@ -261,6 +261,18 @@ public final class ConnectAnswerTest {
         check("battery {}".equals(called(ask(new ConnectTools(body(null, named("battery"))), 768, false, new Model(shown)))), "a named call in a fence");
         check("battery {}".equals(called(ask(tools, 768, false, new Model(shown)))), "a choice in a fence");
         check("find-2 {\"path\":\"a b\"}".equals(called(ask(new ConnectTools(body(null, "required")), 768, false, new Model("I'll search like this:\n" + CALL)))), "a call after words");
+        for (boolean stream : new boolean[]{false, true}) {
+            for (Object choice : new Object[]{"required", named("find-2")}) {
+                ConnectTools req = new ConnectTools(body(null, choice));
+                ConnectAnswer prose = ask(req, 768, stream, new Model("I cannot check that right now."));
+                check(prose.status == 200 && "stop".equals(prose.finish) && prose.call == null
+                        && "I cannot check that right now.".equals(prose.content), "required plain prose: " + choice + " stream=" + stream);
+                ConnectAnswer broken = ask(req, 768, stream, new Model("<tool_call>\n<function=find-2>\n</function>"));
+                check(broken.status == 500 && broken.call == null, "required broken markup: " + choice + " stream=" + stream);
+                ConnectAnswer ex = ask(req, 768, stream, new Model("It would look like this:\n\n" + CALL + "\n\nI have not run it."));
+                check(ex.status == 500 && ex.call == null, "required example markup: " + choice + " stream=" + stream);
+            }
+        }
         check(ask(call, 768, false, new Model("battery")).content.equals("battery"), "a name alone is text in call mode");
         check(ask(call, 768, false, new Model("function=other>")).status == 500, "broken markup in call mode");
         // A function may be named like an ordinary tag. An answer in that tag is still an answer.

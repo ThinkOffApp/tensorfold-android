@@ -258,6 +258,14 @@ public final class ConnectServerTest {
         e = engine().says("find it", CALL + "\n" + CALL);
         a = new Call(tools("find it", stream).put("max_tokens", CALL.split("(?<=\\s)").length)).answer();
         check("find".equals(a.name) && "tool_calls".equals(a.finish), "a whole call at the limit: " + a.raw);
+        // tool_choice "required": plain prose with no tool markup returns 200 stop (JSON and SSE); broken markup stays 500.
+        e = engine().says("find it", "I do not have that file.");
+        a = new Call(tools("find it", stream).put("tool_choice", "required")).answer();
+        check(a.status == 200 && "I do not have that file.".equals(a.content) && "stop".equals(a.finish)
+                && "assistant".equals(a.role) && a.name == null && a.error == null, "required plain prose: " + a.raw);
+        e = engine().says("find it", "<tool_call>\n<function=find>\n</function>");
+        a = new Call(tools("find it", stream).put("tool_choice", "required")).answer();
+        check(a.name == null && a.error != null && (stream || a.status == 500), "required broken markup: " + a.raw);
     }
 
     private static void selecting(boolean stream) throws Exception {

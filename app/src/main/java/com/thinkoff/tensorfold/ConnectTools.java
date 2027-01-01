@@ -31,7 +31,7 @@ final class ConnectTools {
      */
     final boolean select;
     /** Select mode's second reply: the function is chosen, only its values are missing. */
-    private final boolean fill;
+    final boolean fill;
     static final String SKIP = "skip";
     /** Enough for a name and a few short values. A longer text goes into the second reply. */
     static final int SELECT_TOKENS = 96;
