@@ -118,6 +118,92 @@ public final class ConnectHttpTest {
         }
         check(ConnectHttp.startProblem(new java.io.IOException("x"), 8765).equals("The server could not start"), "another failure");
         heartbeat();
+        metrics();
         System.out.println("ConnectHttpTest OK");
+    }
+
+    private static void metrics() throws Exception {
+        int[] calls = {0};
+        for (String target : new String[]{"/metrics", "/metrics?foo=bar&format=prometheus", "/metrics?"}) {
+            ConnectHttp.Request r = read("get " + target + " HTTP/1.1\r\nHost: x\r\n\r\n");
+            check("GET".equals(r.method) && "/metrics".equals(r.path), "metrics request line: " + target);
+            String raw = new String(ConnectHttp.metricsResponse(r.method, () -> {
+                calls[0]++;
+                return new ConnectHttp.MetricsSnapshot(
+                        "qwen4-35b-a3b", "localfrontier-android", true, 1, 1, 2,
+                        4, 1, 3, 250, 16.456, 12.3, 2_000_000_000L, 0);
+            }), StandardCharsets.UTF_8);
+            int split = raw.indexOf("\r\n\r\n");
+            String head = raw.substring(0, split), body = raw.substring(split + 4);
+            check(head.startsWith("HTTP/1.1 200 OK\r\n"), "metrics 200");
+            check(head.contains("Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n"), "metrics content-type");
+            check(head.contains("Cache-Control: no-store\r\n"), "metrics cache-control");
+            check(head.contains("X-Content-Type-Options: nosniff\r\n"), "metrics nosniff");
+            check(head.contains("Content-Length: " + body.getBytes(StandardCharsets.UTF_8).length + "\r\n"), "metrics length");
+            check(body.endsWith("\n"), "metrics trailing newline");
+            check(body.contains("tensorfold:up 1\n") && body.contains("tensorfold:model_loaded 1\n"), "up/loaded");
+            check(body.contains("tensorfold:model_info{model=\"qwen4-35b-a3b\",backend=\"localfrontier-android\"} 1\n"), "model_info");
+            check(body.contains("tensorfold:lanes 1\n") && body.contains("tensorfold:requests_running 1\n")
+                    && body.contains("tensorfold:requests_waiting 2\n"), "slots");
+            check(body.contains("tensorfold:requests_total{outcome=\"ok\"} 4\n")
+                    && body.contains("tensorfold:requests_total{outcome=\"error\"} 1\n")
+                    && body.contains("tensorfold:requests_total{outcome=\"cancelled\"} 3\n"), "outcomes");
+            check(body.contains("tensorfold:generation_tokens_total 250\n"), "generation tokens");
+            check(!body.contains("prompt_tokens_total") && !body.contains("prompt_tokens_cached_total")
+                    && !body.contains("last_prefill_tokens_per_second") && !body.contains("device_memory_bytes"),
+                    "honest omissions on origin/main");
+            check(body.contains("tensorfold:last_decode_tokens_per_second 16.46\n"), "last decode tps");
+            check(body.contains("tensorfold:uptime_seconds 12.30\n"), "uptime");
+            check(body.contains("tensorfold:memory_available_bytes 2000000000\n"), "avail mem");
+            check(body.contains("tensorfold:thermal_state 0\n"), "thermal 0");
+        }
+        check(calls[0] == 3, "metrics supplier called 3 times");
+
+        for (String method : new String[]{"POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"}) {
+            String raw = new String(ConnectHttp.metricsResponse(method, () -> {
+                calls[0]++;
+                throw new AssertionError("supplier must not run for " + method);
+            }), StandardCharsets.UTF_8);
+            check(raw.startsWith("HTTP/1.1 405 Method Not Allowed\r\n") && raw.contains("Allow: GET\r\n"), method + " -> 405");
+        }
+        check(calls[0] == 3, "supplier skipped on non-GET");
+
+        for (String bad : new String[]{"/metrics/", "/metrics/foo", "/METRICS", "//metrics", "/./metrics",
+                "/metrics/../v1/models", "/metrics;v=1", "/metrics#frag", "/%6metrics"}) {
+            check(!"/metrics".equals(read("GET " + bad + " HTTP/1.1\r\nHost: x\r\n\r\n").path), "adversarial path: " + bad);
+        }
+
+        String evil = "m\"\\x\r\n# HELP fake\t\u0001é";
+        check("m\\\"\\\\x\\n# HELP fake  é".equals(ConnectHttp.escapePromLabel(evil)), "label escape");
+        String escaped = new String(ConnectHttp.metricsResponse("GET", () -> new ConnectHttp.MetricsSnapshot(
+                evil, "localfrontier-android", false, -1, -2, -3, -4, -5, -6, -7,
+                Double.NaN, Double.NEGATIVE_INFINITY, -1L, -1)), StandardCharsets.UTF_8);
+        int split = escaped.indexOf("\r\n\r\n");
+        String head = escaped.substring(0, split), body = escaped.substring(split + 4);
+        int utf8Len = body.getBytes(StandardCharsets.UTF_8).length;
+        check(head.contains("Content-Length: " + utf8Len + "\r\n") && utf8Len != body.length(), "utf8 content-length");
+        check(body.contains("tensorfold:model_info{model=\"m\\\"\\\\x\\n# HELP fake  é\",backend=\"localfrontier-android\"} 1\n"), "escaped model");
+        check(!body.contains("\n# HELP fake") && !body.contains("NaN") && !body.contains("Inf"), "no injection or NaN/Inf");
+        check(body.contains("tensorfold:model_loaded 0\n") && body.contains("tensorfold:lanes 0\n")
+                && body.contains("tensorfold:requests_running 0\n") && body.contains("tensorfold:requests_waiting 0\n")
+                && body.contains("tensorfold:requests_total{outcome=\"ok\"} 0\n")
+                && body.contains("tensorfold:generation_tokens_total 0\n")
+                && body.contains("tensorfold:uptime_seconds 0.00\n"), "clamped negatives");
+        check(!body.contains("last_decode_tokens_per_second") && !body.contains("memory_available_bytes")
+                && !body.contains("thermal_state"), "omit unavailable gauges");
+
+        ConnectHttp.Metrics m = new ConnectHttp.Metrics();
+        m.recordOk();
+        m.recordError();
+        m.recordCancelled();
+        m.addGenerationTokens(-10);
+        m.addGenerationTokens(42);
+        m.recordDecodeTps(Double.POSITIVE_INFINITY);
+        m.recordDecodeTps(Double.NaN);
+        m.recordDecodeTps(15.5);
+        ConnectHttp.MetricsSnapshot snap = m.snapshot(null, false, 0, 0, -1L, -1);
+        check(snap.requestsOk == 1 && snap.requestsError == 1 && snap.requestsCancelled == 1
+                && snap.generationTokensTotal == 42 && snap.lastDecodeTokensPerSecond == 15.5
+                && snap.uptimeSeconds >= 0 && !ConnectHttp.renderPrometheus(snap).contains("model_info"), "metrics counters");
     }
 }
