@@ -165,10 +165,6 @@ final class ConnectServer {
             out.write(ConnectHttp.response(200, "{\"status\":\"ok\",\"service\":\"TensorFold Connect\"}"));
             return;
         }
-        if (req.path.equals("/metrics")) {
-            out.write(ConnectHttp.metricsResponse(req.method, this::metricsSnapshot));
-            return;
-        }
         // Apps on this phone use their own key; other devices (and anything else) use Server mode's key.
         String pkg;
         if (ServerMode.on(app) && ServerMode.keyMatches(app, req.bearer())) {
@@ -180,6 +176,10 @@ final class ConnectServer {
             out.write(ConnectHttp.error(401, "authentication_error", remoteHost != null
                     ? "Send the key from LocalFrontier > Settings > Hardware > Computers and other phones as Authorization: Bearer <key>."
                     : "Ask LocalFrontier for access first (action app.localfrontier.connect.REQUEST_ACCESS) and send the key as Authorization: Bearer <key>."));
+            return;
+        }
+        if (req.path.equals("/metrics")) {
+            out.write(ConnectHttp.metricsResponse(req.method, this::metricsSnapshot));
             return;
         }
         long created = System.currentTimeMillis() / 1000;

@@ -460,15 +460,20 @@ public final class ConnectServerTest {
         throw new AssertionError("missing metric " + metric + " in:\n" + body);
     }
 
-    /** Read-only /metrics: unauthenticated on loopback, non-blocking during generation, monotonic & privacy-clean. */
+    /** Read-only /metrics: requires Bearer key, non-blocking during generation, monotonic & privacy-clean. */
     private static void metricsEndpoint() throws Exception {
         Engine e = engine().says("secret-prompt-xyz", "one two three");
         ServerMode.thermal = 1;
         ServerMode.availMem = 1_234_567_890L;
 
-        String beforeRaw = new Call("GET /metrics?foo=1", "", "").all();
+        String unauthGet = new Call("GET /metrics", "", "").all();
+        check(unauthGet.startsWith("HTTP/1.1 401 Unauthorized\r\n"), "unauth GET /metrics -> 401: " + unauthGet);
+        String unauthPost = new Call("POST /metrics", "", "").all();
+        check(unauthPost.startsWith("HTTP/1.1 401 Unauthorized\r\n"), "unauth POST /metrics -> 401: " + unauthPost);
+
+        String beforeRaw = new Call("GET /metrics?foo=1", "").all();
         check(beforeRaw.startsWith("HTTP/1.1 200 OK\r\n")
-                && beforeRaw.contains("Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n"), "unauth GET /metrics: " + beforeRaw);
+                && beforeRaw.contains("Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n"), "auth GET /metrics: " + beforeRaw);
         String before = beforeRaw.substring(beforeRaw.indexOf("\r\n\r\n") + 4);
         long ok0 = promLong(before, "tensorfold:requests_total{outcome=\"ok\"}");
         long err0 = promLong(before, "tensorfold:requests_total{outcome=\"error\"}");
@@ -478,7 +483,7 @@ public final class ConnectServerTest {
         check(promLong(before, "tensorfold:memory_available_bytes") == 1_234_567_890L, "available memory exposed");
         check(!before.contains("prompt_tokens_total"), "no fabricated prompt tokens");
 
-        String postRaw = new Call("POST /metrics", "", "").all();
+        String postRaw = new Call("POST /metrics", "").all();
         check(postRaw.startsWith("HTTP/1.1 405 Method Not Allowed\r\n") && postRaw.contains("Allow: GET\r\n"), "POST /metrics -> 405");
         String badUnauth = new Call("GET /metrics/", "", "").all();
         check(badUnauth.startsWith("HTTP/1.1 401 Unauthorized\r\n"), "GET /metrics/ unauth -> 401");
@@ -493,7 +498,7 @@ public final class ConnectServerTest {
         Call queued = new Call(body("queued-secret-abc", false));
         until(() -> waiting() == 1, "request is waiting");
 
-        String liveRaw = new Call("GET /metrics", "", "").all();
+        String liveRaw = new Call("GET /metrics", "").all();
         String live = liveRaw.substring(liveRaw.indexOf("\r\n\r\n") + 4);
         check(promLong(live, "tensorfold:requests_running") == 1, "live running=1: " + live);
         check(promLong(live, "tensorfold:requests_waiting") == 1, "live waiting=1: " + live);
@@ -510,7 +515,7 @@ public final class ConnectServerTest {
         check(new Call(body("hot-call", false)).answer().status == 503, "too hot refused");
         ServerMode.hot = false;
 
-        String afterRaw = new Call("GET /metrics", "", "").all();
+        String afterRaw = new Call("GET /metrics", "").all();
         String after = afterRaw.substring(afterRaw.indexOf("\r\n\r\n") + 4);
         check(promLong(after, "tensorfold:requests_running") == 0, "after running=0");
         check(promLong(after, "tensorfold:requests_waiting") == 0, "after waiting=0");
