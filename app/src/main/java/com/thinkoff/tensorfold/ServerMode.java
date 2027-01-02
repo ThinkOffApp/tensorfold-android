@@ -146,8 +146,22 @@ final class ServerMode {
 
     /** Android's thermal status is severe (3) or worse: stop answering until the phone cools down. */
     static boolean tooHot(Context c) {
-        if (Build.VERSION.SDK_INT < 29) return false;
+        return thermalStatus(c) >= PowerManager.THERMAL_STATUS_SEVERE;
+    }
+
+    /** Current Android thermal status (0=none .. 6=shutdown), or -1 when unavailable. */
+    static int thermalStatus(Context c) {
+        if (Build.VERSION.SDK_INT < 29) return -1;
         PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
-        return pm != null && pm.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_SEVERE;
+        return pm == null ? -1 : pm.getCurrentThermalStatus();
+    }
+
+    /** System memory available in bytes, or -1 when unavailable. */
+    static long availableMemoryBytes(Context c) {
+        android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) return -1L;
+        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(mi);
+        return mi.availMem > 0 ? mi.availMem : -1L;
     }
 }

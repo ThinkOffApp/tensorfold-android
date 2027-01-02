@@ -116,7 +116,9 @@ public final class ConnectServerTest {
 
         Call(JSONObject body) throws Exception { this("POST /v1/chat/completions", body.toString()); }
 
-        Call(String what, String body) throws Exception {
+        Call(String what, String body) throws Exception { this(what, "Authorization: Bearer test\r\n", body); }
+
+        Call(String what, String headers, String body) throws Exception {
             socket = new Socket(InetAddress.getLoopbackAddress(), port.getLocalPort());
             Socket accepted = port.accept();
             serving = new Thread(() -> {
@@ -128,7 +130,7 @@ public final class ConnectServerTest {
             });
             serving.start();
             byte[] json = body.getBytes(StandardCharsets.UTF_8);
-            socket.getOutputStream().write((what + " HTTP/1.1\r\nAuthorization: Bearer test\r\nContent-Length: "
+            socket.getOutputStream().write((what + " HTTP/1.1\r\n" + headers + "Content-Length: "
                     + json.length + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             socket.getOutputStream().write(json);
         }
@@ -226,6 +228,7 @@ public final class ConnectServerTest {
         }
         sameList();
         longChat();
+        metricsEndpoint();
         EngineBridge.hooks = null;
         System.out.println("ConnectServerTest: " + checks + " checks passed");
         System.exit(0);
@@ -448,5 +451,80 @@ public final class ConnectServerTest {
             check(estimated <= promised && estimated > promised * 9 / 10, "what /v1/models says: " + estimated);
             check(tokens < 4096 - 256, "room in the engine's prompt at " + max + ": " + tokens);
         }
+    }
+
+    private static long promLong(String body, String metric) {
+        for (String line : body.split("\n")) {
+            if (line.startsWith(metric + " ")) return Long.parseLong(line.substring(metric.length() + 1).trim());
+        }
+        throw new AssertionError("missing metric " + metric + " in:\n" + body);
+    }
+
+    /** Read-only /metrics: requires Bearer key, non-blocking during generation, monotonic & privacy-clean. */
+    private static void metricsEndpoint() throws Exception {
+        Engine e = engine().says("secret-prompt-xyz", "one two three");
+        ServerMode.thermal = 1;
+        ServerMode.availMem = 1_234_567_890L;
+
+        String unauthGet = new Call("GET /metrics", "", "").all();
+        check(unauthGet.startsWith("HTTP/1.1 401 Unauthorized\r\n"), "unauth GET /metrics -> 401: " + unauthGet);
+        String unauthPost = new Call("POST /metrics", "", "").all();
+        check(unauthPost.startsWith("HTTP/1.1 401 Unauthorized\r\n"), "unauth POST /metrics -> 401: " + unauthPost);
+
+        String beforeRaw = new Call("GET /metrics?foo=1", "").all();
+        check(beforeRaw.startsWith("HTTP/1.1 200 OK\r\n")
+                && beforeRaw.contains("Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n"), "auth GET /metrics: " + beforeRaw);
+        String before = beforeRaw.substring(beforeRaw.indexOf("\r\n\r\n") + 4);
+        long ok0 = promLong(before, "tensorfold:requests_total{outcome=\"ok\"}");
+        long err0 = promLong(before, "tensorfold:requests_total{outcome=\"error\"}");
+        long can0 = promLong(before, "tensorfold:requests_total{outcome=\"cancelled\"}");
+        long tok0 = promLong(before, "tensorfold:generation_tokens_total");
+        check(promLong(before, "tensorfold:thermal_state") == 1, "thermal state exposed");
+        check(promLong(before, "tensorfold:memory_available_bytes") == 1_234_567_890L, "available memory exposed");
+        check(!before.contains("prompt_tokens_total"), "no fabricated prompt tokens");
+
+        String postRaw = new Call("POST /metrics", "").all();
+        check(postRaw.startsWith("HTTP/1.1 405 Method Not Allowed\r\n") && postRaw.contains("Allow: GET\r\n"), "POST /metrics -> 405");
+        String badUnauth = new Call("GET /metrics/", "", "").all();
+        check(badUnauth.startsWith("HTTP/1.1 401 Unauthorized\r\n"), "GET /metrics/ unauth -> 401");
+        String badAuth = new Call("GET /metrics/", "").all();
+        check(badAuth.startsWith("HTTP/1.1 404 Not Found\r\n"), "GET /metrics/ auth -> 404");
+
+        // Scrape non-blockingly while one request runs and one waits in the queue.
+        CountDownLatch gate = new CountDownLatch(1);
+        e.gates.put("secret-prompt-xyz", gate);
+        Call running = new Call(body("secret-prompt-xyz", false));
+        until(() -> e.runs.size() == 1, "request is running");
+        Call queued = new Call(body("queued-secret-abc", false));
+        until(() -> waiting() == 1, "request is waiting");
+
+        String liveRaw = new Call("GET /metrics", "").all();
+        String live = liveRaw.substring(liveRaw.indexOf("\r\n\r\n") + 4);
+        check(promLong(live, "tensorfold:requests_running") == 1, "live running=1: " + live);
+        check(promLong(live, "tensorfold:requests_waiting") == 1, "live waiting=1: " + live);
+        check(!live.contains("secret-prompt-xyz") && !live.contains("queued-secret-abc") && !live.contains("Bearer")
+                && !live.contains("127.0.0.1"), "no prompts, keys, or caller IPs in /metrics");
+
+        queued.socket.setSoLinger(true, 0);
+        queued.socket.close();
+        check(queued.ended() && waiting() == 0, "queued caller cancelled");
+        gate.countDown();
+        check(running.answer().status == 200, "running caller completed");
+
+        ServerMode.hot = true;
+        check(new Call(body("hot-call", false)).answer().status == 503, "too hot refused");
+        ServerMode.hot = false;
+
+        String afterRaw = new Call("GET /metrics", "").all();
+        String after = afterRaw.substring(afterRaw.indexOf("\r\n\r\n") + 4);
+        check(promLong(after, "tensorfold:requests_running") == 0, "after running=0");
+        check(promLong(after, "tensorfold:requests_waiting") == 0, "after waiting=0");
+        check(promLong(after, "tensorfold:requests_total{outcome=\"ok\"}") == ok0 + 1, "ok incremented");
+        check(promLong(after, "tensorfold:requests_total{outcome=\"cancelled\"}") == can0 + 1, "cancelled incremented");
+        check(promLong(after, "tensorfold:requests_total{outcome=\"error\"}") == err0 + 1, "error incremented");
+        check(promLong(after, "tensorfold:generation_tokens_total") >= tok0 + 3, "generation tokens incremented: " + after);
+        check(!after.contains("NaN") && !after.contains("Inf"), "finite numeric values only");
+        ServerMode.thermal = -1;
+        ServerMode.availMem = -1L;
     }
 }
